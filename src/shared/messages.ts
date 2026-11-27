@@ -1,0 +1,105 @@
+import type { SharedTrack, TasteProfile, Track } from "../core/types";
+import type { OverlayUi, Settings } from "./storage";
+
+export type NetworkStatus = "offline" | "connecting" | "online" | "error";
+export type PlaySource = "mix" | "library" | "recommendations";
+export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek";
+
+export interface PlayerView {
+  current?: { track: Track; liked: boolean; likedBy: number };
+  playing: boolean;
+  position: number;
+  duration: number;
+  queueIndex: number;
+  queueLength: number;
+  nearbyPeers: number;
+  onlinePeers: number;
+  network: NetworkStatus;
+  needsGesture: boolean;
+  overlayEnabled: boolean;
+}
+
+export type OverlayInbound =
+  | { type: "cmd"; cmd: PlayerCommand; value?: number }
+  | { type: "open-dashboard" }
+  | { type: "add-current" }
+  | { type: "overlay-ui"; overlayUi: OverlayUi };
+
+export interface OverlayState {
+  type: "state";
+  state: PlayerView;
+  isPlayerTab?: boolean;
+  overlayUi?: OverlayUi;
+}
+
+export type DashboardResult = { ok: true } | { ok: false; error: string };
+export type OverlayOutbound = OverlayState | ({ type: "overlay-result" } & DashboardResult);
+
+export interface VideoMetadata {
+  title: string;
+  channel: string;
+  keywords: string[];
+  genre?: string;
+}
+
+export interface YoutubeState {
+  type: "yt-state";
+  videoId: string;
+  currentTime: number;
+  duration: number;
+  paused: boolean;
+  ended: boolean;
+  ad?: boolean;
+  meta: VideoMetadata;
+}
+
+export type YoutubeInbound =
+  | YoutubeState
+  | { type: "yt-ended"; videoId: string; ad?: boolean }
+  | { type: "yt-resolved"; videoId: string }
+  | { type: "yt-blocked" };
+
+export interface YoutubeCommand {
+  type: "yt-cmd";
+  cmd: "play" | "pause" | "seek";
+  value?: number;
+}
+
+export interface PublishMessage {
+  target: "offscreen";
+  type: "publish";
+  nodeId: string;
+  name: string;
+  profile: TasteProfile;
+  rev: number;
+  tracks: SharedTrack[];
+}
+
+export type OffscreenEvent = { target: "background"; nodeId?: string } & (
+  | { type: "net-status"; status: NetworkStatus }
+  | { type: "peer-hello"; id: string; name: string; profile: TasteProfile; rev: number; count: number }
+  | { type: "peer-list"; id: string; rev: number; tracks: SharedTrack[] }
+  | { type: "peer-aoi"; id: string; nearby: boolean }
+  | { type: "peer-left"; id: string }
+  | { type: "offscreen-ready" }
+);
+
+export interface LibraryPatch {
+  liked?: boolean;
+  disliked?: boolean;
+  shared?: boolean;
+  tags?: string[];
+}
+
+export type DashboardRequest = { target: "background" } & (
+  | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean }
+  | { type: "library-update"; trackId: string; patch: LibraryPatch }
+  | { type: "library-remove"; trackId: string }
+  | { type: "enrich"; trackId: string }
+  | { type: "play"; source: PlaySource; index?: number; trackId?: string }
+  | { type: "settings-update"; settings: Partial<Settings> }
+  | { type: "spotify-connect" }
+  | { type: "spotify-disconnect" }
+  | { type: "spotify-import" }
+  | { type: "clear-data" }
+);

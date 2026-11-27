@@ -1,0 +1,327 @@
+import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
+import { trackKeys } from "../core/recommender";
+import type { PlaySource, PlayerCommand, PlayerView, YoutubeInbound, YoutubeState } from "../shared/messages";
+import type { LocalData } from "../shared/storage";
+
+export type QueueSource = PlaySource;
+export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player"> & { settings: Pick<LocalData["settings"], "shareByDefault" | "openPlayerInForeground" | "overlayEnabled"> };
+export type YoutubeMessage = YoutubeInbound;
+export type { YoutubeState } from "../shared/messages";
+
+function sameTrack(a: Track, b: Track): boolean {
+  const keys = new Set(trackKeys(a));
+  return trackKeys(b).some(key => keys.has(key));
+}
+
+export function buildMixQueue(library: readonly LibraryEntry[], recommendations: readonly Recommendation[]): Track[] {
+  const liked = library.filter(entry => entry.liked && !entry.disliked).map(entry => entry.track);
+  const suggested = recommendations.map(item => item.track);
+  const result: Track[] = [];
+  let libraryIndex = 0;
+  let recommendationIndex = 0;
+  while (libraryIndex < liked.length || recommendationIndex < suggested.length) {
+    result.push(...liked.slice(libraryIndex, libraryIndex + 2));
+    libraryIndex += 2;
+    if (recommendationIndex < suggested.length) result.push(suggested[recommendationIndex++]);
+  }
+  return result.filter((track, index) => result.findIndex(other => sameTrack(track, other)) === index);
+}
+
+export function buildQueue(source: QueueSource, library: readonly LibraryEntry[], recommendations: readonly Recommendation[]): Track[] {
+  if (source === "mix") return buildMixQueue(library, recommendations);
+  if (source === "library") return library.map(entry => entry.track);
+  return recommendations.map(item => item.track);
+}
+
+export function isSkip(position: number, duration: number): boolean {
+  return Number.isFinite(position) && Number.isFinite(duration) && duration > 0 && position / duration < 0.8;
+}
+
+export interface PlaybackStatus { playing: boolean; position: number; duration: number; needsGesture: boolean }
+export function createPlayerView(data: PlayerData, playback: PlaybackStatus, peers: Record<string, PeerState>, onlinePeerIds: ReadonlySet<string>, network: PlayerView["network"]): PlayerView {
+  const track = data.player.queue[data.player.queueIndex];
+  const likedBy = track ? Object.values(peers).filter(peer => peer.tracks.some(item => item.rating >= 0.8 && sameTrack(item.track, track))).length : 0;
+  return {
+    current: track ? { track, liked: data.library.some(entry => entry.liked && sameTrack(entry.track, track)), likedBy } : undefined,
+    ...playback,
+    queueIndex: data.player.queueIndex,
+    queueLength: data.player.queue.length,
+    nearbyPeers: Object.values(peers).filter(peer => peer.nearby && onlinePeerIds.has(peer.id)).length,
+    onlinePeers: onlinePeerIds.size,
+    network,
+    overlayEnabled: data.settings.overlayEnabled,
+  };
+}
+
+export interface PlayerDependencies {
+  getData(): Promise<PlayerData>;
+  save(patch: Partial<Pick<PlayerData, "library" | "player">>): Promise<void>;
+  changed(): void;
+  runSerialized?(task: () => Promise<void>): void;
+}
+
+export function createPlayerController(dependencies: PlayerDependencies) {
+  let tabId: number | undefined;
+  let playback: PlaybackStatus = { playing: false, position: 0, duration: 0, needsGesture: false };
+  let resolvingTrackId: string | undefined;
+  let resolveTimer: ReturnType<typeof setTimeout> | undefined;
+  const ports = new Map<number, chrome.runtime.Port>();
+  const metadata = new Map<number, YoutubeState>();
+  let generation = 0;
+  let completedGeneration = -1;
+  let wantsPlay = false;
+  let awaitingPlayback = false;
+  let resolveDeadline = 0;
+  let pendingSeek: number | undefined;
+
+  function scheduleResolveTimeout() {
+    const token = generation;
+    resolveTimer = setTimeout(() => {
+      const task = async () => { if (token === generation && resolvingTrackId) await next(false); };
+      if (dependencies.runSerialized) dependencies.runSerialized(task);
+      else void task();
+    }, Math.max(0, resolveDeadline - Date.now()));
+  }
+
+  async function persistSession() {
+    await chrome.storage.session.set({ playerTabId: tabId ?? null, playback, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
+    dependencies.changed();
+  }
+  async function sendCommand(cmd: "play" | "pause" | "seek", value?: number) {
+    if (tabId === undefined) return;
+    const port = ports.get(tabId);
+    if (!port) return;
+    try { port.postMessage({ type: "yt-cmd", cmd, value }); }
+    catch { ports.delete(tabId); }
+  }
+  async function navigate() {
+    const token = ++generation;
+    pendingSeek = undefined;
+    if (tabId !== undefined) {
+      const previousPort = ports.get(tabId);
+      ports.delete(tabId);
+      metadata.delete(tabId);
+      previousPort?.disconnect?.();
+    }
+    clearTimeout(resolveTimer);
+    resolvingTrackId = undefined;
+    resolveDeadline = 0;
+    const data = await dependencies.getData();
+    const track = data.player.queue[data.player.queueIndex];
+    playback = { playing: false, position: 0, duration: track?.durationSec ?? 0, needsGesture: false };
+    wantsPlay = Boolean(track);
+    awaitingPlayback = wantsPlay;
+    if (!track) { await persistSession(); return; }
+    const url = track.youtubeId
+      ? `https://www.youtube.com/watch?v=${encodeURIComponent(track.youtubeId)}`
+      : `https://www.youtube.com/results?search_query=${encodeURIComponent(`${track.artist} ${track.title}`)}&tcjb=resolve`;
+    if (!track.youtubeId) { resolvingTrackId = track.id; resolveDeadline = Date.now() + 10_000; }
+    if (tabId !== undefined) {
+      try { await chrome.tabs.update(tabId, { url, active: data.settings.openPlayerInForeground }); }
+      catch { tabId = undefined; }
+    }
+    if (tabId === undefined) tabId = (await chrome.tabs.create({ url, active: data.settings.openPlayerInForeground })).id;
+    if (token !== generation) return;
+    await persistSession();
+    if (resolvingTrackId) scheduleResolveTimeout();
+  }
+  async function record(completed: boolean) {
+    const data = await dependencies.getData();
+    const track = data.player.queue[data.player.queueIndex];
+    if (!track) return;
+    const existing = data.library.find(entry => sameTrack(entry.track, track));
+    if (existing) {
+      if (completed) { existing.plays++; existing.lastPlayedAt = Date.now(); }
+      else if (isSkip(playback.position, playback.duration)) existing.skips++;
+      else return;
+    } else if (completed) {
+      data.library.push({ track, liked: false, disliked: false, shared: data.settings.shareByDefault, plays: 1, skips: 0, addedAt: Date.now(), lastPlayedAt: Date.now() });
+    } else return;
+    await dependencies.save({ library: data.library });
+  }
+  async function next(countSkip = true) {
+    if (countSkip) await record(false);
+    const data = await dependencies.getData();
+    const nextIndex = data.player.queueIndex + 1;
+    if (nextIndex >= data.player.queue.length) {
+      clearTimeout(resolveTimer);
+      resolvingTrackId = undefined;
+      resolveDeadline = 0;
+      playback.playing = false;
+      wantsPlay = false;
+      awaitingPlayback = false;
+      await sendCommand("pause");
+      await persistSession();
+      return;
+    }
+    await dependencies.save({ player: { ...data.player, queueIndex: nextIndex } });
+    await navigate();
+  }
+  return {
+    get tabId() { return tabId; },
+    metadataForTab(id: number) { return metadata.get(id); },
+    async initialize() {
+      const session = await chrome.storage.session.get(["playerTabId", "playback", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration"]);
+      if (typeof session.playerGeneration === "number" && Number.isSafeInteger(session.playerGeneration) && session.playerGeneration >= 0) generation = session.playerGeneration;
+      if (typeof session.playerCompletedGeneration === "number" && Number.isSafeInteger(session.playerCompletedGeneration) && session.playerCompletedGeneration >= 0) completedGeneration = session.playerCompletedGeneration;
+      if (typeof session.playerTabId === "number") {
+        try { await chrome.tabs.get(session.playerTabId); tabId = session.playerTabId; } catch { tabId = undefined; }
+      }
+      if (tabId !== undefined && session.playback) playback = session.playback as PlaybackStatus;
+      wantsPlay = tabId !== undefined && session.playerWantsPlay === true;
+      awaitingPlayback = wantsPlay;
+      if (tabId !== undefined && typeof session.resolvingTrackId === "string") {
+        resolvingTrackId = session.resolvingTrackId;
+        resolveDeadline = typeof session.playerResolveDeadline === "number" ? session.playerResolveDeadline : Date.now();
+        scheduleResolveTimeout();
+      }
+    },
+    connectYoutube(port: chrome.runtime.Port) {
+      const id = port.sender?.tab?.id;
+      if (id === undefined) return;
+      ports.set(id, port);
+      port.onDisconnect.addListener(() => {
+        if (ports.get(id) !== port) return;
+        ports.delete(id);
+        if (id !== tabId) return;
+        playback.playing = false;
+        const task = async () => { await persistSession(); };
+        if (dependencies.runSerialized) dependencies.runSerialized(task);
+        else void task();
+      });
+      if (id === tabId && wantsPlay && !resolvingTrackId) port.postMessage({ type: "yt-cmd", cmd: "play" });
+    },
+    async play(source: QueueSource = "mix", index = 0, trackId?: string) {
+      const data = await dependencies.getData();
+      const queue = buildQueue(source, data.library, data.recommendations);
+      if (!queue.length) throw new Error("再生できる曲がありません。ライブラリに曲を追加してください。");
+      const found = trackId ? queue.findIndex(track => track.id === trackId) : index;
+      if (trackId && found < 0) throw new Error("再生する曲が見つかりません。");
+      const queueIndex = Math.max(0, Math.min(found, queue.length - 1));
+      await dependencies.save({ player: { queue, queueIndex, source } });
+      await navigate();
+    },
+    async command(cmd: PlayerCommand, value?: number) {
+      const data = await dependencies.getData();
+      if (cmd === "next") return next();
+      if (cmd === "prev") {
+        if (playback.position >= 5) { await sendCommand("seek", 0); playback.position = 0; return persistSession(); }
+        await dependencies.save({ player: { ...data.player, queueIndex: Math.max(0, data.player.queueIndex - 1) } });
+        return navigate();
+      }
+      if (cmd === "seek") {
+        if (typeof value === "number" && Number.isFinite(value)) {
+          const position = Math.max(0, playback.duration > 0 ? Math.min(value, playback.duration) : value);
+          if (tabId === undefined || !ports.has(tabId)) {
+            await navigate();
+            pendingSeek = position;
+          } else await sendCommand("seek", position);
+        }
+        return;
+      }
+      if (cmd === "like") {
+        const track = data.player.queue[data.player.queueIndex];
+        if (!track) return;
+        const entry = data.library.find(item => sameTrack(item.track, track));
+        if (entry) { entry.liked = !entry.liked; if (entry.liked) entry.disliked = false; }
+        else data.library.push({ track, liked: true, disliked: false, plays: 0, skips: 0, shared: data.settings.shareByDefault, addedAt: Date.now() });
+        await dependencies.save({ library: data.library });
+        return;
+      }
+      if (!data.player.queue.length) return this.play(data.player.source ?? "mix");
+      if (tabId === undefined || !ports.has(tabId) || completedGeneration === generation) return navigate();
+      wantsPlay = !playback.playing;
+      awaitingPlayback = wantsPlay;
+      await sendCommand(wantsPlay ? "play" : "pause");
+      await persistSession();
+    },
+    async handleYoutube(id: number, message: YoutubeMessage, sourcePort?: chrome.runtime.Port) {
+      if (sourcePort && ports.get(id) !== sourcePort) return;
+      if (message.type === "yt-state") metadata.set(id, message);
+      if (id !== tabId) return;
+      const data = await dependencies.getData();
+      const track = data.player.queue[data.player.queueIndex];
+      if (!track) return;
+      if (message.type === "yt-resolved") {
+        if (resolvingTrackId !== track.id || !/^[\w-]{11}$/.test(message.videoId)) return;
+        clearTimeout(resolveTimer);
+        resolvingTrackId = undefined;
+        const resolved = (item: Track) => ({ ...item, youtubeId: message.videoId, id: `yt:${message.videoId}` });
+        const library = data.library.map(entry => sameTrack(entry.track, track) ? { ...entry, track: resolved(entry.track) } : entry);
+        const queue = data.player.queue.map(item => sameTrack(item, track) ? resolved(item) : item);
+        await dependencies.save({ library, player: { ...data.player, queue } });
+        await navigate();
+        return;
+      }
+      if (message.type === "yt-blocked") {
+        playback.needsGesture = true;
+        playback.playing = false;
+        awaitingPlayback = false;
+        wantsPlay = false;
+        const tab = await chrome.tabs.update(id, { active: true });
+        if (tab?.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
+        return persistSession();
+      }
+      if (message.videoId !== track.youtubeId) return;
+      if (message.ad || (message.type === "yt-ended" && metadata.get(id)?.ad)) return;
+      if (message.type === "yt-ended") {
+        if (completedGeneration === generation) return;
+        await record(true);
+        completedGeneration = generation;
+        return next(false);
+      }
+      if (message.type !== "yt-state") return;
+      // 完走後に YouTube 側の再生ボタンなどで同じ曲を頭から聴き直したら、新しい再生として次の完走を数える
+      if (completedGeneration === generation && !message.paused && !message.ended
+        && Number.isFinite(message.duration) && message.duration > 0 && message.currentTime < message.duration - 1.5) {
+        completedGeneration = -1;
+      }
+      if (pendingSeek !== undefined && Number.isFinite(message.duration) && message.duration > 0 && ports.has(id)) {
+        await sendCommand("seek", Math.min(pendingSeek, message.duration));
+        pendingSeek = undefined;
+      }
+      playback = { playing: !message.paused && !message.ended, position: Number.isFinite(message.currentTime) ? Math.max(0, message.currentTime) : 0, duration: Number.isFinite(message.duration) ? Math.max(0, message.duration) : 0, needsGesture: message.paused ? playback.needsGesture : false };
+      if (playback.playing) awaitingPlayback = false;
+      if (awaitingPlayback && message.paused && !message.ended) await sendCommand("play");
+      else wantsPlay = playback.playing;
+      await persistSession();
+    },
+    async tabRemoved(id: number) {
+      ports.delete(id); metadata.delete(id);
+      if (id !== tabId) return;
+      clearTimeout(resolveTimer); tabId = undefined; resolvingTrackId = undefined;
+      pendingSeek = undefined;
+      resolveDeadline = 0;
+      playback.playing = false; playback.needsGesture = false;
+      wantsPlay = false;
+      awaitingPlayback = false;
+      await persistSession();
+    },
+    async tabUpdated(id: number, url: string) {
+      if (id !== tabId) return;
+      try {
+        const hostname = new URL(url).hostname;
+        if (hostname === "youtube.com" || hostname.endsWith(".youtube.com")) return;
+      } catch { /* Invalid URLs cannot host the YouTube player. */ }
+      await this.tabRemoved(id);
+    },
+    async reset() {
+      clearTimeout(resolveTimer);
+      ++generation;
+      pendingSeek = undefined;
+      await sendCommand("pause");
+      tabId = undefined;
+      resolvingTrackId = undefined;
+      resolveDeadline = 0;
+      wantsPlay = false;
+      awaitingPlayback = false;
+      playback = { playing: false, position: 0, duration: 0, needsGesture: false };
+      await persistSession();
+    },
+    async view(options: { peers: Record<string, PeerState>; onlinePeerIds: ReadonlySet<string>; network: PlayerView["network"]; overlayEnabled?: boolean }) {
+      const data = await dependencies.getData();
+      if (options.overlayEnabled !== undefined) data.settings = { ...data.settings, overlayEnabled: options.overlayEnabled };
+      return createPlayerView(data, playback, options.peers, options.onlinePeerIds, options.network);
+    },
+  };
+}

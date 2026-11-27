@@ -1,0 +1,27 @@
+{
+  "name": "tc-jukebox",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "TC Jukebox: P2P music recommendation browser extension built on mistlib",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --dev",
+    "watch": "node scripts/build.mjs --watch",
+    "watch:dev": "node scripts/build.mjs --dev --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tik-choco/mistlib": "0.7.3-beta.6",
+    "@tik-choco/mistlib-web": "0.3.1-beta.5",
+    "preact": "10.29.3"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.8",
+    "esbuild": "^0.27.2",
+    "happy-dom": "^20.10.6",
+    "typescript": "^6.0.2",
+    "vitest": "^4.1.9"
+  }
+}

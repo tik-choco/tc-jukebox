@@ -1,0 +1,16 @@
+import { expect, it } from "vitest";
+import { expirePeers } from "../src/background/peers";
+import { PEER_TTL_MS } from "../src/core/constants";
+import { tasteProfile } from "../src/core/features";
+import type { PeerState } from "../src/core/types";
+
+it("keeps cached lists for seven days from last contact", () => {
+  const now = PEER_TTL_MS * 2;
+  const peer = (id: string, lastSeen: number): PeerState => ({
+    id, lastSeen, name: id, profile: tasteProfile([]), tracks: [], nearby: false,
+  });
+  const recent = peer("recent", now - PEER_TTL_MS + 1);
+  const peers = { recent, expired: peer("expired", now - PEER_TTL_MS), invalid: peer("invalid", NaN) };
+  expect(expirePeers(peers, now)).toEqual({ recent });
+  expect(peers.expired.lastSeen).toBe(now - PEER_TTL_MS);
+});
