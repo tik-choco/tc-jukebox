@@ -104,7 +104,7 @@ DID の秘密鍵・フレンドの鍵・AI の API キー・Spotify のトーク
 
 ### 3.8 歌詞（LRCLIB、任意、既定はオフ）
 
-歌詞を表示するため、設定または「再生中」で説明を確認し、さらにブラウザーで許可したときだけ、再生中の曲の曲名・アーティスト名・アルバム名・長さを LRCLIB（lrclib.net）に送ります。ライブラリ・好み・再生履歴・名前・DID は送りません。AI 曲、フレンドの AI 曲、GLOBAL の試聴は取得対象外です。
+歌詞を表示するため、設定または「再生中」で説明を確認して同意し、さらにブラウザーで許可したときだけ、再生中の曲の曲名・アーティスト名・アルバム名・長さを LRCLIB（lrclib.net）に送ります。クライアント識別のため、`Lrclib-Client` ヘッダーで拡張機能名・バージョン・プロジェクトの URL も送ります。ライブラリ・好み・再生履歴・名前・DID・リファラー・Cookie は送りません。AI 曲、フレンドの AI 曲、GLOBAL の試聴は取得対象外です。
 
 ダッシュボードの「設定」→「歌詞」をオフにするか、ブラウザーで LRCLIB への権限を取り消すと送信を停止します。同意の記録と歌詞キャッシュはこの端末に保存し、mistvault では同期しません。「データの消去」で両方を削除します。
 
@@ -153,5 +153,5 @@ If you choose "share anonymously", song metadata, ratings, and a taste vector ar
 GLOBAL publication of an AI song additionally requires consent for that song and defaults to off. Eligible self-created songs send their title, format, size, duration, audio, and a random session ID. People receiving the same audio, including friends, may recognize you. Recipients can record or save audio outside the extension, so publication cannot be recalled. Received GLOBAL AI songs are preview-only within the extension and remain in session memory without entering the library, history, listening records, recommendations, playlists, or vault sync.
 Approved friends receive your display name, DID, and library (excluding disliked or hidden songs), encrypted with AES-GCM.
 Song titles and artist names are sent to the iTunes Search API, MusicBrainz, and YouTube search to complete metadata. AI, Spotify, and mistvault backup are optional and off until you enable them.
-Lyrics from LRCLIB (lrclib.net) are off by default. With your consent and browser permission, TC Jukebox sends the current track's title, artist, album, and duration to display lyrics. AI songs and GLOBAL previews are excluded. The local lyrics cache holds up to 200 tracks for 30 days and is excluded from vault sync. You can turn lyrics off in Settings or revoke the site permission. Erasing local data removes the lyrics consent and cache.
+Lyrics from LRCLIB (lrclib.net) are off by default. With your consent and browser permission, TC Jukebox sends the current track's title, artist, album, and duration to display lyrics. The `Lrclib-Client` header contains the extension name, version, and project URL to identify the client. Requests omit the referrer and cookies. AI songs and GLOBAL previews are excluded. The local lyrics cache holds up to 200 tracks for 30 days and is excluded from vault sync. You can turn lyrics off in Settings or revoke the site permission. Erasing local data removes the lyrics consent and cache.
 You can stop sharing, remove friends, and erase all local data at any time from the dashboard. Contact: https://github.com/tik-choco/tc-jukebox/issues
