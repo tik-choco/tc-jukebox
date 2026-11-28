@@ -10,6 +10,7 @@ import { Lyrics } from "../shared/lyrics";
 import { Volume } from "../popup/volume";
 import type { PlaylistSend } from "./playlist-picker";
 import { openDashboardQueue } from "./queue-dialog";
+import { VisualizerPanel } from "./visualizer/panel";
 import "./now-playing.css";
 
 function time(seconds: number) {
@@ -24,6 +25,7 @@ export function NowPlaying({ state, library, recommendations, send }: {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [seeking, setSeeking] = useState<number>();
+  const [showVisualizer, setShowVisualizer] = useState(false);
   const artworkHost = useRef<HTMLElement>(null);
   const lighting = useRef<ReturnType<typeof createArtworkLighting>>();
   const track = state?.current?.track;
@@ -84,7 +86,14 @@ export function NowPlaying({ state, library, recommendations, send }: {
       <Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} />
       {error && <p role="alert">{error}</p>}
     </section>
-    <section class="panel now-playing-lyrics" aria-label="歌詞"><h2>歌詞</h2><Lyrics state={state} onSeek={seconds => { void command("seek", seconds); }} /></section>
+    <section class="panel now-playing-lyrics" aria-label="再生中の表示">
+      <div class="segmented now-playing-display" role="group" aria-label="表示切り替え">
+        <button type="button" class="tonal" aria-pressed={!showVisualizer} onClick={() => setShowVisualizer(false)}>歌詞</button>
+        <button type="button" class="tonal" aria-pressed={showVisualizer} onClick={() => setShowVisualizer(true)}>ビジュアライザー</button>
+      </div>
+      {showVisualizer ? <VisualizerPanel sourceKey={`${preview?.title ?? track?.id}:${state.output}`} playing={playing} position={position} supported={!!state.output} />
+        : <Lyrics state={state} onSeek={seconds => { void command("seek", seconds); }} />}
+    </section>
     <section class="panel now-playing-list"><div class="section-toolbar"><h2>次に流れる曲</h2><button type="button" class="text" onClick={openDashboardQueue}>キューを編集</button></div>{next.length ? <ol>{next.map(select)}</ol> : <p class="description">次に流れる曲はありません。</p>}</section>
     <section class="panel now-playing-list"><h2>似た曲</h2>{similar.length ? <ul>{similar.map(item => <li key={item.track.id}><span><strong>{item.track.title}</strong><span>{playerTrackArtist(item.track)}</span></span><button type="button" class="text" aria-label={`${item.track.title} を再生`} onClick={() => void send({ type: "play", source: item.source, trackId: item.track.id }, "再生を開始しました。")}>再生</button></li>)}</ul> : <p class="description">ライブラリと届いているおすすめに似た曲がありません。</p>}</section>
   </div>;
