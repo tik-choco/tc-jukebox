@@ -24,7 +24,7 @@ beforeEach(async () => {
   container = document.createElement("div");
   container.id = "app";
   document.body.append(container);
-  data = { settings: defaultSettings, friendState: emptyFriendState() };
+  data = { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, settings: defaultSettings, friendState: emptyFriendState() };
   submittedLinks.length = 0;
   sendMessage.mockReset().mockResolvedValue({ ok: true });
   vi.stubGlobal("chrome", {

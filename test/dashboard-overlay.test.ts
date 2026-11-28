@@ -19,7 +19,7 @@ beforeEach(async () => {
   container = document.createElement("div");
   container.id = "app";
   document.body.append(container);
-  data = { settings: { ...defaultSettings, overlayHiddenSites: ["first.example.test", "second.example.test"] } };
+  data = { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, settings: { ...defaultSettings, shareByDefault: true, overlayHiddenSites: ["first.example.test", "second.example.test"] } };
   sendMessage.mockReset().mockResolvedValue({ ok: true, models: [] });
   openPanel.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("chrome", {
@@ -142,7 +142,6 @@ it("preserves an unsaved basic setting when the hidden site list changes", async
 
 it.each([
   ["shareByDefault", "新しく追加する曲を匿名で共有する"],
-  ["autoImport", "聴いた曲を自動で取り込む"],
   ["overlayEnabled", "ミニプレーヤーを表示する"],
 ] as const)("immediately saves the %s toggle without submitting stale settings", async (key, label) => {
   await mount();
@@ -160,6 +159,7 @@ it("reflects popup preference changes while preserving an unsaved name and exclu
     name.value = "編集中の名前";
     name.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  data.consent = { ...data.consent!, autoImport: false };
   data.settings = { ...data.settings!, shareByDefault: false, autoImport: false, overlayEnabled: false, playbackTarget: "panel", aiTaggingEnabled: false };
   await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
   await act(async () => { await Promise.resolve(); });
@@ -224,4 +224,19 @@ it("saves the selected playback target immediately without consent UI", async ()
   });
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } });
   expect(container.querySelector("#in-page-playback, [role=dialog]")).toBeNull();
+});
+
+it("opens onboarding for an outdated consent and requires a fresh GLOBAL selection", async () => {
+  data.consent = { version: 0, decidedAt: 1, global: "share", autoImport: true, allSites: true };
+  await mount("#welcome");
+  expect(container.querySelector("h1")?.textContent).toBe("はじめに");
+  const start = [...container.querySelectorAll("button")].find(button => button.textContent === "始める")!;
+  expect(start.disabled).toBe(true);
+  expect([...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')].every(input => !input.checked)).toBe(true);
+});
+
+it("explains metadata destinations next to manual track addition", async () => {
+  await mount();
+  await click("ライブラリ");
+  expect(container.querySelector(".add-form")?.textContent).toContain("iTunes / MusicBrainz / YouTube 検索");
 });

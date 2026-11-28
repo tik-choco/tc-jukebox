@@ -7,6 +7,7 @@ import type { LibraryEntry, PeerState, Track, Vec3 } from "../core/types";
 import type { DashboardRequest, DashboardResult, LibraryPatch, PlaylistMutationResult } from "../shared/messages";
 import { anonymousPeerName, defaultSettings, normalizeOverlaySite, readLocal } from "../shared/storage";
 import type { LocalData, Settings } from "../shared/storage";
+import { ConsentPanel } from "./onboarding";
 import { AiSettingsPanel } from "./ai-settings";
 import { VaultSettingsPanel } from "./vault-settings";
 import { FriendsPanel } from "./friends";
@@ -23,10 +24,16 @@ const defaults: LocalData = {
   settings: defaultSettings, overlayVisibilityTokens: {}, player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline",
 };
 const tabs = ["ライブラリ", "おすすめ", "フレンド", "ミックス", "プレイリスト", "ピア", "好みマップ", "設定"] as const;
-type Tab = typeof tabs[number];
+type Tab = typeof tabs[number] | "はじめに";
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
 type Command = WithoutTarget<DashboardRequest>;
 type OverlayFocus = { host?: string; request: number };
+
+function consumeWelcomeHash(): boolean {
+  if (location.hash !== "#welcome") return false;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  return true;
+}
 
 function overlayFocusFromHash(): OverlayFocus | undefined {
   const prefix = "#settings-overlay-site=";
@@ -41,8 +48,9 @@ function overlayFocusFromHash(): OverlayFocus | undefined {
 
 function App() {
   const [data, setData] = useState(defaults);
+  const initialRead = useRef(true);
   const [overlayFocus, setOverlayFocus] = useState(overlayFocusFromHash);
-  const [tab, setTab] = useState<Tab>(overlayFocus ? "設定" : "ライブラリ");
+  const [tab, setTab] = useState<Tab>(() => consumeWelcomeHash() ? "はじめに" : overlayFocus ? "設定" : "ライブラリ");
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(0);
   const [url, setUrl] = useState("");
@@ -53,6 +61,7 @@ function App() {
       setTab("設定");
     };
     const hashChanged = () => {
+      if (consumeWelcomeHash()) { setTab("はじめに"); return; }
       const target = overlayFocusFromHash();
       if (target) focusSettings(target.host);
     };
@@ -77,7 +86,11 @@ function App() {
     let active = true;
     const load = async () => {
       const stored = await readLocal();
-      if (active) setData(stored);
+      if (active) {
+        setData(stored);
+        if (initialRead.current && !stored.consent && !location.hash && !overlayFocus) setTab("はじめに");
+        initialRead.current = false;
+      }
     };
     const changed = (_changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area === "local") void load().catch(() => setStatus("データを読み込めませんでした。"));
@@ -95,6 +108,7 @@ function App() {
       if (!reply) throw new Error("応答がありませんでした。拡張機能を再読み込みしてください。");
       if (!reply.ok) throw new Error(reply.error);
       setStatus(success);
+      if (message.type === "clear-data") setTab("はじめに");
       result?.({ playlist: "playlist" in reply ? reply.playlist : undefined, deletedAt: "deletedAt" in reply ? reply.deletedAt : undefined });
       return true;
     } catch (error) {
@@ -103,6 +117,8 @@ function App() {
     } finally { setPending(value => value - 1); }
   }, [data.settings.playbackTarget]);
   const peers = Object.values(data.peers);
+  const consentPending = !data.consent;
+  const globalEnabled = !!data.consent && data.consent.global !== "off";
   const play = (source: "library" | "recommendations" | "mix", trackId?: string) => void send({ type: "play", source, trackId }, "再生を開始しました。");
   const update = (trackId: string, patch: LibraryPatch) => void send({ type: "library-update", trackId, patch });
   const addTrack = (track: Track, liked = false) => void send({ type: "library-add", track, liked }, "ライブラリに追加しました。");
@@ -111,11 +127,13 @@ function App() {
   return <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" href="dashboard.html" aria-label="TC Jukebox ホーム"><span class="wave" aria-hidden="true">▂▅▇▃▆</span> TC Jukebox</a>
-      <nav aria-label="メインメニュー">{tabs.map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</button>)}</nav>
+      <nav aria-label="メインメニュー">{["はじめに" as const, ...tabs].map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</button>)}</nav>
       <div class="sidebar-summary"><span class={`connection-dot ${data.network}`} />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
     </aside>
     <main>
       <header class="page-header"><h1>{tab}</h1><button disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><span class="user-name">{data.settings.displayName}</span></header>
+      {consentPending && tab !== "はじめに" && <p class="panel">共有・自動取り込み・AI を使う前に<button onClick={() => setTab("はじめに")}>はじめに</button>で設定してください。</p>}
+      {tab === "はじめに" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => { const saved = await send(request, success); if (saved) setTab("ライブラリ"); return saved; }} />}
       <div role="status" aria-live="polite" class={status || pending ? "status visible" : "status"}>{pending ? "処理中…" : status}</div>
 
       {tab === "ライブラリ" && <>
@@ -123,23 +141,26 @@ function App() {
           event.preventDefault();
           if (await send({ type: "library-add", url: url.trim(), tags: parseTags(tags) }, "曲を追加しました。")) { setUrl(""); setTags(""); }
         }}>
+          <p class="description">手動で追加すると、曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送って曲情報を補完します。</p>
           <label>YouTube / Spotify の URL<input required type="url" value={url} onInput={event => setUrl(event.currentTarget.value)} placeholder="https://www.youtube.com/watch?v=…" /></label>
           <label>タグ<input value={tags} onInput={event => setTags(event.currentTarget.value)} placeholder="例　チル, ジャズ" /></label>
           <button class="primary" disabled={pending > 0} type="submit">曲を追加</button>
         </form>
         <div class="section-toolbar"><span>{data.library.length} 曲</span><div class="actions"><button disabled={!data.library.some(entry => entry.liked)} onClick={() => play("mix")}>ミックスを再生</button></div></div>
+        {data.library.length > 0 && <p id="metadata-destinations" class="description">「情報を補完」を押すと、その曲の曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送ります。</p>}
         <div class="track-list">{data.library.map(entry => <TrackRow key={entry.track.id} track={entry.track} source={entry.source}>
           {playlistAction(entry.track)}
-          <div class="actions"><button onClick={() => play("library", entry.track.id)}>再生</button><button class={entry.liked ? "selected" : ""} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}>♥ いいね</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>好みでない</button><button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? "匿名で共有中" : "匿名で共有"}</button><button disabled={pending > 0} onClick={() => void send({ type: "enrich", trackId: entry.track.id }, "曲情報を補完しました。")}>情報を補完</button><button class="danger subtle" onClick={() => { if (confirm(`「${entry.track.title}」をライブラリから削除しますか？`)) void send({ type: "library-remove", trackId: entry.track.id }, "曲を削除しました。"); }}>削除</button></div>
+          <div class="actions"><button onClick={() => play("library", entry.track.id)}>再生</button><button class={entry.liked ? "selected" : ""} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}>♥ いいね</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>好みでない</button><button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? "匿名で共有中" : "匿名で共有"}</button><button aria-describedby="metadata-destinations" disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void send({ type: "enrich", trackId: entry.track.id }, "曲情報を補完しました。")}>情報を補完</button><button class="danger subtle" onClick={() => { if (confirm(`「${entry.track.title}」をライブラリから削除しますか？`)) void send({ type: "library-remove", trackId: entry.track.id }, "曲を削除しました。"); }}>削除</button></div>
           <label class="friend-visibility check"><input type="checkbox" checked={entry.friendHidden === true} onChange={event => update(entry.track.id, { friendHidden: event.currentTarget.checked })} />フレンドにも見せない</label>
           <label class="tag-editor"><span>タグ</span><input key={entry.track.tags.join(",")} defaultValue={entry.track.tags.join(", ")} aria-label={`${entry.track.title} のタグ`} onBlur={event => { const next = parseTags(event.currentTarget.value); if (next.join(",") !== entry.track.tags.join(",")) update(entry.track.id, { tags: next }); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
         </TrackRow>)}</div>
-        {!data.library.length && <Empty>音楽サイトで聴いた曲が自動で追加されます。YouTube / Spotify の URL からも追加できます。</Empty>}
+        {!data.library.length && <Empty>YouTube / Spotify の URL から曲を追加できます。自動取り込みは「はじめに」で有効にできます。</Empty>}
       </>}
 
       {tab === "おすすめ" && <>
-        <div class="section-toolbar"><span>{data.recommendations.length} 曲</span><button class="primary" disabled={!data.recommendations.length} onClick={() => play("mix")}>おすすめミックスを再生</button></div>
-        <div class="track-list">{data.recommendations.map(item => <TrackRow key={item.track.id} track={item.track}>
+        {!globalEnabled && <p class="panel">GLOBAL のおすすめを使うには「はじめに」で受け取るだけ、または匿名で共有を選んでください。</p>}
+        <div class="section-toolbar"><span>{data.recommendations.length} 曲</span><button class="primary" disabled={!globalEnabled || !data.recommendations.length} onClick={() => play("mix")}>おすすめミックスを再生</button></div>
+        <div class="track-list">{(globalEnabled ? data.recommendations : []).map(item => <TrackRow key={item.track.id} track={item.track}>
           {playlistAction(item.track)}
           <p class="reasons">{item.reasons.length ? item.reasons.join(" ・ ") : "好みの近いピアから届いた曲"}<span class="score">スコア {Math.round(item.score * 100)}%</span></p>
           <div class="actions"><button onClick={() => play("recommendations", item.track.id)}>再生</button><button onClick={() => addTrack(item.track, true)}>♥ いいね</button><button onClick={() => addTrack(item.track)}>ライブラリへ追加</button></div>
@@ -153,11 +174,11 @@ function App() {
         {!peers.length && <Empty>ピアを探しています。接続すると共有リストがここに表示されます。</Empty>}
       </>}
 
-      {tab === "フレンド" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}
-      {tab === "ミックス" && <MixesPanel mixes={data.mixes ?? []} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={data.settings.displayName} pending={pending > 0} send={send} playlistAction={playlistAction} />}
+      {tab === "フレンド" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}
+      {tab === "ミックス" && <MixesPanel mixes={data.mixes ?? []} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={data.settings.displayName} pending={pending > 0 || consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "プレイリスト" && <PlaylistsPanel playlists={data.playlists} pending={pending > 0} send={send} />}
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
-      {tab === "設定" && <SettingsForm settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} pending={pending > 0} send={send} />}
+      {tab === "設定" && <SettingsForm consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} pending={pending > 0} send={send} />}
     </main>
   </div>;
 }
@@ -170,7 +191,7 @@ function TrackRow({ track, source, children }: { track: Track; source?: string; 
 
 function Empty({ children }: { children: preact.ComponentChildren }) { return <p class="empty panel">{children}</p>; }
 
-function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pending, send }: { settings: Settings; did?: string; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
+function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatus, connected, pending, send }: { consent?: LocalData["consent"]; aiConsent?: LocalData["aiConsent"]; settings: Settings; did?: string; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState(settings);
   const [copyStatus, setCopyStatus] = useState("");
   const [siteInput, setSiteInput] = useState("");
@@ -199,7 +220,8 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
     return send({ type: "settings-update", settings: { displayName, spotifyClientId } });
   };
   return <div class="settings-layout">
-    <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}><h2>基本設定</h2><p class="description">自分の DID {did ? `${did.slice(0, 18)}…${did.slice(-8)}` : "未生成"}</p>{!did && <p class="description">DID の生成には Chrome または Edge 137 以降が必要です。</p>}<label>フレンドに表示する名前<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label><label class="check"><input type="checkbox" checked={draft.shareByDefault} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.shareByDefault; void setQuickSetting("shareByDefault", value); }} />新しく追加する曲を匿名で共有する</label><label class="check"><input type="checkbox" checked={draft.autoImport} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.autoImport; void setQuickSetting("autoImport", value); }} />聴いた曲を自動で取り込む (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画)</label>
+    <ConsentPanel consent={consent} pending={pending} send={send} />
+    <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}><h2>基本設定</h2><p class="description">自分の DID {did ? `${did.slice(0, 18)}…${did.slice(-8)}` : "未生成"}</p>{!did && <p class="description">DID の生成には Chrome または Edge 137 以降が必要です。</p>}<label>フレンドに表示する名前<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label><label class="check"><input type="checkbox" checked={draft.shareByDefault} disabled={pending || !consent || consent.global !== "share"} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.shareByDefault; void setQuickSetting("shareByDefault", value); }} />新しく追加する曲を匿名で共有する</label>
       <label id="overlay-enabled" class={`check overlay-setting${focusGlobal ? " overlay-highlight" : ""}`}>
         <input type="checkbox" checked={draft.overlayEnabled} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.overlayEnabled; void setQuickSetting("overlayEnabled", value); }} />
         ミニプレーヤーを表示する
@@ -238,10 +260,10 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
         </li>;
       })}</ul> : <p class="description">表示しないサイトはありません。</p>}
     </section>
-    <details class="panel spotify-details"><summary>詳細: Spotify アカウント連携 (任意)</summary><div class="settings-panel"><p class="description">通常は不要。Spotify の再生履歴の上位曲をまとめて取り込みたい場合だけ</p><label>Spotify Client ID<input value={draft.spotifyClientId} onInput={event => set("spotifyClientId", event.currentTarget.value.trim())} autoComplete="off" spellcheck={false} /></label><label>リダイレクト URI<input readOnly value={redirect} onFocus={event => event.currentTarget.select()} /></label><div class="actions"><button onClick={() => { void navigator.clipboard.writeText(redirect).then(() => setCopyStatus("コピーしました。"), () => setCopyStatus("URI を選択してコピーしてください。")); }}>URI をコピー</button>{connected ? <button disabled={pending} onClick={() => void send({ type: "spotify-disconnect" }, "Spotify の接続を解除しました。")}>接続を解除</button> : <button class="primary" disabled={pending || !draft.spotifyClientId} onClick={async () => { if (await save()) await send({ type: "spotify-connect" }, "Spotify に接続しました。"); }}>保存して接続</button>}</div><p role="status" class="description">{copyStatus || (connected ? "接続済み" : "未接続")}</p>{connected && <button disabled={pending} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>}</div></details>
-    <AiSettingsPanel settings={settings.ai} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} />
-    <VaultSettingsPanel />
-    <section class="panel settings-panel danger-zone"><h2>データの消去</h2><p class="description">ライブラリ、ピア、フレンド、招待リンク、ミックス、プレイリスト、設定、Spotify の接続情報をこのブラウザーから消去します。バックアップと同期を停止し、保管庫のバックアップとコードは保持します。</p><button class="danger" disabled={pending} onClick={() => { if (confirm("ライブラリ・ピア・フレンド・招待リンク・ミックス・プレイリスト・設定・Spotify の接続情報をすべて消去しますか？ この操作は元に戻せません。")) void send({ type: "clear-data" }, "すべてのデータを消去しました。"); }}>すべてのデータを消去</button></section>
+    <details class="panel spotify-details"><summary>詳細: Spotify アカウント連携 (任意)</summary><div class="settings-panel"><p class="description">通常は不要。Spotify の再生履歴の上位曲をまとめて取り込みたい場合だけ</p><label>Spotify Client ID<input value={draft.spotifyClientId} onInput={event => set("spotifyClientId", event.currentTarget.value.trim())} autoComplete="off" spellcheck={false} /></label><label>リダイレクト URI<input readOnly value={redirect} onFocus={event => event.currentTarget.select()} /></label><div class="actions"><button onClick={() => { void navigator.clipboard.writeText(redirect).then(() => setCopyStatus("コピーしました。"), () => setCopyStatus("URI を選択してコピーしてください。")); }}>URI をコピー</button>{connected ? <button disabled={pending} onClick={() => void send({ type: "spotify-disconnect" }, "Spotify の接続を解除しました。")}>接続を解除</button> : <button class="primary" disabled={pending || !consent || !draft.spotifyClientId} onClick={async () => { if (await save()) await send({ type: "spotify-connect" }, "Spotify に接続しました。"); }}>保存して接続</button>}</div><p role="status" class="description">{copyStatus || (connected ? "接続済み" : "未接続")}</p>{connected && <button disabled={pending || !consent} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>}</div></details>
+    <AiSettingsPanel consentPending={!consent} aiConsent={aiConsent} settings={settings.ai} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} />
+    <fieldset disabled={!consent}><VaultSettingsPanel /></fieldset>
+    <section class="panel settings-panel danger-zone"><h2>データの消去</h2><p class="description">ライブラリ、ピア、フレンド、招待リンク、ミックス、プレイリスト、設定、Spotify の接続情報をこのブラウザーから消去します。すべての通信を停止し、端末内の鍵・招待・保管庫の設定とコード・同意の記録も消去します。</p><button class="danger" disabled={pending} onClick={() => { if (confirm("ライブラリ・ピア・フレンド・招待リンク・ミックス・プレイリスト・設定・Spotify の接続情報をすべて消去しますか？ この操作は元に戻せません。")) void send({ type: "clear-data" }, "すべてのデータを消去しました。"); }}>すべてのデータを消去</button></section>
   </div>;
 }
 

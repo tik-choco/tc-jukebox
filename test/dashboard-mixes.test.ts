@@ -24,7 +24,7 @@ beforeEach(async () => {
     { did: "dummy-friend-a", name: "フレンド甲", addedAt: 1, online: false },
     { did: "dummy-friend-b", name: "フレンド乙", addedAt: 1, online: true },
   ];
-  data = { settings: defaultSettings, friendState, mixes: [], mixTracks: {} };
+  data = { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, settings: defaultSettings, friendState, mixes: [], mixTracks: {} };
   sendMessage.mockReset().mockResolvedValue({ ok: true });
   vi.stubGlobal("chrome", {
     runtime: { id: "dummy-extension", sendMessage },
