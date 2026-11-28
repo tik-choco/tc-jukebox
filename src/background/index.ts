@@ -21,6 +21,11 @@ import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError } from
 import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
 import { anonymousPeerName, anonymousShareMigration, defaultSettings, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
 import type { LocalData, Settings, SpotifyAuth } from "../shared/storage";
+import { changesVaultData, preparePersistencePatch } from "../shared/persistence";
+import { pruneLibraryTombstones } from "../shared/library-tombstones";
+import { createVaultBridge } from "./vault";
+import type { VaultDataRequest, VaultDataResult } from "./vault";
+import { pruneMixTombstones } from "../shared/mixes";
 import { playlistTrackIdentity, prunePlaylistTombstones } from "../shared/playlists";
 import { playlistPageTrackId } from "../shared/playlist-page";
 import { playlistTrackSnapshot } from "../shared/playlist-track";
@@ -54,6 +59,7 @@ const metadataBatchSize = 3;
 const nowPlayingHistorySize = 200;
 const nowPlayingEventPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const overlays = new Set<chrome.runtime.Port>();
+const vaultPorts = new Set<chrome.runtime.Port>();
 const overlayTabs = createOverlayTabs();
 const panels = new Set<chrome.runtime.Port>();
 const popups = new Map<chrome.runtime.Port, number | undefined>();
@@ -113,8 +119,17 @@ function errorResult(error: unknown): Extract<DashboardResult, { ok: false }> {
   return { ok: false, error: /[\u3000-\u9fff]/.test(message) ? message : "処理に失敗しました。時間をおいてお試しください。" };
 }
 
-async function save(patch: Partial<LocalData>): Promise<void> {
+async function save(patch: Partial<LocalData>, fromVault = false): Promise<void> {
   const previousLibrary = local.library;
+  if (!fromVault) patch = preparePersistencePatch(local, patch);
+  if (fromVault && patch.settings) {
+    const settings = patch.settings;
+    if (settings.overlayEnabled !== local.settings.overlayEnabled
+      || JSON.stringify(settings.overlayHiddenSites) !== JSON.stringify(local.settings.overlayHiddenSites)) {
+      patch = { ...patch, overlayVisibilityTokens: {} };
+    }
+    if (!settings.autoImport) youtubeListening.clear();
+  }
   if (patch.playlists) {
     const current = patch.player ?? local.player;
     const next = reconcilePlaylistQueue(current, local.playlists, patch.playlists, patch.library ?? previousLibrary);
@@ -122,6 +137,11 @@ async function save(patch: Partial<LocalData>): Promise<void> {
   }
   await writeLocal(patch);
   local = { ...local, ...patch };
+  if (!fromVault && changesVaultData(patch)) {
+    for (const port of vaultPorts) {
+      try { port.postMessage({ type: "vault-data-changed" }); } catch { vaultPorts.delete(port); }
+    }
+  }
   if (patch.library) {
     scheduleRecommendations();
     enqueue(syncOffscreen);
@@ -129,6 +149,8 @@ async function save(patch: Partial<LocalData>): Promise<void> {
   }
   queueOverlayState();
 }
+
+const vault = createVaultBridge({ getData: () => local, save: patch => save(patch, true) });
 
 const player = createPlayerController({
   getData: async () => ({ ...local, library: structuredClone(local.library) }),
@@ -427,7 +449,8 @@ async function publishFriends(force = false): Promise<void> {
 
 async function initialize(): Promise<void> {
   local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true });
-  await expirePlaylistTombstones();
+  await writeLocal({ mixStore: local.mixStore });
+  await expireTombstones();
   await overlayTabs.load();
   const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string }>(["pagePlaybackByTab", "nodeId"]);
   local.nodeId = session.nodeId;
@@ -448,9 +471,17 @@ async function initialize(): Promise<void> {
   scheduleMetadataBatch(true);
 }
 
-async function expirePlaylistTombstones(): Promise<void> {
+async function expireTombstones(): Promise<void> {
+  const library = pruneLibraryTombstones(local.libraryDeleted ?? {}, local.libraryPrunedBefore);
+  if (library.deleted !== local.libraryDeleted) {
+    await save({ libraryDeleted: library.deleted, libraryPrunedBefore: library.prunedBefore });
+  }
   const pruned = prunePlaylistTombstones(local.playlists);
   if (pruned !== local.playlists) await save({ playlists: pruned });
+  if (local.mixStore) {
+    const mixes = pruneMixTombstones(local.mixStore);
+    if (mixes !== local.mixStore) await save({ mixStore: mixes });
+  }
 }
 
 function metadataDependencies() {
@@ -1532,7 +1563,7 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult) => void) => {
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1556,6 +1587,11 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     return true;
   }
   if (sender.id !== chrome.runtime.id || message?.target !== "background") return;
+  if (message.type === "vault-snapshot" || message.type === "vault-apply") {
+    if (sender.url !== offscreenUrl || sender.tab) return;
+    void run(() => vault.handle(message)).then(reply, () => reply({ ok: false, error: "保管庫のデータを処理できませんでした。" }));
+    return true;
+  }
   if (sender.url === offscreenUrl) {
     enqueue(() => handleOffscreen(message as OffscreenEvent, sender.documentId));
     return;
@@ -1609,6 +1645,11 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.sender?.id !== chrome.runtime.id) return;
+  if (port.name === "vault-data" && port.sender.url === offscreenUrl && !port.sender.tab) {
+    vaultPorts.add(port);
+    port.onDisconnect.addListener(() => vaultPorts.delete(port));
+    return;
+  }
   if (port.name === "popup" && port.sender.url?.split(/[?#]/, 1)[0] === popupUrl) {
     connectPopup(port);
     return;
@@ -1687,7 +1728,7 @@ chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === peerExpiryAlarm) {
     enqueue(prunePeers);
-    enqueue(expirePlaylistTombstones);
+    enqueue(expireTombstones);
   }
   if (name === metadataAlarm) scheduleMetadataBatch(true);
 });

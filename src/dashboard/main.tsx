@@ -8,6 +8,7 @@ import type { DashboardRequest, DashboardResult, LibraryPatch, PlaylistMutationR
 import { anonymousPeerName, defaultSettings, normalizeOverlaySite, readLocal } from "../shared/storage";
 import type { LocalData, Settings } from "../shared/storage";
 import { AiSettingsPanel } from "./ai-settings";
+import { VaultSettingsPanel } from "./vault-settings";
 import { FriendsPanel } from "./friends";
 import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
@@ -239,7 +240,8 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
     </section>
     <details class="panel spotify-details"><summary>詳細: Spotify アカウント連携 (任意)</summary><div class="settings-panel"><p class="description">通常は不要。Spotify の再生履歴の上位曲をまとめて取り込みたい場合だけ</p><label>Spotify Client ID<input value={draft.spotifyClientId} onInput={event => set("spotifyClientId", event.currentTarget.value.trim())} autoComplete="off" spellcheck={false} /></label><label>リダイレクト URI<input readOnly value={redirect} onFocus={event => event.currentTarget.select()} /></label><div class="actions"><button onClick={() => { void navigator.clipboard.writeText(redirect).then(() => setCopyStatus("コピーしました。"), () => setCopyStatus("URI を選択してコピーしてください。")); }}>URI をコピー</button>{connected ? <button disabled={pending} onClick={() => void send({ type: "spotify-disconnect" }, "Spotify の接続を解除しました。")}>接続を解除</button> : <button class="primary" disabled={pending || !draft.spotifyClientId} onClick={async () => { if (await save()) await send({ type: "spotify-connect" }, "Spotify に接続しました。"); }}>保存して接続</button>}</div><p role="status" class="description">{copyStatus || (connected ? "接続済み" : "未接続")}</p>{connected && <button disabled={pending} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>}</div></details>
     <AiSettingsPanel settings={settings.ai} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} />
-    <section class="panel settings-panel danger-zone"><h2>データの消去</h2><p class="description">ライブラリ、ピア、フレンド、招待リンク、ミックス、プレイリスト、設定、Spotify の接続情報をこのブラウザーから消去します。</p><button class="danger" disabled={pending} onClick={() => { if (confirm("ライブラリ・ピア・フレンド・招待リンク・ミックス・プレイリスト・設定・Spotify の接続情報をすべて消去しますか？ この操作は元に戻せません。")) void send({ type: "clear-data" }, "すべてのデータを消去しました。"); }}>すべてのデータを消去</button></section>
+    <VaultSettingsPanel />
+    <section class="panel settings-panel danger-zone"><h2>データの消去</h2><p class="description">ライブラリ、ピア、フレンド、招待リンク、ミックス、プレイリスト、設定、Spotify の接続情報をこのブラウザーから消去します。バックアップと同期を停止し、保管庫のバックアップとコードは保持します。</p><button class="danger" disabled={pending} onClick={() => { if (confirm("ライブラリ・ピア・フレンド・招待リンク・ミックス・プレイリスト・設定・Spotify の接続情報をすべて消去しますか？ この操作は元に戻せません。")) void send({ type: "clear-data" }, "すべてのデータを消去しました。"); }}>すべてのデータを消去</button></section>
   </div>;
 }
 

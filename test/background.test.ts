@@ -6,6 +6,7 @@ import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { emptyFriendState } from "../src/shared/friends";
+import { LIBRARY_TOMBSTONE_TTL } from "../src/shared/library-tombstones";
 import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
 import type { PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
@@ -488,6 +489,20 @@ it("persists the playlist prune boundary at worker startup and during the existi
   expect(data.playlists).toEqual({ items: {}, deleted: {}, prunedBefore: recent + 1 });
 });
 
+it("persists library tombstone pruning at startup and on the expiry alarm", async () => {
+  const now = Date.now();
+  const cutoff = now - LIBRARY_TOMBSTONE_TTL;
+  const { chrome, data, popup } = await startBackground({ libraryDeleted: { "dummy-expired": cutoff - 1, "dummy-keep": cutoff } });
+  expect(data.libraryDeleted).toEqual({ "dummy-keep": cutoff });
+  expect(data.libraryPrunedBefore).toBe(cutoff);
+
+  vi.setSystemTime(now + 1);
+  chrome.alarms.onAlarm.emit({ name: "peer-expiry" });
+  await popup({ type: "popup-state" });
+  expect(data.libraryDeleted).toEqual({});
+  expect(data.libraryPrunedBefore).toBe(cutoff + 1);
+});
+
 it("uses validated AI choices, fills a partial order, and shares only the permitted music fields", async () => {
   const request = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(aiCompletion(JSON.stringify({ title: "\u0001" + "曲".repeat(50), description: "説明", order: [2] })))
@@ -765,7 +780,7 @@ it("merges keyless enrichment into the latest library entry without reverting co
   response.resolve({ ...youtubeTrack, tags: ["rock", "pop"], durationSec: 123 });
   expect(await enrich).toEqual({ ok: true });
   expect(data.library).toEqual([{
-    ...libraryEntry, liked: true, metaCheckedAt: Date.now(), aliasKeys: ["yt:dummyVid001", "ta:artist|track"],
+    ...libraryEntry, liked: true, metaCheckedAt: Date.now(), updatedAt: expect.any(Number), aliasKeys: ["yt:dummyVid001", "ta:artist|track"],
     track: { ...youtubeTrack, tags: ["jazz", "pop"], durationSec: 123 },
   }]);
 });
@@ -788,7 +803,7 @@ it("merges official titles across YouTube IDs and keeps the existing video, hist
   expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
   expect(data.library).toEqual([
     {
-      ...existing, liked: true, disliked: false, shared: true, plays: 6, skips: 4, lastPlayedAt: 20,
+      ...existing, liked: true, disliked: false, shared: true, plays: 6, skips: 4, lastPlayedAt: 20, updatedAt: expect.any(Number),
       aliasKeys: expect.arrayContaining([
         "yt:abcdefghijk", "sp:0123456789012345678901", "ta:artist|track alternate spelling", "yt:dummyVid001", "ta:artist|track",
       ]),
@@ -1383,7 +1398,7 @@ it("records a playback on an existing track using its normalized artist and titl
   const { data, listen } = await startBackground({ library: [libraryEntry] });
   expect(await listen({ title: " ＴＲＡＣＫ ", artist: "artist" }, "https://music.apple.com/jp/")).toEqual({ accepted: true });
   expect(data.library).toEqual([{
-    ...libraryEntry, plays: 1, lastPlayedAt: expect.any(Number),
+    ...libraryEntry, plays: 1, lastPlayedAt: expect.any(Number), updatedAt: expect.any(Number),
     aliasKeys: expect.arrayContaining(["yt:dummyVid001", "ta:artist|track", expect.stringMatching(/^ext:/)]),
   }]);
 });
