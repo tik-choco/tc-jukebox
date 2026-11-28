@@ -3,16 +3,31 @@ import type { OverlayOutbound, OverlayState, PlayerView } from "../shared/messag
 import { parseSpotifyUrl } from "../shared/spotify-embed";
 import type { OverlayUi } from "../shared/storage";
 
+const motion = {
+  easeOut: "cubic-bezier(0.22, 1, 0.36, 1)",
+  easeInOut: "cubic-bezier(0.65, 0, 0.35, 1)",
+  fast: 120,
+  duration: 220,
+  slow: 320,
+};
+
 const host = document.createElement("tc-jukebox-player");
+// Inline declarations protect the host box from page-wide element rules.
+for (const [property, value] of Object.entries({ position: "fixed", "z-index": "2147483646", margin: "0", padding: "0", border: "0", background: "transparent", "box-shadow": "none", width: "auto", height: "auto", "min-width": "0", "min-height": "0", "max-width": "none", "max-height": "none", overflow: "visible" })) {
+  host.style.setProperty(property, value, "important");
+}
 const root = host.attachShadow({ mode: "closed" });
 const style = document.createElement("style");
 style.textContent = `
-  :host { all: initial; position: fixed; z-index: 2147483646; display: none; }
+  :host { all: initial; position: fixed; z-index: 2147483646; display: none; --ease-out: ${motion.easeOut}; --ease-in-out: ${motion.easeInOut}; --dur-fast: ${motion.fast}ms; --dur: ${motion.duration}ms; --dur-slow: ${motion.slow}ms; }
   * { box-sizing: border-box; }
-  .player { width: min(318px, calc(100vw - 32px)); color: #f2f2f5; background: rgb(28 28 33 / 96%); border: 1px solid #3a3a44; border-radius: 16px; box-shadow: 0 8px 32px #0003; font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; overflow: hidden; }
+  .player { width: min(318px, calc(100vw - 32px)); max-height: calc(100vh - 24px); color: #f2f2f5; background: rgb(28 28 33 / 96%); border: 1px solid #3a3a44; border-radius: 16px; box-shadow: 0 8px 32px #0003; font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; overflow: auto; }
   button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: 8px; }
-  button:hover { background: #ffffff10; }
-  button:focus-visible, .progress:focus-visible { outline: 2px solid #b7a3ff; outline-offset: 2px; }
+  button { position: relative; transition: transform var(--dur-fast) var(--ease-out); }
+  button::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: #ffffff18; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
+  button:hover::after { opacity: 1; }
+  button:active:not(:disabled) { transform: scale(.94); }
+  button:focus-visible, .progress:focus-visible, .pill:focus-visible { outline: 2px solid #b7a3ff; outline-offset: -3px; }
   button:disabled { opacity: .45; cursor: default; }
   svg { width: 20px; height: 20px; flex-shrink: 0; }
   .header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px; font-size: 16px; font-weight: 700; cursor: grab; touch-action: none; user-select: none; }
@@ -21,10 +36,10 @@ style.textContent = `
   .header button { font-size: 18px; font-weight: 400; width: 28px; height: 28px; }
   .body { padding: 0 13px; }
   .track { display: flex; align-items: center; gap: 10px; margin: 2px 0 14px; }
-  .art { flex: 0 0 64px; height: 64px; border-radius: 15px; background: linear-gradient(140deg, #b7a3ff, #67458a 48%, #222033); overflow: hidden; }
+  .art { position: relative; flex: 0 0 64px; height: 64px; border-radius: 15px; background: linear-gradient(140deg, #b7a3ff, #67458a 48%, #222033); overflow: hidden; }
   .art img { width: 100%; height: 100%; object-fit: cover; }
-  .details { min-width: 0; flex: 1; }
-  .title { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .details { position: relative; min-width: 0; flex: 1; }
+  .title { position: relative; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .artist { color: #b8b8c4; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .likes { color: #b8b8c4; font-size: 13px; }
   .heart { color: #b7a3ff; padding: 3px; }
@@ -34,23 +49,34 @@ style.textContent = `
   .page-row button { flex-shrink: 0; padding: 4px; color: #b7a3ff; }
   .progress { height: 12px; width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
   .rail { width: 100%; height: 3px; border-radius: 4px; background: #3a3a44; overflow: hidden; }
-  .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: #b7a3ff; border-radius: inherit; }
+  .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: #b7a3ff; border-radius: inherit; transition: transform 1s linear; }
+  .fill.seeking { transition: none; }
   .controls { display: flex; gap: 20px; justify-content: center; align-items: center; padding: 9px 0 21px; }
   .controls button { width: 34px; height: 34px; }
   .controls .toggle { width: 44px; height: 44px; background: #b7a3ff; color: #201735; border-radius: 50%; }
-  .controls .toggle:hover { background: #c6b6ff; }
   .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid #3a3a44; display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .footer > svg { color: #a7dcc6; }
   .footer span { flex: 1; }
   .footer button { padding: 3px; }
   .notice { color: #b8b8c4; font-size: 12px; margin: 0 0 12px; }
   .empty, .add { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
-  .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: pointer; }
+  .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
   .pill button { width: 32px; height: 32px; border-radius: 50%; background: #b7a3ff; color: #201735; flex-shrink: 0; }
+  .pill button:disabled { pointer-events: none; }
   .pill-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .player.minimized { border-radius: 28px; }
   .minimized .header, .minimized .body, .minimized .footer { display: none; }
   .minimized .pill { display: flex; }
+  .dragging .header, .dragging .pill { cursor: grabbing; }
+  .crossfade-old { position: absolute; inset: 0; pointer-events: none; }
+  .icon-old { position: absolute; }
+  .drag-shield { position: absolute; width: 100vw; height: 100vh; z-index: 1; background: transparent; cursor: grabbing; touch-action: none; }
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: none; }
+    button:active:not(:disabled) { transform: none; }
+    button::after { transition-duration: 60ms; }
+    .fill { transition: none; }
+  }
   [hidden] { display: none !important; }
 `;
 root.append(style);
@@ -109,12 +135,50 @@ let ui: OverlayUi | undefined;
 let reconnectDelay = 500;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let dragging = false;
+let deferredLayout: DOMRect | undefined;
+let deferredResult = false;
+const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+const animations = new Map<Element, Animation>();
+let localUiPending: OverlayUi | undefined;
+let hasShown = false;
+let displayedTrack = "";
+let displayedPlaying: boolean | undefined;
+let seekUntil = 0;
+
+function animateElement(node: HTMLElement | SVGElement, frames: Keyframe[], duration = motion.duration, delay = 0, easing = motion.easeOut): void {
+  animations.get(node)?.cancel();
+  animations.delete(node);
+  if (typeof node.animate !== "function") return;
+  const reduced = motionPreference.matches;
+  const animation = node.animate(reduced ? frames.map(frame => ({ opacity: frame.opacity ?? 1 })) : frames,
+    { duration: reduced ? Math.min(80, duration) : duration, delay: reduced ? 0 : delay, easing, fill: "backwards" });
+  animations.set(node, animation);
+  animation.onfinish = () => { if (animations.get(node) === animation) animations.delete(node); };
+}
+
+function cancelMotion(): void {
+  for (const animation of animations.values()) animation.cancel();
+  animations.clear();
+  host.style.transform = "";
+  player.style.transform = "";
+  for (const node of root.querySelectorAll(".crossfade-old, .icon-old, .row-old")) node.remove();
+}
+
+motionPreference.addEventListener("change", () => {
+  cancelMotion();
+  if (dragging) paintDrag();
+});
 
 function send(message: object): void {
   try { port?.postMessage(message); } catch { scheduleReconnect(); }
 }
 
 function command(cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number): void {
+  if (cmd === "seek") {
+    seekUntil = performance.now() + 1200;
+    fill.classList.add("seeking");
+    if (value !== undefined) updateProgress(value);
+  }
   send({ type: "cmd", cmd, value });
 }
 
@@ -138,6 +202,7 @@ const artist = element("div", "artist");
 const likes = element("div", "likes");
 details.append(pageLabel, title, artist, likes);
 const heart = button("いいね", () => {
+  animateHeart(heart);
   if (preview) addPage(!page?.liked);
   else command("like");
 }, "heart", "heart");
@@ -145,7 +210,7 @@ track.append(art, details, heart);
 const pageRow = element("div", "page-row");
 const pageSummary = element("span");
 const rowAdd = button("＋ 追加", () => addPage());
-const rowHeart = button("♡ いいね", () => addPage(!page?.liked));
+const rowHeart = button("♡ いいね", () => { animateHeart(rowHeart); addPage(!page?.liked); });
 pageRow.append(pageSummary, rowAdd, rowHeart);
 const pageAdd = button("＋ 追加", () => addPage(), undefined, "add page-add");
 const progress = element("div", "progress");
@@ -181,8 +246,7 @@ const result = element("p", "notice");
 result.hidden = true;
 result.setAttribute("role", "status");
 const add = button("＋ この曲を追加", () => {
-  result.textContent = "追加しています…";
-  result.hidden = false;
+  showResult("追加しています…");
   send({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" });
 }, undefined, "add");
 body.append(pageRow, track, pageAdd, progress, controls, notice, empty, add, result);
@@ -199,13 +263,25 @@ const pillTitle = element("span", "pill-title");
 pill.append(pillToggle, pillTitle);
 pill.addEventListener("click", () => setMinimized(false));
 pill.addEventListener("keydown", event => {
-  if (event.target === pill && (event.key === "Enter" || event.key === " ")) {
+  if (event.target !== pill || !ui) return;
+  if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
     setMinimized(false);
+    return;
   }
+  const movement: Record<string, [number, number]> = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
+  const delta = movement[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  ui = { ...ui, x: ui.x + delta[0], y: ui.y + delta[1] };
+  positionHost(false, true);
+  saveUi();
 });
 player.append(header, body, footer, pill);
-root.append(player);
+const dragShield = element("div", "drag-shield");
+dragShield.hidden = true;
+dragShield.setAttribute("aria-hidden", "true");
+root.append(player, dragShield);
 document.documentElement.append(host);
 
 function currentPosition(): number {
@@ -215,27 +291,92 @@ function currentPosition(): number {
 }
 
 function saveUi(): void {
-  if (ui) send({ type: "overlay-ui", overlayUi: ui });
+  if (ui) {
+    localUiPending = { ...ui };
+    send({ type: "overlay-ui", overlayUi: { ...ui } });
+  }
 }
 
-function positionHost(save = false): void {
+function positionHost(save = false, smooth = false, correctionOrigin?: { x: number; y: number }): void {
   if (!ui) return;
+  const visual = animations.has(host) ? host.getBoundingClientRect() : undefined;
+  const oldX = correctionOrigin?.x ?? visual?.left ?? (Number.parseFloat(host.style.left) || 0);
+  const oldY = correctionOrigin?.y ?? visual?.top ?? (Number.parseFloat(host.style.top) || 0);
   const bounds = player.getBoundingClientRect();
-  const x = Math.max(0, Math.min(Math.max(0, innerWidth - bounds.width), ui.x));
-  const y = Math.max(0, Math.min(Math.max(0, innerHeight - bounds.height), ui.y));
+  const width = player.offsetWidth || bounds.width;
+  const height = player.offsetHeight || bounds.height;
+  const x = Math.max(12, Math.min(Math.max(12, innerWidth - width - 12), ui.x));
+  const y = Math.max(12, Math.min(Math.max(12, innerHeight - height - 12), ui.y));
   const changed = x !== ui.x || y !== ui.y;
+  animations.get(host)?.cancel();
+  animations.delete(host);
   ui = { ...ui, x, y };
-  host.style.left = `${x}px`;
-  host.style.top = `${y}px`;
+  host.style.setProperty("left", `${x}px`, "important");
+  host.style.setProperty("top", `${y}px`, "important");
+  if (smooth && (oldX !== x || oldY !== y)) {
+    animateElement(host, [{ transform: `translate3d(${oldX - x}px, ${oldY - y}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], motion.slow);
+  }
   if (save && changed) saveUi();
 }
 
 function setMinimized(minimized: boolean): void {
-  if (!ui) return;
+  if (!ui || ui.minimized === minimized) return;
+  if (gesture) finishDrag();
+  const first = player.getBoundingClientRect();
+  const previousWidth = player.offsetWidth || first.width;
+  const previousHeight = player.offsetHeight || first.height;
+  const bottom = ui.y + previousHeight / 2 > innerHeight / 2;
+  const right = ui.x + previousWidth / 2 > innerWidth / 2;
+  animations.get(player)?.cancel();
+  animations.delete(player);
   ui = { ...ui, minimized };
   player.classList.toggle("minimized", minimized);
-  positionHost();
+  const last = player.getBoundingClientRect();
+  ui = { ...ui, x: ui.x + (right ? previousWidth - last.width : 0), y: ui.y + (bottom ? previousHeight - last.height : 0) };
+  positionHost(false, true, { x: right ? first.right - last.width : first.left, y: bottom ? first.bottom - last.height : first.top });
+  flipPlayer(first, right, bottom);
+  if (!minimized) {
+    for (const content of [header, body, footer]) animateElement(content, [{ opacity: 0 }, { opacity: 1 }], 160, 60);
+    (header.lastElementChild as HTMLButtonElement).focus({ preventScroll: true });
+  } else pill.focus({ preventScroll: true });
   saveUi();
+}
+
+function flipPlayer(first: DOMRect, right = false, bottom = false): void {
+  animations.get(player)?.cancel();
+  animations.delete(player);
+  const last = player.getBoundingClientRect();
+  player.style.transformOrigin = `${right ? "right" : "left"} ${bottom ? "bottom" : "top"}`;
+  const scaleX = last.width ? first.width / last.width : 1;
+  const scaleY = last.height ? first.height / last.height : 1;
+  animateElement(player, [{ transform: `scale(${scaleX * .92}, ${scaleY * .92})`, opacity: .7 }, { transform: "scale(1, 1)", opacity: 1 }], motion.duration, 0, motion.easeInOut);
+}
+
+function animateHeart(node: HTMLElement): void {
+  animateElement(node, [{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.25)", opacity: 1, offset: .45 }, { transform: "scale(1)", opacity: 1 }]);
+}
+
+function showResult(text: string): void {
+  if (gesture) {
+    deferredLayout ??= player.getBoundingClientRect();
+    result.textContent = text;
+    deferredResult = true;
+    return;
+  }
+  const first = player.getBoundingClientRect();
+  result.textContent = text;
+  result.hidden = false;
+  animateElement(result, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]);
+  positionHost(true, true);
+  flipPlayer(first);
+}
+
+function fadeOld(node: HTMLElement | SVGElement): void {
+  node.setAttribute("aria-hidden", "true");
+  animateElement(node, [{ opacity: 1 }, { opacity: 0 }], 160);
+  const animation = animations.get(node);
+  if (animation) animation.onfinish = () => { animations.delete(node); node.remove(); };
+  else node.remove();
 }
 
 function isWatchPage(): boolean {
@@ -244,14 +385,15 @@ function isWatchPage(): boolean {
 }
 
 function addPage(liked?: boolean): void {
-  result.textContent = "更新しています…";
-  result.hidden = false;
+  showResult("更新しています…");
   send(liked === undefined ? { type: "add-page" } : { type: "add-page", liked });
 }
 
 function render(): void {
   if (!state) return;
-  host.style.display = state.overlayEnabled ? "block" : "none";
+  const first = player.getBoundingClientRect();
+  const wasVisible = host.style.display === "block";
+  host.style.setProperty("display", state.overlayEnabled ? "block" : "none", "important");
   if (!state.overlayEnabled) return;
   const current = state.current;
   const visiblePage = isPlayerTab ? undefined : page;
@@ -262,6 +404,15 @@ function render(): void {
   empty.hidden = !!current || preview;
   notice.hidden = !state.needsGesture || preview;
   const displayed = preview ? visiblePage : current?.track;
+  const trackKey = JSON.stringify([displayed?.title, displayed?.artist, displayed?.artwork]);
+  const trackChanged = displayedTrack !== trackKey;
+  const oldTitle = title.textContent || "";
+  const oldImage = trackChanged && !image.hidden && image.hasAttribute("src") ? image.cloneNode(true) as HTMLImageElement : undefined;
+  const rowWasHidden = pageRow.hidden;
+  const labelWasHidden = pageLabel.hidden;
+  const oldPageLabel = !labelWasHidden ? pageLabel.cloneNode(true) as HTMLElement : undefined;
+  const oldRow = !rowWasHidden ? pageRow.cloneNode(true) as HTMLElement : undefined;
+  const rowBounds = pageRow.getBoundingClientRect();
   title.textContent = displayed?.title || "";
   title.title = displayed?.title || "";
   artist.textContent = displayed?.artist || "";
@@ -293,12 +444,40 @@ function render(): void {
     image.src = artwork;
     image.hidden = false;
   }
+  if (trackChanged && displayedTrack) {
+    for (const previous of root.querySelectorAll(".crossfade-old")) { animations.get(previous)?.cancel(); animations.delete(previous); previous.remove(); }
+    if (oldImage) { oldImage.classList.add("crossfade-old"); art.append(oldImage); fadeOld(oldImage); }
+    if (oldTitle) {
+      const outgoing = element("span", "crossfade-old title", oldTitle);
+      outgoing.style.top = `${title.offsetTop}px`;
+      outgoing.style.bottom = "auto";
+      details.append(outgoing);
+      fadeOld(outgoing);
+    }
+    animateElement(image, [{ opacity: 0 }, { opacity: 1 }], 160);
+    // The outgoing title overlays the incoming text while their opacity changes.
+    const incoming = element("span", "", displayed?.title || "");
+    title.replaceChildren(incoming);
+    animateElement(incoming, [{ opacity: 0 }, { opacity: 1 }], 160);
+  }
+  displayedTrack = trackKey;
   const label = state.playing ? "一時停止" : "再生";
   for (const control of [toggle, pillToggle]) {
-    control.replaceChildren(icon(state.playing ? "pause" : "play"));
+    if (displayedPlaying !== state.playing) {
+      const previous = control.firstElementChild as SVGSVGElement | null;
+      const next = icon(state.playing ? "pause" : "play");
+      control.replaceChildren(next);
+      if (displayedPlaying !== undefined && previous) {
+        previous.classList.add("icon-old");
+        control.append(previous);
+        fadeOld(previous);
+        animateElement(next, [{ opacity: 0 }, { opacity: 1 }], motion.fast);
+      }
+    }
     control.title = label;
     control.setAttribute("aria-label", label);
   }
+  displayedPlaying = state.playing;
   pillToggle.disabled = !current;
   pillTitle.textContent = displayed?.title || "ダッシュボードで曲を追加";
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";
@@ -314,39 +493,139 @@ function render(): void {
     const bounds = player.getBoundingClientRect();
     ui = { x: innerWidth - bounds.width - 16, y: innerHeight - bounds.height - 16, minimized: false };
   }
-  positionHost();
+  if (!gesture) positionHost(false, wasVisible);
+  if (!hasShown) {
+    hasShown = true;
+    animateElement(player, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" }]);
+  } else if (wasVisible && (rowWasHidden !== pageRow.hidden || labelWasHidden !== pageLabel.hidden)) {
+    if (gesture) deferredLayout ??= first;
+    else flipPlayer(first, ui.x + first.width / 2 > innerWidth / 2, ui.y + first.height / 2 > innerHeight / 2);
+    if (labelWasHidden && !pageLabel.hidden) animateElement(pageLabel, [{ opacity: 0 }, { opacity: 1 }]);
+    if (!labelWasHidden && pageLabel.hidden && oldPageLabel) {
+      oldPageLabel.classList.add("crossfade-old");
+      oldPageLabel.style.bottom = "auto";
+      details.append(oldPageLabel);
+      fadeOld(oldPageLabel);
+    }
+    if (!pageRow.hidden) animateElement(pageRow, [{ opacity: 0 }, { opacity: 1 }]);
+    else if (oldRow) {
+      oldRow.classList.add("row-old");
+      oldRow.setAttribute("inert", "");
+      for (const focusable of oldRow.querySelectorAll<HTMLElement>("a[href], area[href], button, input, select, textarea, iframe, object, embed, [tabindex], [contenteditable]")) {
+        focusable.tabIndex = -1;
+      }
+      Object.assign(oldRow.style, { position: "absolute", left: `${rowBounds.left - first.left}px`, top: `${rowBounds.top - first.top}px`, width: `${rowBounds.width}px`, pointerEvents: "none" });
+      player.append(oldRow);
+      fadeOld(oldRow);
+    }
+  }
 }
 
-let startX = 0;
-let startY = 0;
-let originX = 0;
-let originY = 0;
-header.addEventListener("pointerdown", event => {
-  if (event.button !== 0 || (event.target as Element).closest("button") || !ui) return;
-  dragging = true;
-  startX = event.clientX;
-  startY = event.clientY;
-  originX = ui.x;
-  originY = ui.y;
-  header.setPointerCapture(event.pointerId);
-  header.style.cursor = "grabbing";
-  event.preventDefault();
-});
-header.addEventListener("pointermove", event => {
-  if (!dragging || !ui) return;
-  ui = { ...ui, x: originX + event.clientX - startX, y: originY + event.clientY - startY };
-  positionHost();
-});
-function finishDrag(): void {
-  if (!dragging) return;
-  dragging = false;
-  header.style.cursor = "grab";
-  saveUi();
+let gesture: { target: HTMLElement; pointerId: number; startX: number; startY: number; originX: number; originY: number; x: number; y: number } | undefined;
+let dragFrame = 0;
+let suppressClick = false;
+
+function paintDrag(): void {
+  dragFrame = 0;
+  if (!gesture || !ui || !dragging) return;
+  if (motionPreference.matches) {
+    host.style.setProperty("left", `${ui.x}px`, "important");
+    host.style.setProperty("top", `${ui.y}px`, "important");
+    host.style.transform = "";
+  } else {
+    host.style.setProperty("left", `${gesture.originX}px`, "important");
+    host.style.setProperty("top", `${gesture.originY}px`, "important");
+    host.style.transform = `translate3d(${gesture.x - gesture.startX}px, ${gesture.y - gesture.startY}px, 0)`;
+  }
+  host.style.willChange = motionPreference.matches ? "" : "transform";
+  dragShield.style.left = `${-ui.x}px`;
+  dragShield.style.top = `${-ui.y}px`;
 }
-header.addEventListener("pointerup", finishDrag);
-header.addEventListener("pointercancel", finishDrag);
-header.addEventListener("lostpointercapture", finishDrag);
-window.addEventListener("resize", () => positionHost(true));
+
+function moveDrag(event: PointerEvent): void {
+  if (!gesture || event.pointerId !== gesture.pointerId || !ui) return;
+  gesture.x = event.clientX;
+  gesture.y = event.clientY;
+  const x = event.clientX - gesture.startX;
+  const y = event.clientY - gesture.startY;
+  if (!dragging && Math.hypot(x, y) < 4) return;
+  if (!dragging) {
+    dragging = true;
+    suppressClick = true;
+    cancelMotion();
+    player.classList.add("dragging");
+    // Cover embedded frames so Chromium keeps routing the captured gesture to this page.
+    dragShield.hidden = false;
+    dragShield.style.left = `${-ui.x}px`;
+    dragShield.style.top = `${-ui.y}px`;
+    if (!motionPreference.matches) host.style.willChange = "transform";
+  }
+  ui = { ...ui, x: gesture.originX + x, y: gesture.originY + y };
+  if (!dragFrame) dragFrame = requestAnimationFrame(paintDrag);
+}
+
+function finishDrag(event?: PointerEvent): void {
+  if (!gesture || (event && event.pointerId !== gesture.pointerId)) return;
+  if (event?.type === "pointerup") moveDrag(event);
+  const ended = gesture;
+  gesture = undefined;
+  if (dragFrame) cancelAnimationFrame(dragFrame);
+  dragFrame = 0;
+  const moved = dragging;
+  const pendingLayout = deferredLayout;
+  deferredLayout = undefined;
+  dragging = false;
+  player.classList.remove("dragging");
+  dragShield.hidden = true;
+  host.style.willChange = "";
+  host.style.transform = "";
+  if (deferredResult) {
+    deferredResult = false;
+    result.hidden = false;
+    animateElement(result, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]);
+  }
+  if ((moved || pendingLayout) && ui) {
+    host.style.setProperty("left", `${ui.x}px`, "important");
+    host.style.setProperty("top", `${ui.y}px`, "important");
+    positionHost(!moved, true);
+    if (pendingLayout) flipPlayer(pendingLayout);
+    if (moved) saveUi();
+  }
+  if (ended.target.hasPointerCapture?.(ended.pointerId)) ended.target.releasePointerCapture(ended.pointerId);
+  if (moved) setTimeout(() => { suppressClick = false; }, 0);
+}
+
+for (const handle of [header, pill]) {
+  handle.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || gesture || !ui || (handle === header && (event.target as Element).closest("button"))) return;
+    if (animations.has(host)) {
+      const visual = host.getBoundingClientRect();
+      animations.get(host)?.cancel();
+      animations.delete(host);
+      ui = { ...ui, x: visual.left, y: visual.top };
+      host.style.setProperty("left", `${ui.x}px`, "important");
+      host.style.setProperty("top", `${ui.y}px`, "important");
+    }
+    const captureTarget = handle === pill ? (event.target as Element).closest("button") ?? handle : handle;
+    gesture = { target: captureTarget, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: ui.x, originY: ui.y, x: event.clientX, y: event.clientY };
+    suppressClick = false;
+    captureTarget.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", moveDrag);
+  handle.addEventListener("pointerup", finishDrag);
+  handle.addEventListener("pointercancel", finishDrag);
+  handle.addEventListener("lostpointercapture", finishDrag);
+  handle.addEventListener("click", event => {
+    if (!suppressClick) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    suppressClick = false;
+  }, true);
+}
+window.addEventListener("resize", () => {
+  if (gesture) finishDrag();
+  positionHost(true, true);
+});
 document.addEventListener("yt-navigate-finish", render);
 window.addEventListener("popstate", render);
 // Content scripts have an isolated history object, so observe the shared URL for SPA navigation.
@@ -367,9 +646,7 @@ function validUi(value: unknown): value is OverlayUi {
 
 function receive(message: OverlayOutbound): void {
   if (message.type === "overlay-result") {
-    result.textContent = message.ok ? "ライブラリを更新しました" : message.error;
-    result.hidden = false;
-    positionHost();
+    showResult(message.ok ? "ライブラリを更新しました" : message.error);
     return;
   }
   if (message.type !== "state" || !message.state) return;
@@ -377,8 +654,17 @@ function receive(message: OverlayOutbound): void {
   page = message.page;
   receivedAt = performance.now();
   isPlayerTab = message.isPlayerTab || false;
-  if (!dragging) ui = validUi(message.overlayUi) ? message.overlayUi : undefined;
+  acceptUi(message.overlayUi);
   render();
+}
+
+function acceptUi(value: unknown): void {
+  if (gesture) return;
+  if (localUiPending) {
+    if (!validUi(value) || value.x !== localUiPending.x || value.y !== localUiPending.y || value.minimized !== localUiPending.minimized) return;
+    localUiPending = undefined;
+  }
+  ui = validUi(value) ? { ...value } : ui;
 }
 
 function scheduleReconnect(): void {
@@ -395,6 +681,7 @@ function connect(): void {
     if (!chrome.runtime.id) return;
     const connection = chrome.runtime.connect({ name: "overlay" });
     port = connection;
+    if (localUiPending) send({ type: "overlay-ui", overlayUi: { ...localUiPending } });
     connection.onMessage.addListener((message: OverlayOutbound) => {
       reconnectDelay = 500;
       receive(message);
@@ -408,23 +695,28 @@ function connect(): void {
 }
 
 chrome.storage.local.get("overlayUi").then(result => {
-  if (!dragging && validUi(result.overlayUi)) ui = result.overlayUi;
+  if (!localUiPending) acceptUi(result.overlayUi);
   render();
 }).catch(() => undefined);
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.overlayUi && !dragging) {
-    ui = validUi(changes.overlayUi.newValue) ? changes.overlayUi.newValue : undefined;
+  if (area === "local" && changes.overlayUi) {
+    acceptUi(changes.overlayUi.newValue);
     render();
   }
 });
+function updateProgress(position: number): void {
+  fill.style.transform = `scaleX(${state && state.duration > 0 ? position / state.duration : 0})`;
+  progress.setAttribute("aria-valuemax", String(state?.duration || 0));
+  progress.setAttribute("aria-valuenow", String(Math.floor(position)));
+}
+
 function animate(): void {
   if (state?.overlayEnabled && !document.hidden) {
     const position = currentPosition();
-    fill.style.transform = `scaleX(${state.duration > 0 ? position / state.duration : 0})`;
-    progress.setAttribute("aria-valuemax", String(state.duration));
-    progress.setAttribute("aria-valuenow", String(Math.floor(position)));
+    fill.classList.toggle("seeking", performance.now() < seekUntil || !state.playing);
+    updateProgress(position);
   }
-  requestAnimationFrame(animate);
 }
 connect();
-requestAnimationFrame(animate);
+setInterval(animate, 1000);
+animate();

@@ -21,6 +21,11 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   const postMessage = vi.fn();
   let windowListeners: [string, EventListenerOrEventListenerObject][];
   let documentListeners: [string, EventListenerOrEventListenerObject][];
+  let reducedMotion: boolean;
+  let frameId: number;
+  let frames: Map<number, FrameRequestCallback>;
+  const animateElement = vi.fn();
+  let originalAnimate: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -28,6 +33,24 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     location.href = "https://open.spotify.com/";
     windowListeners = [];
     documentListeners = [];
+    reducedMotion = false;
+    frameId = 0;
+    frames = new Map();
+    originalAnimate = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    animateElement.mockReset().mockImplementation(() => ({ cancel: vi.fn(), finished: new Promise(() => undefined) }));
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animateElement });
+    vi.spyOn(window, "matchMedia").mockImplementation(query => ({
+      matches: reducedMotion && query.includes("prefers-reduced-motion"), media: query,
+      onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+    } as MediaQueryList));
+    const getBounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (!this.classList.contains("player")) return getBounds.call(this);
+      const host = this.getRootNode() instanceof ShadowRoot ? (this.getRootNode() as ShadowRoot).host as HTMLElement : undefined;
+      return new DOMRect(Number.parseFloat(host?.style.left || "0"), Number.parseFloat(host?.style.top || "0"), 318,
+        this.classList.contains("minimized") ? 52 : 360);
+    });
     const attachShadow = Element.prototype.attachShadow;
     vi.spyOn(Element.prototype, "attachShadow").mockImplementation(function (this: Element, options) {
       root = attachShadow.call(this, options);
@@ -43,7 +66,11 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
       documentListeners.push([type, listener]);
       documentAdd(type, listener, options);
     });
-    vi.stubGlobal("requestAnimationFrame", vi.fn());
+    vi.stubGlobal("requestAnimationFrame", vi.fn((callback: FrameRequestCallback) => {
+      frames.set(++frameId, callback);
+      return frameId;
+    }));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn((id: number) => frames.delete(id)));
     vi.stubGlobal("chrome", {
       runtime: { id: "dummy-extension", connect: vi.fn(() => ({
         postMessage,
@@ -61,6 +88,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
+    if (originalAnimate) Object.defineProperty(Element.prototype, "animate", originalAnimate);
+    else Reflect.deleteProperty(Element.prototype, "animate");
     vi.unstubAllGlobals();
     vi.resetModules();
   });
@@ -78,6 +107,23 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     const found = root.querySelector<T>(selector);
     expect(found, selector).not.toBeNull();
     return found!;
+  }
+
+  function flushFrame(): void {
+    const pending = [...frames.values()];
+    frames.clear();
+    for (const callback of pending) callback(performance.now());
+  }
+
+  function pointer(target: HTMLElement, type: string, x: number, y: number, pointerId = 1): void {
+    if (!vi.isMockFunction(target.setPointerCapture)) target.setPointerCapture = vi.fn();
+    if (!vi.isMockFunction(target.releasePointerCapture)) target.releasePointerCapture = vi.fn();
+    if (!vi.isMockFunction(target.hasPointerCapture)) target.hasPointerCapture = vi.fn(() => true);
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerId, clientX: x, clientY: y }));
+  }
+
+  function savedUi(): { x: number; y: number; minimized: boolean } | undefined {
+    return postMessage.mock.calls.map(([message]) => message).filter(message => message.type === "overlay-ui").at(-1)?.overlayUi;
   }
 
   it("閉じたShadow DOMにページ曲をプレビューし、追加といいねを送信する", async () => {
@@ -213,7 +259,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     header.setPointerCapture = vi.fn();
     header.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1, clientX: 50, clientY: 60 }));
     header.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 90, clientY: 110 }));
-    header.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 }));
+    header.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 90, clientY: 110 }));
     expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-ui", overlayUi: { x: 90, y: 110, minimized: false } });
     update({}, null);
     expect(node<HTMLElement>(".track").hidden).toBe(true);
@@ -221,5 +267,212 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node<HTMLElement>(".empty").hidden).toBe(false);
     update({ overlayEnabled: false });
     expect((document.querySelector("tc-jukebox-player") as HTMLElement).style.display).toBe("none");
+  });
+
+  it("最小化表示を4px動かすとドラッグになり、クリックで展開せず位置を保存する", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    const pill = node<HTMLElement>(".pill");
+    pointer(pill, "pointerdown", 110, 130);
+    pointer(pill, "pointermove", 114, 130);
+    flushFrame();
+    const host = document.querySelector<HTMLElement>("tc-jukebox-player")!;
+    expect(host.style.left).toBe("100px");
+    expect(host.style.transform).toContain("translate3d");
+    expect(pill.setPointerCapture).toHaveBeenCalledWith(1);
+    pointer(pill, "pointerup", 114, 130);
+    pill.click();
+    expect(node(".player").classList.contains("minimized")).toBe(true);
+    expect(savedUi()).toEqual({ x: 104, y: 120, minimized: true });
+    expect(host.style.transform).toBe("");
+  });
+
+  it("最小化表示の移動が4px未満ならクリックで展開する", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    const pill = node<HTMLElement>(".pill");
+    pointer(pill, "pointerdown", 110, 130);
+    pointer(pill, "pointermove", 113, 130);
+    pointer(pill, "pointerup", 113, 130);
+    pill.click();
+    expect(node(".player").classList.contains("minimized")).toBe(false);
+    expect(savedUi()).toEqual({ x: 100, y: 120, minimized: false });
+  });
+
+  it.each([false, true])("ドラッグ中の複数の追加結果を位置へ反映せず、終了時に一度補正する（reduced-motion=%s）", async reduced => {
+    reducedMotion = reduced;
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    const pill = node<HTMLElement>(".pill");
+    const player = node<HTMLElement>(".player");
+    const host = document.querySelector<HTMLElement>("tc-jukebox-player")!;
+    pointer(pill, "pointerdown", 110, 130);
+    pointer(pill, "pointermove", innerWidth + 100, innerHeight + 100);
+    flushFrame();
+    const draggedStyle = [host.style.left, host.style.top, host.style.transform];
+    animateElement.mockClear();
+    postMessage.mockClear();
+
+    receive({ type: "overlay-result", ok: true });
+    receive({ type: "overlay-result", ok: false, error: "ダミーの追加エラー" });
+    expect(node('[role="status"]').textContent).toBe("ダミーの追加エラー");
+    expect(node<HTMLElement>('[role="status"]').hidden).toBe(true);
+    expect([host.style.left, host.style.top, host.style.transform]).toEqual(draggedStyle);
+    expect(animateElement).not.toHaveBeenCalled();
+    expect(postMessage).not.toHaveBeenCalled();
+
+    pointer(pill, "pointermove", innerWidth + 120, innerHeight + 120);
+    flushFrame();
+    expect(host.style.left).toBe(reduced ? `${innerWidth + 110}px` : "100px");
+    expect(host.style.transform).toBe(reduced ? "" : `translate3d(${innerWidth + 10}px, ${innerHeight - 10}px, 0)`);
+    pointer(pill, "pointerup", innerWidth + 120, innerHeight + 120);
+    expect(node<HTMLElement>('[role="status"]').hidden).toBe(false);
+    expect(savedUi()).toEqual({ x: innerWidth - 318 - 12, y: innerHeight - 52 - 12, minimized: true });
+    expect(host.style.transform).toBe("");
+    expect(animateElement.mock.contexts.filter(target => target === host)).toHaveLength(1);
+    expect(animateElement.mock.contexts.filter(target => target === player)).toHaveLength(1);
+    expect(postMessage.mock.calls.filter(([message]) => message.type === "overlay-ui")).toHaveLength(1);
+  });
+
+  it("ドラッグ閾値未満で受信した追加結果もポインターを離した後に表示を補正する", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    const pill = node<HTMLElement>(".pill");
+    pointer(pill, "pointerdown", 110, 130);
+    animateElement.mockClear();
+    receive({ type: "overlay-result", ok: true });
+    expect(animateElement).not.toHaveBeenCalled();
+    pointer(pill, "pointerup", 110, 130);
+    expect(animateElement.mock.contexts.filter(target => target === node(".player"))).toHaveLength(1);
+    expect(savedUi()).toBeUndefined();
+    pill.click();
+    expect(node(".player").classList.contains("minimized")).toBe(false);
+  });
+
+  it("退出中のページ行のクローンをTab順から外し、元の行の操作を保つ", async () => {
+    await mount();
+    update({ current, playing: true });
+    const buttons = [...node(".page-row").querySelectorAll("button")];
+    expect(buttons.every(button => button.tabIndex === 0)).toBe(true);
+    update({ current, playing: true }, null);
+    const outgoing = node<HTMLElement>(".row-old");
+    expect(outgoing.getAttribute("aria-hidden")).toBe("true");
+    expect(outgoing.hasAttribute("inert")).toBe(true);
+    const clonedButtons = [...outgoing.querySelectorAll("button")];
+    expect(clonedButtons).toHaveLength(2);
+    expect(clonedButtons.every(button => button.tabIndex === -1)).toBe(true);
+    expect(buttons.every(button => button.tabIndex === 0)).toBe(true);
+    update({ current, playing: true });
+    node<HTMLButtonElement>(".page-row:not(.row-old) button").click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page" });
+  });
+
+  it.each([
+    ["ArrowLeft", 84, 120], ["ArrowRight", 116, 120],
+    ["ArrowUp", 100, 104], ["ArrowDown", 100, 136],
+  ])("最小化表示で%sを押すと16px移動して保存する", async (key, x, y) => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    node(".pill").dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(savedUi()).toEqual({ x, y, minimized: true });
+  });
+
+  it.each(["Enter", " "])("最小化表示で%sを押すと展開する", async key => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    node(".pill").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    expect(node(".player").classList.contains("minimized")).toBe(false);
+    expect(savedUi()?.minimized).toBe(false);
+  });
+
+  it("画面外へドラッグして離すと端から12pxの位置へ補正して保存する", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    const pill = node<HTMLElement>(".pill");
+    pointer(pill, "pointerdown", 110, 130);
+    pointer(pill, "pointermove", innerWidth + 100, innerHeight + 100);
+    flushFrame();
+    pointer(pill, "pointerup", innerWidth + 100, innerHeight + 100);
+    expect(savedUi()).toEqual({ x: innerWidth - 318 - 12, y: innerHeight - 52 - 12, minimized: true });
+  });
+
+  it("リサイズ時に画面外となった位置を12pxの余白で補正する", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 600, y: 600, minimized: true } });
+    vi.stubGlobal("innerWidth", 700);
+    vi.stubGlobal("innerHeight", 500);
+    window.dispatchEvent(new Event("resize"));
+    expect(savedUi()).toEqual({ x: 370, y: 436, minimized: true });
+  });
+
+  it("最小化中に移動した位置を展開後も共有する", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    node(".pill").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    node<HTMLElement>(".pill").click();
+    expect(savedUi()).toEqual({ x: 116, y: 120, minimized: false });
+  });
+
+  it("reduced-motionでは開閉や位置補正に移動・拡縮のアニメーションを付けない", async () => {
+    reducedMotion = true;
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: false } });
+    node<HTMLButtonElement>(".header button").click();
+    node<HTMLElement>(".pill").click();
+    vi.stubGlobal("innerHeight", 400);
+    window.dispatchEvent(new Event("resize"));
+    flushFrame();
+    const host = document.querySelector<HTMLElement>("tc-jukebox-player")!;
+    expect(host.style.transform).toBe("");
+    expect(node<HTMLElement>(".player").style.transform).toBe("");
+    expect(node(".player").className).not.toMatch(/entering|animating|transitioning|dragging/);
+    for (const [keyframes, options] of animateElement.mock.calls) {
+      for (const frame of keyframes as Keyframe[]) expect(frame.transform).toBeUndefined();
+      expect((options as KeyframeAnimationOptions).duration).toBeLessThanOrEqual(80);
+    }
+  });
+
+  it("reduced-motionでも最小化表示をtransformなしでドラッグして保存する", async () => {
+    reducedMotion = true;
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    const pill = node<HTMLElement>(".pill");
+    pointer(pill, "pointerdown", 110, 130);
+    pointer(pill, "pointermove", 150, 160);
+    flushFrame();
+    const host = document.querySelector<HTMLElement>("tc-jukebox-player")!;
+    expect(host.style.transform).toBe("");
+    expect(host.style.left).toBe("140px");
+    expect(host.style.top).toBe("150px");
+    pointer(pill, "pointerup", 150, 160);
+    expect(savedUi()).toEqual({ x: 140, y: 150, minimized: true });
+  });
+
+  it("アニメーション途中に開閉を連打しても最後の最小化状態を保つ", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: false } });
+    for (let index = 0; index < 4; index++) {
+      node<HTMLButtonElement>(".header button").click();
+      node<HTMLElement>(".pill").click();
+    }
+    node<HTMLButtonElement>(".header button").click();
+    await vi.advanceTimersByTimeAsync(1000);
+    flushFrame();
+    for (const animation of animateElement.mock.results.map(call => call.value)) animation.onfinish?.();
+    expect(node(".player").classList.contains("minimized")).toBe(true);
+    expect(savedUi()?.minimized).toBe(true);
+    expect(node<HTMLElement>(".pill").getAttribute("role")).toBe("button");
+  });
+
+  it("保存の応答を待つ間に古い状態が届いても最後の開閉操作を保つ", async () => {
+    await mount();
+    const previous = { x: 100, y: 120, minimized: false };
+    update({}, page, { overlayUi: previous });
+    node<HTMLButtonElement>(".header button").click();
+    update({}, page, { overlayUi: previous });
+    expect(node(".player").classList.contains("minimized")).toBe(true);
+    expect(savedUi()?.minimized).toBe(true);
   });
 });
