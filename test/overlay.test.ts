@@ -4,6 +4,7 @@ import type { OverlayOutbound, OverlayState, PlayerView } from "../src/shared/me
 
 const spotifyId = "DummySpotifyTrackId001";
 const baseState: PlayerView = {
+  volume: 80, muted: false,
   playing: false, position: 0, duration: 0, queueIndex: 0, queueLength: 0,
   nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true,
 };
@@ -105,6 +106,39 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     if (url) location.href = url;
     await import("../src/content/overlay");
   }
+
+  it("shares volume between expanded and minimized controls without expanding the pill", async () => {
+    await mount();
+    update({ current, volume: 45, muted: true }, null);
+    const slider = node<HTMLInputElement>('.controls input[aria-label="音量"]');
+    expect(slider.value).toBe("45");
+    expect(slider.getAttribute("aria-valuetext")).toBe("45%");
+    expect(node('.controls .volume-mute').getAttribute("aria-pressed")).toBe("true");
+    node<HTMLButtonElement>('.header button[aria-label="最小化"]').click();
+    node<HTMLButtonElement>('.pill .volume-mute').click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "mute", value: undefined });
+    expect(node('.player').classList.contains("minimized")).toBe(true);
+    expect(node('.pill').querySelector('input')).toBeNull();
+  });
+
+  it("keeps slider and minimized speaker gestures out of player dragging", async () => {
+    await mount();
+    update({ current, volume: 80, muted: false }, null, { overlayUi: { x: 100, y: 120, minimized: false } });
+    const slider = node<HTMLInputElement>('.volume-slider');
+    pointer(slider, "pointerdown", 110, 130);
+    pointer(slider, "pointermove", 150, 160);
+    flushFrame();
+    expect(node('.player').classList.contains('dragging')).toBe(false);
+    slider.value = '40';
+    slider.dispatchEvent(new Event('input'));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "volume", value: 40 });
+    node<HTMLButtonElement>('.header button[aria-label="最小化"]').click();
+    const speaker = node<HTMLButtonElement>('.pill .volume-mute');
+    pointer(speaker, "pointerdown", 110, 130);
+    pointer(speaker, "pointermove", 150, 160);
+    flushFrame();
+    expect(node('.player').classList.contains('dragging')).toBe(false);
+  });
 
   it("requests opening the side panel immediately from the content click", async () => {
     await mount();

@@ -4,6 +4,7 @@ import { parseSpotifyUrl } from "../shared/spotify-embed";
 import type { OverlayUi } from "../shared/storage";
 import { createOverlayVideo } from "./overlay-video";
 import { confirmInPagePlayback } from "../shared/in-page-consent";
+import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 
 const motion = {
   easeOut: "cubic-bezier(0.22, 1, 0.36, 1)",
@@ -25,6 +26,7 @@ const style = new CSSStyleSheet();
 style.replaceSync(`
   :host { all: initial; position: fixed; z-index: 2147483646; display: none; --ease-out: ${motion.easeOut}; --ease-in-out: ${motion.easeInOut}; --dur-fast: ${motion.fast}ms; --dur: ${motion.duration}ms; --dur-slow: ${motion.slow}ms; }
   * { box-sizing: border-box; }
+  ${volumeControlStyles}
   .player { width: min(318px, calc(100vw - 32px)); max-height: calc(100vh - 24px); color: #f2f2f5; background: rgb(28 28 33 / 96%); border: 1px solid #3a3a44; border-radius: 16px; box-shadow: 0 8px 32px #0003; font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; overflow: auto; }
   button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: 8px; }
   button { position: relative; transition: transform var(--dur-fast) var(--ease-out); }
@@ -71,7 +73,7 @@ style.replaceSync(`
   .rail { width: 100%; height: 3px; border-radius: 4px; background: #3a3a44; overflow: hidden; }
   .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: #b7a3ff; border-radius: inherit; transition: transform 1s linear; }
   .fill.seeking { transition: none; }
-  .controls { display: flex; gap: 20px; justify-content: center; align-items: center; padding: 9px 0 21px; }
+  .controls { display: flex; gap: 10px; justify-content: center; align-items: center; padding: 9px 0 21px; }
   .controls button { width: 34px; height: 34px; }
   .controls .toggle { width: 44px; height: 44px; background: #b7a3ff; color: #201735; border-radius: 50%; }
   .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid #3a3a44; display: flex; align-items: center; gap: 8px; font-weight: 600; }
@@ -318,6 +320,8 @@ controls.setAttribute("role", "group");
 controls.setAttribute("aria-label", "TC Jukebox の再生操作");
 const toggle = button("再生", togglePlayback, "play", "toggle");
 controls.append(button("前へ", () => command("prev"), "prev"), toggle, button("次へ", () => command("next"), "next"));
+const volumeControl = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { collapsible: true });
+controls.append(volumeControl.element);
 const notice = element("p", "notice", "再生タブをクリックして開始してください");
 function requestPanel(play = false): void {
   const failed = () => showResult("サイドパネルを開けませんでした。ダッシュボードから開いてください。");
@@ -358,7 +362,8 @@ const pillTitle = element("span", "pill-title");
 const pillClose = button("閉じる", () => openCloseMenu(pillClose), undefined, "pill-close");
 pillClose.textContent = "×";
 pillClose.addEventListener("click", event => event.stopPropagation());
-pill.append(pillToggle, pillTitle, pillClose);
+const pillVolume = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { iconOnly: true });
+pill.append(pillToggle, pillTitle, pillVolume.element, pillClose);
 pill.addEventListener("click", () => setMinimized(false));
 pill.addEventListener("keydown", event => {
   if (event.target !== pill || !ui) return;
@@ -712,6 +717,8 @@ function renderVideo(): void {
 }
 
 function render(): void {
+  volumeControl.update(state?.volume, state?.muted);
+  pillVolume.update(state?.volume, state?.muted);
   if (!state) return;
   const first = player.getBoundingClientRect();
   const wasVisible = playerVisible;
@@ -934,7 +941,7 @@ function finishDrag(event?: PointerEvent): void {
 
 for (const handle of [header, pill]) {
   handle.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || gesture || !ui || pillClose.contains(event.target as Node) || (handle === header && (event.target as Element).closest("button"))) return;
+    if (event.button !== 0 || gesture || !ui || (event.target as Element).closest(".volume-control, input") || pillClose.contains(event.target as Node) || (handle === header && (event.target as Element).closest("button"))) return;
     if (animations.has(host)) {
       const visual = host.getBoundingClientRect();
       animations.get(host)?.cancel();
