@@ -14,6 +14,7 @@ const publicDirectory = resolve(root, "public");
 const publicManifest = resolve(publicDirectory, "manifest.json");
 const mistlib = resolve(root, "node_modules/@tik-choco/mistlib");
 const mistai = resolve(root, "node_modules/@tik-choco/mistai");
+const mistseed = resolve(root, "node_modules/@tik-choco/mistseed");
 const watch = process.argv.includes("--watch");
 const base = {
   absWorkingDir: root, outdir: dist, bundle: true, target: "chrome120", logLevel: "info",
@@ -38,6 +39,7 @@ async function copyAssets() {
     copyFile(resolve(mistlib, "mistlib_wasm_bg.wasm"), resolve(dist, "mistlib_wasm_bg.wasm")),
     copyFile(resolve(mistlib, "LICENSE"), resolve(dist, "mistlib-LICENSE")),
     copyFile(resolve(mistai, "LICENSE"), resolve(dist, "mistai-LICENSE")),
+    copyFile(resolve(mistseed, "LICENSE"), resolve(dist, "mistseed-LICENSE")),
   ]);
 }
 
@@ -81,6 +83,7 @@ async function validateDist() {
     "mistlib_wasm_bg.wasm",
     "mistlib-LICENSE",
     "mistai-LICENSE",
+    "mistseed-LICENSE",
   ]);
   for (const page of pages) {
     const html = await readFile(resolve(dist, page), "utf8");

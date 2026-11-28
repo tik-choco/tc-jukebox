@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { include: ["test/**/*.test.{ts,mjs}"], environment: "node" },
+  test: {
+    include: ["test/**/*.test.{ts,mjs}"], environment: "node",
+    server: { deps: { inline: ["@tik-choco/mistseed"] } },
+  },
 });
