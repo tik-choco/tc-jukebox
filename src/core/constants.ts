@@ -1,8 +1,8 @@
-/** 全 TC Jukebox ユーザーが参加する共通ルーム ID。拡張機能・Web 版で必ず同じ値を使う。 */
+/** 全 TC Jukebox ピアが参加する共通ルーム ID。全ピアが同じ値を使う。 */
 export const JUKEBOX_ROOM_ID = "tc-jukebox";
 
 /** ワイヤプロトコルのバージョン。互換性のない変更で上げる。 */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** 高次元の好みベクトルの次元数 (タグの feature hashing 先)。 */
 export const FEATURE_DIM = 64;

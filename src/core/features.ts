@@ -1,8 +1,8 @@
 import { FEATURE_DIM } from "./constants";
-import { lookupGenre } from "./lexicon";
+import { lookupTagPosition, resolveTag } from "./tag-vocabulary";
 import type { LibraryEntry, TasteProfile, Track, Vec3 } from "./types";
 
-/** タグ表記ゆれの正規化: 小文字化・区切り統一・日本語の代表的な表記を英語キーへ寄せる。 */
+/** 保存済みデータ・照合キーとの互換性を保つための固定エイリアス。 */
 const TAG_ALIASES: Record<string, string> = {
   "jpop": "j-pop", "j pop": "j-pop", "jポップ": "j-pop",
   "jrock": "j-rock", "j rock": "j-rock",
@@ -113,7 +113,18 @@ export function trackVector(track: Pick<Track, "tags" | "artist">): number[] {
     const h = fnv1a(key);
     v[h % FEATURE_DIM] += (h & 0x80000000 ? -1 : 1) * w;
   };
-  for (const tag of track.tags) add(`tag:${tag}`, 1);
+  const tags = new Map<string, number>();
+  for (const tag of track.tags) {
+    const resolved = resolveTag(tag);
+    const parts = resolved.parts ?? [{ raw: tag, resolution: resolved }];
+    for (const { raw, resolution } of parts) {
+      if (!resolution.canonical && raw) add(`tag:${raw}`, 1);
+      for (const { name, weight } of resolution.matched) {
+        tags.set(name, Math.max(tags.get(name) ?? 0, weight));
+      }
+    }
+  }
+  for (const [tag, weight] of tags) add(`tag:${tag}`, weight);
   const artist = normalizeTag(track.artist ?? "");
   if (artist) add(`artist:${artist}`, 0.6);
   return normalize(v);
@@ -121,14 +132,22 @@ export function trackVector(track: Pick<Track, "tags" | "artist">): number[] {
 
 /** 曲の 3 次元座標。辞書で分かるジャンルは意味のある座標、残りは射影で補う。 */
 export function trackPosition(track: Pick<Track, "tags" | "artist">): Vec3 {
-  const known: Vec3[] = [];
+  const known = new Map<string, Readonly<Vec3>>();
   for (const tag of track.tags) {
-    const p = lookupGenre(tag);
-    if (p) known.push(p);
+    const resolved = resolveTag(tag);
+    for (const part of resolved.parts?.map(({ resolution }) => resolution) ?? [resolved]) {
+      for (const name of part.direct) {
+        const position = lookupTagPosition(name);
+        if (!position) continue;
+        known.set(name, position);
+        break;
+      }
+    }
   }
   const projected = project3(trackVector(track));
-  if (known.length === 0) return projected.map((x) => x * 0.5) as Vec3;
-  const mean = [0, 1, 2].map((i) => known.reduce((s, p) => s + p[i], 0) / known.length);
+  if (known.size === 0) return projected.map((x) => x * 0.5) as Vec3;
+  const positions = [...known.values()];
+  const mean = [0, 1, 2].map((i) => positions.reduce((s, p) => s + p[i], 0) / positions.length);
   return mean.map((m, i) => clamp(m * 0.85 + projected[i] * 0.15)) as Vec3;
 }
 

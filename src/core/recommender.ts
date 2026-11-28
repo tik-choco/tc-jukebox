@@ -1,4 +1,5 @@
 import { cosine, normalizeTag, tasteProfile, trackVector } from "./features";
+import { canonicalTagNames } from "./tag-vocabulary";
 import type { LibraryEntry, PeerState, Recommendation, Track } from "./types";
 
 /**
@@ -142,13 +143,14 @@ export function recommend(
     return { c, cf, content };
   });
 
+  const myTags = new Set(library.filter((e) => e.liked).flatMap((e) => e.track.tags.flatMap(canonicalTagNames)));
   const ranked = scored.map(({ c, cf, content }) => {
     const reasons: string[] = [];
     if (c.likedBy > 0) reasons.push(`${c.likedBy}人のピアがいいね`);
     if (c.topPeer && c.topPeer.sim >= 0.5) reasons.push(`好みが近い ${c.topPeer.name} さんの曲`);
     if (content >= 0.3) {
-      const myTags = new Set(library.filter((e) => e.liked).flatMap((e) => e.track.tags));
-      const common = c.track.tags.filter((t) => myTags.has(t)).slice(0, 2);
+      const tags = new Set(c.track.tags.flatMap(canonicalTagNames));
+      const common = [...tags].filter((tag) => myTags.has(tag)).slice(0, 2);
       if (common.length) reasons.push(`タグ: ${common.join(", ")}`);
     }
     return {

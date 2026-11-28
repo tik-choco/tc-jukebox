@@ -25,6 +25,9 @@ describe("features", () => {
     expect(normalizeTag(" J-POP ")).toBe("j-pop");
     expect(normalizeTag("jpop")).toBe("j-pop");
     expect(normalizeTag("ボカロ")).toBe("vocaloid");
+    expect(normalizeTag(" ＃Ｓｙｎｔｈ－Ｐｏｐ ")).toBe("synth-pop");
+    expect(normalizeTag("Lofi")).toBe("lofi");
+    expect(normalizeTag(" R_N_B ")).toBe("r n b");
   });
 
   it("辞書は部分一致で単語境界を守る", () => {
@@ -39,6 +42,34 @@ describe("features", () => {
     expect(Math.hypot(...v)).toBeCloseTo(1, 6);
     expect(trackVector(t)).toEqual(v);
     expect(project3(v).every((x) => x >= -1 && x <= 1)).toBe(true);
+  });
+
+  it.each([
+    ["lofi", "lo-fi"], ["rnb", "r&b"], ["post-rock", "post rock"], ["synth-pop", "synthpop"],
+  ])("%s と %s は同じ曲ベクトルと座標を持つ", (alias, canonical) => {
+    const tagged = { tags: [alias], artist: "Dummy Artist" };
+    const resolved = { tags: [canonical], artist: tagged.artist };
+    expect(trackVector(tagged)).toEqual(trackVector(resolved));
+    expect(trackPosition(tagged)).toEqual(trackPosition(resolved));
+    expect(trackVector({ ...tagged, tags: [alias, canonical] })).toEqual(trackVector(resolved));
+    expect(trackPosition({ ...tagged, tags: [alias, canonical] })).toEqual(trackPosition(resolved));
+    expect(tagged.tags).toEqual([alias]);
+  });
+
+  it("japanese city pop は変更前より city pop に近くなる", () => {
+    const vector = (tag: string) => trackVector({ tags: [tag], artist: "" });
+    // 旧実装の符号付き FNV-1a はこの二つを別の次元 (36 と 3) に置いていた。
+    const oldCosine = 0;
+    expect(cosine(vector("japanese city pop"), vector("city pop"))).toBeGreaterThan(oldCosine);
+    expect(cosine(vector("japanese city pop"), vector("city pop"))).toBeLessThan(1);
+  });
+
+  it("deep house は jazz や classical より house に近い", () => {
+    const vector = (tag: string) => trackVector({ tags: [tag], artist: "" });
+    const deepHouse = vector("deep house");
+    const related = cosine(deepHouse, vector("house"));
+    expect(related).toBeGreaterThan(cosine(deepHouse, vector("jazz")));
+    expect(related).toBeGreaterThan(cosine(deepHouse, vector("classical")));
   });
 
   it("似たジャンルは 3 次元空間でも近い", () => {
@@ -66,6 +97,28 @@ describe("recommender", () => {
     const sims = peerSimilarities(lib, [peer("rocker", rock), peer("chiller", chill)]);
     const byId = Object.fromEntries(sims.map((s) => [s.peer.id, s.sim]));
     expect(byId.rocker).toBeGreaterThan(byId.chiller);
+  });
+
+  it("推薦理由の共通タグを正規名で表示する", () => {
+    const liked = track("Dummy Track A", "Dummy Artist A", ["lofi", "synth-pop"]);
+    const candidate = track("Dummy Track B", "Dummy Artist B", ["lo-fi", "lofi", "synthpop"]);
+    const [rec] = recommend([entry(liked)], [peer("dummy-peer", [candidate])]);
+    expect(rec.reasons).toContain("タグ: lo-fi, synthpop");
+    expect(rec.track.tags).toEqual(["lo-fi", "lofi", "synthpop"]);
+  });
+
+  it("推薦理由は「/」の複合名を各部分の正規名に分けて共通タグを取る", () => {
+    const liked = track("Dummy Track C", "Dummy Artist C", ["hip-hop/rap"]);
+    const candidate = track("Dummy Track D", "Dummy Artist D", ["hip hop"]);
+    const [rec] = recommend([entry(liked)], [peer("dummy-peer", [candidate])]);
+    expect(rec.reasons).toContain("タグ: hip hop");
+    const same = recommend([entry(liked)], [peer("dummy-peer", [track("Dummy Track E", "Dummy Artist E", ["hip-hop/rap"])])])[0];
+    expect(same.reasons.find(reason => reason.startsWith("タグ: "))).toBe("タグ: hip hop, rap");
+  });
+
+  it("trackKeys はタグ専用の表記解決を曲名やアーティスト名に適用しない", () => {
+    const t = track(" Ｓｙｎｔｈ－Ｐｏｐ (Official Music Video) ", " ＃Ｌｏｆｉ ", ["lofi"]);
+    expect(trackKeys(t)).toEqual([t.id, `yt:${t.youtubeId}`, "ta:lofi|synth-pop"]);
   });
 
   it("自分の知らない曲だけを、好みが近い順に推薦する", () => {
@@ -152,6 +205,10 @@ describe("protocol", () => {
   });
 
   it("不正なデータ・別バージョンを捨てる", () => {
+    expect(PROTOCOL_VERSION).toBe(2);
+    expect(decodeWire({ t: "hello", v: 1, profile, rev: 1, count: 1 })).toBeUndefined();
+    expect(decodeWire({ t: "list-req", v: 1 })).toBeUndefined();
+    expect(decodeWire({ t: "list", v: 1, rev: 1, tracks: [] })).toBeUndefined();
     expect(decodeWire("not json")).toBeUndefined();
     expect(decodeWire(JSON.stringify({ t: "hello", v: 999 }))).toBeUndefined();
     expect(decodeWire(JSON.stringify({ t: "hello", v: PROTOCOL_VERSION, name: "x", profile: { vector: [1], position: [0, 0, 0] }, rev: 1, count: 1 }))).toBeUndefined();
