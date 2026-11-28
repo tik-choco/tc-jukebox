@@ -28,7 +28,7 @@
 - MV3 の service worker では WebRTC が使えないため、WASM の初期化と mistseed の単一ノードは offscreen document に置く。Web Locks で多重起動を防ぎ、GLOBAL と AI の参加と購読はそれぞれ `acquireRoom` と `subscribeRoom` で管理する。
 - シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間をそのまま使う (招待用の値は誰でも知っている公開値で、資格情報ではない。具体的な値は mistseed の定義に従う)。モードは明示的に `nostr` とし、`relays.json` の `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` だけを渡す。CSP の WebSocket 許可範囲も同じで、取得失敗時は既定の 3 件を使う。
 - 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
-- dashboard.html (拡張機能アイコンのクリックで開く) でライブラリ・おすすめ・フレンド・ミックス・ピア・好みマップ・設定を扱う。
+- `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ライブラリ・おすすめ・フレンド・ミックス・ピア・好みマップ・詳細設定を扱う。すでに開いているダッシュボードは再利用する。
 
 ## 定数 (src/core/constants.ts)
 
@@ -78,19 +78,22 @@ GLOBAL では表示名、DID、peer proof を送らない。旧クライアン�
 
 ### overlay ⇄ background (Port 名 `"overlay"`)
 
-- bg → overlay は `{ type: "state", state: PlayerView, siteHidden, isPlayerTab?, overlayUi?, page? }` を接続直後と変化時に送る。`siteHidden` は接続元タブのホスト名が `settings.overlayHiddenSites` に含まれるかを示す。`page` は接続元タブの音楽サイトの最新状態から作り、そのタブの overlay にだけ送る。
+- bg → overlay は再生状態、サイト・タブの非表示状態、`overlayUi`、音楽サイトの曲情報を接続直後と変化時に送る。`siteHidden` は接続元タブのホスト名が `settings.overlayHiddenSites` に含まれるかを示す。タブの状態と `page` は接続元に対応する値を使う。
 - overlay → bg の再生操作は `{ type: "cmd", cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number }`。ダッシュボードを開く操作は `{ type: "open-dashboard" }`、YouTube 視聴ページの動画追加は `{ type: "add-current" }`。
 - `{ type: "add-page", liked?: boolean }` は、送信元タブの保持中の曲を手動追加する。`liked` を指定した場合は、その値をいいねの状態として適用する。`trackKeys` または Spotify ID が一致する既存曲へまとめ、新規曲の `source` はサイト名とする。追加後は通常のメタ情報補完と推薦再計算へ進む。手動操作は 30 秒の自動取り込みカウントから独立し、再生回数を増やさない。
 - `{ type: "add-page-url" }` は `sender.tab` で送信元を確認し、そのタブの最新 URL を `parseSpotifyUrl` で検証してから既存の公開 embed 取り込みを使う。HTTPS の `open.spotify.com` の曲・アルバム・プレイリスト URL と `/intl-xx/` 付き URL が対象で、最大 100 曲。
 - 追加操作の結果は `{ type: "overlay-result", ok: true }` または `{ type: "overlay-result", ok: false, error: string }` で返す。
 - `{ type: "overlay-hide", scope: "site" | "all" }` と `{ type: "overlay-unhide", scope: "site" | "all", host?: string }` はサイト単位または全体の表示を切り替える。background は `sender.tab.url` の HTTP(S) ホスト名を検証する。権限で URL が省略された場合はブラウザーが渡すトップフレームの `sender.url` を使う。`host` があれば送信元と一致することを確認する。保存後は各 overlay に状態を配信する。
-- 結果は `{ type: "overlay-visibility-result", request, scope, ok: true, changed, host?, undoToken? }` または `{ type: "overlay-visibility-result", request, scope, ok: false, error }` で返す。取り消し要求は同じ非表示操作の `undoToken` を送り、後続操作を巻き戻さない。タブ単位の非表示は content script のメモリに保持し、再読み込みやページ移動で解除する。操作したタブに 4 秒間の取り消しを表示する。表示設定の変更は再生を操作しない。
+- 結果は `{ type: "overlay-visibility-result", request, scope, ok: true, changed, host?, undoToken? }` または `{ type: "overlay-visibility-result", request, scope, ok: false, error }` で返す。取り消し要求は同じ非表示操作の `undoToken` を送り、後続操作を巻き戻さない。操作したタブに 4 秒間の取り消しを表示する。
+- background は `chrome.storage.session` の `overlayTabs` に、tabId をキーとして `{ overlayUi?, hidden }` を保存する。位置・最小化の変更は、そのタブの overlay にだけ送る。「このタブで閉じる」の `hidden` は再読み込み・ページ移動・SPA 遷移・service worker の再起動後も保持し、元に戻す操作やポップアップから解除する。`chrome.tabs.onRemoved` で該当タブのエントリーを削除する。
+- ドラッグ・最小化の確定時は、そのタブの session 状態と local の `overlayUiDefault` を更新する。状態のないタブは `overlayUiDefault` から初期化する。既存の他タブの状態には反映しない。旧 local の `overlayUi` は `overlayUiDefault` に移行する。画面内への位置補正は content script が端から 12px を基準に行う。
 
 ```ts
 interface OverlayState {
   type: "state";
   state: PlayerView;
   siteHidden: boolean;
+  tabHidden?: boolean;
   isPlayerTab?: boolean;
   overlayUi?: OverlayUi;
   page?: {
@@ -144,12 +147,21 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 - background から offscreen へは `friend-command` (招待、プレビュー、申請、承認、拒否、解除)、`friend-publish` (共有用の曲と版番号)、`friend-clear` を送る。offscreen から background へは `friend-state` (フレンド・招待・申請・解除・受信曲の表示用スナップショット) と `friend-status` (初期化の状態) を送る。初期化に失敗するとフレンド接続を停止し、5 秒から最大 5 分のバックオフで再試行する。作成・貼り付けした招待リンクはダッシュボードと offscreen が共有するオリジンの一時キーを通し、拡張機能内メッセージには参照 ID を載せる。
 
 ### dashboard → background (`chrome.runtime.sendMessage`、`target: "background"`)
-`library-add` / `library-update` / `library-remove` / `play` {source, index | trackId} / `settings-update` / `overlay-unhide` {scope: "site", host} / `spotify-connect` / `spotify-disconnect` / `spotify-import` / `enrich` / `clear-data`。
+`library-add` / `library-update` / `library-remove` / `play` {source, index | trackId} / `settings-update` / `overlay-hide`・`overlay-unhide` {scope: "site", host} / `spotify-connect` / `spotify-disconnect` / `spotify-import` / `enrich` / `clear-data`。
 dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage.onChanged` で再描画する (書き込みは background だけ)。
-`action.onClicked` でタブの URL を取得でき、全体またはサイトが非表示なら、既存または新規ダッシュボードの URL フラグメントで設定の対象項目を強調する。
+設定の保存はポップアップと共通の `settings-update` を使う。サイト別の非表示と再表示はホスト名を指定し、ポップアップと同じ `settings.overlayHiddenSites` を更新する。
 `ai-tag-now` はタグ付けキューを起動する。`ai-probe-mistl` は設定を開くたびに 1 回だけ送信し、固定のループバック先でモデル一覧を確認する。`ai-models` {baseUrl, apiKey?} は選択した API の一覧を取得する。モデル取得の成功時は `{ ok: true, models }` を返す。
 
 `friend-create-invite` / `friend-preview-invite` / `friend-request` / `friend-revoke-invite` / `friend-approve` / `friend-reject` / `friend-remove` / `friend-play` はフレンドタブで使う。`library-update` の `friendHidden` はフレンド向けの掲載を制御する。
+
+### popup → background とキーボード操作
+
+- `action.default_popup` は `popup.html`。幅約 320px の Preact UI に現在の曲、再生操作、ダッシュボードとサイドパネルへの入口、クイック設定を置く。ポップアップを持つ action では `action.onClicked` が発火しないため、メニュー内の操作から遷移する。[Chrome の Action API](https://developer.chrome.com/docs/extensions/reference/api/action)
+- ポップアップは `activeTab` 権限で `chrome.tabs.query({ active: true, currentWindow: true })` の URL を取得し、HTTP(S) のホスト名を表示する。取得できないページではタブ・サイトに対応する表示設定を無効化して理由を示す。権限はアイコンの操作による一時的なアクセスに使う。マニフェストの権限は `activeTab` を追加し、`tabs` を含めない。[Chrome の activeTab 権限](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)
+- `popup-state` は現在の再生・設定・対象タブの状態を取得し、`popup-overlay` はタブ・サイトの表示を変更する。サイト単位の変更では、ポップアップに表示したホスト名と現在のホスト名の一致を background が確認する。`player-command` は既存の再生コマンドを呼び出し、`play` はおすすめミックスを開始する。`open-dashboard` は既存の再利用処理を使う。background は拡張機能のポップアップからの要求を検証する。
+- 共有設定は dashboard と同じ `settings-update` で保存し、ストレージの変更通知で両方の画面に反映する。AI タグ付けのスイッチは `settings.aiTaggingEnabled` を使い、AI の接続設定を保持する。ページ内再生の有効化は共通の説明と確認ダイアログを使い、確認ボタンの `Event.isTrusted` を検証する。サイドパネルはポップアップ内のクリックから `chrome.sidePanel.open` を直接呼ぶ。
+- 外部の曲名・アーティスト・サイト名はテキストとして描画する。ボタンとトグルはキーボード操作とフォーカス表示に対応し、動きは `prefers-reduced-motion` に従う。
+- `chrome.commands.onCommand` は `playback-toggle`、`playback-next`、`playback-prev` を既存のプレーヤーへ送り、`toggle-overlay` でアクティブなタブの非表示を切り替える。既定は順に `Alt+Shift+P`、`Alt+Shift+.`、`Alt+Shift+,`、`Alt+Shift+M` (`Alt+Shift+N` は Chrome の分割表示と重なるため避けた)。`chrome://extensions/shortcuts` で変更でき、メディアキーの利用とグローバル適用による他アプリとの競合は README で案内する。[Chrome の Commands API](https://developer.chrome.com/docs/extensions/reference/api/commands)
 
 ## 再生 (background/player.ts)
 
@@ -213,10 +225,10 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 | `mixes` | ミックス ID、表示名、任意の説明、参加メンバー、再生順の曲キー、作成日時、AI 選曲の有無 |
 | `mixTracks` | ミックス ID ごとの指定曲数と、曲キーから保存時の再生用メタデータへの対応 |
 | `recommendations` | `Recommendation[]` |
-| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, openPlayerInForeground, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` の既定は `true`。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
+| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, inPagePlayback, openPlayerInForeground, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `aiTaggingEnabled` の既定は `true`、`inPagePlayback` の既定は `off`。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
 | `player` | `{ queue: Track[], queueIndex, source }` |
-| `overlayUi` | `{ x, y, minimized }` |
+| `overlayUiDefault` | `{ x, y, minimized }`。最後に確定した位置・最小化。状態のないタブの初期値に使う。旧 `overlayUi` から移行する |
 | `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない |
 | `migrations.anonShareV1` | 既存ライブラリの低評価以外の曲を `shared: true` にし、`settings.shareByDefault` を `true` にする一度限りの移行の適用済みフラグ |
 | `spotifyAuth` | `{ accessToken, refreshToken, expiresAt }` |
@@ -224,3 +236,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 | `aiTagCache` | `trackKeys` の `ta:` キーごとの検証済みタグと曲名候補。直近の書き込み最大 500 キー |
 | `aiRequestTimes` | 直近 1 時間の送信予約時刻。worker 再起動後もレート上限を維持 |
 | `aiStatus` | AI ルームの提供者、進行状態、最後の成功・失敗時刻 |
+
+## タブごとの表示状態 (chrome.storage.session)
+
+`overlayTabs` は tabId ごとの `{ overlayUi?, hidden }` を保存する。background が唯一の書き込み主体となり、コンテンツスクリプトの再接続後も同じタブの状態を返す。タブを閉じたらエントリーを削除する。サイト単位の非表示と全体の表示設定は `chrome.storage.local` の `settings` に保存する。
