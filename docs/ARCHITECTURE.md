@@ -1,6 +1,6 @@
 # TC Jukebox アーキテクチャ
 
-好みが近い人の曲リストを P2P (mistlib) で共有し、協調フィルタリングで知らない曲を推薦する Chrome 拡張機能 (Manifest V3)。
+好みが近い人の曲リストを mistseed と mistlib を使って匿名で P2P 共有し、協調フィルタリングで知らない曲を推薦する Chrome 拡張機能 (Manifest V3)。
 音源は扱わず、再生は YouTube の公式ページを拡張機能が開いて操作する。閲覧中のページ右下にドラッグ可能なミニプレーヤーを常駐させる。
 
 ## 全体構成
@@ -20,13 +20,14 @@
                  │ chrome.runtime.sendMessage (target: "offscreen"/"background")
                  ▼
   offscreen/offscreen.ts  (chrome.offscreen, reason WEB_RTC)
-  MistNode (@tik-choco/mistlib-web beta) — ルーム "tc-jukebox" に参加
+  @tik-choco/mistseed — 1 ノードで GLOBAL と任意の AI ルームを管理
         ⇅ Nostr シグナリング + WebRTC (tik-choco 共通名前空間)
   他のピアの TC Jukebox
 ```
 
-- MV3 の service worker では WebRTC が使えないため、MistNode は offscreen document に置く (拡張機能内で 1 つだけ)。
-- シグナリングの relays は `relays.json` を取得して `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` に絞って渡す。CSP の WebSocket 許可範囲も同じ (取得失敗時は既定 3 件)。
+- MV3 の service worker では WebRTC が使えないため、WASM の初期化と mistseed の単一ノードは offscreen document に置く。Web Locks で多重起動を防ぎ、GLOBAL と AI の参加と購読はそれぞれ `acquireRoom` と `subscribeRoom` で管理する。
+- シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間をそのまま使う (招待用の値は誰でも知っている公開値で、資格情報ではない。具体的な値は mistseed の定義に従う)。モードは明示的に `nostr` とし、`relays.json` の `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` だけを渡す。CSP の WebSocket 許可範囲も同じで、取得失敗時は既定の 3 件を使う。
+- 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
 - dashboard.html (拡張機能アイコンのクリックで開く) でライブラリ・おすすめ・ピア・好みマップ・設定を扱う。
 
 ## 定数 (src/core/constants.ts)
@@ -34,7 +35,6 @@
 | 名前 | 値 | 意味 |
 |---|---|---|
 | `JUKEBOX_ROOM_ID` | `"tc-jukebox"` | 全ユーザー共通のルーム ID |
-| `MIST_INVITE_SALT` / `MIST_INVITE_CODE` | `tik-choco-v1` / `tik-choco-public-v1` | tik-choco アプリ群共通の Nostr 名前空間 |
 | `WORLD_SCALE` / `AOI_RANGE` | 100 / 45 | 好み座標 (-1..1) → mistlib 座標、AOI 半径 |
 
 ## 推薦アルゴリズム
@@ -48,17 +48,19 @@
    `cf(t) = Σ_評価者 sim·rating / (Σ_評価者 sim + 1)` (値域固定の縮小推定)、`score = 0.65·cf + 0.35·内容類似`、同アーティスト連続を減衰。
 6. ピアがオフラインになっても、受け取った共有リストは 7 日間キャッシュして推薦に使う。
 
-## P2P プロトコル (src/core/protocol.ts)
+## GLOBAL の P2P プロトコル (src/core/protocol.ts)
 
 JSON 文字列を `DELIVERY_RELIABLE` で送る。受信は必ず `decodeWire()` で検査する。
 
 | メッセージ | 送信 | 内容 |
 |---|---|---|
-| `hello` | ルーム参加時・ピア接続時 (宛先指定)・好み変化時・60 秒ごと (ブロードキャスト) | name, profile{vector, position}, rev (共有リスト版番号), count |
+| `hello` | ルーム参加時・ピア接続時 (宛先指定)・好み変化時・60 秒ごと (ブロードキャスト) | profile{vector, position}, rev (共有リスト版番号), count |
 | `list-req` | hello の rev が手元のキャッシュと違うとき、その相手へ | — |
 | `list` | list-req への返信 (宛先指定) | rev, tracks: {track, rating}[] (最大 150 曲) |
 
-共有するのは `shared: true` かつ YouTube ID または Spotify ID のある曲だけ。再生履歴・日時・取り込み元は送らない。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`is1-ssl.mzstatic.com`〜`is5-ssl.mzstatic.com`、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。各 CDN のホスト名を検査し、Apple Music / Amazon などの許可外画像は捨てて iTunes 補完に任せる。
+共有する曲は `shared: true` かつ YouTube ID または Spotify ID のある曲に限定する。送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルはライブラリ全体から算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`is1-ssl.mzstatic.com`〜`is5-ssl.mzstatic.com`、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。各 CDN のホスト名を検査し、Apple Music / Amazon などの許可外画像は捨てて iTunes 補完に任せる。
+
+GLOBAL では表示名、DID、peer proof を送らない。旧クライアントの `hello` に `name` があれば受信時に破棄する。画面には「匿名のリスナー」と短いピア ID を表示する。公開 DID の通知先は background で、鍵を含む DID レコードは拡張機能オリジンの `localStorage` に置く。mistseed の共有ストレージへ渡すと鍵も含めたレコードが書き出されるため、DID の生成と復元には mistseed のローカル保存経路を使う。
 
 ## 拡張機能内メッセージ (src/shared/messages.ts)
 
@@ -123,8 +125,8 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 - `trackKeys` の正規化された曲名・アーティストキー、YouTube ID、Spotify ID で既存曲を探す。一致時は `plays` と `lastPlayedAt` を更新する。新規時は liked=false、plays=1、shared=settings.shareByDefault として追加し、`source` にサイト名を保存する。推薦再計算と publish は既存の更新経路を使う。
 
 ### background ⇄ offscreen (`chrome.runtime.sendMessage`、`target` で宛先を区別)
-- bg → off: `{ target: "offscreen", type: "publish", nodeId, name, profile, rev, tracks, aiRoomId? }`
-- off → bg: `{ target: "background", type: "net-status", status }`、`"peer-hello"` {id, name, profile, rev, count}、`"peer-list"` {id, rev, tracks}、`"peer-aoi"` {id, nearby}、`"peer-left"` {id}、`"offscreen-ready"`
+- bg → off: `{ target: "offscreen", type: "publish", nodeId, profile, rev, tracks, aiRoomId? }`
+- off → bg: `{ target: "background", type: "net-status", status }`、`"peer-hello"` {id, profile, rev, count}、`"peer-list"` {id, rev, tracks}、`"peer-aoi"` {id, nearby}、`"peer-left"` {id}、`"offscreen-ready"`、`"offscreen-identity"` {did}
 - bg → off: `"ai-request"` {nodeId, roomId, messages, model?}。応答は `{ ok: true, content }` または定型エラー付きの `{ ok: false, error }`。
 - off → bg: `"ai-providers"` {roomId, roomStatus, providers: {peerId, models}[]}。background は設定中のルームの情報だけを保存する。
 
@@ -170,7 +172,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 - `shared/ai-tagging.ts` は辞書のキーをプロンプトに含め、応答のタグを既存のエイリアスで正規化して再検証する。1 曲あたり最大 5 タグを既存タグに合成する。壊れた JSON は 1 回だけ再試行し、その後は未処理として次回に回す。
 - `aiTitleFallback` の曲では、正規化した候補の曲名が元の動画タイトルに含まれ、アーティスト名が動画タイトルかチャンネル名に含まれる場合に iTunes で照合する。信頼できる一致があり、両方の長さが既知なら差が 20 秒以内の候補を採用する。
 - タグ補完の完了時刻は `aiCheckedAt`、曲名照合の完了時刻は `aiNameCheckedAt` に保存する。iTunes の取得に失敗したら `aiNameLookup` に候補と次回の試行時刻を保存し、既存の定期補完で iTunes 照合だけを再試行する。待機時間は 30 秒から最大 15 分。
-- ルーム接続では offscreen の単一 MistNode に AI ルームを追加する。イベントと送信先は roomId で分け、好み座標は楽曲共有ルームでのみ更新する。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧は最大 32 件とし、変更通知は 1 秒間にまとめる。mistai v1 の `ConsumerService` で応答を組み立てる。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はどちらも `reasoning_effort: "none"`、タイムアウトはそれぞれ 200 秒と 60 秒。
+- AI ルームは offscreen の単一ノードで専用のリースと購読を持ち、好み座標は GLOBAL でのみ更新する。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧は最大 32 件とし、変更通知は 1 秒間にまとめる。mistai の `ConsumerService` で応答を組み立てる。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はどちらも `reasoning_effort: "none"`、タイムアウトはそれぞれ 200 秒と 60 秒。
 - AI へ送る楽曲データは曲名・アーティスト名・既存タグと動画タイトル照合の要否。API キーは指定 API への認証で使う。プロンプトや応答本文はログに記録しない。
 
 ## データ (chrome.storage.local)
@@ -180,11 +182,12 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 | `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は音楽サイトからの手動追加・自動取り込み元 |
 | `peers` | `Record<string, PeerState>` (7 日で失効) |
 | `recommendations` | `Recommendation[]` |
-| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, openPlayerInForeground, spotifyClientId, ai }`。`overlayHiddenSites` はホスト名の配列で、既定は空、重複なしで最大 200 件。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
+| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, openPlayerInForeground, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` の既定は `true`。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
 | `player` | `{ queue: Track[], queueIndex, source }` |
 | `overlayUi` | `{ x, y, minimized }` |
-| `nodeId` | string (mistlib のノード ID、初回に crypto.randomUUID) |
+| `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない |
+| `migrations.anonShareV1` | 既存ライブラリの低評価以外の曲を `shared: true` にし、`settings.shareByDefault` を `true` にする一度限りの移行の適用済みフラグ |
 | `spotifyAuth` | `{ accessToken, refreshToken, expiresAt }` |
 | `metaCache` | 正規化された曲キーごとの補完結果。TTL 30 日、最大 500 件 LRU |
 | `aiTagCache` | `trackKeys` の `ta:` キーごとの検証済みタグと曲名候補。直近の書き込み最大 500 キー |
