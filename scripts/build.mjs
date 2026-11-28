@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { watch as watchFiles } from "node:fs";
-import { copyFile, cp, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, context } from "esbuild";
@@ -27,7 +27,6 @@ const bundles = [
     dashboard: "src/dashboard/main.tsx",
     popup: "src/popup/main.tsx",
     player: "src/panel/main.ts",
-    "embed-frame": "src/embed-frame/main.ts",
   } },
   { ...base, format: "iife", entryPoints: {
     overlay: "src/content/overlay.ts",
@@ -37,6 +36,8 @@ const bundles = [
 ];
 
 async function copyAssets() {
+  await Promise.all(["embed-frame.html", "embed-frame.js", "embed-frame.css"].map(file =>
+    rm(resolve(dist, file), { force: true })));
   await cp(publicDirectory, dist, { recursive: true, filter: (source) => !dev || source !== publicManifest });
   await Promise.all([
     copyFile(resolve(mistlib, "mistlib_wasm_bg.wasm"), resolve(dist, "mistlib_wasm_bg.wasm")),
@@ -77,11 +78,10 @@ async function validateDist() {
       manifest.content_security_policy?.extension_pages !== expectedCsp) {
     throw new Error("Manifest V3 の設定を確認してください。");
   }
-  const overlayResources = manifest.web_accessible_resources?.find(item => item.resources?.includes("embed-frame.html"));
-  if (!overlayResources?.use_dynamic_url || !overlayResources.matches?.includes("<all_urls>") || manifest.permissions.includes("tabs")) {
-    throw new Error("ページ内プレーヤーの公開設定を確認してください。");
+  if (manifest.web_accessible_resources !== undefined || manifest.permissions.includes("tabs")) {
+    throw new Error("再生方法と権限の設定を確認してください。");
   }
-  const pages = [manifest.options_page, manifest.side_panel.default_path, manifest.action.default_popup, "offscreen.html", "embed-frame.html"];
+  const pages = [manifest.options_page, manifest.side_panel.default_path, manifest.action.default_popup, "offscreen.html"];
   const references = new Set([
     ...pages,
     manifest.background.service_worker,
