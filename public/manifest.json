@@ -4,7 +4,7 @@
   "name": "TC Jukebox",
   "version": "0.1.0",
   "description": "好みが近いピアと曲を共有し、YouTube で新しい曲を聴けるミニプレーヤー。",
-  "permissions": ["storage", "offscreen", "identity", "alarms", "sidePanel", "declarativeNetRequestWithHostAccess", "activeTab"],
+  "permissions": ["storage", "offscreen", "identity", "alarms", "sidePanel", "declarativeNetRequestWithHostAccess", "activeTab", "scripting"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://www.youtube-nocookie.com/*",
@@ -22,7 +22,7 @@
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],
-  "optional_host_permissions": ["https://*/*"],
+  "optional_host_permissions": ["https://*/*", "<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
     "default_popup": "popup.html",
@@ -41,10 +41,14 @@
   "options_page": "dashboard.html",
   "side_panel": { "default_path": "player.html" },
   "content_scripts": [
-    { "matches": ["<all_urls>"], "js": ["overlay.js"], "all_frames": false, "run_at": "document_idle" },
+    {
+      "matches": ["https://www.youtube.com/*", "https://open.spotify.com/*", "https://music.youtube.com/*", "https://music.apple.com/*", "https://soundcloud.com/*", "https://music.amazon.co.jp/*", "https://music.amazon.com/*"],
+      "js": ["overlay.js"], "all_frames": false, "run_at": "document_idle"
+    },
     { "matches": ["https://www.youtube.com/*"], "js": ["youtube.js"], "all_frames": false, "run_at": "document_idle" },
     {
       "matches": [
+        "https://www.youtube.com/*",
         "https://open.spotify.com/*",
         "https://music.youtube.com/*",
         "https://music.apple.com/*",
