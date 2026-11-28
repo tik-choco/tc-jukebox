@@ -19,6 +19,9 @@ import type { LocalAudioRequest } from "../shared/local-audio";
 import { createAiSongRpc } from "./ai-song-rpc";
 import { getAiSong } from "./ai-song-store";
 import type { AiSongOffscreenRequest } from "../shared/ai-song-messages";
+import type { GlobalAiPreviewRequest } from "../shared/global-ai";
+import { createPreviewAudio } from "./preview-audio";
+import { createVaultParts } from "./vault-parts";
 
 const localAudio = createLocalAudio(event => { void chrome.runtime.sendMessage(event).catch(() => {}); });
 
@@ -34,6 +37,8 @@ const notify = (event: OffscreenEvent): void => {
   void chrome.runtime.sendMessage(message).catch(() => {});
 };
 let host: OffscreenHost | undefined;
+const previewAudio = createPreviewAudio(() => host?.globalAi,
+  event => { void chrome.runtime.sendMessage(event).catch(() => {}); });
 let friends: FriendNetwork | undefined;
 let resolveFriends: (network: FriendNetwork) => void;
 let rejectFriends: (error: Error) => void;
@@ -148,6 +153,7 @@ function launchStart(message: PublishMessage): void {
 
 async function clearPrivateData(): Promise<void> {
   localAudio.stop();
+  previewAudio.reset();
   closing = true;
   privateStorage.invalidate();
   aiSongRpc.cancel();
@@ -157,6 +163,7 @@ async function clearPrivateData(): Promise<void> {
   vault?.dispose();
   vault = undefined;
   friendPublication = undefined;
+  host?.globalAi.clear();
   host?.stop();
   // Give connected friends a chance to receive bye before releasing their rooms.
   if (friends) await deadline(friends.clear(), 3000).catch(() => {});
@@ -199,7 +206,12 @@ async function start(message: PublishMessage): Promise<void> {
       // Shared storage replicates blobs. Keep the private identity in the extension
       // origin's localStorage mirror until an encrypted backend is available.
       void startFriends(node, friendGeneration);
-      host = new OffscreenHost(node, notify, sharedRooms, currentNodeId());
+      const parts = createVaultParts(undefined, undefined, privateStorage.isCurrent);
+      host = new OffscreenHost(node, notify, sharedRooms, currentNodeId(), {
+        read: song => parts.read(song.partId),
+        onCatalog: songs => notify({ target: "background", type: "global-ai-catalog", songs }),
+        onReset: previewAudio.reset,
+      });
       attempt = 0;
       host.publish(latest ?? message);
       void host.start();
@@ -219,13 +231,18 @@ async function start(message: PublishMessage): Promise<void> {
   });
 }
 
-chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | AiSongOffscreenRequest, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
   // Only the service worker may enable transport or send payloads on this channel.
   if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
   if (message.type === "local-audio") {
     void localAudio.command(message).then(() => sendResponse({ ok: true }),
       () => sendResponse({ ok: false, error: "ローカル音声を読み込めませんでした。" }));
+    return true;
+  }
+  if (message.type === "global-ai-audio") {
+    if (closing) { sendResponse({ ok: false }); return; }
+    void previewAudio.command(message).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }
   if (message.type === "ai-song-share" || message.type === "ai-song-revoke") {
@@ -307,9 +324,12 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
   if (closing) return;
   vault ??= createVaultRuntime(() => deadline(vaultNodeReady, 30_000), privateStorage);
   latest = message;
-  if (host) host.publish(message);
+  if (host) {
+    host.publish(message);
+    notify({ target: "background", type: "global-ai-catalog", songs: host.globalAi.catalog });
+  }
   else if (!starting) launchStart(message);
   sendResponse({ ok: true });
 });
-window.addEventListener("pagehide", () => { closing = true; localAudio.stop(); aiSongRpc.cancel(); vault?.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
+window.addEventListener("pagehide", () => { closing = true; localAudio.stop(); previewAudio.reset(); host?.stop(); aiSongRpc.cancel(); vault?.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
 notify({ target: "background", type: "offscreen-ready" });

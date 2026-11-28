@@ -39,6 +39,7 @@ export class ProtocolHost {
     private readonly notify: (event: OffscreenEvent) => void,
     private readonly now = Date.now,
     private readonly selfPeerId?: string,
+    private readonly onHello?: (peer: string) => void,
   ) {}
 
   publish(message: PublishMessage): void {
@@ -73,6 +74,7 @@ export class ProtocolHost {
     const message = decodeWire(payload);
     if (!message || !from || from === this.selfPeerId) return;
     if (message.t === "hello") {
+      this.onHello?.(from);
       this.announced.set(from, message);
       this.notify({ target: "background", type: "peer-hello", id: from,
         profile: message.profile, rev: message.rev, count: message.count });

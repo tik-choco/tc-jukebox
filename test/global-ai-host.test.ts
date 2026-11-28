@@ -1,0 +1,41 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EVENT_PEER_CONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
+import { FEATURE_DIM, JUKEBOX_ROOM_ID } from "../src/core/constants";
+import { OffscreenHost, type RoomManager } from "../src/offscreen/host";
+import type { RoomEventHandler } from "@tik-choco/mistseed";
+import type { PublishMessage } from "../src/shared/messages";
+
+afterEach(() => vi.useRealTimers());
+describe("GLOBAL AI host interoperability", () => {
+  it.each(["receive", "share"] as const)("exchanges hello and on-demand catalog with %s peer", async consent => {
+    vi.useFakeTimers();
+    const handlers = new Map<string, RoomEventHandler>();
+    const queue: { from: string; to: string; payload: string }[] = [];
+    const create = (id: string, global: "share" | "receive") => {
+      const rooms: RoomManager = {
+        ensureReady: async () => {},
+        acquire: () => {
+          handlers.get(id)?.(EVENT_PEER_CONNECTED, id === "sender" ? "receiver" : "sender", "");
+          return { ready: Promise.resolve(), release: () => {} } as ReturnType<RoomManager["acquire"]>;
+        },
+        subscribe: (room, handler) => { if (room === JUKEBOX_ROOM_ID) handlers.set(id, handler); return () => handlers.delete(id); },
+      };
+      const host = new OffscreenHost({ sendMessage: (to, payload) => { queue.push({ from: id, to, payload }); }, updatePosition: () => {} },
+        vi.fn(), rooms, id, { read: async () => Uint8Array.from([73, 68, 51]), onCatalog: vi.fn() });
+      const message: PublishMessage = { target: "offscreen", type: "publish", nodeId: id, rev: 1, global,
+        profile: { vector: Array(FEATURE_DIM).fill(0), position: [0, 0, 0] }, tracks: [],
+        globalAiSongs: id === "sender" ? [{ id: `ai:${"a".repeat(64)}`, partId: "f:secret", globalShare: true, title: "曲", bytes: 3, mime: "audio/mpeg" }] : [] };
+      host.publish(message);
+      return host;
+    };
+    const sender = create("sender", "share"); const receiver = create("receiver", consent);
+    await sender.start(); await receiver.start();
+    while (queue.length) {
+      const item = queue.shift()!;
+      for (const [id, handler] of handlers) if (id !== item.from && (!item.to || item.to === id)) handler(EVENT_RAW, item.from, item.payload);
+    }
+    expect(receiver.globalAi.catalog).toHaveLength(1);
+    expect(receiver.globalAi.catalog[0].title).toBe("曲");
+    sender.stop(); receiver.stop();
+  });
+});

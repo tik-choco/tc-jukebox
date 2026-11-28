@@ -13,6 +13,7 @@ export function createLocalAudio(
     return new Blob([new Uint8Array(bytes)], { type: song.mime });
   },
   makeAudio = () => new Audio(),
+  isValidId = (id: string) => /^ai:[a-f0-9]{64}$/.test(id),
 ) {
   let audio: HTMLAudioElement | undefined;
   let url: string | undefined;
@@ -48,24 +49,26 @@ export function createLocalAudio(
   }
   return {
     stop,
-    async command(message: LocalAudioRequest): Promise<void> {
+    async command(message: LocalAudioRequest, readAudio = read): Promise<void> {
       if (!Number.isSafeInteger(message.generation) || message.generation < generation) return;
       if (message.cmd === "stop") { generation = message.generation; stop(); return; }
       if (message.cmd === "load") {
-        if (!/^ai:[a-f0-9]{64}$/.test(message.id)) throw new Error("曲の識別子が不正です。");
+        if (!isValidId(message.id)) throw new Error("曲の識別子が不正です。");
         stop();
         generation = message.generation;
         id = message.id;
         wantsPlay = message.playing;
         position = message.position;
         const token = revision;
-        const blob = await read(id);
+        const blob = await readAudio(id);
         if (token !== revision) return;
         const current = makeAudio();
         audio = current;
         current.volume = Math.max(0, Math.min(100, message.volume)) / 100;
         current.muted = message.muted;
-        for (const event of ["timeupdate", "play", "pause", "ended", "durationchange"]) current.addEventListener(event, state);
+        for (const event of ["timeupdate", "play", "pause", "ended", "durationchange"]) {
+          current.addEventListener(event, () => { if (audio === current) state(); });
+        }
         current.addEventListener("error", () => {
           if (audio === current) notify({ target: "background", type: "local-audio-event", generation, id, event: "error" });
         });
