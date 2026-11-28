@@ -74,8 +74,10 @@ main { width: 100%; max-width: 1340px; padding: 38px 48px 80px; }
 .overlay-hidden-sites li { display: flex; align-items: center; gap: 16px; }
 .overlay-hidden-sites span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
 .overlay-hidden-sites button { flex-shrink: 0; }
-.spotify-details > summary { cursor: pointer; padding: 24px 26px; font-size: 14px; color: #c5c3cf; }
-.spotify-details[open] > summary { padding-bottom: 0; }
+.spotify-settings { overflow-wrap: anywhere; }
+.spotify-details { width: 100%; }
+.spotify-details > summary { cursor: pointer; font-size: 14px; color: #c5c3cf; }
+.spotify-details > :not(summary) { margin-top: 12px; }
 .danger-zone { border-color: #5b353d; }
 .ai-discovery { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .ai-status { overflow-wrap: anywhere; }

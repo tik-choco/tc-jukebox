@@ -8,6 +8,7 @@ import type { DashboardRequest, DashboardResult, LibraryPatch, PlaylistMutationR
 import { anonymousPeerName, defaultSettings, normalizeOverlaySite, readLocal } from "../shared/storage";
 import type { LocalData, Settings } from "../shared/storage";
 import { ConsentPanel } from "./onboarding";
+import { SpotifySettings } from "../shared/spotify-settings";
 import { AiSettingsPanel } from "./ai-settings";
 import { VaultSettingsPanel } from "./vault-settings";
 import { FriendsPanel } from "./friends";
@@ -178,7 +179,7 @@ function App() {
       {tab === "ミックス" && <MixesPanel mixes={data.mixes ?? []} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={data.settings.displayName} pending={pending > 0 || consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "プレイリスト" && <PlaylistsPanel playlists={data.playlists} pending={pending > 0} send={send} />}
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
-      {tab === "設定" && <SettingsForm consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} pending={pending > 0} send={send} />}
+      {tab === "設定" && <SettingsForm consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} />}
     </main>
   </div>;
 }
@@ -191,9 +192,8 @@ function TrackRow({ track, source, children }: { track: Track; source?: string; 
 
 function Empty({ children }: { children: preact.ComponentChildren }) { return <p class="empty panel">{children}</p>; }
 
-function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatus, connected, pending, send }: { consent?: LocalData["consent"]; aiConsent?: LocalData["aiConsent"]; settings: Settings; did?: string; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
+function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatus, connected, spotifyDisplayName, pending, send }: { consent?: LocalData["consent"]; aiConsent?: LocalData["aiConsent"]; settings: Settings; did?: string; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; spotifyDisplayName?: string; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState(settings);
-  const [copyStatus, setCopyStatus] = useState("");
   const [siteInput, setSiteInput] = useState("");
   useEffect(() => setDraft(previous => ({ ...previous, displayName: settings.displayName })), [settings.displayName]);
   useEffect(() => setDraft(previous => ({ ...previous, spotifyClientId: settings.spotifyClientId })), [settings.spotifyClientId]);
@@ -210,7 +210,6 @@ function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatu
     target?.scrollIntoView?.({ block: "center", behavior: "instant" });
     target?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
   }, [overlayFocus, focusSite]);
-  const redirect = chrome.identity.getRedirectURL("spotify");
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setDraft(previous => ({ ...previous, [key]: value }));
   const setQuickSetting = async (key: "shareByDefault" | "autoImport" | "overlayEnabled" | "showDeveloperInfo", value: boolean) => {
     if (await send({ type: "settings-update", settings: { [key]: value } })) set(key, value);
@@ -260,7 +259,7 @@ function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatu
         </li>;
       })}</ul> : <p class="description">表示しないサイトはありません。</p>}
     </section>
-    <details class="panel spotify-details"><summary>詳細: Spotify アカウント連携 (任意)</summary><div class="settings-panel"><p class="description">通常は不要。Spotify の再生履歴の上位曲をまとめて取り込みたい場合だけ</p><label>Spotify Client ID<input value={draft.spotifyClientId} onInput={event => set("spotifyClientId", event.currentTarget.value.trim())} autoComplete="off" spellcheck={false} /></label><label>リダイレクト URI<input readOnly value={redirect} onFocus={event => event.currentTarget.select()} /></label><div class="actions"><button onClick={() => { void navigator.clipboard.writeText(redirect).then(() => setCopyStatus("コピーしました。"), () => setCopyStatus("URI を選択してコピーしてください。")); }}>URI をコピー</button>{connected ? <button disabled={pending} onClick={() => void send({ type: "spotify-disconnect" }, "Spotify の接続を解除しました。")}>接続を解除</button> : <button class="primary" disabled={pending || !consent || !draft.spotifyClientId} onClick={async () => { if (await save()) await send({ type: "spotify-connect" }, "Spotify に接続しました。"); }}>保存して接続</button>}</div><p role="status" class="description">{copyStatus || (connected ? "接続済み" : "未接続")}</p>{connected && <button disabled={pending || !consent} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>}</div></details>
+    <SpotifySettings clientId={settings.spotifyClientId} connected={connected} displayName={spotifyDisplayName} pending={pending} consentPending={!consent} send={send} />
     <AiSettingsPanel consentPending={!consent} aiConsent={aiConsent} settings={settings.ai} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} />
     <fieldset disabled={!consent}><VaultSettingsPanel /></fieldset>
     <section class="panel settings-panel danger-zone"><h2>データの消去</h2><p class="description">ライブラリ、ピア、フレンド、招待リンク、ミックス、プレイリスト、設定、Spotify の接続情報をこのブラウザーから消去します。すべての通信を停止し、端末内の鍵・招待・保管庫の設定とコード・同意の記録も消去します。</p><button class="danger" disabled={pending} onClick={() => { if (confirm("ライブラリ・ピア・フレンド・招待リンク・ミックス・プレイリスト・設定・Spotify の接続情報をすべて消去しますか？ この操作は元に戻せません。")) void send({ type: "clear-data" }, "すべてのデータを消去しました。"); }}>すべてのデータを消去</button></section>

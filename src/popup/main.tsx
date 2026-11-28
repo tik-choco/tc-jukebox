@@ -4,6 +4,7 @@ import { sanitizeArtwork } from "../core/protocol";
 import type { PopupRequest, PopupStateResult } from "../shared/messages";
 import { overlaySiteFromUrl } from "../shared/storage";
 import { QuickSettings } from "./settings";
+import { SpotifySettings } from "../shared/spotify-settings";
 import { Volume } from "./volume";
 import { openPlaylistPicker } from "../shared/playlist-picker";
 import "./style.css";
@@ -41,7 +42,7 @@ function App() {
     refresh.current = load;
     const reload = () => { void load().catch(() => { if (active) setStatus("データを更新できませんでした。ポップアップを開き直してください。"); }); };
     const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === "local" && (changes.settings || changes.consent)) reload();
+      if (area === "local" && (changes.settings || changes.consent || changes.spotifyAuth)) reload();
     };
     chrome.storage.onChanged.addListener(changed);
     void chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {
@@ -108,6 +109,7 @@ function App() {
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>
       </div>
       <QuickSettings data={data} tabId={tab?.id} host={host} pending={pending} send={send} />
+      <SpotifySettings clientId={data.spotify?.clientId ?? ""} connected={data.spotify?.connected ?? false} displayName={data.spotify?.displayName} error={data.spotify?.error} pending={pending} consentPending={Boolean(data.state.consentPending) || !data.settings.consent} send={request => send({ target: "background", ...request })} />
       <a href="dashboard.html#settings-overlay" onClick={event => { event.preventDefault(); void send({ target: "background", type: "open-dashboard", settings: true }); }}>ダッシュボードの設定を開く</a>
     </> : <p>読み込み中…</p>}
     <p role="status" class="status">{status}</p>
