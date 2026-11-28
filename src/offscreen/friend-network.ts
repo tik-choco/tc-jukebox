@@ -1,0 +1,127 @@
+import type { DidIdentity } from "@tik-choco/mistseed";
+import type { NodeTransport, RoomManager } from "./host";
+import { DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
+import type { FriendCommand, FriendReply, FriendState, FriendTrack } from "../shared/friends";
+import { friendInviteDisplayKey } from "../shared/friends";
+import { derivePairRoom, decodeFriendMessage, fitFriendTracks } from "./friend-protocol";
+import type { FriendMessage } from "./friend-protocol";
+import { sealFriendPayload } from "./friend-crypto";
+import { FriendEvents } from "./friend-events";
+import { INTERVAL } from "./friend-store";
+import type { Room } from "./friend-store";
+
+/** Private keys and invite capabilities stay in the offscreen origin storage. */
+export class FriendNetwork extends FriendEvents {
+  protected readonly requests = new Map<string, number>();
+  protected serial: Promise<unknown> = Promise.resolve();
+
+  constructor(node: NodeTransport, manager: RoomManager,
+    identity: DidIdentity, peerId: string,
+    storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+    changed: (state: FriendState) => void, now = Date.now) {
+    super(node, manager, identity, peerId, storage, changed, now);
+  }
+
+  start(): Promise<void> { return this.enqueue(() => this.initialize()); }
+
+  snapshot(): FriendState {
+    return {
+      friends: this.saved.friends.map(({ did, name, addedAt }) => ({ did, name, addedAt, online: [...this.authenticated.values()].includes(did) })),
+      invites: this.saved.invites.map(({ id, name, exp, createdAt }) => ({ id, name, exp, createdAt })),
+      pending: this.pending.map(({ id, did, name, receivedAt }) => ({ id, did, name, receivedAt })),
+      outgoing: this.saved.outgoing.map(({ invite, status }) => ({ did: invite.did, name: invite.name, status })),
+      libraries: structuredClone(this.saved.libraries), removed: structuredClone(this.saved.removed),
+    };
+  }
+
+  command(command: FriendCommand): Promise<FriendReply> {
+    return this.enqueue(async () => {
+      if (this.stopped) return { ok: false, error: "フレンド接続が停止しています" };
+      try { return await this.execute(command); }
+      catch { return { ok: false, error: "フレンド操作を完了できませんでした" }; }
+    });
+  }
+
+  publish(rev: number, tracks: FriendTrack[]): void {
+    if (!Number.isSafeInteger(rev) || rev < 0 || !Array.isArray(tracks)) return;
+    this.published = { rev, tracks: fitFriendTracks(rev, tracks) };
+    void this.enqueue(async () => {
+      for (const room of this.rooms.values()) if (room.kind === "friend" && room.ready) await this.sendAuthenticated(room, { t: "rev", v: 1, rev });
+    });
+  }
+
+  async clear(): Promise<void> {
+    await this.enqueue(async () => {
+      if (this.stopped) throw new Error("フレンド接続が停止しています");
+      for (const friend of [...this.saved.friends]) await this.remove(friend.did, true);
+      for (const invite of this.saved.invites) this.storage.removeItem(friendInviteDisplayKey(invite.id));
+      this.saved = { friends: [], invites: [], outgoing: [], libraries: {}, removed: [] };
+      this.pending = [];
+      await this.syncRooms();
+      this.persist();
+    });
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearInterval(this.timer);
+    for (const retry of this.requestRetries.values()) clearTimeout(retry.timer);
+    this.requestRetries.clear();
+    this.received.length = 0;
+    this.controls.clear();
+    for (const room of this.rooms.values()) {
+      try { this.close(room); }
+      catch { /* Close the remaining rooms if transport teardown fails. */ }
+    }
+    this.rooms.clear();
+    this.authenticated.clear();
+  }
+
+  protected enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const task = this.serial.then(operation);
+    this.serial = task.catch(() => {});
+    return task;
+  }
+
+  protected async remove(did: string, sendBye: boolean): Promise<void> {
+    const friend = this.saved.friends.find(item => item.did === did);
+    if (!friend) return;
+    const room = this.rooms.get(await derivePairRoom(this.identity.did, did, friend.pairKey));
+    if (sendBye && room) await this.sendAuthenticated(room, { t: "friend-bye", v: 1 });
+    this.saved.friends = this.saved.friends.filter(item => item.did !== did);
+    delete this.saved.libraries[did];
+    this.saved.outgoing = this.saved.outgoing.filter(item => item.invite.did !== did);
+    if (!sendBye) this.saved.removed = [...this.saved.removed, { did, name: friend.name, at: this.now() }].slice(-50);
+    this.requests.delete(did);
+    this.awaiting.delete(did);
+    await this.syncRooms();
+  }
+
+  protected requestLibrary(room: Room, from: string, did: string, rev: number | undefined): void {
+    if (rev === undefined || this.saved.libraries[did]?.rev === rev) return;
+    const last = this.requests.get(did);
+    if (last !== undefined && this.now() - last < INTERVAL) return;
+    this.requests.set(did, this.now());
+    this.awaiting.set(did, rev);
+    void this.send(room, from, { t: "lib-req", v: 1 });
+  }
+
+  protected async send(room: Room, to: string, message: FriendMessage): Promise<void> {
+    if (!room.ready || this.stopped) return;
+    let payload = JSON.stringify(message);
+    if (!decodeFriendMessage(payload)) return;
+    try {
+      if (room.kind === "friend") {
+        if (!room.key) return;
+        payload = JSON.stringify({ t: "friend-sealed", v: 1, ...await sealFriendPayload(room.key, room.id, this.peerId, payload) });
+        if (!decodeFriendMessage(payload)) return;
+      }
+      if (!room.ready || this.stopped) return;
+      this.node.sendMessage(to, payload, DELIVERY_RELIABLE, room.id);
+    } catch { /* The next room pulse retries. */ }
+  }
+
+  protected async sendAuthenticated(room: Room, message: FriendMessage): Promise<void> {
+    for (const [key, did] of this.authenticated) if (did === room.did && key.startsWith(`${room.id}\n`)) await this.send(room, key.slice(room.id.length + 1), message);
+  }
+}
