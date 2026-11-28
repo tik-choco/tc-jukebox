@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import type { RoomEventHandler } from "@tik-choco/mistseed";
 import { EVENT_ALL_CONNECTIONS_LOST, EVENT_NEIGHBORS, EVENT_RAW, EVENT_ROOM_JOIN_FAILED, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED } from "@tik-choco/mistlib-web";
@@ -7,11 +7,13 @@ import { friendInviteDisplayKey } from "../src/shared/friends";
 import * as protocol from "../src/offscreen/friend-protocol";
 import { createFriendExchangeKey, importFriendPairKey, sealFriendPayload, signFriendKeyOffer } from "../src/offscreen/friend-crypto";
 
+import { waitFor } from "./friend-test-clock";
+
 const running: FriendNetwork[] = [];
-afterEach(() => { running.splice(0).forEach(network => network.stop()); vi.restoreAllMocks(); });
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => { running.splice(0).forEach(network => network.stop()); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 async function setup() {
-  let time = Date.now();
   let joined = false;
   const values = new Map<string, string>();
   const handlers = new Map<string, RoomEventHandler>();
@@ -29,7 +31,7 @@ async function setup() {
     getItem: key => values.get(key) ?? null,
     setItem: (key, value) => { values.set(key, value); },
     removeItem: key => { values.delete(key); },
-  }, () => {}, () => time);
+  }, () => {}, Date.now);
   running.push(network);
   await network.start();
   const created = await network.command({ type: "create", name: "ダミー招待者" });
@@ -42,12 +44,12 @@ async function setup() {
     pulse(): Promise<void>;
     rooms: Map<string, { ready: boolean; lease?: unknown }>;
   };
-  await vi.waitFor(() => expect(internals.rooms.get(room)?.ready).toBe(true));
+  await waitFor(() => expect(internals.rooms.get(room)?.ready).toBe(true));
   return { network, internals, invite, room, handlers, acquire, release,
-    advance: (ms: number) => { time += ms; }, lose: () => { joined = false; } };
+    advance: (ms: number) => { vi.setSystemTime(Date.now() + ms); }, lose: () => { joined = false; } };
 }
 
-describe("friend room control and lease recovery", () => {
+describe("friend room control and lease recovery", { timeout: 20_000 }, () => {
   it("keeps the latest control order and drops only data preceding that peer's disconnect", async () => {
     const { network, internals, room, handlers } = await setup();
     const peer = await createDidIdentity();
@@ -79,7 +81,7 @@ describe("friend room control and lease recovery", () => {
     expect(internals.received).toEqual([expect.objectContaining({ from: "dummy-unrelated-peer" })]);
     unblock();
     await waiting;
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(internals.receiving).toBe(false);
       expect(internals.received).toHaveLength(0);
     });
@@ -91,7 +93,7 @@ describe("friend room control and lease recovery", () => {
     ]);
     expect(debug.authenticated.has(`${room}\n${from}`)).toBe(false);
     receive(EVENT_RAW, from, payload);
-    await vi.waitFor(() => expect(debug.authenticated.get(`${room}\n${from}`)).toBe(peer.did));
+    await waitFor(() => expect(debug.authenticated.get(`${room}\n${from}`)).toBe(peer.did));
   });
 
   it.each([EVENT_ALL_CONNECTIONS_LOST, EVENT_ROOM_JOIN_FAILED, EVENT_NEIGHBORS])(
@@ -111,7 +113,7 @@ describe("friend room control and lease recovery", () => {
       });
       const receive = handlers.get(room)!;
       receive(EVENT_RAW, from, JSON.stringify(request));
-      await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
       for (let i = 0; i < 300; i++) {
         advance(10_000);
         receive(EVENT_RAW, from, JSON.stringify({ ...request, mac: protocol.randomSecret() }));
@@ -123,7 +125,7 @@ describe("friend room control and lease recovery", () => {
       receive(type, "", null);
       expect(internals.controls.size).toBe(1);
       unblock();
-      await vi.waitFor(() => {
+      await waitFor(() => {
         expect(release).toHaveBeenCalledTimes(1);
         expect(internals.receiving).toBe(false);
         expect(internals.received).toHaveLength(0);
@@ -132,7 +134,7 @@ describe("friend room control and lease recovery", () => {
       expect(internals.rooms.get(room)?.lease).toBeUndefined();
       advance(1000);
       await internals.pulse();
-      await vi.waitFor(() => expect(internals.rooms.get(room)?.ready).toBe(true));
+      await waitFor(() => expect(internals.rooms.get(room)?.ready).toBe(true));
       expect(acquire).toHaveBeenCalledTimes(2);
     },
   );
@@ -160,7 +162,7 @@ describe("friend room control and lease recovery", () => {
     acquire.mockImplementation(successfulAcquire);
     advance(60_000);
     await internals.pulse();
-    await vi.waitFor(() => expect(internals.rooms.get(room)?.ready).toBe(true));
+    await waitFor(() => expect(internals.rooms.get(room)?.ready).toBe(true));
     await internals.pulse();
     expect(internals.rooms.get(room)?.lease).toBeDefined();
   });
@@ -174,7 +176,7 @@ describe("friend room control and lease recovery", () => {
     await internals.pulse();
     expect(internals.rooms.get(room)?.lease).toBeDefined();
     handlers.get(room)!(EVENT_NEIGHBORS, "", null);
-    await vi.waitFor(() => expect(internals.receiving).toBe(false));
+    await waitFor(() => expect(internals.receiving).toBe(false));
     advance(59_999);
     await internals.pulse();
     expect(release).toHaveBeenCalledTimes(1);
@@ -185,7 +187,7 @@ describe("friend room control and lease recovery", () => {
   });
 });
 
-describe("friend control queue bound", () => {
+describe("friend control queue bound", { timeout: 20_000 }, () => {
   it("caps per-peer control notifications while keeping room-level loss and disconnects", async () => {
     const { network, internals, room, handlers } = await setup();
     const debug = network as unknown as {

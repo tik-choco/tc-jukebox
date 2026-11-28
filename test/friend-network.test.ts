@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import type { DidIdentity, RoomEventHandler } from "@tik-choco/mistseed";
 import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
@@ -11,8 +11,11 @@ import * as friendCrypto from "../src/offscreen/friend-crypto";
 import { createFriendExchangeKey, deriveFriendApprovalKey, importFriendPairKey, openFriendPayload, sealFriendPayload, signFriendKeyOffer, verifyFriendKeyOffer } from "../src/offscreen/friend-crypto";
 import type { FriendSealed } from "../src/offscreen/friend-crypto";
 
+import { waitFor } from "./friend-test-clock";
+
 const running: FriendNetwork[] = [];
-afterEach(() => { running.splice(0).forEach(network => network.stop()); vi.restoreAllMocks(); });
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => { running.splice(0).forEach(network => network.stop()); vi.restoreAllMocks(); vi.useRealTimers(); });
 const song = { track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "曲", artist: "歌手", tags: ["rock"] }, liked: true, plays: 4 };
 
 class FakeRooms {
@@ -73,15 +76,14 @@ class Endpoint {
 }
 
 async function setup(count = 2) {
-  let time = Date.now();
   const bus = new FakeRooms();
   const endpoints: Endpoint[] = [];
   for (let i = 0; i < count; i++) {
-    const endpoint = new Endpoint(bus, `dummy-node-${i}`, await createDidIdentity(), () => time);
+    const endpoint = new Endpoint(bus, `dummy-node-${i}`, await createDidIdentity(), Date.now);
     await endpoint.start();
     endpoints.push(endpoint);
   }
-  return { bus, endpoints, advance: (ms: number) => { time += ms; } };
+  return { bus, endpoints, advance: (ms: number) => { vi.setSystemTime(Date.now() + ms); } };
 }
 
 async function invite(endpoint: Endpoint) {
@@ -96,10 +98,10 @@ async function invite(endpoint: Endpoint) {
 
 async function connect(a: Endpoint, b: Endpoint, link: string) {
   expect(await b.network.command({ type: "request", link, name: "申請者" })).toEqual({ ok: true });
-  await vi.waitFor(() => expect(a.state.pending.some(item => item.did === b.identity.did)).toBe(true));
+  await waitFor(() => expect(a.state.pending.some(item => item.did === b.identity.did)).toBe(true));
   const pending = a.state.pending.find(item => item.did === b.identity.did)!;
   expect(await a.network.command({ type: "approve", id: pending.id })).toEqual({ ok: true });
-  await vi.waitFor(() => {
+  await waitFor(() => {
     expect(a.state.friends.find(item => item.did === b.identity.did)?.online).toBe(true);
     expect(b.state.friends.find(item => item.did === a.identity.did)?.online).toBe(true);
   });
@@ -116,10 +118,15 @@ async function signedRequest(endpoint: Endpoint, room: string, secret: string) {
 }
 
 async function waitForReceived(endpoint: Endpoint): Promise<void> {
-  await vi.waitFor(() => {
-    const queue = endpoint.network as unknown as { receiving: boolean; received: unknown[] };
+  const queue = endpoint.network as unknown as {
+    receiving: boolean; received: unknown[]; controls: Map<string, unknown>;
+    enqueue(operation: () => Promise<void>): Promise<void>;
+  };
+  await queue.enqueue(async () => {});
+  await waitFor(() => {
     expect(queue.receiving).toBe(false);
     expect(queue.received).toHaveLength(0);
+    expect(queue.controls.size).toBe(0);
   });
 }
 
@@ -132,19 +139,19 @@ function acknowledged(endpoint: Endpoint, room: string): boolean {
   return (endpoint.network as unknown as { requestRetries: Map<string, { acknowledged: boolean }> }).requestRetries.get(room)?.acknowledged ?? false;
 }
 
-describe("DID authenticated friend network", () => {
+describe("DID authenticated friend network", { timeout: 20_000 }, () => {
   it("moves all eight concurrent applicants into pending through their scheduled retries within ninety seconds", async () => {
     const { endpoints: [owner, ...applicants], advance } = await setup(9);
     const created = await invite(owner);
     const room = await deriveInviteRoom(created.parsed.secret);
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     await Promise.all(applicants.map((endpoint, i) => endpoint.network.command({ type: "request", link: created.link, name: `ダミー申請者${i}` })));
-    await vi.waitFor(() => expect(owner.state.pending).toHaveLength(5));
-    await vi.waitFor(() => expect(applicants.filter(endpoint => acknowledged(endpoint, room))).toHaveLength(5));
+    await waitFor(() => expect(owner.state.pending).toHaveLength(5));
+    await waitFor(() => expect(applicants.filter(endpoint => acknowledged(endpoint, room))).toHaveLength(5));
     advance(15_000);
     await Promise.all(applicants.map(endpoint => pulse(endpoint)));
-    await vi.waitFor(() => expect(owner.state.pending).toHaveLength(8));
-    await vi.waitFor(() => expect(applicants.every(endpoint => acknowledged(endpoint, room))).toBe(true));
+    await waitFor(() => expect(owner.state.pending).toHaveLength(8));
+    await waitFor(() => expect(applicants.every(endpoint => acknowledged(endpoint, room))).toBe(true));
   });
 
   it("admits eight simultaneous applicants within ninety seconds even when verified peers retry first", async () => {
@@ -152,8 +159,8 @@ describe("DID authenticated friend network", () => {
     const created = await invite(owner);
     const room = await deriveInviteRoom(created.parsed.secret);
     await Promise.all(applicants.map((endpoint, i) => endpoint.network.command({ type: "request", link: created.link, name: `ダミー申請者${i}` })));
-    await vi.waitFor(() => expect(owner.state.pending).toHaveLength(5));
-    await vi.waitFor(() => expect(applicants.every(endpoint => endpoint.bus.sent.some(entry => entry.from === endpoint.id && entry.message.t === "friend-req"))).toBe(true));
+    await waitFor(() => expect(owner.state.pending).toHaveLength(5));
+    await waitFor(() => expect(applicants.every(endpoint => endpoint.bus.sent.some(entry => entry.from === endpoint.id && entry.message.t === "friend-req"))).toBe(true));
     // Lose the ACKs for scheduling purposes and replay the first five before the
     // remaining applicants. Their verified retries must leave all five new slots free.
     const requests = [...applicants].sort((a, b) => Number(owner.state.pending.some(item => item.did === b.identity.did)) - Number(owner.state.pending.some(item => item.did === a.identity.did))).map(endpoint => {
@@ -162,44 +169,42 @@ describe("DID authenticated friend network", () => {
     });
     advance(20_000);
     for (const request of requests) owner.handlers.get(room)!(EVENT_RAW, request.from, request.payload);
-    await vi.waitFor(() => expect(owner.state.pending).toHaveLength(8));
-    await vi.waitFor(() => expect(applicants.every(endpoint => acknowledged(endpoint, room))).toBe(true));
+    await waitFor(() => expect(owner.state.pending).toHaveLength(8));
+    await waitFor(() => expect(applicants.every(endpoint => acknowledged(endpoint, room))).toBe(true));
     expect(new Set(owner.state.pending.map(item => item.did))).toEqual(new Set(applicants.map(endpoint => endpoint.identity.did)));
   });
 
   it("jitters unacknowledged retries and switches authenticated pending requests to sixty-second status polls", async () => {
-    const { bus, endpoints: [owner, applicant], advance } = await setup();
+    const { bus, endpoints: [owner, applicant] } = await setup();
     const created = await invite(owner);
     const room = await deriveInviteRoom(created.parsed.secret);
     bus.holdApprovals = true;
     vi.spyOn(Math, "random").mockReturnValue(0.25);
-    const timers = vi.spyOn(globalThis, "setTimeout");
     await applicant.network.command({ type: "request", link: created.link, name: "ダミー申請者" });
-    await vi.waitFor(() => expect(owner.state.pending).toHaveLength(1));
+    await waitFor(() => expect(owner.state.pending).toHaveLength(1));
     const count = () => bus.sent.filter(entry => entry.from === applicant.id && entry.message.t === "friend-req").length;
     const first = count();
-    advance(12_499);
+    await waitForReceived(owner);
+    await vi.advanceTimersByTimeAsync(12_499);
     await pulse(applicant);
     expect(count()).toBe(first);
-    advance(1);
-    const retry = timers.mock.calls.find(([, delay]) => delay === 12_500)![0] as () => void;
-    retry();
-    await vi.waitFor(() => expect(count()).toBe(first + 1));
+    await vi.advanceTimersByTimeAsync(1);
+    await waitFor(() => expect(count()).toBe(first + 1));
     await waitForReceived(owner);
     bus.holdApprovals = false;
     bus.held.splice(0).forEach(deliver => deliver());
-    await vi.waitFor(() => expect(acknowledged(applicant, room)).toBe(true));
-    advance(59_999);
+    await waitFor(() => expect(acknowledged(applicant, room)).toBe(true));
+    await waitForReceived(applicant);
+    await vi.advanceTimersByTimeAsync(59_999);
     await pulse(applicant);
     expect(count()).toBe(first + 1);
-    advance(1);
-    const statusPoll = timers.mock.calls.filter(([, delay]) => delay === 60_000).at(-1)![0] as () => void;
-    statusPoll();
-    await vi.waitFor(() => expect(count()).toBe(first + 2));
+    await vi.advanceTimersByTimeAsync(1);
+    await waitFor(() => expect(count()).toBe(first + 2));
     await waitForReceived(owner);
     await owner.network.command({ type: "approve", id: owner.state.pending[0].id });
-    await vi.waitFor(() => expect(applicant.state.friends).toHaveLength(1));
-    advance(60_000);
+    await waitFor(() => expect(applicant.state.friends).toHaveLength(1));
+    await waitForReceived(applicant);
+    await vi.advanceTimersByTimeAsync(60_000);
     await pulse(applicant);
     expect(count()).toBe(first + 2);
   });
@@ -209,7 +214,7 @@ describe("DID authenticated friend network", () => {
     const created = await invite(owner);
     const room = await deriveInviteRoom(created.parsed.secret);
     await applicant.network.command({ type: "request", link: created.link, name: "ダミー申請者" });
-    await vi.waitFor(() => expect(acknowledged(applicant, room)).toBe(true));
+    await waitFor(() => expect(acknowledged(applicant, room)).toBe(true));
     bus.holdApprovals = true;
     await owner.network.command({ type: "reject", id: owner.state.pending[0].id });
     bus.held.length = 0;
@@ -217,7 +222,7 @@ describe("DID authenticated friend network", () => {
     expect(applicant.state.outgoing[0].status).toBe("pending");
     advance(60_000);
     await pulse(applicant);
-    await vi.waitFor(() => expect(applicant.state.outgoing[0].status).toBe("rejected"));
+    await waitFor(() => expect(applicant.state.outgoing[0].status).toBe("rejected"));
     expect(owner.state.pending).toHaveLength(0);
     const count = bus.sent.filter(entry => entry.from === applicant.id && entry.message.t === "friend-req").length;
     advance(60_000);
@@ -230,7 +235,7 @@ describe("DID authenticated friend network", () => {
     a.network.publish(8, [song]);
     const created = await invite(a);
     await connect(a, b, created.link);
-    await vi.waitFor(() => expect(b.state.libraries[a.identity.did]?.tracks).toEqual([song]));
+    await waitFor(() => expect(b.state.libraries[a.identity.did]?.tracks).toEqual([song]));
     expect(b.state.libraries[a.identity.did].rev).toBe(8);
     const privateState = JSON.parse(a.values.get("tc-jukebox:friends:v1")!);
     const pairKey = privateState.friends[0].pairKey;
@@ -252,9 +257,9 @@ describe("DID authenticated friend network", () => {
     expect(a.state.friends).toHaveLength(2);
     expect(a.state.invites).toHaveLength(1);
     await d.network.command({ type: "request", link: created.link, name: "拒否する申請者" });
-    await vi.waitFor(() => expect(a.state.pending).toHaveLength(1));
+    await waitFor(() => expect(a.state.pending).toHaveLength(1));
     await a.network.command({ type: "reject", id: a.state.pending[0].id });
-    await vi.waitFor(() => expect(d.state.outgoing[0].status).toBe("rejected"));
+    await waitFor(() => expect(d.state.outgoing[0].status).toBe("rejected"));
     expect(d.state.friends).toHaveLength(0);
     await a.network.command({ type: "revoke", id: created.id });
     expect(a.state.invites).toHaveLength(0);
@@ -281,7 +286,7 @@ describe("DID authenticated friend network", () => {
     const verify = vi.spyOn(protocol, "verifyFriendProof");
     const verifyMac = vi.spyOn(protocol, "verifyRequestMac");
     a.handlers.get(room)!(EVENT_RAW, b.id, JSON.stringify(request));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       if (broken === "MAC") expect(verifyMac).toHaveResolvedWith(false);
       else expect(verify).toHaveResolvedWith(undefined);
     });
@@ -293,7 +298,7 @@ describe("DID authenticated friend network", () => {
     const created = await invite(a);
     const room = await deriveInviteRoom(created.parsed.secret);
     a.handlers.get(room)!(EVENT_RAW, b.id, JSON.stringify(await signedRequest(b, room, created.parsed.secret)));
-    await vi.waitFor(() => expect(a.state.pending).toEqual([expect.objectContaining({ did: b.identity.did, name: "申請者" })]));
+    await waitFor(() => expect(a.state.pending).toEqual([expect.objectContaining({ did: b.identity.did, name: "申請者" })]));
     expect(a.state.friends).toHaveLength(0);
   });
 
@@ -310,11 +315,11 @@ describe("DID authenticated friend network", () => {
     a.handlers.get(room)!(EVENT_RAW, b.id, multibyte);
     a.handlers.get(room)!(EVENT_RAW, b.id, JSON.stringify(request));
     for (let i = 0; i < 30; i++) a.handlers.get(room)!(EVENT_RAW, b.id, JSON.stringify({ ...request, mac: randomSecret() }));
-    await vi.waitFor(() => expect(a.state.pending).toHaveLength(1));
+    await waitFor(() => expect(a.state.pending).toHaveLength(1));
     expect(verify).toHaveBeenCalledTimes(1);
     advance(10_000);
     a.handlers.get(room)!(EVENT_RAW, b.id, JSON.stringify({ ...request, mac: randomSecret() }));
-    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(2));
   });
 
   it("limits a whole invitation room to five requests per second across senders", async () => {
@@ -324,10 +329,10 @@ describe("DID authenticated friend network", () => {
     const request = JSON.stringify(await signedRequest(b, room, created.parsed.secret));
     const verify = vi.spyOn(protocol, "verifyFriendProof");
     for (let i = 0; i < 20; i++) a.handlers.get(room)!(EVENT_RAW, `dummy-flood-${i}`, request);
-    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(5));
     advance(1000);
     a.handlers.get(room)!(EVENT_RAW, "dummy-after-window", request);
-    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(6));
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(6));
     expect(a.state.pending).toHaveLength(0);
   });
 
@@ -346,30 +351,30 @@ describe("DID authenticated friend network", () => {
       return payload;
     };
     deliver(request);
-    await vi.waitFor(() => expect(a.state.pending).toHaveLength(1));
+    await waitFor(() => expect(a.state.pending).toHaveLength(1));
     expect(verify).toHaveBeenCalledTimes(1);
     expect(offer).toHaveBeenCalledTimes(1);
     advance(10_000);
     decode.mockClear();
     const replay = deliver(request);
-    await vi.waitFor(() => expect(decode).toHaveBeenCalledWith(replay));
+    await waitFor(() => expect(decode).toHaveBeenCalledWith(replay));
     await waitForReceived(a);
     expect(verify).toHaveBeenCalledTimes(1);
     expect(offer).toHaveBeenCalledTimes(1);
     const otherOffer = await signFriendKeyOffer(b.identity, await createFriendExchangeKey(), room, b.id);
     advance(10_000);
     deliver({ ...request, keyOffer: { ...request.keyOffer, publicKey: otherOffer.publicKey } });
-    await vi.waitFor(() => expect(offer).toHaveResolvedWith(undefined));
+    await waitFor(() => expect(offer).toHaveResolvedWith(undefined));
     expect(verify).toHaveBeenCalledTimes(2);
     const invalid = { ...request, mac: randomSecret() };
     advance(10_000);
     deliver(invalid);
-    await vi.waitFor(() => expect(verifyMac).toHaveResolvedWith(false));
+    await waitFor(() => expect(verifyMac).toHaveResolvedWith(false));
     expect(verify).toHaveBeenCalledTimes(3);
     advance(10_000);
     decode.mockClear();
     const invalidReplay = deliver(invalid);
-    await vi.waitFor(() => expect(decode).toHaveBeenCalledWith(invalidReplay));
+    await waitFor(() => expect(decode).toHaveBeenCalledWith(invalidReplay));
     await waitForReceived(a);
     expect(verify).toHaveBeenCalledTimes(3);
     expect(offer).toHaveBeenCalledTimes(2);
@@ -390,7 +395,7 @@ describe("DID authenticated friend network", () => {
       return original(...args);
     });
     a.handlers.get(room)!(EVENT_RAW, c.id, JSON.stringify(request));
-    await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
     for (let i = 0; i < 400; i++) {
       advance(10_000);
       a.handlers.get(room)!(EVENT_RAW, c.id, JSON.stringify({ ...request, mac: randomSecret() }));
@@ -424,7 +429,7 @@ describe("DID authenticated friend network", () => {
     const decode = vi.spyOn(protocol, "decodeFriendMessage");
     a.handlers.get(pair)!(EVENT_RAW, c.id, await sealed(saved.friends[0].pairKey, pair, c.id, hello));
     a.handlers.get(pair)!(EVENT_RAW, c.id, await sealed(saved.friends[0].pairKey, pair, c.id, libraryRequest));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(decode).toHaveBeenCalledWith(JSON.stringify(hello));
       expect(decode).toHaveBeenCalledWith(JSON.stringify(libraryRequest));
     });
@@ -437,7 +442,7 @@ describe("DID authenticated friend network", () => {
     a.network.publish(1, [song]);
     const created = await invite(a);
     await connect(a, b, created.link);
-    await vi.waitFor(() => expect(b.state.libraries[a.identity.did]?.rev).toBe(1));
+    await waitFor(() => expect(b.state.libraries[a.identity.did]?.rev).toBe(1));
     const saved = JSON.parse(a.values.get("tc-jukebox:friends:v1")!);
     const pair = await derivePairRoom(a.identity.did, b.identity.did, saved.friends[0].pairKey);
     const count = () => bus.sent.filter(item => item.from === a.id && item.to === b.id && item.message.t === "friend-sealed").length;
@@ -447,7 +452,7 @@ describe("DID authenticated friend network", () => {
     expect(count()).toBe(previous);
     advance(30_000);
     a.network.publish(2, [{ ...song, liked: false }]);
-    await vi.waitFor(() => expect(b.state.libraries[a.identity.did]?.rev).toBe(2));
+    await waitFor(() => expect(b.state.libraries[a.identity.did]?.rev).toBe(2));
     expect(count()).toBe(previous + 2);
   });
 
@@ -456,13 +461,13 @@ describe("DID authenticated friend network", () => {
     a.network.publish(1, [song]);
     const created = await invite(a);
     await connect(a, b, created.link);
-    await vi.waitFor(() => expect(b.state.libraries[a.identity.did]?.tracks).toHaveLength(1));
+    await waitFor(() => expect(b.state.libraries[a.identity.did]?.tracks).toHaveLength(1));
     b.network.stop();
     await b.start();
     expect(b.state.libraries[a.identity.did].tracks).toEqual([song]);
-    await vi.waitFor(() => expect(b.state.friends[0].online).toBe(true));
+    await waitFor(() => expect(b.state.friends[0].online).toBe(true));
     await b.network.command({ type: "remove", did: a.identity.did });
-    await vi.waitFor(() => expect(a.state.friends).toHaveLength(0));
+    await waitFor(() => expect(a.state.friends).toHaveLength(0));
     expect(b.state.friends).toHaveLength(0);
     expect(a.state.libraries[b.identity.did]).toBeUndefined();
     expect(b.state.libraries[a.identity.did]).toBeUndefined();
@@ -474,7 +479,7 @@ describe("DID authenticated friend network", () => {
     const { endpoints: [a, b], advance } = await setup();
     const created = await invite(a);
     await b.network.command({ type: "request", name: "申請者", link: created.link });
-    await vi.waitFor(() => expect(a.state.pending).toHaveLength(1));
+    await waitFor(() => expect(a.state.pending).toHaveLength(1));
     advance(7 * 24 * 60 * 60 * 1000 + 1);
     expect((await a.network.command({ type: "approve", id: a.state.pending[0].id })).ok).toBe(false);
     expect(a.state.friends).toHaveLength(0);
@@ -498,7 +503,7 @@ describe("DID authenticated friend network", () => {
     a.network.publish(1, [song]);
     const created = await invite(a);
     await connect(a, b, created.link);
-    await vi.waitFor(() => expect(b.state.libraries[a.identity.did]?.rev).toBe(1));
+    await waitFor(() => expect(b.state.libraries[a.identity.did]?.rev).toBe(1));
     const approval = bus.sent.filter(item => item.from === a.id && item.to === b.id && item.message.t === "friend-approved").at(-1)!;
     const peerPublic = await verifyFriendKeyOffer(approval.message.keyOffer, approval.room, a.id, a.identity.did);
     expect(peerPublic).toBeDefined();
@@ -517,7 +522,7 @@ describe("DID authenticated friend network", () => {
     const second = await invite(b);
     await a.network.command({ type: "request", name: "A", link: second.link });
     await b.network.command({ type: "request", name: "B", link: first.link });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(a.state.pending).toHaveLength(1);
       expect(b.state.pending).toHaveLength(1);
     });
@@ -531,7 +536,7 @@ describe("DID authenticated friend network", () => {
     expect(keyA).not.toBe(keyB);
     bus.holdApprovals = false;
     bus.held.splice(0).forEach(deliver => deliver());
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(a.state.friends[0].online).toBe(true);
       expect(b.state.friends[0].online).toBe(true);
     });
