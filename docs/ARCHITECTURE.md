@@ -42,7 +42,7 @@ AI の送信直前には現在の同意と aiConsent.target を照合する。�
 - MV3 の service worker では WebRTC が使えないため、WASM の初期化と mistseed の単一ノードは offscreen document に置く。Web Locks で多重起動を防ぎ、GLOBAL と AI の参加と購読はそれぞれ `acquireRoom` と `subscribeRoom` で管理する。
 - シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間をそのまま使う (招待用の値は誰でも知っている公開値で、資格情報ではない。具体的な値は mistseed の定義に従う)。モードは明示的に `nostr` とし、`relays.json` の `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` だけを渡す。CSP の WebSocket 許可範囲も同じで、取得失敗時は既定の 3 件を使う。
 - 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
-- `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ライブラリ・おすすめ・フレンド・ミックス・プレイリスト・ピア・好みマップ・詳細設定を扱う。すでに開いているダッシュボードは再利用する。
+- `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ホーム・ライブラリ・おすすめ・フレンド・ミックス・プレイリスト・ピア・好みマップ・詳細設定を扱う。すでに開いているダッシュボードは再利用する。
 
 ## 定数 (src/core/constants.ts)
 
@@ -230,6 +230,14 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 - AI 有効時はタグ付けと同じ直列キュー、送信枠、タイムアウトで選曲案を取得する。送信内容は候補番号と曲名・アーティスト・タグ・持ち主の表示名、メンバーごとの上位タグ。応答の番号が範囲外、重複、指定数超過、または JSON が不正な場合は端末内で選曲する。有効な短い順序は保持し、残りを端末内で選ぶ。AI の名前・説明には制御文字除去と 40・120 文字の上限を適用する。
 - `mix:<id>` は保存順の曲スナップショットをプレーヤーに読み込む。YouTube ID が未解決の曲は既存の再生時検索を使う。フレンド解除後も保存順と曲を保持し、解除されたメンバーが一覧に表示される。作成・変更・削除はローカル保存に適用する。
 
+## ホームとライブラリの表示
+
+ダッシュボードは同意が未完了の場合に「はじめに」、同意後は「ホーム」を初期表示する。`dashboard/home-shelves.ts` はライブラリの追加日時、再生回数、いいねと、保存済みのミックス・通常とスマートのプレイリスト・自作の AI 曲から棚を組み立てる。各棚は最大 10 件を目安にし、空の棚を省く。再生とキュー操作は既存の background メッセージを使う。
+
+`dashboard/library-view.ts` と `dashboard/library-browser.tsx` は Unicode NFKC、英字の小文字化、カタカナからひらがなへの変換を用い、曲名・アーティスト・タグの部分一致を調べる。入力は約 100ms 遅延し、検索・並べ替え・絞り込みの計算をメモ化する。タグは AND、出どころは OR、分類間は AND で組み合わせる。表示は段階的に増やし、検索結果全件の DOM を同時に作らない。表示条件は `sessionStorage` の `tc-jukebox.library-view.v1` に保存する。「絞り込みを解除」は検索語と絞り込みだけを解除する。
+
+`core/similar.ts` の `similarTracks` は既存の `trackVector` とコサイン類似度からライブラリと現在のおすすめを比較する。プロバイダー ID や曲名・アーティストの照合キーで基準曲自身と重複候補を除き、正の類似度の降順、同点は ID 順で最大 30 曲を返す。`dashboard/similar-tracks.tsx` は曲情報の取得や外部 API 呼び出しを行わず、再生とキュー操作を既存経路に渡す。
+
 ## ローカルプレイリスト
 
 `playlists` は `{ items: Record<string, Playlist>, deleted: Record<string, number>, prunedBefore: number }`。各 `Playlist` は `{ id, name, description?, tracks: Track[], createdAt, updatedAt, visibility?: "private" }`。ID は UUID、時刻は Unix ミリ秒。曲順は `tracks` の配列順で、各要素は作成・追加時の曲情報を保持する。上限は 200 件、各 500 曲、名前 80 文字、説明 300 文字。曲の追加は `trackKeys` とライブラリの `aliasKeys` で同一性を確認し、重複を含む要求は変更せずにエラーを返す。YouTube / Spotify 曲の ID は `sanitizeTrack`、外部曲の `ext:` ID は自動取り込みの `toListenedTrack` の生成規則で照合する。
@@ -253,6 +261,18 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 添字は 0 始まり。操作成功は `{ ok: true, id }`、削除では取り消し用の `deletedAt` と `playlist` も返す。一覧成功は `{ ok: true, playlists: { id, name, containsTrack }[] }`、失敗は `{ ok: false, error }`。各プレーヤーの一覧・追加・作成要求を受け付け、ページ曲は送信元タブと曲 ID を照合する。
 
 `playlist:<id>` は現在の再生先にスナップショットのキューを渡す。プレーヤーに再生元の名前を配信し、曲の編集はプレイリストとキューに同時に保存する。削除された再生中の曲は、変更前のキューで最初に残っている後続曲の直前に保持する。後続曲が全て消えた場合は末尾に保持する。シャッフル中の追加・削除は残った曲の再生順を保ち、明示的な並べ替えは新しい曲順を適用する。プレイリスト自体を削除した場合はキューと再生位置を保持し、名前の表示を解除する。
+
+### スマートプレイリスト
+
+`shared/smart-playlists.ts` は `{ id, name, definition, createdAt, updatedAt, visibility: "private" }` を `smartPlaylistsV1` に保存する。`definition` は `mode: "and" | "or"`、`rules`、`sort`、`limit` を持ち、曲の配列は評価時に現在のライブラリから計算する。通常の `playlists` は既存形式を維持する。
+
+条件は `tag`、`tagNot`、`liked`、`excludeDisliked`、`playsMin`、`playsMax`、`addedWithinDays`、`source`、`title`、`artist`。文字列は検索と同じ全角・大小・かなの正規化で部分一致する。並び順は追加日と再生回数の昇順・降順、およびプレイリスト ID と曲 ID のハッシュによる再現可能なランダム順を扱う。
+
+`background/smart-playlists.ts` が作成・編集・削除・取り消しを直列化し、`shared/smart-playlist-validation.ts` で型と範囲を検証する。条件は 1〜20 件、名前は 80 文字、文字条件は 200 文字、再生回数は 0〜1,000,000,000、日数は 0〜36,500、最大曲数は 1〜500、保存件数は 200 件まで。公開範囲は `private` を検証する。`smart-playlist-create` と `smart-playlist-update` は名前と条件、更新には ID、`smart-playlist-delete` は ID、`smart-playlist-restore` は削除時のレコードと `deletedAt` を受け取る。
+
+ストアは通常のプレイリストと同じ `items`、`deleted`、`prunedBefore` を持ち、競合解決・削除優先・90 日の墓標整理・取り消しの規則を共有する。
+
+保管庫では専用アプリ `tc-jukebox-smart-v1`、スキーマ `tc-jukebox-smart/v1` を使う。既存の保管庫の有効状態、秘密コードと設定を共有し、通常の `tc-jukebox/v1` スナップショットは既存形式を維持する。旧版との同期でも通常のプレイリストとスマート条件を別のアプリとして保持する。フレンドと GLOBAL への公開経路にはスマートプレイリストを含めない。
 
 ## 暗号化バックアップと端末間同期
 
@@ -304,6 +324,7 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 | `friendState` | 表示用のフレンド・招待・申請・解除・受信ライブラリ。秘密値とペア鍵は offscreen のオリジン `localStorage` に保存する |
 | `mixStore` | ミックス ID ごとの `items`、`deleted`、`prunedBefore`。項目は更新日時と再生用の曲のスナップショットを含む。旧 `mixes` / `mixTracks` から移行し、既存処理向けに互換形式も保持する |
 | `playlists` | UUID ごとのプレイリスト本体 `items`、削除時刻 `deleted`、墓標掃除の境界 `prunedBefore` |
+| `smartPlaylistsV1` | 自分用のスマートプレイリスト条件、削除時刻、墓標掃除の境界。曲の配列は保存しない |
 | `recommendations` | `Recommendation[]` |
 | `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `autoImport` の既定は `false`、`aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `settingsUpdatedAt` | バックアップ対象の設定が変更された時刻 |

@@ -179,16 +179,33 @@ try {
   const popupData = await run(popupSeed.sessionId, "chrome.runtime.sendMessage({ target: 'background', type: 'popup-state' })");
   assert.ok(popupData?.ok && popupData.state && popupData.settings, "Could not obtain local playback fixture settings");
   await call("Target.closeTarget", { targetId: popupSeed.targetId });
-  await run(seed.sessionId, `chrome.storage.local.set({ library: [{
-    track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "静かな午後", artist: "ローカルの表示用アーティスト", tags: [] },
-    liked: true, disliked: false, plays: 0, skips: 0, addedAt: Date.now(), shared: false, metadataPermission: "manual", metaCheckedAt: Date.now()
-  }] })`);
+  await run(seed.sessionId, `(() => {
+    const now = Date.now();
+    const tracks = ["静かな午後", "夜の散歩", "朝の光"].map((title, index) => ({
+      id: 'yt:dummyVid00' + (index + 1), youtubeId: 'dummyVid00' + (index + 1), title,
+      artist: "ローカルの表示用アーティスト", tags: index === 1 ? ["ambient", "chill"] : ["chill"],
+    }));
+    const playlist = { id: "00000000-0000-4000-8000-000000000001", name: "午後のプレイリスト",
+      tracks, createdAt: now, updatedAt: now, visibility: "private" };
+    const songId = 'ai:' + 'a'.repeat(64);
+    return chrome.storage.local.set({
+      library: tracks.map((track, index) => ({ track, liked: index !== 1, disliked: false,
+        plays: 12 - index * 4, skips: 0, addedAt: now - index * 86400000, lastPlayedAt: now - index * 3600000,
+        shared: false, metadataPermission: "manual", metaCheckedAt: now })),
+      playlists: { items: { [playlist.id]: playlist }, deleted: {}, prunedBefore: 0 },
+      aiSongs: { items: { [songId]: { id: songId, title: "雨上がりのメロディ", prompt: "",
+        model: "dummy-model", mime: "audio/wav", bytes: 44, partId: 'f:' + 'a'.repeat(64),
+        createdAt: now, updatedAt: now, visibility: "private" } }, deleted: {} },
+    });
+  })()`);
   await call("Target.closeTarget", { targetId: seed.targetId });
   console.log(`${product}; offline extension ${id}`);
   const pages = [
     ["welcome", "はじめに"],
+    ["home", "ホーム"],
+    ["playlists", "プレイリスト"],
     ["library", "ライブラリ"], ["recommendations", "おすすめ"], ["friends", "フレンド"],
-    ["mixes", "ミックス"], ["playlists", "プレイリスト"], ["ai-composition", "AI で作曲"],
+    ["mixes", "ミックス"], ["ai-composition", "AI で作曲"],
     ["peers", "ピア"], ["taste-map", "好みマップ"], ["settings", "設定"],
   ];
   for (const scheme of ["light", "dark"]) {
@@ -198,6 +215,17 @@ try {
       await until(() => run(dashboard.sessionId, `document.querySelector('h1')?.textContent === ${JSON.stringify(label)}`), label);
       await capture(dashboard.sessionId, `dashboard-${name}`, scheme);
       if (name === "library") {
+        await run(dashboard.sessionId, "document.querySelector('#library-search').focus()");
+        await call("Input.insertText", { text: "午後" }, dashboard.sessionId);
+        await until(() => run(dashboard.sessionId, `document.querySelector('#library-search')?.value === '午後' &&
+          document.querySelectorAll('.track-row').length === 1`), "filtered library search");
+        await capture(dashboard.sessionId, "dashboard-library-search", scheme);
+        await verifyWidth(dashboard.sessionId, 320, "library search");
+        await screenSize(dashboard.sessionId, 1280);
+        await run(dashboard.sessionId, "document.querySelector('#library-search').focus(); document.querySelector('#library-search').select()");
+        await call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }, dashboard.sessionId);
+        await call("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }, dashboard.sessionId);
+        await until(() => run(dashboard.sessionId, "document.querySelectorAll('.track-row').length === 3"), "cleared library search");
         await verifyBrand(dashboard.sessionId, scheme, ".brand", "wordmark");
         await verifyGlass(dashboard.sessionId, ".sidebar");
         await capture(dashboard.sessionId, "dashboard-sidebar", scheme);
@@ -215,6 +243,13 @@ try {
         await verifyGlass(dashboard.sessionId, ".playlist-undo");
         await capture(dashboard.sessionId, "dashboard-snackbar", scheme);
         await run(dashboard.sessionId, "[...document.querySelectorAll('.playlist-undo button')].find(button => button.textContent === '元に戻す').click()");
+      }
+      if (name === "playlists") {
+        await run(dashboard.sessionId, `[...document.querySelectorAll('button')].find(button => button.textContent === 'スマートプレイリストを作成').click()`);
+        await until(() => run(dashboard.sessionId, "!!document.querySelector('.smart-playlist-editor')"), "smart playlist editor");
+        await capture(dashboard.sessionId, "dashboard-smart-playlist-editor", scheme);
+        await verifyWidth(dashboard.sessionId, 320, "smart playlist editor");
+        await run(dashboard.sessionId, `[...document.querySelectorAll('.smart-playlist-editor button')].find(button => button.textContent === 'キャンセル').click()`);
       }
       await verifyWidth(dashboard.sessionId, 640, name);
       await verifyWidth(dashboard.sessionId, 320, name);
@@ -249,6 +284,7 @@ try {
   console.log("Playback lighting captured on all four surfaces with 3 generated local artworks in both themes; accessibility media and compact/preview player bar verified");
   console.log("Player state route, single-request artwork reuse, 48px touch playback controls, invalid/missing artwork suppression and 960/800/640/320px measured player-bar clearance verified");
   console.log("Playback queue populated through background messaging and captured at 1280px and 320px in both themes");
+  console.log("Home shelves, filtered library search and smart playlist editor captured offline in both themes; 320px layouts verified");
   console.log(`Saved ${screenshotCount} screenshots to ${output}`);
 } finally {
   await call("Browser.close").catch(() => browser.kill());
