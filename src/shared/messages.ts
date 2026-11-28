@@ -8,10 +8,11 @@ import type { EmbedEvent } from "./yt-embed";
 import type { Consent, ConsentUpdate, GlobalMode } from "./consent";
 import type { GlobalAiCatalogView, GlobalAiPreviewView, GlobalAiSong } from "./global-ai";
 import type { SleepTimerRequest, SleepTimerView } from "./sleep-timer";
+import type { SmartPlaylistRequest } from "./smart-playlist-messages";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
-export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}` | `playlist:${string}`;
+export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}` | `playlist:${string}` | `smart-playlist:${string}`;
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select" | "volume" | "mute" | "repeat" | "shuffle";
 export type RepeatMode = "off" | "all" | "one";
 export type QueueRequest =
@@ -284,6 +285,7 @@ export type DashboardRequest = { target: "background" } & (
   | FriendDashboardRequest
   | MixDashboardRequest
   | PlaylistRequest
+  | SmartPlaylistRequest
   | ({ type: "friend-play"; did: string; trackId: string } & PlaybackRequestContext)
   | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean }
   | { type: "library-update"; trackId: string; patch: LibraryPatch }

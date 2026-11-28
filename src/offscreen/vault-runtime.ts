@@ -8,6 +8,7 @@ import { subscribeVaultChanges } from "./vault-changes";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import { createPrivateStorage } from "./private-storage";
 import { subscribeAiSongBackup } from "./ai-song-backup";
+import { createSmartVaultRuntime } from "./smart-vault";
 
 const COMMANDS = new Set(["getView", "enable", "disable", "setAppEnabled", "configure", "saveNow", "restoreNow"]);
 type Reply = (response: { ok: boolean; value?: unknown; error?: string }) => void;
@@ -17,6 +18,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
   persistence = createPrivateStorage(localStorage)) {
   const { adapter, changed, latestSnapshot } = createVaultAdapter(persistence.isCurrent);
   const controller = createVault({ adapter, storage: persistence.storage, transport: () => createVaultTransport(ensureReady) });
+  const smart = createSmartVaultRuntime(controller, persistence.storage, ensureReady, persistence.isCurrent);
   const stopSecrets = serveVaultSecrets(controller);
   const stopPolling = pollOffscreenVault(controller);
   const stopChanges = subscribeVaultChanges(controller, changed);
@@ -46,7 +48,11 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
       if (!persistence.isCurrent()) throw new Error("Vault storage was cleared");
       const action = controller[method] as (...input: unknown[]) => unknown;
       return action.apply(controller, args);
-    }).then(value => reply({ ok: true, value }), () => reply({ ok: false, error: "保管庫を操作できませんでした" }));
+    }).then(async value => {
+      if (method === "saveNow") await smart.controller.saveNow();
+      if (method === "restoreNow") await smart.controller.restoreNow();
+      reply({ ok: true, value });
+    }, () => reply({ ok: false, error: "保管庫を操作できませんでした" })).catch(() => reply({ ok: false, error: "保管庫を操作できませんでした" }));
     return true;
   };
   chrome.runtime.onMessage.addListener(onMessage);
@@ -54,6 +60,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
     controller,
     dispose() {
       persistence.invalidate();
+      smart.dispose();
       chrome.runtime.onMessage.removeListener(onMessage);
       stopSecrets();
       stopPolling();

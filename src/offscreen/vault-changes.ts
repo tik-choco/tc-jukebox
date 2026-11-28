@@ -1,7 +1,8 @@
 import type { VaultController, VaultView } from "@tik-choco/mistvault";
 
 /** Subscribe to application writes only while the user has enabled this vault. */
-export function subscribeVaultChanges(controller: VaultController, changed: () => void): () => void {
+export function subscribeVaultChanges(controller: VaultController, changed: () => void,
+  eventType = "vault-data-changed"): () => void {
   let port: chrome.runtime.Port | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -14,7 +15,7 @@ export function subscribeVaultChanges(controller: VaultController, changed: () =
     try {
       const next = chrome.runtime.connect({ name: "vault-data" });
       port = next;
-      next.onMessage.addListener(message => { if (message?.type === "vault-data-changed") changed(); });
+      next.onMessage.addListener(message => { if (message?.type === eventType) changed(); });
       next.onDisconnect.addListener(() => {
         if (port !== next) return;
         port = undefined;

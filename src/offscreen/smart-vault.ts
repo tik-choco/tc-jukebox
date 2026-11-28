@@ -1,0 +1,43 @@
+import { createVault, loadAppState, saveAppState } from "@tik-choco/mistvault";
+import type { VaultAdapter, VaultController } from "@tik-choco/mistvault";
+import type { SmartPlaylistStore } from "../shared/smart-playlists";
+import { SMART_VAULT_APP, SMART_VAULT_SCHEMA, mergeSmartPlaylists, parseSmartVault } from "../shared/smart-vault";
+import { createVaultTransport } from "./vault-transport";
+import { pollOffscreenVault } from "./vault-poll";
+import { subscribeVaultChanges } from "./vault-changes";
+
+/** A separate versioned app keeps v1 snapshots readable by older extension versions. */
+export function createSmartVaultRuntime(main: VaultController, storage: Storage,
+  ensureReady: () => Promise<void>, isCurrent: () => boolean) {
+  const listeners = new Set<() => void>();
+  let revision: string | undefined;
+  const adapter: VaultAdapter<SmartPlaylistStore> = {
+    app: SMART_VAULT_APP, schema: SMART_VAULT_SCHEMA,
+    async snapshot() {
+      const result = await chrome.runtime.sendMessage({ target: "background", type: "smart-vault-snapshot" });
+      if (!result?.ok || typeof result.revision !== "string") throw new Error("条件を取得できませんでした。");
+      revision = result.revision;
+      return parseSmartVault(result.state);
+    },
+    parse: parseSmartVault, merge: mergeSmartPlaylists,
+    async apply(state) {
+      if (!isCurrent() || !revision) throw new Error("保管庫の状態を読み直してください。");
+      const result = await chrome.runtime.sendMessage({ target: "background", type: "smart-vault-apply", state, revision });
+      if (!result?.ok) throw new Error("条件を復元できませんでした。");
+    },
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+  const saved = loadAppState(SMART_VAULT_APP, storage);
+  const enabled = main.getView().appEnabled;
+  if (saved.enabled !== enabled) saveAppState(SMART_VAULT_APP, { ...saved, enabled }, storage);
+  const controller = createVault({ adapter, storage, transport: () => createVaultTransport(ensureReady) });
+  const stopMain = main.subscribe(view => {
+    if (controller.getView().appEnabled !== view.appEnabled) controller.setAppEnabled(view.appEnabled);
+  });
+  const stopPolling = pollOffscreenVault(controller);
+  const stopChanges = subscribeVaultChanges(controller, () => { for (const listener of listeners) listener(); }, "smart-vault-data-changed");
+  return {
+    controller,
+    dispose() { stopMain(); stopPolling(); stopChanges(); controller.dispose(); },
+  };
+}

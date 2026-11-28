@@ -41,3 +41,25 @@ it("subscribes only while enabled and reconnects after a worker restart", async 
   stop();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it("keeps ordinary and smart change notifications scoped to their own vault application", () => {
+  const receivers: ((message: { type: string }) => void)[] = [];
+  vi.stubGlobal("chrome", { runtime: { connect: () => ({ disconnect: vi.fn(),
+    onMessage: { addListener: (listener: typeof receivers[number]) => { receivers.push(listener); } },
+    onDisconnect: { addListener: vi.fn() },
+  }) } });
+  const controller = { getView: () => ({ mode: "auto", appEnabled: true }), subscribe: () => () => {} } as unknown as VaultController;
+  const ordinary = vi.fn();
+  const smart = vi.fn();
+  const stopOrdinary = subscribeVaultChanges(controller, ordinary);
+  const stopSmart = subscribeVaultChanges(controller, smart, "smart-vault-data-changed");
+  ordinary.mockClear(); smart.mockClear();
+  for (const receive of receivers) receive({ type: "vault-data-changed" });
+  expect(ordinary).toHaveBeenCalledOnce();
+  expect(smart).not.toHaveBeenCalled();
+  ordinary.mockClear();
+  for (const receive of receivers) receive({ type: "smart-vault-data-changed" });
+  expect(smart).toHaveBeenCalledOnce();
+  expect(ordinary).not.toHaveBeenCalled();
+  stopOrdinary(); stopSmart();
+});

@@ -9,6 +9,9 @@ import { migrateMixStore, mixStoreViews } from "./mixes";
 import type { Mix, MixStore, MixTrackSnapshots } from "./mixes";
 import { emptyPlaylists } from "./playlists";
 import type { PlaylistStore } from "./playlists";
+import { emptySmartPlaylists } from "./smart-playlists";
+import type { SmartPlaylistStore } from "./smart-playlists";
+import { parseSmartPlaylists } from "./smart-playlist-validation";
 import { DEFAULT_VOLUME, isVolume } from "./volume";
 import { currentConsent } from "./consent";
 import type { Consent } from "./consent";
@@ -89,6 +92,7 @@ export interface LocalData {
   mixStore?: MixStore;
   mixTracks: MixTrackSnapshots;
   playlists: PlaylistStore;
+  smartPlaylistsV1?: SmartPlaylistStore;
   friendStatus?: FriendStatus;
   aiStatus?: AiStatus;
   aiRequestTimes?: number[];
@@ -166,6 +170,8 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   const playlists = stored.playlists
     ? { ...stored.playlists, prunedBefore: stored.playlists.prunedBefore ?? 0 }
     : emptyPlaylists();
+  let smartPlaylistsV1 = emptySmartPlaylists();
+  try { if (stored.smartPlaylistsV1) smartPlaylistsV1 = parseSmartPlaylists(stored.smartPlaylistsV1); } catch { /* Invalid auxiliary data stays isolated. */ }
   if (migrateOverlayUi && overlayUi !== undefined) {
     if (stored.overlayUiDefault === undefined) await chrome.storage.local.set({ overlayUiDefault });
     await chrome.storage.local.remove(["overlayUi"]);
@@ -210,6 +216,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     libraryDeleted: stored.libraryDeleted ?? {},
     libraryPrunedBefore: stored.libraryPrunedBefore ?? 0,
     playlists,
+    smartPlaylistsV1,
     aiSongs: readAiSongs(stored.aiSongs),
     recommendations: !globalEnabled ? [] : hasLegacyNames
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
