@@ -5,7 +5,8 @@ import { defaultAiSettings, parseAiSettings } from "./ai-config";
 import type { AiSettings, AiStatus, AiTagCache } from "./ai-config";
 import { emptyFriendState } from "./friends";
 import type { FriendState } from "./friends";
-import type { Mix, MixTrackSnapshots } from "./mixes";
+import { migrateMixStore, mixStoreViews } from "./mixes";
+import type { Mix, MixStore, MixTrackSnapshots } from "./mixes";
 import { emptyPlaylists } from "./playlists";
 import type { PlaylistStore } from "./playlists";
 import { DEFAULT_VOLUME, isVolume } from "./volume";
@@ -48,6 +49,9 @@ export interface SpotifyAuth {
 
 export interface LocalData {
   library: LibraryEntry[];
+  libraryDeleted?: Record<string, number>;
+  libraryPrunedBefore?: number;
+  settingsUpdatedAt?: number;
   pendingNowPlayingEventId?: string;
   peers: Record<string, PeerState>;
   recommendations: Recommendation[];
@@ -67,6 +71,7 @@ export interface LocalData {
   friendPublishRevision?: { digest: string; rev: number };
   friendState: FriendState;
   mixes: Mix[];
+  mixStore?: MixStore;
   mixTracks: MixTrackSnapshots;
   playlists: PlaylistStore;
   friendStatus?: FriendStatus;
@@ -136,6 +141,7 @@ function readOverlayHiddenSites(value: unknown): string[] {
 export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false } = {}): Promise<LocalData> {
   const { overlayUi, ...stored } = await chrome.storage.local.get<Partial<LocalData>>();
   const overlayUiDefault = stored.overlayUiDefault ?? overlayUi;
+  const mixStore = stored.mixStore ?? migrateMixStore(stored.mixes, stored.mixTracks);
   const playlists = stored.playlists
     ? { ...stored.playlists, prunedBefore: stored.playlists.prunedBefore ?? 0 }
     : emptyPlaylists();
@@ -170,8 +176,10 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     overlayUiDefault,
     peers,
     friendState: stored.friendState ?? emptyFriendState(),
-    mixes: stored.mixes ?? [],
-    mixTracks: stored.mixTracks ?? {},
+    mixStore,
+    ...mixStoreViews(mixStore),
+    libraryDeleted: stored.libraryDeleted ?? {},
+    libraryPrunedBefore: stored.libraryPrunedBefore ?? 0,
     playlists,
     recommendations: hasLegacyNames || !stored.migrations?.anonShareV1
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],

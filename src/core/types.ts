@@ -22,6 +22,8 @@ export interface LibraryEntry {
   plays: number;
   skips: number;
   addedAt: number;
+  /** 永続保存用の更新時刻。旧データは addedAt を基準に移行する。 */
+  updatedAt?: number;
   lastPlayedAt?: number;
   /** 登録不要のメタ情報補完を完了した日時。未設定なら補完待ち。 */
   metaCheckedAt?: number;
