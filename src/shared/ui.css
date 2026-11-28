@@ -1,144 +1,216 @@
 :root, :host {
   color-scheme: light;
-  --background: #f5f4f8;
-  --surface: #ffffff;
-  --surface-raised: #edebf3;
-  --surface-hover: #e8e4f0;
-  --surface-active: #dfd8ee;
-  --border: #ccc7d5;
-  --border-control: #868092;
-  --text: #241e2c;
-  --text-secondary: #5b5266;
-  --accent: #5e3ab0;
-  --accent-text: #513092;
-  --on-accent: #ffffff;
-  --accent-hover: #513092;
-  --accent-active: #422477;
-  --accent-soft: #ece5fa;
-  --danger: #a3293b;
-  --danger-hover: #8c1d2f;
-  --danger-active: #751525;
-  --on-danger: #ffffff;
-  --success: #17664b;
-  --warning: #815000;
-  --focus: var(--accent);
-  --chart-peer: #465a92;
-  --overlay: rgb(24 18 35 / 52%);
-  --shadow: rgb(29 19 51 / 19%);
-  --video-background: #000000;
+  --color-primary: #6351a6;
+  --color-action: #574495;
+  --color-on-disabled: var(--color-on-surface-variant);
+  --color-on-primary: #ffffff;
+  --color-primary-container: #e7deff;
+  --color-on-primary-container: #1f005f;
+  --color-secondary-container: #e7dff8;
+  --color-on-secondary-container: #1d192b;
+  --color-surface: #fffbff;
+  --color-on-surface: #1c1b1e;
+  --color-surface-variant: #e6e0ec;
+  --color-on-surface-variant: #48454e;
+  --color-outline: #79757f;
+  --color-outline-variant: #cac4cf;
+  --color-error: #ba1a1a;
+  --color-error-action: #a01b1b;
+  --color-on-error: #ffffff;
+  --color-error-container: #ffdad6;
+  --color-on-error-container: #410002;
+  --color-inverse-surface: #313033;
+  --color-inverse-on-surface: #f4eff4;
+  --color-surface-container-lowest: #ffffff;
+  --color-surface-container-low: #f7f2f7;
+  --color-surface-container: #f1ecf1;
+  --color-surface-container-high: #ece7eb;
+  --color-surface-container-highest: #e6e1e6;
+  --color-success: #17664b;
+  --color-warning: #815000;
+  --color-chart-peer: #465a92;
+  --color-focus: var(--color-primary);
+  --color-scrim: rgb(28 27 30 / 52%);
+  --color-video-background: #000000;
+  --glass-on-surface: var(--color-on-surface);
+  --glass-on-surface-variant: #36333c;
+  --glass-on-action: #3b2879;
+  --glass-on-error: #781111;
+  --glass-opacity: 80%;
+  --glass-highlight: rgb(255 255 255 / 72%);
+  --glass-shadow: rgb(29 19 51 / 16%);
+
   --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Segoe UI", "Meiryo", sans-serif;
   --font-caption: .6875rem;
-  --font-small: .75rem;
-  --font-body: .875rem;
-  --font-heading: 1rem;
-  --font-title: 1.125rem;
-  --font-page: 1.75rem;
   --weight-medium: 500;
   --weight-semibold: 600;
   --weight-bold: 700;
-  --line-height: 1.6;
-  --radius-control: .5rem;
-  --radius-card: .875rem;
+  --type-body-large: 1rem/1.5rem var(--font-system);
+  --type-body-medium: .875rem/1.25rem var(--font-system);
+  --type-body-small: .75rem/1rem var(--font-system);
+  --type-label-large: 500 .875rem/1.25rem var(--font-system);
+  --type-label-medium: 500 .75rem/1rem var(--font-system);
+  --type-title-medium: 500 1rem/1.5rem var(--font-system);
+  --type-title-large: 1.375rem/1.75rem var(--font-system);
+  --type-headline-small: 1.5rem/2rem var(--font-system);
+  --type-headline-medium: 1.75rem/2.25rem var(--font-system);
+  --shape-extra-small: 4px;
+  --shape-small: 8px;
+  --shape-medium: 12px;
+  --shape-large: 16px;
+  --shape-extra-large: 28px;
+  --shape-full: 9999px;
   --space-controls: .75rem;
   --space-card: 1.25rem;
   --target-size: max(28px, 1.75rem);
+
+  --state-hover: 8%;
+  --state-focus: 12%;
+  --state-pressed: 12%;
+  --state-dragged: 16%;
+  --state-disabled-content: 38%;
+  --state-disabled-container: 12%;
+  --duration-short-1: 50ms;
+  --duration-short-2: 100ms;
+  --duration-short-3: 150ms;
+  --duration-short-4: 200ms;
+  --duration-medium-1: 250ms;
+  --duration-medium-2: 300ms;
+  --duration-medium-3: 350ms;
+  --duration-medium-4: 400ms;
+  --duration-long-1: 450ms;
+  --duration-long-2: 500ms;
+  --duration-long-3: 550ms;
+  --duration-long-4: 600ms;
+  --ease-standard: cubic-bezier(.2, 0, 0, 1);
+  --ease-emphasized-decelerate: cubic-bezier(.05, .7, .1, 1);
+  --ease-emphasized-accelerate: cubic-bezier(.3, 0, .8, .15);
 }
 
 @media (prefers-color-scheme: dark) {
   :root, :host {
     color-scheme: dark;
-    --background: #18151e;
-    --surface: #211d28;
-    --surface-raised: #2d2737;
-    --surface-hover: #372f43;
-    --surface-active: #433653;
-    --border: #4f475b;
-    --border-control: #90859d;
-    --text: #f4eff9;
-    --text-secondary: #c4bacf;
-    --accent: #c4acff;
-    --accent-text: #dccaff;
-    --on-accent: #281b3f;
-    --accent-hover: #d3bfff;
-    --accent-active: #b599ff;
-    --accent-soft: #382a4e;
-    --danger: #ffb1bd;
-    --danger-hover: #ffc5ce;
-    --danger-active: #f499ac;
-    --on-danger: #471222;
-    --success: #a4dec7;
-    --warning: #f3ca8c;
-    --chart-peer: #acbaf5;
-    --overlay: rgb(7 5 11 / 70%);
-    --shadow: rgb(0 0 0 / 44%);
+    --color-primary: #ccbdff;
+    --color-action: #e7deff;
+    --color-on-disabled: #ddd9dd;
+    --color-on-primary: #341f74;
+    --color-primary-container: #4b388c;
+    --color-on-primary-container: #e7deff;
+    --color-secondary-container: #494458;
+    --color-on-secondary-container: #e7dff8;
+    --color-surface: #1c1b1e;
+    --color-on-surface: #e6e1e6;
+    --color-surface-variant: #48454e;
+    --color-on-surface-variant: #cac4cf;
+    --color-outline: #938f99;
+    --color-outline-variant: #48454e;
+    --color-error: #ffb4ab;
+    --color-error-action: #ffc6bf;
+    --color-on-error: #690005;
+    --color-error-container: #93000a;
+    --color-on-error-container: #ffdad6;
+    --color-inverse-surface: #e6e1e6;
+    --color-inverse-on-surface: #313033;
+    --color-surface-container-lowest: #0f0e11;
+    --color-surface-container-low: #1c1b1e;
+    --color-surface-container: #201f23;
+    --color-surface-container-high: #2b292d;
+    --color-surface-container-highest: #363438;
+    --color-success: #a4dec7;
+    --color-warning: #f3ca8c;
+    --color-chart-peer: #acbaf5;
+    --color-scrim: rgb(0 0 0 / 65%);
+    --glass-on-surface: #f4eff4;
+    --glass-on-surface-variant: #ebe6eb;
+    --glass-on-action: #f2ebff;
+    --glass-on-error: #ffe2de;
+    --glass-highlight: rgb(255 255 255 / 17%);
+    --glass-shadow: rgb(0 0 0 / 32%);
   }
 }
 
 @media (prefers-contrast: more) {
   :root, :host {
-    --border: var(--text);
-    --border-control: var(--text);
-    --text-secondary: var(--text);
+    --color-outline: var(--color-on-surface);
+    --color-outline-variant: var(--color-on-surface);
+    --color-on-surface-variant: var(--color-on-surface);
+    --color-on-disabled: var(--color-on-surface);
+    --glass-on-surface-variant: var(--glass-on-surface);
   }
 }
 
 @media (pointer: coarse) {
-  :root, :host { --target-size: max(44px, 2.75rem); }
+  :root, :host { --target-size: max(48px, 3rem); }
 }
 
 :where(:root) {
-  background: var(--background);
-  color: var(--text);
-  font: 100%/var(--line-height) var(--font-system);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  font-family: var(--font-system);
 }
-:where(body) { font-size: var(--font-body); }
+:where(body) { font: var(--type-body-medium); }
 :where(*, *::before, *::after) { box-sizing: border-box; }
 :where(button, input, select, textarea) { font: inherit; }
 :where(button, select, summary, input:not([type="hidden"])) { min-block-size: var(--target-size); }
 :where(button, summary) { min-inline-size: var(--target-size); }
+:where(a) { color: var(--color-action); }
+:where(summary) { cursor: pointer; }
+:where(input[type="checkbox"], input[type="radio"], input[type="range"], progress) { accent-color: var(--color-primary); }
+
+:where(button, .state-layer) { position: relative; isolation: isolate; --state-opacity: 0%; }
+:where(button, .state-layer)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--state-color, currentColor);
+  opacity: var(--state-opacity, 0);
+  pointer-events: none;
+  transition: opacity var(--duration-short-2) var(--ease-standard);
+}
+:where(button, .state-layer, input[role="switch"]):where(:not(:disabled):hover) { --state-opacity: var(--state-hover); }
+:where(button, .state-layer, input[role="switch"]):where(:not(:disabled):focus-visible) { --state-opacity: var(--state-focus); }
+:where(button, .state-layer, input[role="switch"]):where(:not(:disabled):active) { --state-opacity: var(--state-pressed); }
+:where(.state-layer[data-dragging="true"]) { --state-opacity: var(--state-dragged); }
+
 :where(button) {
   appearance: none;
-  padding: .375rem .75rem;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: var(--surface-raised);
-  color: var(--text);
+  padding: .375rem .875rem;
+  border: 1px solid var(--color-outline);
+  border-radius: var(--shape-full);
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-label-large);
   cursor: pointer;
 }
-:where(button:not(:disabled):hover) { background: var(--surface-hover); }
-:where(button:not(:disabled):active) { background: var(--surface-active); }
-:where(button[aria-pressed="true"], button[aria-current="true"], button.selected) {
-  color: var(--accent-text);
-  background: var(--accent-soft);
-  border-color: var(--accent);
+:where(button.text) { border-color: transparent; color: var(--color-action); }
+:where(button.tonal, button.selected, button[aria-pressed="true"], button[aria-current="page"], button[aria-current="true"]) {
+  background: var(--color-secondary-container);
+  border-color: transparent;
+  color: var(--color-on-secondary-container);
 }
-:where(button:is([aria-pressed="true"], [aria-current="true"], .selected):not(:disabled):hover) { background: var(--surface-hover); }
-:where(button:is([aria-pressed="true"], [aria-current="true"], .selected):not(:disabled):active) { background: var(--surface-active); }
-:where(button.primary) {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  font-weight: var(--weight-semibold);
+:where(button.filled) {
+  background: var(--color-primary);
+  border-color: transparent;
+  color: var(--color-on-primary);
 }
-:where(button.primary:not(:disabled):hover) { background: var(--accent-hover); }
-:where(button.primary:not(:disabled):active) { background: var(--accent-active); }
-:where(button.danger) { color: var(--danger); border-color: var(--danger); }
-:where(button.danger.primary) { background: var(--danger); color: var(--on-danger); }
-:where(button.danger.primary:not(:disabled):hover) { background: var(--danger-hover); }
-:where(button.danger.primary:not(:disabled):active) { background: var(--danger-active); }
+:where(button.danger) { color: var(--color-error-action); border-color: currentColor; }
+:where(button.danger.text) { border-color: transparent; }
+:where(button.danger.filled) { background: var(--color-error); color: var(--color-on-error); border-color: transparent; }
 :where(button:disabled) {
-  background: transparent;
-  color: var(--text-secondary);
-  border-color: var(--border);
+  background: color-mix(in srgb, var(--color-on-surface) var(--state-disabled-container), transparent);
+  color: var(--color-on-disabled);
+  border-color: transparent;
   cursor: default;
 }
+:where(button.text:disabled) { background: transparent; }
+:where(button:disabled svg) { opacity: var(--state-disabled-content); }
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
-:where(a) { color: var(--accent-text); }
-:where(summary) { cursor: pointer; }
-:where(input[type="checkbox"], input[type="radio"], input[type="range"], progress) { accent-color: var(--accent); }
+
 .toggle-row {
   display: flex;
   align-items: center;
@@ -154,42 +226,147 @@ input[role="switch"] {
   display: grid;
   align-items: center;
   flex: none;
-  inline-size: max(2.5rem, var(--target-size));
-  min-block-size: var(--target-size);
+  inline-size: 52px;
+  min-block-size: max(32px, var(--target-size));
   padding: 0;
   margin: 0;
   border: 0;
+  border-radius: var(--shape-full);
   position: relative;
   cursor: inherit;
   background: none;
+  --switch-track: var(--color-surface-variant);
+  --switch-outline: var(--color-outline);
+  --switch-thumb: var(--color-outline);
+  --switch-on-track: var(--color-on-surface-variant);
+  --state-opacity: 0%;
 }
 input[role="switch"]::before {
   content: "";
   grid-area: 1 / 1;
-  block-size: 1.375rem;
-  border: 1px solid var(--border-control);
-  border-radius: 999px;
-  background: var(--surface-raised);
+  block-size: 32px;
+  border: 2px solid var(--switch-outline);
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--switch-on-track) var(--state-opacity, 0%), var(--switch-track));
+  transition: background-color var(--duration-short-2) var(--ease-standard);
 }
 input[role="switch"]::after {
   content: "";
   grid-area: 1 / 1;
-  block-size: .875rem;
-  inline-size: .875rem;
-  margin-inline: .25rem;
-  border-radius: 50%;
-  background: var(--text-secondary);
+  z-index: 0;
+  block-size: 16px;
+  inline-size: 16px;
+  margin-inline: 8px;
+  border-radius: inherit;
+  background: var(--switch-thumb);
 }
-input[role="switch"]:checked::before { background: var(--accent); border-color: var(--accent); }
-input[role="switch"]:checked::after { justify-self: end; background: var(--on-accent); }
-input[role="switch"]:disabled::before { border-style: dashed; }
-.toggle-row:hover input[role="switch"]:enabled:not(:checked)::before { background: var(--surface-hover); }
-.toggle-row:active input[role="switch"]:enabled:not(:checked)::before { background: var(--surface-active); }
-.toggle-row:hover input[role="switch"]:enabled:checked::before { background: var(--accent-hover); }
-.toggle-row:active input[role="switch"]:enabled:checked::before { background: var(--accent-active); }
+input[role="switch"]:checked {
+  --switch-track: var(--color-primary);
+  --switch-outline: var(--color-primary);
+  --switch-thumb: var(--color-on-primary);
+  --switch-on-track: var(--color-on-primary);
+}
+input[role="switch"]:checked::after { justify-self: end; inline-size: 24px; block-size: 24px; margin-inline: 4px; }
+input[role="switch"]:disabled::before { opacity: var(--state-disabled-container); border-style: dashed; }
+input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
+.toggle-row:hover input[role="switch"]:enabled { --state-opacity: var(--state-hover); }
+.toggle-row input[role="switch"]:enabled:focus-visible { --state-opacity: var(--state-focus); }
+.toggle-row:active input[role="switch"]:enabled { --state-opacity: var(--state-pressed); }
+
+:where(.glass, .snackbar) {
+  --color-focus: var(--glass-on-action);
+  background: var(--glass-surface, var(--color-surface-container-high));
+  color: var(--glass-on-surface);
+  border: 1px solid var(--color-outline-variant);
+}
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (not (prefers-contrast: more)) {
+    :where(.glass, .snackbar) {
+      background: color-mix(in srgb, var(--glass-surface, var(--color-surface-container-high)) var(--glass-opacity), transparent);
+      backdrop-filter: blur(var(--glass-blur, 24px)) saturate(170%);
+      box-shadow: inset 0 1px var(--glass-highlight), 0 4px 16px var(--glass-shadow);
+    }
+    /* A foreground sheet gets the only blurred surface where it covers other controls. */
+    :where(.glass, .snackbar):where(:has(~ .playlist-picker-backdrop, ~ .close-menu:not([hidden]), ~ .close-toast:not([hidden])),
+      .player:has(~ .completion-snackbar:not(:empty)),
+      :root:has(dialog[open], .playlist-picker-surface) :not(dialog[open], .playlist-picker-surface),
+      :root:has(.playlist-menu) .sidebar) {
+      background: var(--glass-surface, var(--color-surface-container-high));
+      backdrop-filter: none;
+      box-shadow: none;
+    }
+  }
+}
+:where(.glass, .snackbar) :where(button:not(:is(.filled, .tonal, .selected, [aria-pressed="true"], [aria-current="page"], [aria-current="true"], :disabled))) {
+  color: var(--glass-on-surface);
+}
+:where(.glass, .snackbar) :where(button.text:not(:is(.filled, .tonal, .selected, [aria-pressed="true"], [aria-current="page"], [aria-current="true"], :disabled))) {
+  color: var(--glass-on-action);
+}
+:where(.glass, .snackbar) :where(button.danger:not(.filled):enabled) { color: var(--glass-on-error); }
+:where(.glass, .snackbar) :where(button:disabled) { color: var(--glass-on-surface-variant); }
+
+.snackbar {
+  position: fixed;
+  z-index: 5;
+  inset-inline: 0;
+  inset-block-end: max(1rem, env(safe-area-inset-bottom));
+  margin-inline: auto;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 2rem);
+  min-block-size: 48px;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .375rem .75rem;
+  border-radius: var(--shape-small);
+  font: var(--type-body-medium);
+}
+.snackbar-message { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snackbar button { flex: none; }
+.snackbar:empty { min-block-size: 0; padding: 0; border: 0; background: transparent; backdrop-filter: none; box-shadow: none; }
+.snackbar[hidden] { display: none; }
+
+.playback-setting { margin-block: .75rem; display: grid; gap: .5rem; }
+.playback-setting > span { font: var(--type-label-large); }
+.segmented { display: flex; width: 100%; isolation: isolate; }
+.segmented > button { flex: 1; min-width: var(--target-size); padding: .5rem .375rem; border-radius: 0; overflow-wrap: anywhere; }
+.segmented > button + button { margin-inline-start: -1px; }
+.segmented > button:first-child { border-start-start-radius: var(--shape-full); border-end-start-radius: var(--shape-full); }
+.segmented > button:last-child { border-start-end-radius: var(--shape-full); border-end-end-radius: var(--shape-full); }
+.segmented > button[aria-pressed="true"]:enabled { border-color: var(--color-outline); }
+.segmented > button:focus-visible { z-index: 1; }
+
+.confirm-dialog {
+  inline-size: min(36rem, calc(100% - 2rem));
+  max-inline-size: none;
+  max-block-size: min(80vh, calc(100% - 2rem));
+  padding: 1.5rem;
+  border-radius: var(--shape-extra-large);
+  font: var(--type-body-medium);
+}
+.confirm-dialog::backdrop, .playlist-picker-backdrop { background: var(--color-scrim); }
+.confirm-dialog h2 { margin: 0 0 1rem; font: var(--type-headline-small); }
+.confirm-dialog h3 { margin: .75rem 0 .25rem; font: var(--type-title-medium); }
+.confirm-dialog p, .confirm-dialog ul { margin-block: .75rem; color: var(--glass-on-surface-variant); }
+.confirm-dialog ul { padding-inline-start: 1.25rem; }
+.confirm-dialog li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.confirm-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; margin-block-start: 1.5rem; }
+
+.playlist-picker-backdrop { position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center; justify-content: center; padding: 16px; font: var(--type-body-medium); }
+.playlist-picker-surface { inline-size: 20rem; max-inline-size: 100%; max-block-size: 80vh; overflow: auto; padding: 1rem; border-radius: var(--shape-large); }
+.playlist-picker-surface strong { font: var(--type-title-medium); }
+.playlist-picker-surface input[type="text"] { inline-size: 100%; padding: .5rem; margin-block: .5rem; background: var(--color-surface); color: var(--color-on-surface); border: 1px solid var(--color-outline); border-radius: var(--shape-small); }
+.playlist-picker-surface button { margin: .25rem .25rem 0 0; }
+.playlist-picker-surface label { display: flex; align-items: center; gap: .75rem; padding: .25rem .5rem; min-block-size: var(--target-size); overflow-wrap: anywhere; border-radius: var(--shape-small); }
+.playlist-picker-surface p { color: var(--glass-on-surface-variant); margin: .5rem 0 0; }
+.playlist-picker-surface p:empty { margin: 0; }
 
 @media (forced-colors: active) {
-  input[role="switch"]::before { border-color: ButtonText; }
+  :root, :host { --color-focus: Highlight; --glass-on-surface: CanvasText; --glass-on-surface-variant: CanvasText; --glass-on-action: ButtonText; --glass-on-error: ButtonText; }
+  :where(.glass, .snackbar) { background: Canvas !important; color: CanvasText; border-color: CanvasText; backdrop-filter: none; box-shadow: none; --color-focus: Highlight; }
+  button:is(.filled, .tonal, .selected, .nav-item.active, [aria-current="page"], [aria-current="true"], [aria-pressed="true"], [aria-selected="true"]):enabled { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  input[role="switch"]::before { border-color: ButtonText; background: Canvas; }
   input[role="switch"]::after { background: ButtonText; }
   input[role="switch"]:checked::before { background: Highlight; border-color: Highlight; forced-color-adjust: none; }
   input[role="switch"]:checked::after { background: HighlightText; forced-color-adjust: none; }

@@ -169,5 +169,5 @@ it("dashboard displays an unregistered-user login failure", async () => {
   const ui = await dashboard();
   ui.sendMessage.mockResolvedValueOnce({ ok: false, error: trialError } as never);
   await ui.click("Spotify でログイン");
-  expect(ui.container.querySelector('[role="status"]')?.textContent).toBe(trialError);
+  expect(ui.container.querySelector('[role="alert"]')?.textContent).toBe(trialError);
 });

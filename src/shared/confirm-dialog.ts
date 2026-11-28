@@ -10,7 +10,7 @@ export interface ConfirmOptions {
 export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
   const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   const dialog = document.createElement("dialog");
-  dialog.className = "confirm-dialog";
+  dialog.className = "confirm-dialog glass";
   const title = document.createElement("h2");
   title.id = `confirm-${crypto.randomUUID()}`;
   title.textContent = options.title;
@@ -38,11 +38,13 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
   actions.className = "confirm-actions";
   const cancel = document.createElement("button");
   cancel.type = "button";
+  cancel.className = "text";
   cancel.textContent = "キャンセル";
   const confirm = document.createElement("button");
   confirm.type = "button";
   confirm.textContent = options.confirmLabel;
-  confirm.className = options.danger ? "danger" : "primary";
+  // HIG: a destructive choice must stand out clearly, so it uses the filled error style instead of a pale text button on glass.
+  confirm.className = options.danger ? "filled danger" : "text";
   actions.append(cancel, confirm);
   dialog.append(actions);
   document.body.append(dialog);

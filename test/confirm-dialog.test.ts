@@ -48,6 +48,8 @@ it("keeps the API-key and connection-check disclosures for fetching models", asy
   const dialog = document.querySelector("dialog")!;
   expect(dialog.textContent).toContain("入力した API キーを接続先に送ります。");
   expect(dialog.textContent).toContain("モデル一覧の取得と接続確認");
-  dialog.querySelector<HTMLButtonElement>(".primary")!.click();
+  const confirm = [...dialog.querySelectorAll<HTMLButtonElement>(".confirm-actions button.text")].at(-1)!;
+  expect(confirm.textContent).not.toBe("キャンセル");
+  confirm.click();
   expect(await result).toBe(true);
 });

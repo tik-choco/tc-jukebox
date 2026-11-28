@@ -4,7 +4,7 @@ import { playlistTrackSnapshot } from "./playlist-track";
 interface PickerPlaylist { id: string; name: string; containsTrack: boolean }
 type PickerTarget = Track[] | { page: true; trackId: string };
 interface PickerOptions {
-  notify?(message: string): void;
+  notify?(message: string, completed: boolean): void;
   animate?(node: HTMLElement): void;
 }
 
@@ -17,13 +17,12 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   if (existing) { existing.querySelector<HTMLElement>("input, button")?.focus(); return; }
   const previous = root instanceof ShadowRoot ? root.activeElement : document.activeElement;
   const backdrop = document.createElement("div");
-  backdrop.className = "playlist-picker";
-  backdrop.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--overlay);box-sizing:border-box;color:var(--text);font:var(--font-body)/var(--line-height) var(--font-system)";
+  backdrop.className = "playlist-picker playlist-picker-backdrop";
   const dialog = document.createElement("section");
+  dialog.className = "playlist-picker-surface glass";
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
   dialog.setAttribute("aria-label", "プレイリストに追加");
-  dialog.style.cssText = "width:290px;max-width:100%;max-height:80vh;overflow:auto;padding:14px;background:var(--surface-raised);border:1px solid var(--border);border-radius:var(--radius-card);box-sizing:border-box";
   const heading = document.createElement("strong");
   heading.textContent = "プレイリストに追加";
   const list = document.createElement("div");
@@ -37,16 +36,15 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   name.maxLength = 80;
   name.placeholder = "名前（空でも作成できます）";
   name.setAttribute("aria-label", "新しいプレイリストの名前");
-  name.style.cssText = "width:100%;box-sizing:border-box;padding:8px;margin:8px 0;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-control);font:inherit";
   const create = document.createElement("button");
   create.type = "submit";
-  create.className = "primary";
+  create.className = "filled";
   create.setAttribute("aria-describedby", status.id);
   create.textContent = "新しいプレイリストを作成";
   const close = document.createElement("button");
   close.type = "button";
+  close.className = "text";
   close.textContent = "閉じる";
-  for (const button of [create, close]) button.style.cssText = "padding:7px 9px;margin:12px 12px 0 0;font:inherit";
   const finish = () => {
     backdrop.remove();
     if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
@@ -67,7 +65,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
     if (!reply?.ok) throw new Error(reply?.error ?? "操作に失敗しました。");
     return reply;
   };
-  const report = (message: string) => { status.textContent = message; options.notify?.(message); };
+  const report = (message: string, completed = false) => { status.textContent = message; options.notify?.(message, completed); };
   form.addEventListener("submit", event => {
     event.preventDefault();
     create.disabled = true;
@@ -75,7 +73,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
     status.textContent = "プレイリストを作成しています…";
     void request(page ? { type: "playlist-create-page", name: name.value, trackId: page.trackId }
       : { type: "playlist-create", name: name.value, tracks }).then(() => {
-      report("プレイリストを作成しました。");
+      report("プレイリストを作成しました。", true);
       finish();
     }).catch(error => { report(error instanceof Error ? error.message : "作成に失敗しました。"); create.disabled = false; create.textContent = "新しいプレイリストを作成"; });
   });
@@ -92,7 +90,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
     status.textContent = playlists.length ? "" : "プレイリストを作成してください。";
     for (const playlist of playlists) {
       const label = document.createElement("label");
-      label.style.cssText = "display:flex;align-items:center;gap:12px;padding:8px 0;min-height:var(--target-size);overflow-wrap:anywhere";
+      label.className = "state-layer";
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.checked = playlist.containsTrack;
@@ -100,7 +98,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
       checkbox.addEventListener("change", () => {
         checkbox.disabled = true;
         void request(page ? { type: "playlist-add-page", id: playlist.id, trackId: page.trackId }
-          : { type: "playlist-add", id: playlist.id, tracks }).then(() => report("プレイリストに追加しました。"))
+          : { type: "playlist-add", id: playlist.id, tracks }).then(() => report("プレイリストに追加しました。", true))
           .catch(error => { checkbox.checked = false; checkbox.disabled = false; report(error instanceof Error ? error.message : "追加に失敗しました。"); });
       });
       const labelText = `${playlist.name || "無題のプレイリスト"}${playlist.containsTrack ? "（すでに入っています）" : ""}`;

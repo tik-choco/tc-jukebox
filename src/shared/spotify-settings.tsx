@@ -42,9 +42,9 @@ export function SpotifySettings({ clientId, connected, displayName, error, pendi
       <p role="status">ログイン中{displayName ? ` (${displayName})` : ""}</p>
       <div class="actions">
         <button disabled={pending} onClick={() => void send({ type: "spotify-disconnect" }, "Spotify からログアウトしました。")}>ログアウト</button>
-        <button class="primary" disabled={pending || consentPending} aria-describedby={unavailable ? helpId : undefined} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>
+        <button class="filled" disabled={pending || consentPending} aria-describedby={unavailable ? helpId : undefined} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>
       </div>
-    </> : <button class="primary" disabled={pending || consentPending || !valid} aria-describedby={unavailable ? helpId : undefined} onClick={() => void login()}>Spotify でログイン</button>}
+    </> : <button class="filled" disabled={pending || consentPending || !valid} aria-describedby={unavailable ? helpId : undefined} onClick={() => void login()}>Spotify でログイン</button>}
     {unavailable && <p id={helpId} class="description">{unavailable}</p>}
     {error && <p role="alert">{error}</p>}
     <p class="description">試験モードでは登録された利用者だけが利用できます。一般公開には Extended Quota の承認が必要です。</p>

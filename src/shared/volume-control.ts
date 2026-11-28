@@ -3,20 +3,38 @@ import { DEFAULT_VOLUME, VOLUME_STEP } from "./volume";
 
 export const volumeControlStyles = `
   .volume-control { display: inline-flex; align-items: center; gap: .375rem; flex-shrink: 0; }
-  .volume-control .volume-mute { appearance: none; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 2.125rem; height: 2.125rem; min-width: var(--target-size, 28px); min-height: var(--target-size, 28px); padding: .375rem; border: 0; border-radius: var(--radius-control); background: transparent; color: inherit; cursor: pointer; }
-  .volume-mute:hover:enabled { background: var(--surface-hover); }
-  .volume-mute:active:enabled { background: var(--surface-active); }
-  .volume-mute:disabled { color: var(--text-secondary); cursor: default; }
+  .volume-control .volume-mute { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 2.125rem; height: 2.125rem; padding: .375rem; border: 0; }
+  .volume-control .volume-mute:not([aria-pressed="true"]):enabled { color: inherit; }
   .volume-mute svg { width: 20px; height: 20px; }
   .volume-range { display: inline-flex; align-items: center; gap: .25rem; }
-  .volume-end { width: .875rem; height: .875rem; flex-shrink: 0; color: var(--text-secondary); }
-  .volume-slider { width: 4.75rem; min-width: 0; min-height: var(--target-size, 28px); margin: 0; accent-color: var(--accent); cursor: pointer; }
-  .volume-control :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .volume-end { width: .875rem; height: .875rem; flex-shrink: 0; color: inherit; }
+  .volume-slider {
+    appearance: none; width: 4.75rem; min-width: 0; min-height: var(--target-size);
+    padding: 0; border: 0; margin: 0; background: transparent; cursor: pointer;
+    --slider-fill: var(--color-primary);
+  }
+  .volume-slider::-webkit-slider-runnable-track {
+    height: 8px; border-radius: var(--shape-full);
+    background: linear-gradient(to right, var(--slider-fill) var(--volume-progress), var(--color-secondary-container) var(--volume-progress));
+  }
+  .volume-slider::-webkit-slider-thumb {
+    appearance: none; width: 4px; height: 24px; margin-top: -8px;
+    border-radius: var(--shape-full); background: var(--slider-fill);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--slider-fill) var(--state-opacity, 0%), transparent);
+    transition: box-shadow var(--duration-short-2) var(--ease-standard);
+  }
+  .volume-slider:enabled:hover { --state-opacity: var(--state-hover); }
+  .volume-slider:enabled:focus-visible { --state-opacity: var(--state-focus); }
+  .volume-slider:enabled:active { --state-opacity: var(--state-pressed); }
+  .volume-slider:disabled { opacity: var(--state-disabled-content); cursor: default; }
   .volume-collapsible { gap: 0; }
-  .volume-collapsible .volume-range { width: 0; overflow: hidden; opacity: 0; visibility: hidden; transition: width var(--dur, 220ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--dur-fast, 120ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); }
+  .volume-collapsible .volume-range { width: 0; overflow: hidden; opacity: 0; visibility: hidden; transition: width var(--duration-short-4) var(--ease-emphasized-decelerate), opacity var(--duration-short-2) var(--ease-emphasized-decelerate); }
   .volume-collapsible:hover .volume-range, .volume-collapsible:focus-within .volume-range { width: 7rem; opacity: 1; visibility: visible; }
   @media (any-hover: none), (pointer: coarse) { .volume-collapsible .volume-range { width: 7rem; opacity: 1; visibility: visible; } }
-  @media (pointer: coarse) { .volume-control .volume-mute, .volume-slider { min-width: 44px; min-height: 44px; } }
+  @media (pointer: coarse) { .volume-slider { min-width: var(--target-size); } }
+  @media (forced-colors: active) {
+    .volume-slider { forced-color-adjust: none; --slider-fill: Highlight; --color-secondary-container: GrayText; }
+  }
   @media (prefers-reduced-motion: reduce) { .volume-collapsible .volume-range { transition: none; } }
 `;
 
@@ -31,7 +49,7 @@ export function createVolumeControl(
   element.setAttribute("aria-label", "音量調整");
   const mute = document.createElement("button");
   mute.type = "button";
-  mute.className = "volume-mute";
+  mute.className = "volume-mute text";
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
@@ -74,6 +92,7 @@ export function createVolumeControl(
 
   function paint() {
     slider.value = String(volume);
+    slider.style.setProperty("--volume-progress", `${volume}%`);
     slider.setAttribute("aria-valuetext", `${volume}%`);
     mute.title = muted ? "ミュートを解除" : "ミュート";
     mute.setAttribute("aria-label", mute.title);
