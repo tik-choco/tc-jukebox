@@ -71,6 +71,24 @@ async function verifyGlass(sessionId, selector) {
   assert.match(filter, /blur\(/, `${selector} must use its glass material`);
 }
 
+async function verifyBrand(sessionId, scheme, selector, variant) {
+  const actual = await run(sessionId, `(() => {
+    const visible = [...document.querySelectorAll(${JSON.stringify(selector)} + " .brand-logo")].filter(svg => svg.getClientRects().length);
+    return visible.map(svg => ({
+      variant: svg.classList.contains("brand-logo--mark") ? "mark" : "wordmark",
+      role: svg.getAttribute("role"),
+      label: svg.getAttribute("aria-label"),
+      colors: [...svg.querySelectorAll("stop")].map(stop => getComputedStyle(stop).stopColor),
+    }));
+  })()`);
+  const colors = scheme === "dark" ? ["rgb(255, 51, 204)", "rgb(255, 140, 0)"] : ["rgb(217, 27, 155)", "rgb(242, 100, 25)"];
+  assert.deepEqual(actual, [{ variant, role: "img", label: "TC Jukebox", colors }]);
+  if (selector === "h1") {
+    const { nodes } = await call("Accessibility.getFullAXTree", {}, sessionId);
+    assert.ok(nodes.some(node => node.role.value === "heading" && node.name?.value === "TC Jukebox"), "Brand heading must have an accessible name");
+  }
+}
+
 async function verifyDialog(sessionId, scheme) {
   const opener = "document.querySelector('.danger-zone button')";
   await run(sessionId, `${opener}.focus(); ${opener}.click();`);
@@ -98,6 +116,8 @@ async function verifyAccessibility(sessionId, scheme) {
     const sidebar = document.querySelector(".sidebar");
     return !sidebar || getComputedStyle(sidebar).backdropFilter === "none";
   })()`), true, "High contrast must remove backdrop filtering");
+  assert.equal(await run(sessionId, `[...document.querySelectorAll('.brand-logo')].every(logo => getComputedStyle(logo).filter === 'none')`), true,
+    "High contrast must remove the brand glow");
   await call("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 }, sessionId);
   assert.equal(await run(sessionId, "matchMedia('(pointer: coarse)').matches"), true);
   const undersized = await run(sessionId, `[...document.querySelectorAll('button')].filter(button => {
@@ -136,8 +156,13 @@ try {
       await until(() => run(dashboard.sessionId, `document.querySelector('h1')?.textContent === ${JSON.stringify(label)}`), label);
       await capture(dashboard.sessionId, `dashboard-${name}`, scheme);
       if (name === "library") {
+        await verifyBrand(dashboard.sessionId, scheme, ".brand", "wordmark");
         await verifyGlass(dashboard.sessionId, ".sidebar");
         await capture(dashboard.sessionId, "dashboard-sidebar", scheme);
+        await verifyWidth(dashboard.sessionId, 320, name);
+        await verifyBrand(dashboard.sessionId, scheme, ".brand", "mark");
+        await capture(dashboard.sessionId, "dashboard-compact", scheme);
+        await screenSize(dashboard.sessionId, 1280);
         await run(dashboard.sessionId, "document.querySelector('.playlist-picker > button').click()");
         await until(() => run(dashboard.sessionId, "!!document.querySelector('.playlist-menu')"), "playlist menu");
         await verifyGlass(dashboard.sessionId, ".playlist-menu");
@@ -165,6 +190,7 @@ try {
         await until(() => run(page.sessionId, "!!document.querySelector('#quick-settings')"), "popup settings");
       }
       await verifyWidth(page.sessionId, 320, name);
+      await verifyBrand(page.sessionId, scheme, "h1", "wordmark");
       await capture(page.sessionId, name, scheme);
       await verifyAccessibility(page.sessionId, scheme);
       await call("Target.closeTarget", { targetId: page.targetId });
@@ -173,6 +199,7 @@ try {
   }
   console.log("Responsive widths verified: dashboard 640px / 320px, popup and panel 320px");
   console.log("High contrast and 48px touch targets verified in all three extension surfaces");
+  console.log("Brand variants, accessible headings and theme gradient colors verified");
   console.log("Confirmation verified: danger style, initial focus, Escape, restored focus");
   console.log("Glass verified on sidebar, open dialog, menu and undo snackbar; real overlay captured on 3 local backgrounds and with reduced transparency");
   console.log(`Saved ${screenshotCount} screenshots to ${output}`);

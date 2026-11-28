@@ -40,6 +40,10 @@ export async function captureOverlayFixtures({ call, run, capture, screenSize, e
     assert.equal(await run(sessionId, "!!fixtureRoot.querySelector('.player') && !fixtureRoot.querySelector('.player').hidden"), true, "Real overlay did not render");
     assert.equal(await run(sessionId, "getComputedStyle(fixtureRoot.querySelector('.player')).colorScheme"), scheme);
     assert.match(await run(sessionId, "getComputedStyle(fixtureRoot.querySelector('.player')).backdropFilter"), /blur\(24px\)/);
+    assert.deepEqual(await run(sessionId, `(() => {
+      const logo = fixtureRoot.querySelector(".header h2 > .brand-logo--mark");
+      return logo && [logo.getAttribute("role"), logo.getAttribute("aria-label"), logo.getBoundingClientRect().width];
+    })()`), ["img", "TC Jukebox", 40]);
     await capture(sessionId, `overlay-${background}`, scheme);
     if (background === "colorful") {
       await call("Emulation.setEmulatedMedia", { features: [...media, { name: "prefers-reduced-transparency", value: "reduce" }] }, sessionId);
