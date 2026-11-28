@@ -108,6 +108,17 @@ main { width: 100%; max-width: 1340px; padding: 38px 48px 80px; }
 .friend-select span { color: #b8b8c4; font-size: 12px; }
 .friend-library { margin-top: 16px; }
 .friend-visibility { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.mix-list { display: grid; gap: 16px; }
+.mix-form, .mix-card { display: grid; gap: 16px; padding: 24px; }
+.mix-form { margin-bottom: 22px; }
+.mix-form fieldset { display: grid; gap: 14px; width: 100%; border: 1px solid #35353f; border-radius: 8px; padding: 18px; }
+.mix-form legend { padding: 0 8px; font-size: 14px; }
+.mix-form .check { display: flex; align-items: center; gap: 10px; }
+.mix-rename { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
+.mix-rename label { flex: 1; min-width: 180px; }
+.mix-removed { color: #ffb3bc; font-size: 13px; }
+.mix-card summary { cursor: pointer; color: #c5c3cf; font-size: 13px; }
+.mix-tracks { padding-left: 24px; color: #b8b8c4; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .friend-invitation { padding: 18px; } .friend-paste-form { align-items: stretch; flex-direction: column; } }
 @media (max-width: 960px) { main { padding: 30px 24px 60px; } .app-shell { grid-template-columns: 180px minmax(0, 1fr); } .sidebar { padding-left: 10px; padding-right: 10px; } .brand { font-size: 15px; } .add-form { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .app-shell { display: block; } .sidebar { height: auto; position: static; padding: 20px 16px 10px; border-right: none; border-bottom: 1px solid #303039; } nav { display: flex; overflow-x: auto; margin-top: 20px; gap: 4px; } .nav-item { white-space: nowrap; padding: 10px 12px; font-size: 12px; } .sidebar-summary { display: none; } main { padding: 24px 16px 48px; } h1 { font-size: 26px; } .track-row { gap: 12px; padding: 16px; } .artwork { flex-basis: 48px; width: 48px; height: 48px; border-radius: 8px; } .section-toolbar { align-items: flex-start; } .settings-panel { padding: 22px; } .map-panel { padding-left: 12px; padding-right: 12px; } .peer-row { padding: 16px; gap: 12px; } }

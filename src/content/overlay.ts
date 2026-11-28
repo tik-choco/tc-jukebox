@@ -44,6 +44,7 @@ style.textContent = `
   .likes { color: #b8b8c4; font-size: 13px; }
   .heart { color: #b7a3ff; padding: 3px; }
   .page-label { color: #b7a3ff; font-size: 12px; margin-bottom: 3px; }
+  .mix-source { color: #b7a3ff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .page-row { display: flex; align-items: center; gap: 5px; margin-bottom: 10px; font-size: 12px; }
   .page-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .page-row button { flex-shrink: 0; padding: 4px; color: #b7a3ff; }
@@ -227,8 +228,9 @@ const details = element("div", "details");
 const pageLabel = element("div", "page-label");
 const title = element("div", "title");
 const artist = element("div", "artist");
+const mixSource = element("div", "mix-source");
 const likes = element("div", "likes");
-details.append(pageLabel, title, artist, likes);
+details.append(pageLabel, title, artist, mixSource, likes);
 const heart = button("いいね", () => {
   animateHeart(heart);
   if (preview) addPage(!page?.liked);
@@ -625,6 +627,9 @@ function render(): void {
   title.textContent = displayed?.title || "";
   title.title = displayed?.title || "";
   artist.textContent = displayed?.artist || "";
+  mixSource.textContent = state.sourceName ?? "";
+  mixSource.title = mixSource.textContent;
+  mixSource.hidden = preview || !current || !state.sourceName;
   const siteLabel = visiblePage ? `${visiblePage.site} で${visiblePage.playing ? "再生中" : "一時停止中"}` : "";
   pageLabel.textContent = siteLabel;
   pageLabel.hidden = !preview;
