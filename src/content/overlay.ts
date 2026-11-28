@@ -5,6 +5,7 @@ import type { OverlayUi } from "../shared/storage";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import { openPlaylistPicker } from "../shared/playlist-picker";
 import { playlistPageTrackId } from "../shared/playlist-page";
+import { AI_SONG_LABEL, playerTrackArtist } from "../shared/ai-songs";
 
 const motion = {
   easeOut: "cubic-bezier(0.22, 1, 0.36, 1)",
@@ -653,7 +654,7 @@ function render(): void {
   empty.hidden = !!current || preview;
   notice.hidden = !state.needsGesture || preview;
   openPlayerTab.hidden = !state.playerTabOpen;
-  notice.textContent = state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
+  notice.textContent = state.output === "local" ? "▶ 再生を押してください" : state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
     : "プレーヤーのタブを開いて ▶ 再生を押してください";
   const displayed = preview ? visiblePage : current?.track;
   const trackKey = JSON.stringify([displayed?.title, displayed?.artist, displayed?.artwork]);
@@ -667,7 +668,7 @@ function render(): void {
   const rowBounds = pageRow.getBoundingClientRect();
   title.textContent = displayed?.title || "";
   title.title = displayed?.title || "";
-  artist.textContent = displayed?.artist || "";
+  artist.textContent = displayed ? playerTrackArtist(displayed) : "";
   mixSource.textContent = state.sourceName ?? "";
   mixSource.title = mixSource.textContent;
   mixSource.hidden = preview || !current || !state.sourceName;
@@ -736,7 +737,8 @@ function render(): void {
   }
   displayedPlaying = state.playing;
   pillToggle.disabled = !current;
-  pillTitle.textContent = displayed?.title || "ダッシュボードで曲を追加";
+  pillTitle.textContent = displayed && "localAudioId" in displayed && displayed.localAudioId
+    ? `${displayed.title} · ${AI_SONG_LABEL}` : displayed?.title || "ダッシュボードで曲を追加";
   peerInfo.hidden = state.showDeveloperInfo !== true;
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";
   const spotify = parseSpotifyUrl(location.href);

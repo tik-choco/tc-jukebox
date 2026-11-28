@@ -14,6 +14,7 @@ import { VaultSettingsPanel } from "./vault-settings";
 import { FriendsPanel } from "./friends";
 import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
+import { AiSongsPanel } from "./ai-songs";
 import { PlaylistPicker } from "./playlist-picker";
 import { emptyFriendState } from "../shared/friends";
 import type { FriendReply } from "../shared/friends";
@@ -24,7 +25,7 @@ const defaults: LocalData = {
   library: [], peers: {}, recommendations: [], friendState: emptyFriendState(), mixes: [], mixTracks: {}, playlists: emptyPlaylists(),
   settings: defaultSettings, overlayVisibilityTokens: {}, player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline",
 };
-const tabs = ["ライブラリ", "おすすめ", "フレンド", "ミックス", "プレイリスト", "ピア", "好みマップ", "設定"] as const;
+const tabs = ["ライブラリ", "おすすめ", "フレンド", "ミックス", "プレイリスト", "AI で作曲", "ピア", "好みマップ", "設定"] as const;
 type Tab = typeof tabs[number] | "はじめに";
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
 type Command = WithoutTarget<DashboardRequest>;
@@ -151,8 +152,8 @@ function App() {
         {data.library.length > 0 && <p id="metadata-destinations" class="description">「情報を補完」を押すと、その曲の曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送ります。</p>}
         <div class="track-list">{data.library.map(entry => <TrackRow key={entry.track.id} track={entry.track} source={entry.source}>
           {playlistAction(entry.track)}
-          <div class="actions"><button onClick={() => play("library", entry.track.id)}>再生</button><button class={entry.liked ? "selected" : ""} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}>♥ いいね</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>好みでない</button><button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? "匿名で共有中" : "匿名で共有"}</button><button aria-describedby="metadata-destinations" disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void send({ type: "enrich", trackId: entry.track.id }, "曲情報を補完しました。")}>情報を補完</button><button class="danger subtle" onClick={() => { if (confirm(`「${entry.track.title}」をライブラリから削除しますか？`)) void send({ type: "library-remove", trackId: entry.track.id }, "曲を削除しました。"); }}>削除</button></div>
-          <label class="friend-visibility check"><input type="checkbox" checked={entry.friendHidden === true} onChange={event => update(entry.track.id, { friendHidden: event.currentTarget.checked })} />フレンドにも見せない</label>
+          <div class="actions"><button onClick={() => play("library", entry.track.id)}>再生</button><button class={entry.liked ? "selected" : ""} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}>♥ いいね</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>好みでない</button>{!entry.track.localAudioId && <button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? "匿名で共有中" : "匿名で共有"}</button>}{!entry.track.localAudioId && <button aria-describedby="metadata-destinations" disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void send({ type: "enrich", trackId: entry.track.id }, "曲情報を補完しました。")}>情報を補完</button>}<button class="danger subtle" onClick={() => { if (confirm(`「${entry.track.title}」をライブラリから削除しますか？`)) void send({ type: "library-remove", trackId: entry.track.id }, "曲を削除しました。"); }}>削除</button></div>
+          {!entry.track.localAudioId && <label class="friend-visibility check"><input type="checkbox" checked={entry.friendHidden === true} onChange={event => update(entry.track.id, { friendHidden: event.currentTarget.checked })} />フレンドにも見せない</label>}
           <label class="tag-editor"><span>タグ</span><input key={entry.track.tags.join(",")} defaultValue={entry.track.tags.join(", ")} aria-label={`${entry.track.title} のタグ`} onBlur={event => { const next = parseTags(event.currentTarget.value); if (next.join(",") !== entry.track.tags.join(",")) update(entry.track.id, { tags: next }); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
         </TrackRow>)}</div>
         {!data.library.length && <Empty>YouTube / Spotify の URL から曲を追加できます。自動取り込みは「はじめに」で有効にできます。</Empty>}
@@ -178,6 +179,7 @@ function App() {
       {tab === "フレンド" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}
       {tab === "ミックス" && <MixesPanel mixes={data.mixes ?? []} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={data.settings.displayName} pending={pending > 0 || consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "プレイリスト" && <PlaylistsPanel playlists={data.playlists} pending={pending > 0} send={send} />}
+      {tab === "AI で作曲" && <AiSongsPanel data={data} onSettings={() => setTab("設定")} playlistAction={playlistAction} />}
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
       {tab === "設定" && <SettingsForm consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} />}
     </main>
@@ -187,7 +189,7 @@ function App() {
 function parseTags(value: string) { return normalizeTags(value.split(/[,、\n]/)); }
 
 function TrackRow({ track, source, children }: { track: Track; source?: string; children: preact.ComponentChildren }) {
-  return <article class="panel track-row"><div class="artwork">{track.artwork ? <img src={track.artwork} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <span aria-hidden="true">♪</span>}</div><div class="track-content"><h2 title={track.title}>{track.title}</h2><p class="artist">{track.artist}</p>{source && <p class="track-source">{source} で再生</p>}{children}</div></article>;
+  return <article class="panel track-row"><div class="artwork">{track.artwork ? <img src={track.artwork} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <span aria-hidden="true">♪</span>}</div><div class="track-content"><h2 title={track.title}>{track.title}</h2><p class="artist">{track.artist}</p>{track.localAudioId && <p class="track-source">AI で作った曲</p>}{source && <p class="track-source">{source} で再生</p>}{children}</div></article>;
 }
 
 function Empty({ children }: { children: preact.ComponentChildren }) { return <p class="empty panel">{children}</p>; }

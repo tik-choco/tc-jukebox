@@ -7,6 +7,7 @@ import { QuickSettings } from "./settings";
 import { SpotifySettings } from "../shared/spotify-settings";
 import { Volume } from "./volume";
 import { openPlaylistPicker } from "../shared/playlist-picker";
+import { playerTrackArtist } from "../shared/ai-songs";
 import "./style.css";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -85,7 +86,7 @@ function App() {
       {current ? <section aria-label="再生中の曲">
         <div class="track">
           <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}</div>
-          <div class="metadata"><p class="title">{current.track.title}</p><p class="artist">{current.track.artist}</p></div>
+          <div class="metadata"><p class="title">{current.track.title}</p><p class={current.track.localAudioId ? "hint" : "artist"}>{playerTrackArtist(current.track)}</p></div>
         </div>
         {data.state.playlistSource && data.state.sourceName && <p class="playlist-source">{data.state.sourceName}</p>}
         <div class="controls">
@@ -103,7 +104,7 @@ function App() {
           await refresh.current();
         } catch (error) { setStatus(error instanceof Error ? error.message : "音量の変更に失敗しました。"); }
       }} />
-      {data.state.needsGesture && <p class="hint">{data.state.output === "embed" ? "サイドパネルの ▶ 再生を押してください。" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
+      {data.state.needsGesture && <p class="hint">{data.state.output === "local" ? "▶ 再生を押してください。" : data.state.output === "embed" ? "サイドパネルの ▶ 再生を押してください。" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
       <div class="destinations">
         {data.state.playerTabOpen && <button class="player-tab" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>プレーヤーのタブを開く</button>}
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>

@@ -3,6 +3,7 @@ import { createPanelEmbed } from "./embed";
 import { guardPanelVisibility } from "./visibility";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import { openPlaylistPicker } from "../shared/playlist-picker";
+import { playerTrackArtist } from "../shared/ai-songs";
 import "./style.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -129,7 +130,10 @@ function receive(message: PanelOutbound) {
     consentNotice.hidden = !state.consentPending;
     volume.update(state.volume, state.muted);
     title.textContent = state.current?.track.title ?? "曲を選んで再生してください";
-    artist.textContent = state.current?.track.artist ?? "";
+    artist.textContent = state.current ? playerTrackArtist(state.current.track) : "";
+    video.hidden = state.output === "local";
+    sizeNotice.style.display = state.output === "local" ? "none" : "";
+    if (state.output === "local") sizeNotice.hidden = true;
     const playlistName = state.current && state.playlistSource ? state.sourceName : undefined;
     source.textContent = playlistName ?? "";
     source.hidden = !playlistName;
