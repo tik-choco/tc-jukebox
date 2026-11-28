@@ -20,7 +20,7 @@ export function confirmAiUse(settings: AiSettings): boolean {
   if (settings.mode === "none") return true;
   const destination = settings.mode === "room" ? `AI Network ルーム ${settings.roomId}` : settings.baseUrl;
   const auth = settings.mode === "http" && settings.apiKey ? "認証には API キーも送ります。" : "";
-  return window.confirm(`AI への送信を有効にしますか。\n送り先 ${destination}\nモデル ${settings.model || "接続先の提供者が選択"}\n送る内容 曲名・アーティスト・既存タグ、曲名解析用の動画タイトルとチャンネル名。ミックス作成では表示名と上位タグも送ります。${auth}\n目的 曲名の解析、タグの補完、ミックスの構成。`);
+  return window.confirm(`AI への送信を有効にしますか。\n送り先 ${destination}\nモデル ${settings.model || "接続先の提供者が選択"}\n送る内容 曲名・アーティスト・既存タグ、曲名解析用の動画タイトルとチャンネル名。ミックス作成では表示名と上位タグも送ります。作曲では確認画面で表示するプロンプトを送ります。${auth}\n目的 曲名の解析、タグの補完、ミックスの構成、作曲。`);
 }
 
 export function confirmAiModels(baseUrl: string): boolean {

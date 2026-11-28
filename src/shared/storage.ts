@@ -14,6 +14,8 @@ import { currentConsent } from "./consent";
 import type { Consent } from "./consent";
 import type { AiConsent } from "./ai-consent";
 import { resolveSpotifyClientId } from "./spotify-config";
+import { readAiSongs } from "./ai-songs";
+import type { AiSongBackup, AiSongs } from "./ai-songs";
 
 export interface Settings {
   displayName: string;
@@ -88,6 +90,8 @@ export interface LocalData {
   aiStatus?: AiStatus;
   aiRequestTimes?: number[];
   aiTagCache?: AiTagCache;
+  aiSongs?: AiSongs;
+  aiSongBackup?: AiSongBackup;
 }
 
 export const defaultSettings: Settings = {
@@ -199,6 +203,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     libraryDeleted: stored.libraryDeleted ?? {},
     libraryPrunedBefore: stored.libraryPrunedBefore ?? 0,
     playlists,
+    aiSongs: readAiSongs(stored.aiSongs),
     recommendations: !globalEnabled ? [] : hasLegacyNames
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
     settings,

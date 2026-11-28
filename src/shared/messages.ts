@@ -32,7 +32,7 @@ export interface PlayerView {
   onlinePeers: number;
   network: NetworkStatus;
   needsGesture: boolean;
-  output?: "embed" | "tab";
+  output?: "embed" | "tab" | "local";
   playbackTarget?: Settings["playbackTarget"];
   playerTabOpen?: boolean;
   panelOpen?: boolean;

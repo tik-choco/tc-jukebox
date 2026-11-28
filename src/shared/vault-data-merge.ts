@@ -5,6 +5,7 @@ import type { PlaylistStore } from "./playlists";
 import type { Mix, MixStore } from "./mixes";
 import type { VaultData } from "./vault-data";
 import { pruneLibraryTombstones } from "./library-tombstones";
+import { emptyAiSongs } from "./ai-songs";
 
 function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
@@ -69,12 +70,13 @@ export function mergeVaultData(local: VaultData, remote: VaultData): VaultData {
   return { schema: local.schema, library: Object.values(library.items), libraryDeleted: libraryTombstones.deleted,
     libraryPrunedBefore: libraryTombstones.prunedBefore,
     playlists: mergePlaylists(bounded(local.playlists, remote.playlists), bounded(remote.playlists, local.playlists)),
-    mixes: { ...mixes, prunedBefore: mixBoundary }, settings: structuredClone(settingsWinner.settings), settingsUpdatedAt: settingsWinner.updatedAt };
+    mixes: { ...mixes, prunedBefore: mixBoundary }, settings: structuredClone(settingsWinner.settings), settingsUpdatedAt: settingsWinner.updatedAt,
+    ...(local.aiSongs || remote.aiSongs ? { aiSongs: mergeRecords(local.aiSongs ?? emptyAiSongs(), remote.aiSongs ?? emptyAiSongs()) } : {}) };
 }
 
 function protectRecords<T>(
-  base: { items: Record<string, T>; deleted: Record<string, number>; prunedBefore: number },
-  current: { items: Record<string, T>; deleted: Record<string, number>; prunedBefore: number },
+  base: { items: Record<string, T>; deleted: Record<string, number>; prunedBefore?: number },
+  current: { items: Record<string, T>; deleted: Record<string, number>; prunedBefore?: number },
   merged: { items: Record<string, T>; deleted: Record<string, number> },
 ) {
   const result = structuredClone(merged);
@@ -82,8 +84,8 @@ function protectRecords<T>(
   for (const key of keys) {
     if (canonical([base.items[key], base.deleted[key]]) === canonical([current.items[key], current.deleted[key]])) continue;
     // Expiring a tombstone advances the boundary without editing the underlying record.
-    if (current.prunedBefore > base.prunedBefore && Object.hasOwn(base.deleted, key)
-      && base.deleted[key] < current.prunedBefore && !Object.hasOwn(current.deleted, key)
+    if ((current.prunedBefore ?? 0) > (base.prunedBefore ?? 0) && Object.hasOwn(base.deleted, key)
+      && base.deleted[key] < (current.prunedBefore ?? 0) && !Object.hasOwn(current.deleted, key)
       && canonical(base.items[key]) === canonical(current.items[key])) {
       if (result.deleted[key] === base.deleted[key]) delete result.deleted[key];
       continue;
@@ -109,5 +111,7 @@ export function protectVaultChanges(base: VaultData, current: VaultData, merged:
     playlists: bounded({ ...playlists, prunedBefore: Math.max(current.playlists.prunedBefore, merged.playlists.prunedBefore) }, current.playlists) as PlaylistStore,
     mixes: bounded({ ...mixes, prunedBefore: Math.max(current.mixes.prunedBefore, merged.mixes.prunedBefore) }, current.mixes) as MixStore,
     settings: structuredClone(settingsChanged ? current.settings : merged.settings),
-    settingsUpdatedAt: settingsChanged ? current.settingsUpdatedAt : merged.settingsUpdatedAt };
+    settingsUpdatedAt: settingsChanged ? current.settingsUpdatedAt : merged.settingsUpdatedAt,
+    ...(base.aiSongs || current.aiSongs || merged.aiSongs
+      ? { aiSongs: protectRecords(base.aiSongs ?? emptyAiSongs(), current.aiSongs ?? emptyAiSongs(), merged.aiSongs ?? emptyAiSongs()) } : {}) };
 }

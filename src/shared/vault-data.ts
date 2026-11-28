@@ -9,6 +9,8 @@ import { fields, object, parseLibrary, parseMixes, parsePlaylists, parseSettings
 import { portableLibraryEntry, portableTrack } from "./vault-library";
 import { portableVaultSettings } from "./vault-settings-fields";
 import type { VaultSettings } from "./vault-settings-fields";
+import { readAiSongs } from "./ai-songs";
+import type { AiSongs } from "./ai-songs";
 export { mergeVaultData, protectVaultChanges } from "./vault-data-merge";
 
 export const VAULT_SCHEMA = "tc-jukebox/v1";
@@ -23,6 +25,7 @@ export interface VaultData {
   mixes: MixStore;
   settings: VaultSettings;
   settingsUpdatedAt: number;
+  aiSongs?: AiSongs;
 }
 
 /** Reject external input before it can reach chrome.storage or the recommender. */
@@ -30,7 +33,7 @@ export function parseVaultData(value: unknown): VaultData {
   const encoded = JSON.stringify(value);
   if (!encoded || new TextEncoder().encode(encoded).byteLength > MAX_VAULT_BYTES) throw new Error("保管庫のデータが大きすぎます。");
   const raw = object(value);
-  fields(raw, ["schema", "library", "libraryDeleted", "libraryPrunedBefore", "playlists", "mixes", "settings", "settingsUpdatedAt"]);
+  fields(raw, ["schema", "library", "libraryDeleted", "libraryPrunedBefore", "playlists", "mixes", "settings", "settingsUpdatedAt", "aiSongs"]);
   if (raw.schema !== VAULT_SCHEMA) throw new Error("保管庫のスキーマが未対応です。");
   const library = parseLibrary(raw.library).sort((left, right) => {
     const a = trackKeys(left.track)[0];
@@ -41,7 +44,8 @@ export function parseVaultData(value: unknown): VaultData {
   return { schema: VAULT_SCHEMA, library, libraryDeleted: record(raw.libraryDeleted, MAX_LIBRARY_TOMBSTONES, time),
     libraryPrunedBefore: raw.libraryPrunedBefore === undefined ? 0 : time(raw.libraryPrunedBefore),
     playlists: parsePlaylists(raw.playlists), mixes: parseMixes(raw.mixes),
-    settings: parseSettings(raw.settings), settingsUpdatedAt: time(raw.settingsUpdatedAt) };
+    settings: parseSettings(raw.settings), settingsUpdatedAt: time(raw.settingsUpdatedAt),
+    ...(raw.aiSongs === undefined ? {} : { aiSongs: readAiSongs(raw.aiSongs, true) }) };
 }
 
 /** Project only portable application data. Credentials and caches never enter this object. */
@@ -65,5 +69,5 @@ export function createVaultSnapshot(data: LocalData, now = Date.now()): VaultDat
     }])) };
   return parseVaultData({ schema: VAULT_SCHEMA, library, libraryDeleted: deleted, libraryPrunedBefore: prunedBefore, playlists, mixes,
     settings: portableVaultSettings(data.settings),
-    settingsUpdatedAt: data.settingsUpdatedAt ?? 0 });
+    settingsUpdatedAt: data.settingsUpdatedAt ?? 0, aiSongs: data.aiSongs });
 }

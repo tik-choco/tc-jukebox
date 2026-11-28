@@ -1,0 +1,51 @@
+import type { AiSong, AiSongBackup, AiSongVisibility } from "./ai-songs";
+import type { AiSettings } from "./ai-config";
+import type { AiConsent } from "./ai-consent";
+import type { Consent } from "./consent";
+
+export type AiSongDashboardRequest = { target: "background" } & (
+  | { type: "ai-song-models" | "ai-song-cancel" }
+  | { type: "ai-song-compose"; model: string; prompt: string }
+  | { type: "ai-song-play" | "ai-song-add-library" | "ai-song-delete"; id: string }
+  | { type: "ai-song-rename"; id: string; title: string }
+  | { type: "ai-song-visibility"; id: string; visibility: AiSongVisibility }
+);
+
+export type AiSongOffscreenRequest = { target: "offscreen" } & (
+  | { type: "ai-song-models" }
+  | { type: "ai-song-cancel"; requestId: string }
+  | { type: "ai-song-compose"; requestId: string; model: string; prompt: string; consentTarget: string }
+  | { type: "ai-song-share" | "ai-song-revoke"; id: string }
+);
+
+export type AiSongInternalRequest = { target: "background" } & (
+  | { type: "ai-song-received"; song: AiSong; reoffer?: boolean }
+  | { type: "ai-song-revoked"; did: string; id: string }
+  | { type: "ai-song-backup"; backup: AiSongBackup }
+);
+
+export type AiSongReply = { ok: true; song?: AiSong; models?: string[] }
+  | { ok: false; error: string; structure?: string };
+
+export type AiSongContextQuery = { scope: "ai" | "sharing" } | { scope: "song"; id: string };
+export type AiSongContextRequest = { target: "background"; type: "ai-song-context" } & AiSongContextQuery;
+
+export interface AiSongAiContext {
+  settings: { ai: AiSettings };
+  consent?: Consent;
+  aiConsent?: AiConsent;
+  httpAllowed: boolean;
+}
+
+export interface AiSongSharingContext { enabled: boolean; ids: string[] }
+export type AiSongContextReply = { ok: true; ai?: AiSongAiContext; song?: AiSong; sharing?: AiSongSharingContext }
+  | { ok: false };
+
+export function isAiSongDashboardRequest(request: { type: string }): request is AiSongDashboardRequest {
+  return ["ai-song-models", "ai-song-cancel", "ai-song-compose", "ai-song-play", "ai-song-add-library",
+    "ai-song-delete", "ai-song-rename", "ai-song-visibility"].includes(request.type);
+}
+
+export function isAiSongInternalRequest(request: { type: string }): request is AiSongInternalRequest {
+  return ["ai-song-received", "ai-song-revoked", "ai-song-backup"].includes(request.type);
+}

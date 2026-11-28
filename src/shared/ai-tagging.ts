@@ -3,6 +3,7 @@ import { GENRE_LEXICON, lookupGenre } from "../core/lexicon";
 import { trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type { AiMessage } from "./ai-config";
+import { isAiSongTrack } from "./ai-songs";
 
 export const AI_BATCH_SIZE = 10;
 export const AI_RESPONSE_LIMIT = 65_536;
@@ -21,7 +22,7 @@ export class InvalidAiResponseError extends Error {
 }
 
 export function needsAiTagging(entry: LibraryEntry): boolean {
-  if (entry.aiCheckedAt !== undefined) return false;
+  if (isAiSongTrack(entry.track) || entry.aiCheckedAt !== undefined) return false;
   const tags = normalizeTags(entry.track.tags).filter(tag => typeof tag === "string");
   return tags.length < 3 || !tags.some(tag => Array.isArray(lookupGenre(tag)));
 }
@@ -40,7 +41,9 @@ export function aiBatches(entries: readonly LibraryEntry[]): LibraryEntry[][] {
 }
 
 export function buildTaggingMessages(entries: readonly LibraryEntry[]): AiMessage[] {
-  if (!entries.length || entries.length > AI_BATCH_SIZE) throw new Error("AI バッチは 1〜10 曲にしてください。");
+  if (!entries.length || entries.length > AI_BATCH_SIZE || entries.some(({ track }) => isAiSongTrack(track))) {
+    throw new Error("AI バッチは外部サービスの曲を 1〜10 曲指定してください。");
+  }
   const tracks = entries.map((entry, i) => ({
     i, artist: entry.track.artist.slice(0, 120), title: entry.track.title.slice(0, 200),
     tags: normalizeTags(entry.track.tags).filter(tag => typeof tag === "string"), resolveTitle: entry.aiTitleFallback === true,

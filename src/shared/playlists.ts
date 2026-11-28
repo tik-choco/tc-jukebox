@@ -88,15 +88,16 @@ export function mergePlaylists(local: PlaylistStore, remote: PlaylistStore): Pla
 
 /** Library aliases connect snapshots even after provider IDs or metadata change. */
 export function playlistTrackIdentity(library: readonly Pick<LibraryEntry, "track" | "aliasKeys">[] = []) {
+  const keysFor = (track: Track) => track.localAudioId ? [track.localAudioId] : trackKeys(track);
   const byKey = new Map<string, Set<string>>();
   for (const entry of library) {
-    const keys = new Set([...trackKeys(entry.track), ...(entry.aliasKeys ?? [])]);
+    const keys = new Set([...keysFor(entry.track), ...(entry.track.localAudioId ? [] : entry.aliasKeys ?? [])]);
     const matches = new Set([...keys].map(key => byKey.get(key)).filter((set): set is Set<string> => !!set));
     for (const match of matches) for (const key of match) keys.add(key);
     for (const key of keys) byKey.set(key, keys);
   }
   return (track: Track): Set<string> => {
-    const keys = new Set(trackKeys(track));
+    const keys = new Set(keysFor(track));
     for (const key of keys) for (const alias of byKey.get(key) ?? []) keys.add(alias);
     return keys;
   };

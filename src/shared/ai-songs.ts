@@ -1,0 +1,111 @@
+import type { Track } from "../core/types";
+
+export const MAX_AI_SONG_BYTES = 32 * 1024 * 1024;
+export const AI_SONG_LABEL = "AI で作った曲";
+export const AI_SONG_ID = /^ai:[a-f0-9]{64}$/;
+export const AI_SONG_MIMES = ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac", "audio/mp4"] as const;
+export type AiSongMime = typeof AI_SONG_MIMES[number];
+export type AiSongVisibility = "private" | "friends";
+
+export interface AiSong {
+  id: string;
+  title: string;
+  prompt: string;
+  model: string;
+  mime: AiSongMime;
+  bytes: number;
+  durationSec?: number;
+  partId: string;
+  createdAt: number;
+  updatedAt: number;
+  visibility: AiSongVisibility;
+  source?: { did: string; name: string; id: string; title?: string };
+}
+
+export interface AiSongs {
+  items: Record<string, AiSong>;
+  deleted: Record<string, number>;
+}
+
+export type AiSongBackup = Record<string, { updatedAt: number; status: "synced" | "too-large" }>;
+
+export function emptyAiSongs(): AiSongs {
+  return { items: {}, deleted: {} };
+}
+
+function object(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+}
+
+function timestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function parseAiSong(value: unknown, key: string): AiSong | undefined {
+  const song = object(value);
+  if (!song) return;
+  const { id, title, prompt, model, mime, bytes, durationSec, partId, createdAt, updatedAt, visibility, source } = song;
+  if (typeof id !== "string" || id !== key || !AI_SONG_ID.test(id) || partId !== `f:${id.slice(3)}`
+    || typeof title !== "string" || !title.trim() || title.length > 80
+    || typeof prompt !== "string" || prompt.length > 500 || typeof model !== "string" || model.length > 200
+    || !AI_SONG_MIMES.includes(mime as AiSongMime) || !timestamp(bytes) || !bytes || bytes > MAX_AI_SONG_BYTES
+    || !timestamp(createdAt) || !timestamp(updatedAt) || updatedAt < createdAt
+    || (durationSec !== undefined && (typeof durationSec !== "number" || !Number.isFinite(durationSec) || durationSec <= 0 || durationSec >= 36_000))
+    || (visibility !== undefined && visibility !== "private" && visibility !== "friends")) return;
+  const origin = object(source);
+  let received: AiSong["source"];
+  if (source !== undefined) {
+    if (!origin || typeof origin.did !== "string" || !/^did:key:z[1-9A-HJ-NP-Za-km-z]{20,100}$/.test(origin.did)
+      || typeof origin.name !== "string" || origin.name.length > 80 || origin.id !== id
+      || (origin.title !== undefined && (typeof origin.title !== "string" || origin.title.length > 80))) return;
+    received = { did: origin.did, name: origin.name, id, ...(origin.title === undefined ? {} : { title: origin.title }) };
+  }
+  return { id, title, prompt, model, mime: mime as AiSongMime, bytes, partId, createdAt, updatedAt,
+    visibility: !received && visibility === "friends" ? "friends" : "private",
+    ...(durationSec === undefined ? {} : { durationSec }), ...(received ? { source: received } : {}) };
+}
+
+export function readAiSongs(value: unknown, strict = false): AiSongs {
+  if (value === undefined) return emptyAiSongs();
+  const store = object(value);
+  const items = object(store?.items);
+  const deleted = object(store?.deleted);
+  const result = emptyAiSongs();
+  if (!items || !deleted) {
+    if (strict) throw new Error("AI 曲の保管庫データ形式が不正です。");
+    return result;
+  }
+  for (const [id, time] of Object.entries(deleted)) {
+    if (AI_SONG_ID.test(id) && timestamp(time)) result.deleted[id] = time;
+    else if (strict) throw new Error("AI 曲の削除情報が不正です。");
+  }
+  for (const [id, value] of Object.entries(items)) {
+    const song = parseAiSong(value, id);
+    if (!song && strict) throw new Error("AI 曲の情報が不正です。");
+    if (song && song.updatedAt > (result.deleted[id] ?? -1)) {
+      result.items[id] = song;
+      delete result.deleted[id];
+    }
+  }
+  return result;
+}
+
+export function aiSongTrack(song: AiSong): Track {
+  return {
+    id: song.id, localAudioId: song.id, title: song.title, tags: [],
+    artist: song.source ? `フレンドの AI 曲 (${song.source.name}さん)` : AI_SONG_LABEL,
+    ...(song.durationSec === undefined ? {} : { durationSec: song.durationSec }),
+  };
+}
+
+export function playerTrackArtist(track: Pick<Track, "artist" | "localAudioId">): string {
+  return track.localAudioId && !track.artist.startsWith("フレンドの AI 曲 (") ? AI_SONG_LABEL : track.artist;
+}
+
+export function isAiSongTrack(track: Pick<Track, "id" | "localAudioId">): boolean {
+  return track.localAudioId !== undefined || AI_SONG_ID.test(track.id);
+}
+
+export function publicMusicLibrary<T extends { track: Pick<Track, "id" | "localAudioId"> }>(library: readonly T[]): T[] {
+  return library.filter(entry => !isAiSongTrack(entry.track));
+}

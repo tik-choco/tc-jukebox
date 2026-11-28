@@ -4,6 +4,8 @@ export interface Track {
   title: string;
   artist: string;
   youtubeId?: string;
+  /** Content-addressed audio stored in the extension's parts database. */
+  localAudioId?: string;
   spotifyId?: string;
   artwork?: string;
   durationSec?: number;

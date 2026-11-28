@@ -63,7 +63,7 @@ export function parseLibrary(value: unknown): LibraryEntry[] {
 
 function parseTrack(value: unknown) {
   const raw = object(value);
-  fields(raw, ["id", "title", "artist", "youtubeId", "spotifyId", "artwork", "durationSec", "tags"]);
+  fields(raw, ["id", "title", "artist", "youtubeId", "spotifyId", "artwork", "durationSec", "tags", "localAudioId"]);
   return validatePlaylistTrack(raw);
 }
 

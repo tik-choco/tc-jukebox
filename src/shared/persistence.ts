@@ -69,5 +69,5 @@ export function preparePersistencePatch(data: LocalData, patch: Partial<LocalDat
 }
 
 export function changesVaultData(patch: Partial<LocalData>): boolean {
-  return ["library", "libraryDeleted", "libraryPrunedBefore", "playlists", "mixStore", "settingsUpdatedAt"].some(key => Object.hasOwn(patch, key));
+  return ["library", "libraryDeleted", "libraryPrunedBefore", "playlists", "mixStore", "settingsUpdatedAt", "aiSongs"].some(key => Object.hasOwn(patch, key));
 }
