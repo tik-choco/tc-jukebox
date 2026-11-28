@@ -4,16 +4,38 @@ import { readFile } from "node:fs/promises";
 import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const browsers = {
+  chrome: {
+    page: "chrome://extensions",
+    windows: "Google/Chrome/Application/chrome.exe",
+    mac: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    linux: ["google-chrome"],
+  },
+  edge: {
+    page: "edge://extensions",
+    windows: "Microsoft/Edge/Application/msedge.exe",
+    mac: "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    linux: ["microsoft-edge"],
+  },
+  brave: {
+    page: "brave://extensions",
+    windows: "BraveSoftware/Brave-Browser/Application/brave.exe",
+    mac: "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+    linux: ["brave-browser", "brave"],
+  },
+};
+
 const browser = process.argv[2] ?? "chrome";
-if (!["chrome", "edge"].includes(browser)) {
-  console.error("使い方: node scripts/install-dev.mjs [chrome|edge]");
+if (!Object.hasOwn(browsers, browser)) {
+  console.error(`使い方: node scripts/install-dev.mjs [${Object.keys(browsers).join("|")}]`);
   process.exit(1);
 }
+const target = browsers[browser];
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "dist-dev");
 const extensionId = (await readFile(resolve(dist, "dev-extension-id.txt"), "utf8")).trim();
-const page = browser === "chrome" ? "chrome://extensions" : "edge://extensions";
+const page = target.page;
 
 function isExecutable(path) {
   try {
@@ -51,21 +73,15 @@ function copyPath() {
 
 function findBrowser() {
   if (process.platform === "win32") {
-    const relative = browser === "chrome"
-      ? "Google/Chrome/Application/chrome.exe"
-      : "Microsoft/Edge/Application/msedge.exe";
     return [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA]
       .filter(Boolean)
-      .map((directory) => resolve(directory, relative))
+      .map((directory) => resolve(directory, target.windows))
       .find(isExecutable);
   }
   if (process.platform === "darwin") {
-    const executable = browser === "chrome"
-      ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-      : "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge";
-    return isExecutable(executable) ? executable : undefined;
+    return isExecutable(target.mac) ? target.mac : undefined;
   }
-  return findOnPath(browser === "chrome" ? "google-chrome" : "microsoft-edge");
+  return target.linux.map(findOnPath).find(Boolean);
 }
 
 console.log(`開発版の絶対パス: ${dist}`);
