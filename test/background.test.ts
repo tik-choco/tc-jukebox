@@ -6,6 +6,9 @@ import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { aiTarget } from "../src/shared/ai-consent";
+import { aiSongTrack } from "../src/shared/ai-songs";
+import type { AiSong } from "../src/shared/ai-songs";
+import type { AiSongContextReply, AiSongContextRequest, AiSongDashboardRequest, AiSongReply } from "../src/shared/ai-song-messages";
 import { emptyFriendState } from "../src/shared/friends";
 import { LIBRARY_TOMBSTONE_TTL } from "../src/shared/library-tombstones";
 import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
@@ -90,7 +93,7 @@ async function startBackground(
       getManifest: () => ({ content_scripts: [{ js: ["overlay.js"], matches: ["https://www.youtube.com/*"] }] }),
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult) => void]>(),
+      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | AiSongContextRequest | AiSongDashboardRequest | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult | AiSongContextReply | AiSongReply) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event<[chrome.runtime.InstalledDetails]>(),
     },
     storage: {
@@ -245,7 +248,8 @@ it("starts the mini-player in one pinned background tab by default", async () =>
   }, reply);
   await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
   expect(chrome.sidePanel.open).not.toHaveBeenCalled();
-  expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: false, pinned: true, windowId: 7 });
+  // 返事とタブの作成の順は負荷によって前後するため、作成されるまで待つ
+  await vi.waitFor(() => expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: false, pinned: true, windowId: 7 }), { timeout: 5_000 });
 });
 
 it.each([false, true])("reuses the replacement player tab through the Chrome listener (cold worker %s)", async cold => {
@@ -1915,6 +1919,46 @@ it("publishes friend visibility separately and keeps the GLOBAL payload anonymou
   expect(JSON.stringify(globalPublishes)).not.toContain("テスト表示名");
 });
 
+it("leaves a private AI song out of GLOBAL tracks and taste profile and the ordinary friend publication", async () => {
+  const { did } = await createDidIdentity();
+  const friendState = emptyFriendState();
+  friendState.friends.push({ did, name: "試験フレンド", addedAt: 1, online: false });
+  const part = "0".repeat(64);
+  const first = { ...libraryEntry, shared: true, liked: true };
+  const track = aiSongTrack({ id: `ai:${part}`, partId: `f:${part}`, title: "非公開の試験曲",
+    prompt: "試験データ", model: "dummy-music", mime: "audio/mpeg", bytes: 10, createdAt: 1, updatedAt: 1, visibility: "private" });
+  const { chrome } = await startBackground({ friendState, library: [
+    first, { ...first, track: { ...track, tags: ["metal"], youtubeId: first.track.youtubeId } },
+  ] });
+  await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "friend-publish" })));
+  const messages = chrome.runtime.sendMessage.mock.calls.map(([message]) => message);
+  expect(messages.find(message => message.type === "publish")).toMatchObject({ profile: tasteProfile([first]), tracks: [
+    { track: expect.objectContaining({ id: first.track.id }) },
+  ] });
+  expect(messages.find(message => message.type === "friend-publish")?.tracks).toHaveLength(1);
+  expect(JSON.stringify(messages)).not.toContain(track.title);
+});
+
+it("composes through the dashboard and serves AI song context exclusively to the offscreen document", async () => {
+  const ai = { ...defaultAiSettings, mode: "http" as const, baseUrl: "http://localhost:6478/v1", model: "dummy-music" };
+  const { chrome } = await startBackground({ settings: { ...defaultSettings, ai } });
+  const hash = "0".repeat(64);
+  const song: AiSong = { id: `ai:${hash}`, partId: `f:${hash}`, title: "試験曲", prompt: "試験の音楽",
+    model: ai.model, bytes: 12, mime: "audio/wav", createdAt: 1, updatedAt: 1, visibility: "private" };
+  chrome.runtime.sendMessage.mockImplementation(async message => message.type === "ai-song-compose" ? { ok: true, song } : { ok: true });
+  const dashboardSender = { id: "test", url: chrome.runtime.getURL("dashboard.html") };
+  const compose: AiSongDashboardRequest = { target: "background", type: "ai-song-compose", model: ai.model, prompt: song.prompt };
+  const composed = await new Promise(resolve => chrome.runtime.onMessage.emit(compose, dashboardSender, resolve));
+  expect(composed).toEqual({ ok: true, song });
+  const read: AiSongContextRequest = { target: "background", type: "ai-song-context", scope: "song", id: song.id };
+  const untrusted = vi.fn();
+  chrome.runtime.onMessage.emit(read, dashboardSender, untrusted);
+  expect(untrusted).not.toHaveBeenCalled();
+  const received = await new Promise(resolve => chrome.runtime.onMessage.emit(read,
+    { id: "test", url: chrome.runtime.getURL("offscreen.html") }, resolve));
+  expect(received).toEqual({ ok: true, song });
+});
+
 it("plays a track from a saved friend library without adding it before playback", async () => {
   const { did } = await createDidIdentity();
   const state = emptyFriendState();
@@ -2021,10 +2065,10 @@ it.each([false, true])("keeps legacy tracks local on startup and consent save (p
   expect(resolveYouTubeId).toHaveBeenCalledOnce();
 });
 
-it("keeps an undecided install silent and ignores now-playing observations", async () => {
+it("keeps an undecided install silent and creates persistent offscreen after consent", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  const { chrome, data, listen, pageState, popup } = await startBackground({
+  const { chrome, data, dashboard, listen, pageState, popup } = await startBackground({
     consent: undefined, settings: { ...aiHttpSettings, autoImport: true }, library: [{ ...libraryEntry, metaCheckedAt: undefined }],
   });
   expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
@@ -2036,6 +2080,11 @@ it("keeps an undecided install silent and ignores now-playing observations", asy
   await vi.advanceTimersByTimeAsync(1100);
   expect(fetch).not.toHaveBeenCalled();
   expect(enrichKeyless).not.toHaveBeenCalled();
+  chrome.runtime.getContexts.mockResolvedValueOnce([]);
+  expect(await dashboard({ type: "consent-update", global: "off", autoImport: false, allSites: false })).toEqual({ ok: true });
+  expect(chrome.offscreen.createDocument).toHaveBeenCalledExactlyOnceWith({
+    url: "offscreen.html", reasons: ["WEB_RTC"], justification: expect.any(String),
+  });
 });
 
 it("requires a new confirmation when the AI destination changes", async () => {

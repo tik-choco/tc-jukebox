@@ -50,6 +50,11 @@ import { createOverlayTabs } from "./overlay-tabs";
 import type { PlaybackOrigin } from "./tab-start";
 import { syncAllSites } from "./all-sites";
 import { deleteExtensionDatabases } from "./clear-data";
+import { createAiSongManager, songReferencePatch } from "./ai-songs";
+import { AI_SONG_ID, isAiSongTrack, publicMusicLibrary } from "../shared/ai-songs";
+import { isAiSongDashboardRequest, isAiSongInternalRequest } from "../shared/ai-song-messages";
+import type { AiSongContextReply, AiSongContextRequest, AiSongDashboardRequest, AiSongInternalRequest, AiSongReply } from "../shared/ai-song-messages";
+import type { LocalAudioEvent } from "../shared/local-audio";
 
 declare const __DEV__: boolean;
 
@@ -126,7 +131,14 @@ function errorResult(error: unknown): Extract<DashboardResult, { ok: false }> {
 
 async function save(patch: Partial<LocalData>, fromVault = false): Promise<void> {
   const previousLibrary = local.library;
+  const previousSongs = local.aiSongs;
   if (!fromVault) patch = preparePersistencePatch(local, patch);
+  if (fromVault && patch.aiSongs) {
+    for (const id of Object.keys(patch.aiSongs.deleted)) {
+      if (local.player.queue.some(track => track.localAudioId === id)) await player.removeLocalTrack(id);
+    }
+    patch = { ...patch, ...songReferencePatch({ ...local, ...patch }, patch.aiSongs) };
+  }
   if (fromVault && patch.settings) {
     const settings = patch.settings;
     if (settings.overlayEnabled !== local.settings.overlayEnabled
@@ -141,6 +153,13 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
   }
   await writeLocal(patch);
   local = { ...local, ...patch };
+  if (fromVault && patch.aiSongs) {
+    for (const song of Object.values(previousSongs?.items ?? {})) {
+      if (song.visibility === "friends" && patch.aiSongs.items[song.id]?.visibility !== "friends") {
+        void chrome.runtime.sendMessage({ target: "offscreen", type: "ai-song-revoke", id: song.id }).catch(() => {});
+      }
+    }
+  }
   if (!fromVault && changesVaultData(patch)) {
     for (const port of vaultPorts) {
       try { port.postMessage({ type: "vault-data-changed" }); } catch { vaultPorts.delete(port); }
@@ -160,8 +179,35 @@ const player = createPlayerController({
   save,
   changed: queueOverlayState,
   runSerialized: enqueue,
+  ensureOffscreen: syncOffscreen,
   resolveVideo: track => resolveYouTubeId(track.artist, track.title),
 });
+
+const aiSongs = createAiSongManager({
+  run, getData: () => local, save, ensureOffscreen: syncOffscreen, isCurrent: () => dataGeneration,
+  play: track => player.playLocalTrack(track), remove: id => player.removeLocalTrack(id),
+  send: request => chrome.runtime.sendMessage(request),
+});
+
+async function aiSongContext(request: AiSongContextRequest): Promise<AiSongContextReply> {
+  // Playback can request metadata while the serialized writer awaits the offscreen load.
+  const data = local;
+  if (!data) return { ok: false };
+  if (request.scope === "song") {
+    if (typeof request.id !== "string" || !AI_SONG_ID.test(request.id)) return { ok: false };
+    return { ok: true, song: data.aiSongs?.items[request.id] };
+  }
+  const enabled = hasAiConsent(data);
+  if (request.scope === "sharing") {
+    const ids = enabled ? Object.values(data.aiSongs?.items ?? {}).filter(song => !song.source && song.visibility === "friends").map(song => song.id) : [];
+    return { ok: true, sharing: { enabled, ids } };
+  }
+  if (request.scope !== "ai") return { ok: false };
+  const { ai } = data.settings;
+  const httpAllowed = enabled && (ai.mode !== "http" || await requireAiHost(ai.baseUrl).then(() => true, () => false));
+  return { ok: true, ai: { settings: { ai: enabled && httpAllowed ? ai : { ...ai, apiKey: "" } },
+    consent: data.consent, aiConsent: data.aiConsent, httpAllowed } };
+}
 
 const panelReadyWaiters = new Set<() => void>();
 let pendingPanelStarts = 0;
@@ -414,7 +460,7 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
       });
       await chrome.offscreen.createDocument({
         url: "offscreen.html", reasons: [chrome.offscreen.Reason.WEB_RTC],
-        justification: "WebRTC でピアの共有曲を受け取るため",
+        justification: "WebRTC でピアに接続し、共有と保管庫の同期を維持するため",
       });
       context = await findOffscreen();
     }
@@ -444,7 +490,8 @@ async function publish(force = false): Promise<void> {
     await chrome.storage.session.set({ nodeId: local.nodeId });
   }
   const share = local.consent.global === "share";
-  const tracks = share ? local.library.filter(({ shared, track }) => shared && (track.youtubeId || track.spotifyId)).slice(0, MAX_SHARED_TRACKS)
+  const publicLibrary = share ? publicMusicLibrary(local.library) : [];
+  const tracks = share ? publicLibrary.filter(({ shared, track }) => shared && (track.youtubeId || track.spotifyId)).slice(0, MAX_SHARED_TRACKS)
     .map((entry) => {
       const { durationSec: _duration, ...track } = toWireTrack(entry.track);
       return { track, rating: entryRating(entry) };
@@ -459,7 +506,7 @@ async function publish(force = false): Promise<void> {
   }
   const message: PublishMessage = {
     target: "offscreen", type: "publish", nodeId: local.nodeId!,
-    global: local.consent.global, profile: tasteProfile(share ? local.library : []), rev: share ? revision!.rev : 0, tracks,
+    global: local.consent.global, profile: tasteProfile(publicLibrary), rev: share ? revision!.rev : 0, tracks,
     ...(local.settings.ai.mode === "room" && hasAiConsent(local) ? { aiRoomId: local.settings.ai.roomId } : {}),
   };
   const serialized = JSON.stringify(message);
@@ -562,9 +609,9 @@ function cancelMetadata(): void {
 }
 
 function metadataAllowed(entry: LocalLibraryEntry): boolean {
-  return entry.metadataPermission === "manual"
+  return !isAiSongTrack(entry.track) && (entry.metadataPermission === "manual"
     || (entry.metadataPermission === "explicit" && !!local.consent)
-    || (entry.metadataPermission === "auto" && local.consent?.autoImport === true);
+    || (entry.metadataPermission === "auto" && local.consent?.autoImport === true));
 }
 
 function entryJobKey(entry: LibraryEntry): string {
@@ -572,7 +619,7 @@ function entryJobKey(entry: LibraryEntry): string {
 }
 
 function entryKeys(entry: LibraryEntry): string[] {
-  return [...trackKeys(entry.track), ...(entry.aliasKeys ?? [])];
+  return isAiSongTrack(entry.track) ? [entry.track.id] : [...trackKeys(entry.track), ...(entry.aliasKeys ?? [])];
 }
 
 function mergeAliasKeys(...keys: string[][]): string[] {
@@ -1302,6 +1349,7 @@ async function updateSettings(patch: Partial<Settings>, confirmAi: boolean = fal
   const taggingChanged = settings.aiTaggingEnabled !== local.settings.aiTaggingEnabled;
   if (aiChanged) {
     aiQueue.cancel();
+    aiSongs.stopActive();
     const sameRoom = settings.ai.mode === "room" && local.settings.ai.mode === "room" && settings.ai.roomId === local.settings.ai.roomId;
     updates.aiStatus = sameRoom ? { ...local.aiStatus, providers: local.aiStatus?.providers ?? [], running: false, error: undefined }
       : { providers: [], ...(settings.ai.mode === "room" ? { roomStatus: "connecting" } : {}) };
@@ -1342,7 +1390,7 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
   };
   if (!previous) updates.aiConsent = undefined;
   if (newShare && request.shareLibrary === "all") {
-    updates.library = local.library.map(entry => ({ ...entry, shared: !entry.disliked }));
+    updates.library = local.library.map(entry => ({ ...entry, shared: !entry.disliked && !isAiSongTrack(entry.track) }));
   }
   if (request.global === "off") {
     nearby.clear();
@@ -1383,6 +1431,7 @@ async function clearData(): Promise<void> {
   spotifyError = undefined;
   dataGeneration++;
   aiQueue.cancel();
+  aiSongs.stopActive();
   aiDiscovery.abort();
   aiDiscovery = new AbortController();
   cancelMetadata();
@@ -1504,7 +1553,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
           ...entry,
           liked: disliked ? false : patch.liked ?? entry.liked,
           disliked,
-          shared: patch.shared ?? entry.shared,
+          shared: !isAiSongTrack(entry.track) && (patch.shared ?? entry.shared),
           ...(typeof patch.friendHidden === "boolean" ? { friendHidden: patch.friendHidden } : {}),
           track: patch.tags ? { ...entry.track, tags: normalizeTags(patch.tags) } : entry.track,
         };
@@ -1749,7 +1798,7 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult) => void) => {
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | AiSongReply | AiSongContextReply) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1773,6 +1822,11 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     return true;
   }
   if (sender.id !== chrome.runtime.id || message?.target !== "background") return;
+  if (message.type === "ai-song-context") {
+    if (sender.url !== offscreenUrl || sender.tab) return;
+    void aiSongContext(message).then(reply, () => reply({ ok: false }));
+    return true;
+  }
   if (message.type === "vault-snapshot" || message.type === "vault-apply") {
     if (sender.url !== offscreenUrl || sender.tab) return;
     void run(async () => {
@@ -1782,10 +1836,22 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     return true;
   }
   if (sender.url === offscreenUrl) {
+    if (!sender.tab && isAiSongInternalRequest(message)) {
+      void aiSongs.internal(message).then(reply, error => reply(errorResult(error)));
+      return true;
+    }
+    if (message.type === "local-audio-event") {
+      enqueue(() => player.handleLocal(message as unknown as LocalAudioEvent));
+      return;
+    }
     enqueue(() => handleOffscreen(message as OffscreenEvent, sender.documentId));
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (page === dashboardUrl && isAiSongDashboardRequest(message)) {
+    void aiSongs.dashboard(message).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
   if (page === panelUrl && message.type === "open-dashboard" && message.welcome === true) {
     void run(() => openDashboard("#welcome")).then(() => reply({ ok: true }), error => reply(errorResult(error)));
     return true;
