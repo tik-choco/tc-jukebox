@@ -6,7 +6,8 @@ import { trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type {
   AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
-  FriendOffscreenRequest, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PublishMessage, YoutubeInbound, YoutubeState,
+  FriendOffscreenRequest, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
+  PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound, YoutubeState,
 } from "../shared/messages";
 import type { FriendOffscreenCommand, FriendReply } from "../shared/friends";
 import { MAX_FRIEND_NAME } from "../shared/friends";
@@ -29,6 +30,7 @@ import { startDevReload } from "./dev-reload";
 import { createAiQueue, requireAiHost } from "./ai-queue";
 import { friendShare, recommendationsWithFriends } from "./friends";
 import { createMixManager } from "./mixes";
+import { createOverlayTabs } from "./overlay-tabs";
 
 declare const __DEV__: boolean;
 
@@ -36,6 +38,7 @@ typeof __DEV__ !== "undefined" && __DEV__ && startDevReload();
 
 const dashboardUrl = chrome.runtime.getURL("dashboard.html");
 const panelUrl = chrome.runtime.getURL("player.html");
+const popupUrl = chrome.runtime.getURL("popup.html");
 const offscreenUrl = chrome.runtime.getURL("offscreen.html");
 const peerExpiryAlarm = "peer-expiry";
 const metadataAlarm = "metadata-enrichment";
@@ -43,7 +46,9 @@ const metadataBatchSize = 3;
 const nowPlayingHistorySize = 200;
 const nowPlayingEventPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const overlays = new Set<chrome.runtime.Port>();
+const overlayTabs = createOverlayTabs();
 const panels = new Set<chrome.runtime.Port>();
+const popups = new Map<chrome.runtime.Port, number | undefined>();
 const youtubePorts = new Map<number, chrome.runtime.Port>();
 const youtubeListening = new Map<number, {
   tracker: ListeningTracker; videoId?: string; position?: number;
@@ -146,12 +151,32 @@ const aiQueue = createAiQueue({
 const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
 
 function queueOverlayState(): void {
-  if (stateQueued || (!overlays.size && !panels.size)) return;
+  if (stateQueued || (!overlays.size && !panels.size && !popups.size)) return;
   stateQueued = true;
   enqueue(async () => {
     stateQueued = false;
+    notifyPopupState();
     await sendOverlayState();
   });
+}
+
+function isTabId(id: unknown): id is number {
+  return typeof id === "number" && Number.isInteger(id) && id >= 0;
+}
+
+function connectPopup(port: chrome.runtime.Port): void {
+  popups.set(port, undefined);
+  port.onMessage.addListener((message: { type?: string; tabId?: number } | null) => {
+    if (message?.type === "popup-watch" && isTabId(message.tabId)) popups.set(port, message.tabId);
+  });
+  port.onDisconnect.addListener(() => popups.delete(port));
+}
+
+function notifyPopupState(tabId?: number): void {
+  for (const [port, watchedTabId] of popups) {
+    if (tabId !== undefined && tabId !== watchedTabId) continue;
+    try { port.postMessage({ type: "popup-state-changed" }); } catch { popups.delete(port); }
+  }
 }
 
 function postOverlay(port: chrome.runtime.Port, message: OverlayOutbound): void {
@@ -173,13 +198,17 @@ function overlaySenderSite(sender: chrome.runtime.MessageSender | undefined): st
   if (host && (sender.url === undefined || overlaySiteFromUrl(sender.url) === host)) return host;
 }
 
-async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<void> {
-  const state = await player.view({
+function playerView() {
+  return player.view({
     peers: local.peers,
     onlinePeerIds: new Set(local.onlinePeerIds),
     network: local.network,
     overlayEnabled: local.settings.overlayEnabled,
   });
+}
+
+async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<void> {
+  const state = await playerView();
   if (!ports) {
     for (const port of panels) postPanel(port, { type: "state", state, queue: local.player.queue });
   }
@@ -194,7 +223,8 @@ async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<
     };
     const host = overlaySenderSite(port.sender);
     const siteHidden = host !== undefined && local.settings.overlayHiddenSites.includes(host);
-    postOverlay(port, { type: "state", state, siteHidden, inPagePlayback: local.settings.inPagePlayback, overlayUi: local.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, overlayPlayback: player.overlayState(tabId, port), page });
+    const tab = tabId === undefined ? undefined : await overlayTabs.ensure(tabId, local.overlayUiDefault);
+    postOverlay(port, { type: "state", state, siteHidden, tabHidden: tab?.hidden ?? false, inPagePlayback: local.settings.inPagePlayback, overlayUi: tab?.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, overlayPlayback: player.overlayState(tabId, port), page });
   }
 }
 
@@ -358,7 +388,8 @@ async function publishFriends(force = false): Promise<void> {
 }
 
 async function initialize(): Promise<void> {
-  local = await readLocal();
+  local = await readLocal({ migrateOverlayUi: true });
+  await overlayTabs.load();
   const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string }>(["pagePlaybackByTab", "nodeId"]);
   local.nodeId = session.nodeId;
   await chrome.storage.local.remove(["nodeId"]);
@@ -901,16 +932,6 @@ async function openDashboard(settingsHash = ""): Promise<void> {
   await chrome.tabs.create({ url: dashboardUrl + settingsHash });
 }
 
-async function openDashboardFromAction(tab?: chrome.tabs.Tab): Promise<void> {
-  const host = overlaySiteFromUrl(tab?.url);
-  let hash = "";
-  if (host) {
-    if (!local.settings.overlayEnabled) hash = "#settings-overlay";
-    else if (local.settings.overlayHiddenSites.includes(host)) hash = `#settings-overlay-site=${encodeURIComponent(host)}`;
-  }
-  await openDashboard(hash);
-}
-
 async function youtubeMessage(id: number, port: chrome.runtime.Port, message: YoutubeInbound, now: number): Promise<void> {
   if (youtubePorts.get(id) !== port) return;
   if (message.type === "yt-resolved") {
@@ -965,11 +986,28 @@ async function setOverlaySiteVisibility(host: string, hidden: boolean): Promise<
   return true;
 }
 
+async function setOverlayTabHidden(tabId: number, hidden: boolean): Promise<boolean> {
+  await overlayTabs.ensure(tabId, local.overlayUiDefault);
+  const changed = await overlayTabs.setHidden(tabId, hidden);
+  if (hidden) await player.overlayClose(tabId);
+  await sendOverlayState([...overlays].filter(port => port.sender?.tab?.id === tabId));
+  notifyPopupState(tabId);
+  return changed;
+}
+
 async function changeOverlayVisibility(port: chrome.runtime.Port, message: OverlayVisibilityRequest): Promise<void> {
   const { scope } = message;
-  if (scope !== "site" && scope !== "all") return;
+  if (scope !== "tab" && scope !== "site" && scope !== "all") return;
   const response = { type: "overlay-visibility-result", request: message.type, scope } as const;
   try {
+    if (!overlays.has(port)) return;
+    if (scope === "tab") {
+      const tabId = port.sender?.tab?.id;
+      if (tabId === undefined) throw new Error("このタブを確認できませんでした。");
+      const changed = await setOverlayTabHidden(tabId, message.type === "overlay-hide");
+      postOverlay(port, { ...response, ok: true, changed });
+      return;
+    }
     const host = overlaySenderSite(port.sender);
     if (!host || (message.type === "overlay-unhide" && message.host !== undefined && normalizeOverlaySite(message.host) !== host)) {
       throw new Error("ミニプレーヤーを切り替えるサイトを確認できませんでした。");
@@ -1009,8 +1047,10 @@ async function changeOverlayVisibility(port: chrome.runtime.Port, message: Overl
 
 function canPlayInPage(port: chrome.runtime.Port): boolean {
   const host = overlaySenderSite(port.sender);
+  const tabId = port.sender?.tab?.id;
   return overlays.has(port) && host !== undefined && local.settings.overlayEnabled
-    && !local.settings.overlayHiddenSites.includes(host) && port.sender?.tab?.id !== player.tabId;
+    && !local.settings.overlayHiddenSites.includes(host) && tabId !== undefined && !overlayTabs.get(tabId).hidden
+    && tabId !== player.tabId;
 }
 
 async function overlayMessage(port: chrome.runtime.Port, message: Exclude<OverlayInbound, OverlayAdd | OverlayVisibilityRequest>, observedAt: number): Promise<void> {
@@ -1051,8 +1091,12 @@ async function overlayMessage(port: chrome.runtime.Port, message: Exclude<Overla
       break;
     case "overlay-ui": {
       const ui = message.overlayUi;
-      if (ui && Number.isFinite(ui.x) && Number.isFinite(ui.y) && typeof ui.minimized === "boolean") {
-        await save({ overlayUi: { x: ui.x, y: ui.y, minimized: ui.minimized } });
+      if (id !== undefined && ui && Number.isFinite(ui.x) && Number.isFinite(ui.y) && typeof ui.minimized === "boolean") {
+        const overlayUiDefault = { x: ui.x, y: ui.y, minimized: ui.minimized };
+        await overlayTabs.setUi(id, overlayUiDefault);
+        await writeLocal({ overlayUiDefault });
+        local = { ...local, overlayUiDefault };
+        await sendOverlayState([...overlays].filter(overlay => overlay.sender?.tab?.id === id));
       }
       break;
     }
@@ -1113,7 +1157,7 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
   const settings = { ...local.settings };
   if (typeof patch.displayName === "string") settings.displayName = patch.displayName.trim().slice(0, 40) || defaultSettings.displayName;
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
-  for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground", "autoImport"] as const) {
+  for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground", "autoImport", "aiTaggingEnabled"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
   if (patch.inPagePlayback === "off" || patch.inPagePlayback === "on") settings.inPagePlayback = patch.inPagePlayback;
@@ -1129,6 +1173,7 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
     updates.overlayVisibilityTokens = tokens;
   }
   const aiChanged = settings.ai !== local.settings.ai;
+  const taggingChanged = settings.aiTaggingEnabled !== local.settings.aiTaggingEnabled;
   if (aiChanged) {
     aiQueue.cancel();
     const sameRoom = settings.ai.mode === "room" && local.settings.ai.mode === "room" && settings.ai.roomId === local.settings.ai.roomId;
@@ -1140,10 +1185,11 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
     updates.spotifyAuth = undefined;
   }
   await save(updates);
+  if (taggingChanged && !settings.aiTaggingEnabled) aiQueue.stopTagging();
   if (settings.inPagePlayback === "off") await player.overlayPlaybackDisabled();
   if (!settings.autoImport) youtubeListening.clear();
   enqueue(syncOffscreen);
-  if (aiChanged && settings.ai.mode !== "none") aiQueue.schedule();
+  if ((aiChanged || taggingChanged) && settings.aiTaggingEnabled && settings.ai.mode !== "none") aiQueue.schedule();
 }
 
 async function clearData(): Promise<void> {
@@ -1286,14 +1332,16 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
     case "settings-update":
       await updateSettings(message.settings);
       break;
+    case "overlay-hide":
     case "overlay-unhide": {
       const host = normalizeOverlaySite(message.host);
-      if (message.scope !== "site" || !host) throw new Error("再表示するサイトを確認できませんでした。");
-      await setOverlaySiteVisibility(host, false);
+      if (message.scope !== "site" || !host) throw new Error("表示設定を変更するサイトを確認できませんでした。");
+      await setOverlaySiteVisibility(host, message.type === "overlay-hide");
       break;
     }
     case "ai-tag-now":
       if (local.settings.ai.mode === "none") throw new Error("設定で AI の接続方式を選択してください。");
+      if (!local.settings.aiTaggingEnabled) throw new Error("設定で AI タグ付けを有効にしてください。");
       scheduleMetadataBatch(true);
       aiQueue.schedule();
       break;
@@ -1344,7 +1392,64 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
   });
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | NowPlayingListened | NowPlayingState | OpenPlayerPanel, sender, reply: (result: DashboardResult | NowPlayingResult | AiModelsResult) => void) => {
+async function popupMessage(message: PopupRequest): Promise<PopupStateResult | void> {
+  switch (message.type) {
+    case "popup-state": {
+      const { overlayEnabled, overlayHiddenSites, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled, ai } = local.settings;
+      return {
+        ok: true,
+        state: await playerView(),
+        tabHidden: isTabId(message.tabId) && overlayTabs.get(message.tabId).hidden,
+        settings: { overlayEnabled, overlayHiddenSites, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled, aiConfigured: ai.mode !== "none" },
+      };
+    }
+    case "popup-overlay": {
+      if (!isTabId(message.tabId) || typeof message.visible !== "boolean") break;
+      const tab = await chrome.tabs.get(message.tabId).catch(() => undefined);
+      const host = overlaySiteFromUrl(tab?.url);
+      if (!host) throw new Error("ミニプレーヤーを切り替えるサイトを確認できませんでした。");
+      if (message.scope === "tab") await setOverlayTabHidden(message.tabId, !message.visible);
+      else if (message.scope === "site") {
+        if (host !== message.host) throw new Error("表示中のサイトが変わりました。ポップアップを開き直してください。");
+        await setOverlaySiteVisibility(host, !message.visible);
+      }
+      else break;
+      return;
+    }
+    case "settings-update": {
+      if (!message.settings || typeof message.settings !== "object") break;
+      const { overlayEnabled, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled } = message.settings;
+      return updateSettings({ overlayEnabled, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled });
+    }
+    case "player-command":
+      if (["toggle", "next", "prev", "like"].includes(message.cmd)) return player.command(message.cmd);
+      break;
+    case "play":
+      if (message.source === "mix") return player.play("mix");
+      break;
+    case "open-dashboard":
+      return openDashboard(message.settings === true ? "#settings-overlay" : "");
+  }
+  throw new Error("ポップアップの操作を確認できませんでした。");
+}
+
+async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
+  switch (command) {
+    case "playback-toggle": return player.command("toggle");
+    case "playback-next": return player.command("next");
+    case "playback-prev": return player.command("prev");
+    case "toggle-overlay": {
+      const active = tab ?? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+      const id = active?.id;
+      if (!active || !isTabId(id)) return;
+      const hasSite = active.url !== undefined ? Boolean(overlaySiteFromUrl(active.url))
+        : [...overlays].some(port => port.sender?.tab?.id === id && overlaySenderSite(port.sender));
+      if (hasSite) await setOverlayTabHidden(id, !overlayTabs.get(id).hidden);
+    }
+  }
+}
+
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OpenPlayerPanel, sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult) => void) => {
   if (message?.type === "open-player-panel") {
     if (!overlaySenderSite(sender)) return;
     const windowId = sender.tab?.windowId;
@@ -1389,7 +1494,12 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     enqueue(() => handleOffscreen(message as OffscreenEvent, sender.documentId));
     return;
   }
-  if (sender.url?.split(/[?#]/, 1)[0] !== dashboardUrl) return;
+  const page = sender.url?.split(/[?#]/, 1)[0];
+  if (page === popupUrl) {
+    void run(() => popupMessage(message as PopupRequest)).then(result => reply(result ?? { ok: true }), error => reply(errorResult(error)));
+    return true;
+  }
+  if (page !== dashboardUrl) return;
   const request = message as DashboardRequest;
   if (request.type === "ai-probe-mistl" || request.type === "ai-models") {
     void dashboardAiModels(request).then(reply, () => reply({ ok: false, error: "AI のモデル一覧を取得できませんでした。" }));
@@ -1408,6 +1518,10 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.sender?.id !== chrome.runtime.id) return;
+  if (port.name === "popup" && port.sender.url?.split(/[?#]/, 1)[0] === popupUrl) {
+    connectPopup(port);
+    return;
+  }
   // Chrome's side panel connection has a document URL but no sender tab or frame ID.
   if (port.name === "player-panel" && port.sender.url === panelUrl && !port.sender.tab) {
     connectPanel(port);
@@ -1465,10 +1579,16 @@ chrome.runtime.onConnect.addListener((port) => {
     });
   }
 });
+// プリレンダリング等でタブが置き換わっても、タブごとのミニプレーヤーの状態を引き継ぐ (tabs 権限は不要)
+chrome.tabs.onReplaced?.addListener((addedTabId, removedTabId) => {
+  enqueue(() => overlayTabs.replace(removedTabId, addedTabId));
+});
 chrome.tabs.onRemoved.addListener((id) => {
   youtubePorts.delete(id);
   youtubeListening.delete(id);
+  for (const port of overlays) if (port.sender?.tab?.id === id) overlays.delete(port);
   enqueue(async () => {
+    await overlayTabs.remove(id);
     await player.tabRemoved(id);
     await setPagePlayback(id);
   });
@@ -1491,7 +1611,7 @@ chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === peerExpiryAlarm) enqueue(prunePeers);
   if (name === metadataAlarm) scheduleMetadataBatch(true);
 });
-chrome.action.onClicked.addListener(tab => enqueue(() => openDashboardFromAction(tab)));
+chrome.commands.onCommand.addListener((command, tab) => enqueue(() => shortcut(command, tab)));
 chrome.runtime.onStartup.addListener(() => enqueue(syncOffscreen));
 chrome.runtime.onInstalled.addListener(() => enqueue(syncOffscreen));
 enqueue(async () => {});

@@ -6,7 +6,7 @@ import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { emptyFriendState } from "../src/shared/friends";
-import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, YoutubeInbound } from "../src/shared/messages";
+import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
 import { defaultSettings } from "../src/shared/storage";
@@ -43,7 +43,8 @@ const libraryEntry: LibraryEntry = {
   track: youtubeTrack, liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 1, metaCheckedAt: 2,
 };
 const auth: SpotifyAuth = { accessToken: "access", refreshToken: "refresh", expiresAt: 0 };
-type DashboardInput<T extends DashboardRequest = DashboardRequest> = T extends DashboardRequest ? Omit<T, "target"> : never;
+type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
+type DashboardInput = WithoutTarget<DashboardRequest>;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -61,7 +62,7 @@ async function startBackground(
       get: vi.fn(async (name: string) => alarms[name] ? { periodInMinutes: alarms[name] } : undefined),
       create: vi.fn(), onAlarm: event<[{ name: string }]>(),
     },
-    action: { onClicked: event() },
+    commands: { onCommand: event<[string, chrome.tabs.Tab?]>() },
     offscreen: { closeDocument: vi.fn().mockResolvedValue(undefined) },
     permissions: { contains: vi.fn().mockResolvedValue(true) },
     runtime: {
@@ -69,7 +70,7 @@ async function startBackground(
       getURL: (path: string) => `chrome-extension://test/${path}`,
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | OpenPlayerPanel, chrome.runtime.MessageSender, (result: DashboardResult | NowPlayingResult) => void]>(),
+      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | OpenPlayerPanel, chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event(),
     },
     storage: {
@@ -86,6 +87,7 @@ async function startBackground(
     },
     tabs: {
       get: vi.fn().mockResolvedValue({ url: "https://www.youtube.com/watch?v=dummyVid001" }),
+      query: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockResolvedValue({ id: 101 }),
       onRemoved: event<[number]>(), onUpdated: event<[number, { url?: string; status?: string }, { url?: string }?]>(),
     },
@@ -99,6 +101,13 @@ async function startBackground(
       { ...request, target: "background" } as DashboardRequest,
       { id: "test", url: chrome.runtime.getURL("dashboard.html") },
       (result) => resolve(result as DashboardResult),
+    ));
+  }
+  function popup(request: WithoutTarget<PopupRequest>): Promise<DashboardResult | PopupStateResult> {
+    return new Promise(resolve => chrome.runtime.onMessage.emit(
+      { ...request, target: "background" } as PopupRequest,
+      { id: "test", url: chrome.runtime.getURL("popup.html") },
+      (result) => resolve(result as DashboardResult | PopupStateResult),
     ));
   }
   function listen(message: Partial<NowPlayingListened> = {}, url = "https://open.spotify.com/", id = "test"): Promise<NowPlayingResult> {
@@ -153,7 +162,7 @@ async function startBackground(
     chrome.runtime.onConnect.emit(port);
     return port.onMessage.emit;
   }
-  return { chrome, data, dashboard, listen, pageState, overlayTab, youtubeTab };
+  return { chrome, data, dashboard, popup, listen, pageState, overlayTab, youtubeTab };
 }
 
 beforeEach(() => {
@@ -418,6 +427,26 @@ it("never sends an AI request with AI disabled, including on an enrichment alarm
   expect(send).not.toHaveBeenCalled();
   expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message.type).filter(type => type !== "friend-publish")).toEqual(["publish"]);
   expect(data.library?.[0].aiCheckedAt).toBeUndefined();
+});
+
+it("pauses in-flight AI tagging from the popup and resumes with the same configuration", async () => {
+  const response = deferred<Response>();
+  const tagged = '{"tracks":[{"i":0,"tags":["j-pop"]}]}';
+  const request = vi.fn<typeof fetch>()
+    .mockReturnValueOnce(response.promise)
+    .mockResolvedValueOnce(aiCompletion(tagged));
+  vi.stubGlobal("fetch", request);
+  const { data, popup, dashboard } = await startBackground({ settings: aiHttpSettings, library: [libraryEntry] });
+  await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+  expect(await popup({ type: "settings-update", settings: { aiTaggingEnabled: false } })).toEqual({ ok: true });
+  expect(await dashboard({ type: "ai-tag-now" })).toMatchObject({ ok: false });
+  expect(data.settings?.ai).toEqual(aiHttpSettings.ai);
+  response.resolve(aiCompletion(tagged));
+  await vi.waitFor(() => expect(data.aiStatus?.running).toBe(false));
+  expect(data.library?.[0].aiCheckedAt).toBeUndefined();
+  expect(await popup({ type: "settings-update", settings: { aiTaggingEnabled: true } })).toEqual({ ok: true });
+  await vi.waitFor(() => expect(data.library?.[0].track.tags).toContain("j-pop"));
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 it("runs AI after keyless metadata, retries malformed JSON once, and reuses the ta cache", async () => {
@@ -918,7 +947,10 @@ it("keeps page snapshots tab-local and clears them on disappearance, tab close a
   expect(spotify.latestState()?.page).toBeUndefined();
   await pageState(spotifyPageTrack);
   chrome.tabs.onRemoved.emit(95);
-  await vi.waitFor(() => expect(spotify.latestState()?.page).toBeUndefined());
+  await vi.waitFor(async () => {
+    const { pagePlaybackByTab } = await chrome.storage.session.get();
+    expect(pagePlaybackByTab).not.toHaveProperty("95");
+  });
   chrome.tabs.onUpdated.emit(96, { url: "https://example.invalid/" });
   await vi.waitFor(() => expect(apple.latestState()?.page).toBeUndefined());
   expect(await chrome.storage.session.get()).toMatchObject({ pagePlaybackByTab: {} });
@@ -1212,19 +1244,19 @@ function dashboardMocks(chrome: Awaited<ReturnType<typeof startBackground>>['chr
 }
 
 it("focuses an already-open dashboard tab instead of creating another one", async () => {
-  const { chrome } = await startBackground();
+  const { chrome, popup } = await startBackground();
   const { tabs, windows } = dashboardMocks(chrome, { documentUrl: "chrome-extension://test/dashboard.html#settings", tabId: 41, windowId: 7 });
-  chrome.action.onClicked.emit();
-  await vi.waitFor(() => expect(tabs.update).toHaveBeenCalledWith(41, { active: true }));
+  expect(await popup({ type: "open-dashboard" })).toEqual({ ok: true });
+  expect(tabs.update).toHaveBeenCalledWith(41, { active: true });
   expect(windows.update).toHaveBeenCalledWith(7, { focused: true });
   expect(tabs.create).not.toHaveBeenCalled();
 });
 
 it("opens a new dashboard tab when none is open (other extension pages do not count)", async () => {
-  const { chrome } = await startBackground();
+  const { chrome, popup } = await startBackground();
   const { tabs } = dashboardMocks(chrome, { documentUrl: "chrome-extension://test/other.html", tabId: 3, windowId: 1 });
-  chrome.action.onClicked.emit();
-  await vi.waitFor(() => expect(tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html" }));
+  expect(await popup({ type: "open-dashboard" })).toEqual({ ok: true });
+  expect(tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html" });
   expect(tabs.update).not.toHaveBeenCalled();
 });
 
@@ -1364,30 +1396,102 @@ it("caps hidden hostnames at 200 and allows another one after restoring a saved 
   expect(data.settings?.overlayHiddenSites).toEqual([...sites.slice(1), "extra.example.test"]);
 });
 
-it("opens the existing dashboard on the relevant site setting from the toolbar", async () => {
-  const { chrome } = await startBackground({
-    settings: { ...defaultSettings, overlayHiddenSites: ["music.example.test"] },
-  });
+it("focuses settings in an existing dashboard from the popup", async () => {
+  const { chrome, popup } = await startBackground();
   const { tabs, windows } = dashboardMocks(chrome, { documentUrl: "chrome-extension://test/dashboard.html", tabId: 41, windowId: 7 });
-  chrome.action.onClicked.emit({ url: "https://music.example.test/listen" });
-  await vi.waitFor(() => expect(tabs.update).toHaveBeenCalledWith(41, {
-    active: true, url: "chrome-extension://test/dashboard.html#settings-overlay-site=music.example.test",
-  }));
+  expect(await popup({ type: "open-dashboard", settings: true })).toEqual({ ok: true });
+  expect(tabs.update).toHaveBeenCalledWith(41, {
+    active: true, url: "chrome-extension://test/dashboard.html#settings-overlay",
+  });
   expect(windows.update).toHaveBeenCalledWith(7, { focused: true });
   expect(tabs.create).not.toHaveBeenCalled();
 });
 
-it.each([
-  [{ url: "https://music.example.test/" }, "#settings-overlay"],
-  [{}, ""],
-])("routes a new dashboard from the toolbar when globally disabled (%o)", async (tab, hash) => {
-  const { chrome } = await startBackground({
-    settings: { ...defaultSettings, overlayEnabled: false, overlayHiddenSites: ["music.example.test"] },
-  });
+it("opens a new dashboard on settings from the popup", async () => {
+  const { chrome, popup } = await startBackground();
   const { tabs } = dashboardMocks(chrome);
-  chrome.action.onClicked.emit(tab);
-  await vi.waitFor(() => expect(tabs.create).toHaveBeenCalledWith({ url: `chrome-extension://test/dashboard.html${hash}` }));
+  expect(await popup({ type: "open-dashboard", settings: true })).toEqual({ ok: true });
+  expect(tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html#settings-overlay" });
 });
+
+it("saves popup settings centrally and keeps dashboard and overlay views in sync", async () => {
+  const { chrome, data, dashboard, overlayTab, popup } = await startBackground({ settings: aiHttpSettings });
+  const first = overlayTab(1, "https://music.example.test/first");
+  const second = overlayTab(2, "https://music.example.test/second");
+  const different = overlayTab(3, "https://other.example.test/");
+  chrome.tabs.get.mockResolvedValue({ url: "https://music.example.test/first" });
+  expect(await popup({ type: "popup-overlay", scope: "tab", tabId: 1, visible: false })).toEqual({ ok: true });
+  expect(await popup({ type: "popup-state", tabId: 1 })).toMatchObject({ tabHidden: true });
+  expect(await popup({ type: "popup-state", tabId: 2 })).toMatchObject({ tabHidden: false });
+  expect(await popup({ type: "popup-overlay", scope: "tab", tabId: 1, visible: true })).toEqual({ ok: true });
+  expect(await popup({ type: "popup-overlay", scope: "site", tabId: 1, host: "music.example.test", visible: false })).toEqual({ ok: true });
+  await vi.waitFor(() => {
+    expect(first.latestState()).toMatchObject({ siteHidden: true, tabHidden: false });
+    expect(second.latestState()).toMatchObject({ siteHidden: true, tabHidden: false });
+    expect(different.latestState()).toMatchObject({ siteHidden: false, tabHidden: false });
+  });
+  const quick = { overlayEnabled: false, inPagePlayback: "on", autoImport: false, shareByDefault: false, aiTaggingEnabled: false } as const;
+  for (const [key, value] of Object.entries(quick)) {
+    expect(await popup({ type: "settings-update", settings: { [key]: value } })).toEqual({ ok: true });
+  }
+  expect(data.settings).toMatchObject({ ...quick, ai: aiHttpSettings.ai });
+  const state = await popup({ type: "popup-state", tabId: 1 });
+  expect(state).toMatchObject({ settings: { ...quick, aiConfigured: true, overlayHiddenSites: ["music.example.test"] } });
+  if (state.ok && "settings" in state) expect(state.settings).not.toHaveProperty("ai");
+  await vi.waitFor(() => {
+    for (const tab of [first, second, different]) {
+      expect(tab.latestState()).toMatchObject({ inPagePlayback: "on", state: { overlayEnabled: false } });
+    }
+  });
+  expect(await dashboard({ type: "overlay-unhide", scope: "site", host: "music.example.test" })).toEqual({ ok: true });
+  expect(await dashboard({ type: "settings-update", settings: { overlayEnabled: true, autoImport: true } })).toEqual({ ok: true });
+  expect(await popup({ type: "popup-state", tabId: 1 })).toMatchObject({
+    settings: { overlayHiddenSites: [], overlayEnabled: true, autoImport: true, aiTaggingEnabled: false },
+  });
+});
+
+it("rejects scoped popup toggles when the site is unknown or has changed", async () => {
+  const { chrome, data, popup } = await startBackground();
+  chrome.tabs.get.mockResolvedValue({ url: "chrome://extensions/" });
+  const siteRequest = { type: "popup-overlay", scope: "site", tabId: 1, host: "example.test", visible: false } as const;
+  expect(await popup({ type: "popup-overlay", scope: "tab", tabId: 1, visible: false })).toMatchObject({ ok: false });
+  expect(await popup(siteRequest)).toMatchObject({ ok: false });
+  chrome.tabs.get.mockResolvedValue({ url: "https://different.example.test/" });
+  expect(await popup(siteRequest)).toMatchObject({ ok: false, error: expect.stringContaining("変わりました") });
+  expect(await popup({ type: "popup-state", tabId: 1 })).toMatchObject({ tabHidden: false });
+  expect(data.settings?.overlayHiddenSites ?? []).toEqual([]);
+});
+
+it("routes playback and active-tab shortcuts through the existing player and overlay state", async () => {
+  const { chrome, data, popup, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }, {
+    ...libraryEntry, liked: true, track: { id: "second fixture", title: "Second fixture", artist: "Artist", tags: [] },
+  }] });
+  const active = { id: 1, url: "https://example.test/" } as chrome.tabs.Tab;
+  const tab = overlayTab(1, active.url);
+  const other = overlayTab(2, active.url);
+  const command = async (name: string, invokedTab?: chrome.tabs.Tab) => {
+    chrome.commands.onCommand.emit(name, invokedTab);
+    await popup({ type: "popup-state" });
+  };
+  await command("playback-toggle");
+  expect(data.player).toMatchObject({ source: "mix", queueIndex: 0 });
+  expect(chrome.tabs.create).toHaveBeenCalledOnce();
+  expect(await popup({ type: "player-command", cmd: "like" })).toEqual({ ok: true });
+  const current = data.player?.queue[0];
+  expect(data.library?.find(entry => entry.track.id === current?.id)?.liked).toBe(false);
+  await command("playback-next");
+  expect(data.player?.queueIndex).toBe(1);
+  await command("playback-prev");
+  expect(data.player?.queueIndex).toBe(0);
+  await command("toggle-overlay", active);
+  expect(tab.latestState()).toMatchObject({ tabHidden: true });
+  expect(other.latestState()).toMatchObject({ tabHidden: false });
+  chrome.tabs.query.mockResolvedValue([{ id: active.id }]);
+  await command("toggle-overlay");
+  expect(chrome.tabs.query).toHaveBeenCalledWith({ active: true, lastFocusedWindow: true });
+  expect(tab.latestState()).toMatchObject({ tabHidden: false });
+});
+
 it("migrates the indistinguishable legacy false default to sharing on once and retains later opt-outs", async () => {
   const disliked = { ...libraryEntry, disliked: true, track: { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002" } };
   const first = await startBackground({ migrations: undefined, settings: { ...defaultSettings, shareByDefault: false }, library: [libraryEntry, disliked] });
@@ -1494,4 +1598,53 @@ it("marks a cleared library migrated before a new sharing opt-out and worker res
   const restarted = await startBackground(first.data);
   expect(restarted.data.library?.[0].shared).toBe(false);
   expect(restarted.chrome.storage.local.set.mock.calls.filter(([patch]) => patch.migrations)).toHaveLength(0);
+});
+
+
+it("isolates position/minimization, seeds new tabs from the latest commit and removes closed state", async () => {
+  const initial = { x: 20, y: 30, minimized: false };
+  const changed = { x: 200, y: 300, minimized: true };
+  const session: Record<string, unknown> = {};
+  const { chrome, data, overlayTab } = await startBackground({ overlayUi: initial }, {}, session);
+  expect(data.overlayUiDefault).toEqual(initial);
+  expect(data.overlayUi).toBeUndefined();
+  const first = overlayTab(1, "https://first.example.test/");
+  const second = overlayTab(2, "https://second.example.test/");
+  await vi.waitFor(() => expect(second.latestState()?.overlayUi).toEqual(initial));
+  first.postMessage.mockClear();
+  second.postMessage.mockClear();
+  first.onMessage.emit({ type: "overlay-ui", overlayUi: changed });
+  await vi.waitFor(() => expect(first.latestState()?.overlayUi).toEqual(changed));
+  expect(second.postMessage).not.toHaveBeenCalled();
+  expect(data.overlayUiDefault).toEqual(changed);
+  const third = overlayTab(3, "https://third.example.test/");
+  await vi.waitFor(() => expect(third.latestState()?.overlayUi).toEqual(changed));
+  expect((session.overlayTabs as Record<string, unknown>)["2"]).toMatchObject({ overlayUi: initial });
+  chrome.tabs.onRemoved.emit(1);
+  await vi.waitFor(() => expect(session.overlayTabs).not.toHaveProperty("1"));
+});
+
+it("persists tab hiding across reload/navigation and removes it only when the tab closes", async () => {
+  const session: Record<string, unknown> = {};
+  const { chrome, overlayTab } = await startBackground({}, {}, session);
+  const original = overlayTab(1, "https://first.example.test/");
+  const other = overlayTab(2, "https://other.example.test/");
+  await vi.waitFor(() => expect(other.latestState()).toBeDefined());
+  expect(await original.visibility({ type: "overlay-hide", scope: "tab" })).toMatchObject({ ok: true, changed: true });
+  expect(original.latestState()?.tabHidden).toBe(true);
+  expect(other.latestState()?.tabHidden).toBe(false);
+  original.onDisconnect.emit();
+  chrome.tabs.onUpdated.emit(1, { url: "https://next.example.test/", status: "loading" });
+  const navigated = overlayTab(1, "https://next.example.test/");
+  await vi.waitFor(() => expect(navigated.latestState()?.tabHidden).toBe(true));
+  navigated.onDisconnect.emit();
+  const reloaded = overlayTab(1, "https://next.example.test/");
+  await vi.waitFor(() => expect(reloaded.latestState()?.tabHidden).toBe(true));
+  expect(await reloaded.visibility({ type: "overlay-unhide", scope: "tab" })).toMatchObject({ ok: true, changed: true });
+  expect(reloaded.latestState()?.tabHidden).toBe(false);
+  await reloaded.visibility({ type: "overlay-hide", scope: "tab" });
+  chrome.tabs.onRemoved.emit(1);
+  await vi.waitFor(() => expect(session.overlayTabs).not.toHaveProperty("1"));
+  const fresh = overlayTab(1, "https://first.example.test/");
+  await vi.waitFor(() => expect(fresh.latestState()?.tabHidden).toBe(false));
 });

@@ -25,6 +25,7 @@ const bundles = [
     background: "src/background/index.ts",
     offscreen: "src/offscreen/offscreen.ts",
     dashboard: "src/dashboard/main.tsx",
+    popup: "src/popup/main.tsx",
     player: "src/panel/main.ts",
     "embed-frame": "src/embed-frame/main.ts",
   } },
@@ -72,7 +73,7 @@ async function validateDist() {
   const expectedCsp = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss: ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*";
   if (manifest.manifest_version !== 3 || manifest.background?.type !== "module" ||
       manifest.options_page !== "dashboard.html" || manifest.side_panel?.default_path !== "player.html" ||
-      !manifest.permissions?.includes("sidePanel") || !manifest.action || "default_popup" in manifest.action ||
+      !manifest.permissions?.includes("sidePanel") || !manifest.permissions?.includes("activeTab") || manifest.action?.default_popup !== "popup.html" ||
       manifest.content_security_policy?.extension_pages !== expectedCsp) {
     throw new Error("Manifest V3 の設定を確認してください。");
   }
@@ -80,7 +81,7 @@ async function validateDist() {
   if (!overlayResources?.use_dynamic_url || !overlayResources.matches?.includes("<all_urls>") || manifest.permissions.includes("tabs")) {
     throw new Error("ページ内プレーヤーの公開設定を確認してください。");
   }
-  const pages = [manifest.options_page, manifest.side_panel.default_path, "offscreen.html", "embed-frame.html"];
+  const pages = [manifest.options_page, manifest.side_panel.default_path, manifest.action.default_popup, "offscreen.html", "embed-frame.html"];
   const references = new Set([
     ...pages,
     manifest.background.service_worker,

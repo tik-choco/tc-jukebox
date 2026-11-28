@@ -36,6 +36,7 @@ export function createAiQueue(deps: QueueDeps) {
   let mixRequests = new AbortController();
   let pending = Promise.resolve();
   const data = deps.getData;
+  const taggingEnabled = () => data().settings.aiTaggingEnabled;
 
   function serialize<T>(task: () => Promise<T>): Promise<T> {
     const next = pending.then(task);
@@ -182,7 +183,7 @@ export function createAiQueue(deps: QueueDeps) {
   }
 
   async function processBatch(entries: LibraryEntry[], settings: AiSettings, signal: AbortSignal): Promise<boolean> {
-    const isCurrent = () => !signal.aborted && data().settings.ai === settings;
+    const isCurrent = () => !signal.aborted && taggingEnabled() && data().settings.ai === settings;
     const plan = await deps.run(async () => {
       if (!isCurrent()) return;
       const batch: LibraryEntry[] = [];
@@ -243,12 +244,16 @@ export function createAiQueue(deps: QueueDeps) {
       return error instanceof InvalidAiResponseError;
     } finally {
       await deps.run(async () => {
-        if (isCurrent() && data().aiStatus?.running) await deps.save({ aiStatus: { ...data().aiStatus!, running: false } });
+        // The request queue is still held here, including when tagging was just disabled.
+        if (data().settings.ai === settings && data().aiStatus?.running) {
+          await deps.save({ aiStatus: { ...data().aiStatus!, running: false } });
+        }
       });
     }
   }
 
   function schedule(): void {
+    if (!taggingEnabled()) return;
     requested = true;
     if (active) return;
     const controller = new AbortController();
@@ -260,8 +265,8 @@ export function createAiQueue(deps: QueueDeps) {
           settings: data().settings.ai,
           batches: aiBatches(data().library.filter((entry) => entry.metaCheckedAt !== undefined)),
         }));
-        if (settings.mode === "none") return;
-        const isCurrent = () => !controller.signal.aborted && data().settings.ai === settings;
+        if (settings.mode === "none" || !taggingEnabled()) return;
+        const isCurrent = () => !controller.signal.aborted && taggingEnabled() && data().settings.ai === settings;
         await processNames(isCurrent);
         for (const batch of batches) {
           const proceed = await serialize(() => processBatch(batch, settings, controller.signal));
@@ -275,9 +280,13 @@ export function createAiQueue(deps: QueueDeps) {
     });
   }
 
-  return { schedule, requestMix, cancel: () => {
+  function stopTagging(): void {
     requested = false;
     active?.abort();
+  }
+
+  return { schedule, requestMix, stopTagging, cancel: () => {
+    stopTagging();
     mixRequests.abort();
     mixRequests = new AbortController();
   } };

@@ -9,7 +9,7 @@ export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
 export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}`;
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select";
-export type OverlayVisibilityScope = "site" | "all";
+export type OverlayVisibilityScope = "tab" | "site" | "all";
 
 export type OverlayVisibilityRequest =
   | { type: "overlay-hide"; scope: OverlayVisibilityScope }
@@ -74,6 +74,7 @@ export interface OverlayState {
   type: "state";
   state: PlayerView;
   siteHidden: boolean;
+  tabHidden?: boolean;
   inPagePlayback: Settings["inPagePlayback"];
   isPlayerTab?: boolean;
   overlayPlayback?: { key: string; error?: boolean; ready?: boolean; wantsPlay?: boolean; playRequest?: number };
@@ -82,6 +83,18 @@ export interface OverlayState {
 }
 
 export type DashboardResult = { ok: true } | { ok: false; error: string };
+export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "inPagePlayback" |
+  "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean };
+export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean } |
+  Extract<DashboardResult, { ok: false }>;
+export type PopupRequest = { target: "background" } & (
+  | { type: "popup-state"; tabId?: number }
+  | ({ type: "popup-overlay"; tabId: number; visible: boolean } & ({ scope: "tab" } | { scope: "site"; host: string }))
+  | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured">> }
+  | { type: "player-command"; cmd: "toggle" | "next" | "prev" | "like" }
+  | { type: "play"; source: "mix" }
+  | { type: "open-dashboard"; settings?: boolean }
+);
 export type AiModelsResult = { ok: true; models: string[] } | Extract<DashboardResult, { ok: false }>;
 export type OverlayVisibilityResult = {
   type: "overlay-visibility-result";
@@ -212,7 +225,7 @@ export type DashboardRequest = { target: "background" } & (
   | { type: "enrich"; trackId: string }
   | { type: "play"; source: PlaySource; index?: number; trackId?: string }
   | { type: "settings-update"; settings: Partial<Settings> }
-  | { type: "overlay-unhide"; scope: "site"; host: string }
+  | { type: "overlay-hide" | "overlay-unhide"; scope: "site"; host: string }
   | { type: "ai-probe-mistl" }
   | { type: "ai-models"; baseUrl: string; apiKey?: string }
   | { type: "ai-tag-now" }
