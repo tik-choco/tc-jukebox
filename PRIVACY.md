@@ -1,6 +1,6 @@
 # TC Jukebox プライバシーポリシー
 
-最終更新日: 2026年11月28日
+最終更新日: 2026年11月29日
 
 TC Jukebox（以下「本拡張機能」）は、好みの近い利用者どうしで音楽の情報を P2P（端末どうしの直接通信）で交換し、新しい曲の発見と再生を助ける Chrome / Edge 用の拡張機能です。
 本拡張機能の運営者（tik-choco）は**中央サーバーを持たず、利用者のデータを受け取ったり、保存したり、販売したりしません**。データは原則として利用者の端末の中に保存されます。
@@ -26,6 +26,7 @@ TC Jukebox（以下「本拡張機能」）は、好みの近い利用者どう�
 | フレンド用の表示名・DID（公開鍵から作る識別子）とその秘密鍵、フレンドとの共有鍵、招待の秘密値 | フレンドの認証と暗号化通信 | 端末内（秘密鍵と共有鍵は外部へ送りません） |
 | AI の接続先と API キー（設定した場合） | AI によるタグ付け・作曲など | 端末内（API キーは暗号化されずにブラウザーのプロファイル内に保存されます） |
 | AI で作った音声と曲名・プロンプト・モデル・公開範囲 | 拡張機能での再生・利用者が有効にした保管庫への同期 | 端末内。保管庫を有効にすると暗号化して同期します |
+| GLOBAL で受け取る AI 曲の曲名・形式・サイズ・長さ・一時的な公開 ID と音声 | 利用者が選んだ曲の試聴 | セッション中のメモリのみ。音声は試聴の操作時に取得します |
 | Spotify のアクセストークン（連携した場合） | Spotify の上位曲の取り込み | 端末内 |
 | mistvault のコード（有効にした場合） | 暗号化バックアップと同期 | 端末内 |
 
@@ -38,10 +39,16 @@ TC Jukebox（以下「本拡張機能」）は、好みの近い利用者どう�
 「はじめに」または設定で選んだ参加方法に従います。
 
 - **参加しない**: GLOBAL ルームには接続しません。
-- **受け取るだけ**: GLOBAL ルームに接続し、他の利用者に共有リストを要求するメッセージだけを送ります。自分の曲・評価・好みのベクトル・座標は送りません。
+- **受け取るだけ**: GLOBAL ルームに接続して共有リストを要求し、利用者が AI 曲の「試聴」を押した場合はその音声の断片を要求します。
 - **匿名で共有**: 次の情報を GLOBAL ルームの他の利用者に送ります。
   - 送るもの: 「匿名で共有」にした曲の曲名・アーティスト・タグ・YouTube / Spotify の ID・アートワークの URL・評価、好みのベクトルと座標、共有リストの版番号と曲数。
   - 送らないもの: 表示名・DID・再生履歴・再生日時・取り込み元・閲覧中のページ。
+
+AI 曲の「GLOBAL に公開 (匿名)」は曲ごとの確認と同意で有効になります。既定はオフで、自作の 12 MiB 以下の曲が対象です。GLOBAL が「匿名で共有」の間、曲名・音声形式・サイズ・長さと音声を相手に送り、通信のためにセッションごとのランダムな公開 ID を使います。プロンプト・モデル名・作成日時・DID・表示名・音声のハッシュ・端末内の AI 曲 ID は送信項目に含みません。
+
+受け取った AI 曲は試聴専用です。内容は確認されていません。拡張機能内での保存やライブラリ追加はできず、履歴・聴取記録・おすすめ・プレイリスト・保管庫同期にも入りません。目録と試聴用音声はメモリだけに保持し、セッション終了、GLOBAL 停止、同意の変更、データの全削除で破棄します。曲を隠す操作はこの端末のセッション中に反映します。
+
+公開をやめると配信を停止しますが、相手は音声を録音・保存できるため回収はできません。同じ音声を取得した人や、この曲を共有したフレンドは、あなたの GLOBAL 上の参加を見分けられる可能性があります。
 
 注意事項:
 
@@ -132,6 +139,7 @@ GitHub の Issues（https://github.com/tik-choco/tc-jukebox/issues）でお問�
 TC Jukebox does not operate a central server and never receives, sells, or shares your data. Your library, ratings, play counts, playlists, and settings stay in your browser.
 Nothing is sent to the GLOBAL peer-to-peer room, no now-playing information is read, and nothing is sent to AI providers until you choose in the onboarding screen.
 If you choose "share anonymously", song metadata, ratings, and a taste vector are sent to other peers without your name or DID; peers can see your IP address because WebRTC is used.
+GLOBAL publication of an AI song additionally requires consent for that song and defaults to off. Eligible self-created songs send their title, format, size, duration, audio, and a random session ID. People receiving the same audio, including friends, may recognize you. Recipients can record or save audio outside the extension, so publication cannot be recalled. Received GLOBAL AI songs are preview-only within the extension and remain in session memory without entering the library, history, listening records, recommendations, playlists, or vault sync.
 Approved friends receive your display name, DID, and library (excluding disliked or hidden songs), encrypted with AES-GCM.
 Song titles and artist names are sent to the iTunes Search API, MusicBrainz, and YouTube search to complete metadata. AI, Spotify, and mistvault backup are optional and off until you enable them.
 You can stop sharing, remove friends, and erase all local data at any time from the dashboard. Contact: https://github.com/tik-choco/tc-jukebox/issues

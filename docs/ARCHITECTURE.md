@@ -154,7 +154,7 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 - `trackKeys` の正規化された曲名・アーティストキー、YouTube ID、Spotify ID で既存曲を探す。一致時は `plays` と `lastPlayedAt` を更新する。新規時は liked=false、plays=1、shared=settings.shareByDefault として追加し、`source` にサイト名を保存する。推薦再計算と publish は既存の更新経路を使う。
 
 ### background ⇄ offscreen (`chrome.runtime.sendMessage`、`target` で宛先を区別)
-- bg → off: `{ target: "offscreen", type: "publish", nodeId, global, profile, rev, tracks, aiRoomId? }`。GLOBAL の曲と好みを渡すのは `share` の場合。
+- bg → off: `{ target: "offscreen", type: "publish", nodeId, global, profile, rev, tracks, globalAiSongs?, aiRoomId? }`。GLOBAL の曲と好みを渡すのは `share` の場合。
 - off → bg: `{ target: "background", type: "net-status", status }`、`"peer-hello"` {id, profile, rev, count}、`"peer-list"` {id, rev, tracks}、`"peer-aoi"` {id, nearby}、`"peer-left"` {id}、`"offscreen-ready"`、`"offscreen-identity"` {did}
 - bg → off: `"ai-request"` {nodeId, roomId, messages, model?}。応答は `{ ok: true, content }` または定型エラー付きの `{ ok: false, error }`。
 - off → bg: `"ai-providers"` {roomId, roomStatus, providers: {peerId, models}[]}。background は設定中のルームの情報だけを保存する。
@@ -261,10 +261,20 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - `message.audio.data`、`message.content` の音声要素、文字列中の音声 data URL から base64 を取り出す。MP3、WAV、OGG、FLAC、M4A をヘッダーで判別し、32 MiB 以下を受け付ける。HTTPS URL のみの応答には理由を表示し、未対応の応答にはキーと型だけを表示する。プロンプト・応答値・API キーはログに出さない。
 - 音声は SHA-256 に基づく `f:<sha256>`、曲メタデータは `ai:<sha256>` をキーとして保存する。mistvault のメインスナップショットに曲情報と墓標、添付スロットに暗号化した音声を含める。同期時は更新日時と墓標を比較し、墓標が同時刻の場合は削除を優先する。添付上限 (32 MiB から暗号化用の余裕 64 KiB を引いた値) や mistl の制限で送れない音声は IndexedDB に残る。同期済みの表示は保管庫の確認済み添付とメタデータの版に基づく。
 - `Track.localAudioId` のある曲は `local` 出力へ送り、`WEB_RTC` で作成した常駐 offscreen document の単一の `<audio>` で再生する。無音が続いても同じ document が共有と保管庫同期を維持し、サイドパネルを開閉してもこの出力を使う。ライブラリ・プレイリストは同じ音声 ID を参照する。曲の削除は参照と一覧項目を外して墓標を作る。
-- 既定の `private` と受信曲は自分の端末間の保管庫同期のみ。AI 曲は GLOBAL の曲一覧・好みプロファイル、一般のフレンドライブラリ、外部の曲情報補完・AI タグ付けから除外する。現行 AI 同意のある自作曲だけ `friends` に設定できる。
+- `visibility` は既定の `private` と `friends` を維持し、GLOBAL 用の `globalShare?: true` を独立して保持する。受信曲 (`source` あり) では `globalShare` を除去する。保管庫のスナップショット・検証・同期は明示された値を保持し、未設定の曲はオフのまま扱う。一般の GLOBAL 曲一覧・好みプロファイル、フレンドライブラリ、外部の曲情報補完・AI タグ付けから AI 曲を除外する。現行 AI 同意のある自作曲だけ `friends` に設定できる。
 - `friends` の音声は曲ごとの AES-GCM 256 ビット鍵で暗号化する。mistlib のノードストレージへ暗号文を置き、認証済みペアルームで曲情報・SHA-256・CID・鍵を送る。受け手は CID 取得を試み、取得できない場合はペアルームの順序付き再送で受け取る。48 KiB の論理チャンクは暗号化と base64 後も 64 KiB に収めるため 24 KiB の断片で送る。保存前に復号、サイズ、SHA-256、マジックバイトを照合する。切断で未完了の転送を破棄する。公開範囲を戻すと既知の宛先に `ai-song-revoke` を送る。相手が受信済みのデータの消去は保証できない。 [mistlib の共有ストレージとメッセージ上限](https://github.com/tik-choco-lab/mistlib#features)
 - 受信 offer の受付は送信者ごとに直列化し、同じ送信者・曲の処理中の版は一つに絞る。CID 取得中と分割受信中を合わせて全体 64 MiB、送信者ごとに 32 MiB の音声を予約し、暗号化に伴う 28 バイトも転送ごとに計上する。分割受信のバッファは最初の有効な断片を受け取ってから確保する。
 - mistlib 0.7.3-beta.6 の WASM ストレージはノード内を確認し、見つからないブロックを参加中のルームの接続経由で探す。取得には到達できるピアが対象ブロックを保持している必要がある。CID 取得は 10 秒を目安に分割転送へ切り替える。WASM 側で進行中の取得は終了まで受信枠に計上するため、空き容量によって分割転送の開始を待つ場合がある。暗号鍵は認証済みペアルームでのみ受け渡す。 [WASM のストレージリゾルバ](https://github.com/tik-choco-lab/mistlib/blob/v0.7.3-beta.6/mistlib-wasm/src/storage/resolver.rs#L14-L24) · [ローカル参照とピア取得](https://github.com/tik-choco-lab/mistlib/blob/v0.7.3-beta.6/mistlib-core/src/storage/engine.rs#L539-L565)
+
+### GLOBAL の AI 曲公開と試聴
+
+- `consent.global === "share"`、曲ごとの `globalShare === true`、自作 (`source` なし)、12 MiB 以下をすべて満たす曲だけ公開する。外れた時点で配信を停止して目録の `rev` を増やす。公開 ID は `g:` と 128 ビット乱数の base64url を組み合わせ、セッション開始と GLOBAL 再参加で更新する。公開 ID と端末内曲 ID の対応表は offscreen のメモリだけに保持する。
+- `gai-list-req` と `gai-list { rev, songs: [{ gid, title, mime, bytes, durationSec? }] }` で最大 8 曲、UTF-8 で 64 KiB 以下の目録を交換する。hello 後に receive/share のピアが要求し、同じ目録の再送を相手ごとに 30 秒抑制する。`gai-fetch { gid, offset }` に `gai-chunk { gid, offset, data }` で応答し、音声断片は平文の base64 とする。専用パーサーで型・長さ・offset の整列・base64・上限を検証し、`ProtocolHost.receive` の前に `gai-` だけを振り分ける。core のワイヤ型には追加しない。
+- 送信項目は曲名 (制御文字を除いた 80 文字以内)・mime・bytes・durationSec と音声、および一時公開 ID に限る。プロンプト・モデル・作成日時・DID・名前・sha256・`ai:` ID を GLOBAL に送らず、曲名・プロンプト・音声・公開 ID をログに出さない。同じ音声を持つ人やフレンドによる照合、および相手の録音・保存によって匿名性と回収には限界がある。
+- 配信は同時 2 ピア、1 ピアあたり直近 1 時間に 36 MiB (上限サイズ 3 曲分)、全体で直近 1 時間に 96 MiB まで。配信量は 1 分単位で集計し、各集計の終了から 1 時間後に失効させる。超過時は応答しない。音声を必要時に読み、送信キャッシュは最大 2 曲・最長 60 秒に制限する。
+- 受信は receive/share の間だけ行い、目録を `{ peer, gid, title, mime, bytes, durationSec? }` として background に通知する。background はセッション中のメモリだけに保持し、ピア離脱で除去する。ダッシュボードは未確認音声の注意書き、試聴、セッション中だけの非表示を提供する。曲名は JSX のテキストとして描画する。
+- 試聴は操作時だけ開始し、同時 1 曲、断片ごとの要求、1 秒後に最大 3 回再送、全体 60 秒で打ち切る。offer と同じ bytes 数および音声マジックバイトを検証して既存 local 出力で再生する。音声は offscreen メモリ内で最大 2 曲・合計 24 MiB に制限し、セッション終了・GLOBAL 停止・同意変更・データの全削除で目録とともに破棄する。
+- 試聴はライブラリ・履歴・聴取記録・おすすめ・同期・プレイリスト・フレンド公開・自分の GLOBAL 曲一覧に入れない。プレーヤーには「近くの人の AI 曲 (試聴)」と表示する。
 
 ## AI タグ付けと動画タイトル補助
 
