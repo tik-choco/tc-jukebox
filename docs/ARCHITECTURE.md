@@ -63,10 +63,30 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。受信は必ず `decodeWire()`
 ## 拡張機能内メッセージ (src/shared/messages.ts)
 
 ### overlay ⇄ background (Port 名 `"overlay"`)
-- bg → overlay: `{ type: "state", state: PlayerView }` (接続直後と変化のたび)
-- overlay → bg: `{ type: "cmd", cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number }`、`{ type: "open-dashboard" }`、`{ type: "add-current" }` (YouTube 視聴ページで表示中の動画をライブラリへ追加)
+
+- bg → overlay は `{ type: "state", state: PlayerView, isPlayerTab?, overlayUi?, page? }` を接続直後と変化時に送る。`page` は接続元タブの音楽サイトの最新状態から作り、そのタブの overlay にだけ送る。
+- overlay → bg の再生操作は `{ type: "cmd", cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number }`。ダッシュボードを開く操作は `{ type: "open-dashboard" }`、YouTube 視聴ページの動画追加は `{ type: "add-current" }`。
+- `{ type: "add-page", liked?: boolean }` は、送信元タブの保持中の曲を手動追加する。`liked` を指定した場合は、その値をいいねの状態として適用する。`trackKeys` または Spotify ID が一致する既存曲へまとめ、新規曲の `source` はサイト名とする。追加後は通常のメタ情報補完と推薦再計算へ進む。手動操作は 30 秒の自動取り込みカウントから独立し、再生回数を増やさない。
+- `{ type: "add-page-url" }` は `sender.tab` で送信元を確認し、そのタブの最新 URL を `parseSpotifyUrl` で検証してから既存の公開 embed 取り込みを使う。HTTPS の `open.spotify.com` の曲・アルバム・プレイリスト URL と `/intl-xx/` 付き URL が対象で、最大 100 曲。
+- 追加操作の結果は `{ type: "overlay-result", ok: true }` または `{ type: "overlay-result", ok: false, error: string }` で返す。
 
 ```ts
+interface OverlayState {
+  type: "state";
+  state: PlayerView;
+  isPlayerTab?: boolean;
+  overlayUi?: OverlayUi;
+  page?: {
+    site: string; // Spotify などの表示名
+    title: string;
+    artist: string;
+    artwork?: string;
+    playing: boolean;
+    inLibrary: boolean;
+    liked: boolean;
+  };
+}
+
 interface PlayerView {
   current?: { track: Track; liked: boolean; likedBy: number };
   playing: boolean;
@@ -82,6 +102,8 @@ interface PlayerView {
 }
 ```
 
+TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付きの曲プレビューを表示する。TC Jukebox の再生中はヘッダー下の 1 行に表示し、どちらにも追加といいねの操作を付ける。追加済み表示とハートは `inLibrary` と `liked` に従う。画像の読込失敗時はプレースホルダーへ戻し、外部の文字列は `textContent` で表示する。Spotify ページの追加ボタンは SPA の URL 変化にも追従する。`isPlayerTab` のタブは非表示にする。
+
 ### youtube ⇄ background (Port 名 `"yt"`)
 - yt → bg: `{ type: "yt-state", videoId, currentTime, duration, paused, ended, meta: { title, channel, keywords: string[], genre?: string } }` (1 秒ごと + play/pause/ended イベント時)
 - yt → bg: `{ type: "yt-ended", videoId }`、`{ type: "yt-blocked" }` (play() が NotAllowedError)、`{ type: "yt-resolved", videoId }` (検索結果ページで 1 件目を選んだ)
@@ -91,8 +113,10 @@ interface PlayerView {
 ### nowplaying → background (`chrome.runtime.sendMessage`)
 
 - `content/nowplaying.ts` を Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music の指定ホストに注入する。`navigator.mediaSession.metadata` の曲名・アーティスト・アルバム・画像と、`playbackState` または audio/video 要素の再生状態を 1 秒ごとに読み取る。
-- 同じ曲を累計 30 秒再生すると `{ type: "np-listened", title, artist, album?, artwork?, spotifyId? }` を 1 回送る。曲変更時にカウンターをリセットし、一時停止中は加算しない。title は 200 文字、artist は 120 文字、album は 200 文字に制限する。Spotify ID は now-playing ウィジェットの曲リンクから取得できる場合だけ付ける。
-- background は `sender.id === chrome.runtime.id` と `sender.tab.url` の HTTPS ホスト完全一致を検査し、`settings.autoImport` が有効な場合だけ受理する。対象ホストへの host_permissions は送信元タブ URL の検証にも使う。
+- 曲情報・再生状態・画像などが変わったときだけ、最短 1 秒間隔で `{ type: "np-state", title, artist, album?, artwork?, spotifyId?, playing }` を送る。曲情報が消えたら `{ type: "np-state", cleared: true }` を送る。応答は `{ accepted: boolean }`。
+- 同じ曲を累計 30 秒再生すると `{ type: "np-listened", eventId, title, artist, album?, artwork?, spotifyId? }` を 1 回送る。曲変更時にカウンターをリセットし、一時停止中は加算しない。title は 200 文字、artist は 120 文字、album は 200 文字に制限し、画像は `sanitizeArtwork` で検査する。この制限は `np-state` と共通。Spotify ID は now-playing ウィジェットの曲リンクから取得できる場合だけ付ける。
+- background は両メッセージで `sender.id === chrome.runtime.id` と送信元 URL の HTTPS ホスト完全一致を検査する。対象は `open.spotify.com`、`music.youtube.com`、`music.apple.com`、`soundcloud.com`、`music.amazon.co.jp`、`music.amazon.com`。対象ホストへの host_permissions は送信元タブ URL の検証にも使う。`np-listened` はさらに `settings.autoImport` が有効な場合だけ取り込む。
+- `np-state` はタブごとの最新状態をメモリと `chrome.storage.session` に保持する。`cleared`、タブの終了、対象ホスト外への移動で削除する。ライブラリの一致状態といいねを合わせて `OverlayState.page` を作る。
 - `trackKeys` の正規化された曲名・アーティストキー、YouTube ID、Spotify ID で既存曲を探す。一致時は `plays` と `lastPlayedAt` を更新する。新規時は liked=false、plays=1、shared=settings.shareByDefault として追加し、`source` にサイト名を保存する。推薦再計算と publish は既存の更新経路を使う。
 
 ### background ⇄ offscreen (`chrome.runtime.sendMessage`、`target` で宛先を区別)
@@ -124,7 +148,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 ### Spotify URL の登録不要取り込み
 
-`open.spotify.com/track/<id>`、`album/<id>`、`playlist/<id>` と `/intl-ja/` などの国コード付き URL を受け付ける。`/embed/<type>/<id>` を取得し、`__NEXT_DATA__` script の JSON から entity または trackList を読む。曲名、artists または subtitle、長さ、`spotify:track:<id>` を Track に変換する。プレイリストは最大 100 曲。構造変更時は日本語エラーを返す。JSON のパーサは DOM 書き込みを行わない純粋関数にする。
+`open.spotify.com/track/<id>`、`album/<id>`、`playlist/<id>` と `/intl-ja/` などの国コード付き URL を受け付ける。`/embed/<type>/<id>` を取得し、`__NEXT_DATA__` script の JSON から entity または trackList を読む。曲名、artists または subtitle、長さ、`spotify:track:<id>` を Track に変換する。アルバム・プレイリストは最大 100 曲。構造変更時は日本語エラーを返す。JSON のパーサは DOM 書き込みを行わない純粋関数にする。
 
 ## 登録不要のメタ情報補完 (src/shared/metadata.ts)
 
@@ -149,7 +173,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 | キー | 型 |
 |---|---|
-| `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は自動取り込み元 |
+| `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は音楽サイトからの手動追加・自動取り込み元 |
 | `peers` | `Record<string, PeerState>` (7 日で失効) |
 | `recommendations` | `Recommendation[]` |
 | `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, openPlayerInForeground, spotifyClientId, ai }`。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |

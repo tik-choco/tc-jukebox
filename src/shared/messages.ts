@@ -24,13 +24,26 @@ export type OverlayInbound =
   | { type: "cmd"; cmd: PlayerCommand; value?: number }
   | { type: "open-dashboard" }
   | { type: "add-current" }
+  | { type: "add-page"; liked?: boolean }
+  | { type: "add-page-url" }
   | { type: "overlay-ui"; overlayUi: OverlayUi };
+
+export interface OverlayPage {
+  site: string;
+  title: string;
+  artist: string;
+  artwork?: string;
+  playing: boolean;
+  inLibrary: boolean;
+  liked: boolean;
+}
 
 export interface OverlayState {
   type: "state";
   state: PlayerView;
   isPlayerTab?: boolean;
   overlayUi?: OverlayUi;
+  page?: OverlayPage;
 }
 
 export type DashboardResult = { ok: true } | { ok: false; error: string };
@@ -61,15 +74,22 @@ export type YoutubeInbound =
   | { type: "yt-resolved"; videoId: string }
   | { type: "yt-blocked" };
 
-export interface NowPlayingListened {
-  type: "np-listened";
-  eventId: string;
+export interface NowPlayingMetadata {
   title: string;
   artist: string;
   album?: string;
   artwork?: string;
   spotifyId?: string;
 }
+
+export interface NowPlayingListened extends NowPlayingMetadata {
+  type: "np-listened";
+  eventId: string;
+}
+
+export type NowPlayingState =
+  | ({ type: "np-state"; playing: boolean } & NowPlayingMetadata)
+  | { type: "np-state"; cleared: true };
 
 export interface NowPlayingResult {
   accepted: boolean;

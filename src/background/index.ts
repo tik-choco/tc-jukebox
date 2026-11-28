@@ -4,7 +4,8 @@ import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
 import { recommend, trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type {
-  AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, OffscreenEvent, OverlayInbound, OverlayOutbound, PublishMessage, YoutubeInbound, YoutubeState,
+  AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
+  OffscreenEvent, OverlayInbound, OverlayOutbound, PublishMessage, YoutubeInbound, YoutubeState,
 } from "../shared/messages";
 import { MISTL_BASE_URL, normalizeAiBaseUrl, parseAiSettings } from "../shared/ai-config";
 import type { AiEnrichment } from "../shared/ai-config";
@@ -40,6 +41,15 @@ const youtubeListening = new Map<number, {
   tracker: ListeningTracker; videoId?: string; position?: number;
   title?: string; channel?: string; parsed?: ReturnType<typeof parseVideoTitleDetails>;
 }>();
+interface PagePlayback {
+  site: string;
+  origin: string;
+  documentId?: string;
+  track: Track;
+  album?: string;
+  playing: boolean;
+}
+let pagePlaybackByTab: Partial<Record<number, PagePlayback>> = {};
 const nearby = new Set<string>();
 let local: LocalData;
 let offscreenContext: chrome.runtime.ExtensionContext | undefined;
@@ -122,6 +132,14 @@ function postOverlay(port: chrome.runtime.Port, message: OverlayOutbound): void 
   try { port.postMessage(message); } catch { overlays.delete(port); }
 }
 
+function pagePlaybackForOverlay(port: chrome.runtime.Port, tabId: number | undefined): PagePlayback | undefined {
+  const { sender } = port;
+  const url = sender?.tab?.url;
+  if (tabId === undefined || tabId === player.tabId || !sender || !url || !nowPlayingSource(sender)) return;
+  const page = pagePlaybackByTab[tabId];
+  if (page?.origin === new URL(url).origin && page.documentId === sender.documentId) return page;
+}
+
 async function sendOverlayState(ports: Iterable<chrome.runtime.Port> = overlays): Promise<void> {
   const state = await player.view({
     peers: local.peers,
@@ -132,8 +150,25 @@ async function sendOverlayState(ports: Iterable<chrome.runtime.Port> = overlays)
   for (const port of ports) {
     if (!overlays.has(port)) continue;
     const tabId = port.sender?.tab?.id;
-    postOverlay(port, { type: "state", state, overlayUi: local.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId });
+    const playback = pagePlaybackForOverlay(port, tabId);
+    const entry = playback && findListenedEntry(playback.track);
+    const page = playback && {
+      site: playback.site, title: playback.track.title, artist: playback.track.artist,
+      artwork: playback.track.artwork, playing: playback.playing, inLibrary: Boolean(entry), liked: entry?.liked ?? false,
+    };
+    postOverlay(port, { type: "state", state, overlayUi: local.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
   }
+}
+
+async function setPagePlayback(tabId: number, page?: PagePlayback): Promise<void> {
+  if (!page && !pagePlaybackByTab[tabId]) return;
+  const next = { ...pagePlaybackByTab };
+  if (page) next[tabId] = page;
+  else delete next[tabId];
+  await chrome.storage.session.set({ pagePlaybackByTab: next });
+  pagePlaybackByTab = next;
+  const ports = [...overlays].filter((port) => port.sender?.tab?.id === tabId);
+  if (ports.length) await sendOverlayState(ports);
 }
 
 function scheduleRecommendations(): void {
@@ -220,6 +255,8 @@ async function publish(force = false): Promise<void> {
 
 async function initialize(): Promise<void> {
   local = await readLocal();
+  const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab }>("pagePlaybackByTab");
+  pagePlaybackByTab = session.pagePlaybackByTab ?? {};
   if (local.aiStatus?.running) await save({ aiStatus: { ...local.aiStatus, running: false } });
   const alarm = await chrome.alarms.get(peerExpiryAlarm);
   if (alarm?.periodInMinutes !== 60) await chrome.alarms.create(peerExpiryAlarm, { periodInMinutes: 60 });
@@ -249,19 +286,27 @@ function entryJobKey(entry: LibraryEntry): string {
   return JSON.stringify([entry.addedAt, entry.track.id]);
 }
 
+function entryKeys(entry: LibraryEntry): string[] {
+  return [...trackKeys(entry.track), ...(entry.aliasKeys ?? [])];
+}
+
+function mergeAliasKeys(...keys: string[][]): string[] {
+  return [...new Set(keys.flat())].slice(0, 16);
+}
+
 function findCurrentEntry(entry: LibraryEntry): LibraryEntry | undefined {
   const exact = local.library.find((item) => item.addedAt === entry.addedAt && item.track.id === entry.track.id);
   if (exact) return exact;
-  const keys = new Set(trackKeys(entry.track));
+  const keys = new Set(entryKeys(entry));
   return local.library.find((item) => item.addedAt === entry.addedAt
-    && trackKeys(item.track).some((key) => !key.startsWith("ext:") && keys.has(key)));
+    && entryKeys(item).some((key) => keys.has(key)));
 }
 
 function metadataDuplicates(current: LibraryEntry, track: Track): LibraryEntry[] {
-  const keys = new Set(trackKeys(track));
+  const keys = new Set([...entryKeys(current), ...trackKeys(track)]);
   const matches = new Set<LibraryEntry>();
   const candidates = local.library.filter((item) => item !== current)
-    .map((item) => ({ item, keys: trackKeys(item.track) }));
+    .map((item) => ({ item, keys: entryKeys(item) }));
   let size: number;
   do {
     size = matches.size;
@@ -360,6 +405,10 @@ async function applyMetadata(
     if (!track.youtubeId) track.id = first.track.id;
     track.tags = normalizeTags([...mergedTags, ...duplicates.flatMap((item) => item.track.tags)], Infinity);
   }
+  updated.aliasKeys = mergeAliasKeys(
+    current.aliasKeys ?? [], trackKeys(current.track),
+    ...duplicates.map((item) => [...(item.aliasKeys ?? []), ...trackKeys(item.track)]), trackKeys(track),
+  );
   const library = local.library.flatMap((item) => item === first ? [updated] : removed.has(item) ? [] : [item]);
   await player.updateLibraryTrack(library, current.track, track, duplicates.map((item) => item.track));
 }
@@ -513,9 +562,13 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
 function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"]): LibraryEntry[] {
   const library = [...local.library];
   const index = new Map<string, number>();
-  library.forEach((entry, at) => {
-    for (const key of trackKeys(entry.track)) if (!index.has(key)) index.set(key, at);
-  });
+  const indexLibrary = () => {
+    index.clear();
+    library.forEach((entry, at) => {
+      for (const key of entryKeys(entry)) if (!index.has(key)) index.set(key, at);
+    });
+  };
+  indexLibrary();
   for (const track of tracks) {
     const at = trackKeys(track).map((key) => index.get(key)).find((value) => value !== undefined);
     if (at !== undefined) {
@@ -524,11 +577,14 @@ function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry
       const spotifyId = entry.track.spotifyId ?? track.spotifyId;
       const youtubeId = entry.track.youtubeId ?? track.youtubeId;
       const nextTrack = { ...entry.track, tags, spotifyId, youtubeId, id: youtubeId ? `yt:${youtubeId}` : entry.track.id };
-      library[at] = { ...entry, track: nextTrack, liked: liked || entry.liked, disliked: entry.disliked && !liked };
-      for (const key of trackKeys(nextTrack)) if (!index.has(key)) index.set(key, at);
+      const aliasKeys = mergeAliasKeys(entry.aliasKeys ?? [], trackKeys(entry.track), trackKeys(track), trackKeys(nextTrack));
+      library[at] = { ...entry, track: nextTrack, aliasKeys, liked: liked || entry.liked, disliked: entry.disliked && !liked };
+      const nextKeys = entryKeys(library[at]);
+      if (entryKeys(entry).some((key) => !nextKeys.includes(key))) indexLibrary();
+      else for (const key of nextKeys) if (!index.has(key)) index.set(key, at);
     } else {
-      for (const key of trackKeys(track)) index.set(key, library.length);
-      library.push({ track, liked, disliked: false, shared: local.settings.shareByDefault, plays: 0, skips: 0, addedAt: Date.now(),
+      for (const key of trackKeys(track)) if (!index.has(key)) index.set(key, library.length);
+      library.push({ track, aliasKeys: mergeAliasKeys(trackKeys(track)), liked, disliked: false, shared: local.settings.shareByDefault, plays: 0, skips: 0, addedAt: Date.now(),
         ...(aiVideoSource ? { aiTitleFallback: true, aiVideoSource: { ...aiVideoSource, durationSec: track.durationSec } } : {}) });
     }
   }
@@ -562,14 +618,55 @@ async function saveAddedTracks(tracks: Track[], generation: number, liked = fals
   });
 }
 
+function findEntryByKeys(track: Track, library: LibraryEntry[]): LibraryEntry | undefined {
+  for (const key of trackKeys(track)) {
+    const entry = library.find((item) => entryKeys(item).includes(key));
+    if (entry) return entry;
+  }
+}
+
+function findListenedEntry(track: Track): LibraryEntry | undefined {
+  return findEntryByKeys(track, local.library) ?? local.library.find((entry) =>
+    normalizeTag(track.title) === normalizeTag(entry.track.title) && normalizeTag(track.artist) === normalizeTag(entry.track.artist));
+}
+
+function newListenedEntry(track: Track, source: string, now: number): LibraryEntry {
+  const usedIds = new Set(local.library.map(({ track }) => track.id));
+  let id = track.id;
+  for (let suffix = 2; usedIds.has(id); suffix++) id = `${track.id}:${suffix}`;
+  return {
+    track: { ...track, id }, aliasKeys: mergeAliasKeys(trackKeys(track)), source, liked: false, disliked: false, plays: 0, skips: 0,
+    shared: local.settings.shareByDefault, addedAt: now,
+  };
+}
+
+async function addPageTrack(port: chrome.runtime.Port, tabId: number, liked?: boolean): Promise<void> {
+  const page = pagePlaybackForOverlay(port, tabId);
+  if (!page) throw new Error("このページの曲情報を取得できませんでした。曲を再生してからお試しください。");
+  const existing = findListenedEntry(page.track);
+  if (!existing) {
+    await save({ library: [...local.library, { ...newListenedEntry(page.track, page.site, Date.now()), liked: liked === true }] });
+    return;
+  }
+  const spotifyId = existing.track.spotifyId ?? page.track.spotifyId;
+  const artwork = existing.track.artwork ?? page.track.artwork;
+  const track = spotifyId === existing.track.spotifyId && artwork === existing.track.artwork
+    ? existing.track : { ...existing.track, spotifyId, artwork };
+  const nextLiked = liked ?? existing.liked;
+  const disliked = liked === true ? false : existing.disliked;
+  const aliasKeys = mergeAliasKeys(existing.aliasKeys ?? [], trackKeys(existing.track), trackKeys(page.track), trackKeys(track));
+  const aliasesUnchanged = aliasKeys.length === existing.aliasKeys?.length
+    && aliasKeys.every((key, at) => key === existing.aliasKeys?.[at]);
+  if (track === existing.track && nextLiked === existing.liked && disliked === existing.disliked && aliasesUnchanged) return;
+  const library = local.library.map((entry) => entry === existing ? { ...entry, track, aliasKeys, liked: nextLiked, disliked } : entry);
+  if (track === existing.track) await save({ library });
+  else await player.updateLibraryTrack(library, existing.track, track);
+}
+
 async function recordListened(track: Track, source: string, eventId?: string, aiVideoSource?: LibraryEntry["aiVideoSource"]): Promise<void> {
   // Commit the receipt with the play count so an interrupted session write can be retried.
   const persist = eventId ? (patch: Partial<LocalData>) => save({ ...patch, pendingNowPlayingEventId: eventId }) : save;
-  const identity = local.library.find(({ track: candidate }) =>
-    (track.youtubeId && candidate.youtubeId === track.youtubeId) || (track.spotifyId && candidate.spotifyId === track.spotifyId));
-  const titleArtistKey = trackKeys(track).find((key) => key.startsWith("ta:"));
-  const existing = identity ?? local.library.find((entry) => (titleArtistKey && trackKeys(entry.track).includes(titleArtistKey))
-    || (normalizeTag(track.title) === normalizeTag(entry.track.title) && normalizeTag(track.artist) === normalizeTag(entry.track.artist)));
+  const existing = findListenedEntry(track);
   const now = Date.now();
   if (existing) {
     const youtubeId = existing.track.youtubeId ?? track.youtubeId;
@@ -588,18 +685,16 @@ async function recordListened(track: Track, source: string, eventId?: string, ai
       && videoSource.durationSec === undefined && track.durationSec !== undefined
       ? { aiVideoSource: { ...videoSource, durationSec: track.durationSec } } : {};
     const library = local.library.map((entry) => entry === existing
-      ? { ...entry, ...sourcePatch, track: updated, plays: entry.plays + 1, lastPlayedAt: now }
+      ? { ...entry, ...sourcePatch, track: updated,
+        aliasKeys: mergeAliasKeys(entry.aliasKeys ?? [], trackKeys(entry.track), trackKeys(track), trackKeys(updated)),
+        plays: entry.plays + 1, lastPlayedAt: now }
       : entry);
     await player.updateLibraryTrack(library, existing.track, updated, [], persist);
     return;
   }
-  const usedIds = new Set(local.library.map(({ track }) => track.id));
-  let id = track.id;
-  for (let suffix = 2; usedIds.has(id); suffix++) id = `${track.id}:${suffix}`;
   await persist({
     library: [...local.library, {
-      track: { ...track, id }, source, liked: false, disliked: false, plays: 1, skips: 0,
-      shared: local.settings.shareByDefault, addedAt: now, lastPlayedAt: now,
+      ...newListenedEntry(track, source, now), plays: 1, lastPlayedAt: now,
       ...(aiVideoSource ? { aiTitleFallback: true, aiVideoSource: { ...aiVideoSource, durationSec: track.durationSec } } : {}),
     }],
   });
@@ -660,6 +755,18 @@ async function trackYouTubeListening(tabId: number, state: YoutubeState, now: nu
 
 async function openDashboard(): Promise<void> {
   await syncOffscreen();
+  // 既に開いているダッシュボードがあれば、新しいタブを作らずにそのタブを前面に出す。
+  // runtime.getContexts は自分の拡張機能のページだけを返すので "tabs" 権限は不要。
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ["TAB" as chrome.runtime.ContextType] }).catch(() => []);
+  const existing = contexts.find(context =>
+    context.documentUrl?.split(/[?#]/, 1)[0] === dashboardUrl && context.tabId >= 0);
+  if (existing) {
+    try {
+      await chrome.tabs.update(existing.tabId, { active: true });
+      if (existing.windowId >= 0) await chrome.windows.update(existing.windowId, { focused: true });
+      return;
+    } catch { /* タブが閉じられた直後などは新しく開く */ }
+  }
   await chrome.tabs.create({ url: dashboardUrl });
 }
 
@@ -675,18 +782,35 @@ async function youtubeMessage(id: number, port: chrome.runtime.Port, message: Yo
   if (message.type === "yt-state") await trackYouTubeListening(id, message, now);
 }
 
-async function addCurrentFromOverlay(port: chrome.runtime.Port): Promise<void> {
+type OverlayAdd = Extract<OverlayInbound, { type: "add-current" | "add-page" | "add-page-url" }>;
+
+async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise<void> {
+  const generation = await run(async () => {
+    if (tabId === player.tabId || !port.sender || nowPlayingSource(port.sender) !== "Spotify") {
+      throw new Error("追加する Spotify のページを開いてください。");
+    }
+    return dataGeneration;
+  });
+  // The port's sender is captured at connection time. Read the tab's latest URL after SPA navigation.
+  const { url } = await chrome.tabs.get(tabId);
+  if (!url || !parseSpotifyUrl(url)) throw new Error("追加する Spotify の曲・アルバム・プレイリストのページを開いてください。");
+  await saveAddedTracks(await importSpotifyUrl(url), generation);
+}
+
+async function addFromOverlay(port: chrome.runtime.Port, message: OverlayAdd): Promise<void> {
   const id = port.sender?.tab?.id;
   if (id === undefined) return;
   try {
-    await addCurrent(id);
+    if (message.type === "add-current") await addCurrent(id);
+    else if (message.type === "add-page-url") await addSpotifyPage(port, id);
+    else await run(() => addPageTrack(port, id, typeof message.liked === "boolean" ? message.liked : undefined));
     postOverlay(port, { type: "overlay-result", ok: true });
   } catch (error) {
     postOverlay(port, { type: "overlay-result", ...errorResult(error) });
   }
 }
 
-async function overlayMessage(message: Exclude<OverlayInbound, { type: "add-current" }>): Promise<void> {
+async function overlayMessage(message: Exclude<OverlayInbound, OverlayAdd>): Promise<void> {
   switch (message.type) {
     case "cmd":
       await player.command(message.cmd, message.value);
@@ -907,7 +1031,38 @@ async function dashboardAiModels(request: Extract<DashboardRequest, { type: "ai-
   return { ok: true, models: await listAiModels({ baseUrl, apiKey }) };
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | NowPlayingListened, sender, reply: (result: DashboardResult | NowPlayingResult | AiModelsResult) => void) => {
+function acceptPageState(message: NowPlayingState, sender: chrome.runtime.MessageSender): Promise<boolean> {
+  const site = nowPlayingSource(sender);
+  const tabId = sender.tab?.id;
+  const url = sender.tab?.url;
+  if (!site || tabId === undefined || !url) return Promise.resolve(false);
+  if ("cleared" in message) {
+    if (message.cleared !== true) return Promise.resolve(false);
+    return run(async () => {
+      const page = pagePlaybackByTab[tabId];
+      if (page?.origin === new URL(url).origin && page.documentId === sender.documentId) await setPagePlayback(tabId);
+      return true;
+    });
+  }
+  const track = toListenedTrack({
+    title: message.title, artist: message.artist, artwork: message.artwork,
+    spotifyId: site === "Spotify" ? message.spotifyId : undefined,
+  });
+  if (!track || typeof message.playing !== "boolean") return Promise.resolve(false);
+  const album = typeof message.album === "string" ? message.album.trim().slice(0, 200) || undefined : undefined;
+  return run(async () => {
+    await setPagePlayback(tabId, { site, origin: new URL(url).origin, documentId: sender.documentId, track, album, playing: message.playing });
+    return true;
+  });
+}
+
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | NowPlayingListened | NowPlayingState, sender, reply: (result: DashboardResult | NowPlayingResult | AiModelsResult) => void) => {
+  if (message?.type === "np-state") {
+    void acceptPageState(message, sender).then(
+      (accepted) => reply({ accepted }), () => reply({ accepted: false }),
+    );
+    return true;
+  }
   if (message?.type === "np-listened") {
     const source = nowPlayingSource(sender);
     const track = source && toListenedTrack({
@@ -950,7 +1105,7 @@ chrome.runtime.onConnect.addListener((port) => {
     overlays.add(port);
     port.onDisconnect.addListener(() => overlays.delete(port));
     port.onMessage.addListener((message: OverlayInbound) => {
-      if (message.type === "add-current") void addCurrentFromOverlay(port);
+      if (message.type === "add-current" || message.type === "add-page" || message.type === "add-page-url") void addFromOverlay(port, message);
       else enqueue(() => overlayMessage(message));
     });
     enqueue(async () => {
@@ -973,15 +1128,24 @@ chrome.runtime.onConnect.addListener((port) => {
 chrome.tabs.onRemoved.addListener((id) => {
   youtubePorts.delete(id);
   youtubeListening.delete(id);
-  enqueue(() => player.tabRemoved(id));
+  enqueue(async () => {
+    await player.tabRemoved(id);
+    await setPagePlayback(id);
+  });
 });
 // "tabs" 権限は付けない (閲覧履歴の警告が出るため)。youtube.com のホスト権限だけで、
 // YouTube 内の URL は見え、YouTube 外へ出ると tab.url が undefined になる。それを「離脱」とみなす。
 chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
   if (url === undefined && status !== "loading") return;
   if (status === "loading") youtubeListening.delete(id);
-  const visible = url ?? tab.url;
-  enqueue(() => player.tabUpdated(id, visible ?? "about:blank"));
+  const visible = url ?? tab?.url ?? "about:blank";
+  enqueue(async () => {
+    await player.tabUpdated(id, visible);
+    const page = pagePlaybackByTab[id];
+    if (page && (status === "loading" || !URL.canParse(visible) || new URL(visible).origin !== page.origin)) {
+      await setPagePlayback(id);
+    }
+  });
 });
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === peerExpiryAlarm) enqueue(prunePeers);

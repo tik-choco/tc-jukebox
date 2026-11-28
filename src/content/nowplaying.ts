@@ -1,6 +1,6 @@
 import { sanitizeArtwork } from "../core/protocol";
 import { extractSpotifyTrackId, ListeningTracker } from "../shared/listening";
-import type { NowPlayingListened, NowPlayingResult } from "../shared/messages";
+import type { NowPlayingListened, NowPlayingMetadata, NowPlayingResult, NowPlayingState } from "../shared/messages";
 
 const tracker = new ListeningTracker();
 function newDelivery(key: string) {
@@ -10,6 +10,24 @@ function newDelivery(key: string) {
   };
 }
 let delivery = newDelivery("");
+const clearedState: NowPlayingState = { type: "np-state", cleared: true };
+let stateKey = JSON.stringify(clearedState);
+let stateSentAt = -Infinity;
+let stateRetryAt = Infinity;
+
+async function publishState(message: NowPlayingState, now: number): Promise<void> {
+  const key = JSON.stringify(message);
+  if (now - stateSentAt < 1_000 || (key === stateKey && now < stateRetryAt)) return;
+  stateKey = key;
+  stateSentAt = now;
+  stateRetryAt = Infinity;
+  try {
+    const response: NowPlayingResult | undefined = await chrome.runtime.sendMessage(message);
+    if (response?.accepted === false && stateSentAt === now) stateRetryAt = performance.now() + 30_000;
+  } catch {
+    if (stateSentAt === now) stateRetryAt = performance.now() + 1_000;
+  }
+}
 
 function playing(): boolean {
   const state = navigator.mediaSession?.playbackState;
@@ -23,16 +41,29 @@ async function poll(): Promise<void> {
   const metadata = navigator.mediaSession?.metadata;
   const title = metadata?.title?.trim().slice(0, 200) ?? "";
   const artist = metadata?.artist?.trim().slice(0, 120) ?? "";
+  const now = performance.now();
   if (!title || !artist) {
+    void publishState(clearedState, now);
     tracker.suspend();
     return;
   }
+  const links = location.hostname === "open.spotify.com"
+    ? [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="now-playing-widget"] a[href], [data-testid="nowplaying-widget"] a[href], .now-playing a[href]')]
+      .map(anchor => anchor.getAttribute("href") ?? "")
+    : [];
+  const snapshot: NowPlayingMetadata = {
+    title,
+    artist,
+    album: metadata?.album?.trim().slice(0, 200) || undefined,
+    artwork: metadata?.artwork?.map(item => sanitizeArtwork(item.src)).find(Boolean),
+    spotifyId: extractSpotifyTrackId(links),
+  };
+  const isPlaying = playing();
+  void publishState({ type: "np-state", ...snapshot, playing: isPlaying }, now);
   const key = JSON.stringify([artist, title]);
   if (delivery.key !== key) {
     delivery = newDelivery(key);
   }
-  const isPlaying = playing();
-  const now = performance.now();
   const media = [...document.querySelectorAll<HTMLMediaElement>("audio,video")]
     .filter(element => element.readyState >= 1);
   const element = media.find(element => !element.paused && !element.ended) ?? (!isPlaying ? media[0] : undefined);
@@ -44,18 +75,10 @@ async function poll(): Promise<void> {
   if (hasPosition && element.currentTime >= 5) current.progressed = true;
   if (tracker.sample(key, isPlaying, now)) current.ready = true;
   if (!current.ready || !isPlaying || current.accepted || current.pending || now < current.retryAt) return;
-  const links = location.hostname === "open.spotify.com"
-    ? [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="now-playing-widget"] a[href], [data-testid="nowplaying-widget"] a[href], .now-playing a[href]')]
-      .map(anchor => anchor.getAttribute("href") ?? "")
-    : [];
   const message: NowPlayingListened = {
     type: "np-listened",
     eventId: current.eventId,
-    title,
-    artist,
-    album: metadata?.album?.trim().slice(0, 200) || undefined,
-    artwork: metadata?.artwork?.map(item => sanitizeArtwork(item.src)).find(Boolean),
-    spotifyId: extractSpotifyTrackId(links),
+    ...snapshot,
   };
   current.pending = true;
   try {

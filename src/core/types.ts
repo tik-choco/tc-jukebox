@@ -14,6 +14,8 @@ export interface Track {
 /** 自分のライブラリ内の 1 曲。再生・スキップ・いいねを記録する。 */
 export interface LibraryEntry {
   track: Track;
+  /** 補完や統合前の識別キー。ローカル照合専用で、最大 16 件保持する。 */
+  aliasKeys?: string[];
   liked: boolean;
   /** 明示的に「好みでない」とした曲。推薦から外す。 */
   disliked: boolean;

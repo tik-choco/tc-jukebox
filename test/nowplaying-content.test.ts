@@ -1,16 +1,18 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NowPlayingListened } from "../src/shared/messages";
+import type { NowPlayingListened, NowPlayingState } from "../src/shared/messages";
 
 describe("再生中サイトからの通知", () => {
   let now = 0;
-  const sendMessage = vi.fn(async (_message: NowPlayingListened) => ({ accepted: true }));
+  const sendListened = vi.fn(async (_message: NowPlayingListened) => ({ accepted: true }));
+  const sendMessage = vi.fn((message: NowPlayingListened | NowPlayingState) => message.type === "np-listened" ? sendListened(message) : Promise.resolve({ accepted: true }));
   let session: { metadata: { title: string; artist: string; album: string; artwork: { src: string }[] }; playbackState: string };
 
   beforeEach(() => {
     vi.useFakeTimers();
     now = 0;
-    sendMessage.mockReset().mockResolvedValue({ accepted: true });
+    sendListened.mockReset().mockResolvedValue({ accepted: true });
+    sendMessage.mockClear();
     vi.spyOn(performance, "now").mockImplementation(() => now);
     vi.stubGlobal("chrome", { runtime: { sendMessage } });
     session = { metadata: { title: "曲", artist: "アーティスト", album: "アルバム", artwork: [] }, playbackState: "playing" };
@@ -34,17 +36,112 @@ describe("再生中サイトからの通知", () => {
     }
   }
 
+  function states(): NowPlayingState[] {
+    return sendMessage.mock.calls.map(([message]) => message).filter(message => message.type === "np-state");
+  }
+
+  it("現在の曲をすぐに表示通知し、変更がない間は再送しない", async () => {
+    await import("../src/content/nowplaying");
+    expect(states()).toEqual([{
+      type: "np-state", title: "曲", artist: "アーティスト", album: "アルバム",
+      artwork: undefined, spotifyId: undefined, playing: true,
+    }]);
+    await seconds(60);
+    expect(states()).toHaveLength(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
+  });
+
+  it("1秒未満の複数の変更をまとめ、曲・再生状態・画像・アルバムの変更だけを通知する", async () => {
+    await import("../src/content/nowplaying");
+    session.metadata.title = "途中の曲";
+    session.metadata.title = "次の曲";
+    now += 999;
+    await vi.advanceTimersByTimeAsync(999);
+    expect(states()).toHaveLength(1);
+    now++;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(states()).toHaveLength(2);
+    expect(states().at(-1)).toMatchObject({ title: "次の曲", playing: true });
+    session.playbackState = "paused";
+    await seconds(1);
+    expect(states().at(-1)).toMatchObject({ playing: false });
+    session.metadata.artwork = [{ src: "https://i.scdn.co/image/dummy" }];
+    await seconds(1);
+    expect(states().at(-1)).toMatchObject({ artwork: "https://i.scdn.co/image/dummy" });
+    session.metadata.album = "別のアルバム";
+    await seconds(1);
+    expect(states().at(-1)).toMatchObject({ album: "別のアルバム" });
+    session.metadata.artist = "別のアーティスト";
+    await seconds(1);
+    expect(states().at(-1)).toMatchObject({ artist: "別のアーティスト" });
+    await seconds(5);
+    expect(states()).toHaveLength(6);
+    expect(sendListened).not.toHaveBeenCalled();
+  });
+
+  it("曲情報が消えたら一度だけ消去を通知し、復帰した曲を再び通知する", async () => {
+    await import("../src/content/nowplaying");
+    session.metadata.artist = "";
+    await seconds(5);
+    expect(states()).toHaveLength(2);
+    expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+    session.metadata.artist = "アーティスト";
+    await seconds(1);
+    expect(states()).toHaveLength(3);
+    expect(states().at(-1)).toMatchObject({ title: "曲", artist: "アーティスト" });
+  });
+
+  it("初回から曲情報がなければ消去を通知しない", async () => {
+    session.metadata.title = "";
+    await import("../src/content/nowplaying");
+    await seconds(5);
+    expect(states()).toEqual([]);
+  });
+
+  it("表示通知の一時的な送信失敗は1秒後に再試行し、成功後は変更まで再送しない", async () => {
+    sendMessage.mockRejectedValueOnce(new Error("temporarily unavailable"));
+    await import("../src/content/nowplaying");
+    expect(states()).toHaveLength(1);
+    await seconds(1);
+    expect(states()).toHaveLength(2);
+    expect(states()[1]).toEqual(states()[0]);
+    await seconds(30);
+    expect(states()).toHaveLength(2);
+    expect(sendListened).toHaveBeenCalledTimes(1);
+  });
+
+  it("保存できなかった表示通知は30秒後に再試行する", async () => {
+    sendMessage.mockResolvedValueOnce({ accepted: false });
+    await import("../src/content/nowplaying");
+    await seconds(29);
+    expect(states()).toHaveLength(1);
+    await seconds(1);
+    expect(states()).toEqual([states()[0], states()[0]]);
+  });
+
+  it("表示通知の応答を待っている間も30秒の自動取り込みを続ける", async () => {
+    let finishState!: (value: { accepted: boolean }) => void;
+    sendMessage.mockImplementationOnce(() => new Promise(resolve => { finishState = resolve; }));
+    await import("../src/content/nowplaying");
+    await seconds(30);
+    expect(states()).toHaveLength(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
+    finishState({ accepted: true });
+    await seconds(1);
+    expect(states()).toHaveLength(1);
+  });
+
   it("30秒再生で送信し、同じ曲を繰り返し送らない", async () => {
     await import("../src/content/nowplaying");
     await seconds(29);
-    expect(sendMessage).not.toHaveBeenCalled();
+    expect(sendListened).not.toHaveBeenCalled();
     await seconds(1);
-    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "np-listened", title: "曲", artist: "アーティスト" }));
+    expect(sendListened).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "np-listened", title: "曲", artist: "アーティスト" }));
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     session.metadata.title = "次の曲";
     await seconds(31);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendListened).toHaveBeenCalledTimes(2);
   });
 
   it("送信文字列を制限し、再生ウィジェットのSpotify IDと許可した画像を送る", async () => {
@@ -61,7 +158,11 @@ describe("再生中サイトからの通知", () => {
     document.body.append(widget);
     await import("../src/content/nowplaying");
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({
+    expect(states()).toEqual([{
+      type: "np-state", title: "a".repeat(200), artist: "b".repeat(120), album: "c".repeat(200),
+      artwork: "https://i.scdn.co/image/example", spotifyId: id, playing: true,
+    }]);
+    expect(sendListened).toHaveBeenCalledExactlyOnceWith({
       type: "np-listened", eventId: expect.any(String), title: "a".repeat(200), artist: "b".repeat(120), album: "c".repeat(200),
       artwork: "https://i.scdn.co/image/example", spotifyId: id,
     });
@@ -74,18 +175,18 @@ describe("再生中サイトからの通知", () => {
     document.body.append(audio);
     await import("../src/content/nowplaying");
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
   });
 
   it("pausedの時間と情報がない曲を通知しない", async () => {
     session.playbackState = "paused";
     await import("../src/content/nowplaying");
     await seconds(40);
-    expect(sendMessage).not.toHaveBeenCalled();
+    expect(sendListened).not.toHaveBeenCalled();
     session.playbackState = "playing";
     session.metadata.artist = "";
     await seconds(40);
-    expect(sendMessage).not.toHaveBeenCalled();
+    expect(sendListened).not.toHaveBeenCalled();
   });
 
   it("一時停止中にメタ情報が消えても同じ曲の再生時間を保持する", async () => {
@@ -97,38 +198,38 @@ describe("再生中サイトからの通知", () => {
     session.metadata.artist = "アーティスト";
     session.playbackState = "playing";
     await seconds(15);
-    expect(sendMessage).not.toHaveBeenCalled();
+    expect(sendListened).not.toHaveBeenCalled();
     await seconds(1);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
   });
 
   it("自動取り込みがオフで拒否された同じ曲を、オンになってから再送する", async () => {
     let autoImport = false;
-    sendMessage.mockImplementation(async () => ({ accepted: autoImport }));
+    sendListened.mockImplementation(async () => ({ accepted: autoImport }));
     await import("../src/content/nowplaying");
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     autoImport = true;
     await seconds(29);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     await seconds(1);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendListened).toHaveBeenCalledTimes(2);
     await seconds(60);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendListened).toHaveBeenCalledTimes(2);
   });
 
   it("送信失敗後は30秒待って同じ曲を再送する", async () => {
-    sendMessage.mockRejectedValueOnce(new Error("temporarily unavailable"));
+    sendListened.mockRejectedValueOnce(new Error("temporarily unavailable"));
     await import("../src/content/nowplaying");
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     await seconds(29);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     await seconds(1);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
-    expect(sendMessage.mock.calls[1]![0].eventId).toBe(sendMessage.mock.calls[0]![0].eventId);
+    expect(sendListened).toHaveBeenCalledTimes(2);
+    expect(sendListened.mock.calls[1]![0].eventId).toBe(sendListened.mock.calls[0]![0].eventId);
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendListened).toHaveBeenCalledTimes(2);
   });
 
   it("5秒以上進んだメディアが3秒未満に戻ったら別の再生として30秒数える", async () => {
@@ -138,15 +239,15 @@ describe("再生中サイトからの通知", () => {
     await import("../src/content/nowplaying");
     audio.currentTime = 30;
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     audio.currentTime = 0;
     await seconds(1);
     await seconds(29);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     await seconds(1);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
-    const firstId = sendMessage.mock.calls[0]![0].eventId;
-    const secondId = sendMessage.mock.calls[1]![0].eventId;
+    expect(sendListened).toHaveBeenCalledTimes(2);
+    const firstId = sendListened.mock.calls[0]![0].eventId;
+    const secondId = sendListened.mock.calls[1]![0].eventId;
     expect(firstId).toMatch(/^[0-9a-f-]{36}$/);
     expect(secondId).toMatch(/^[0-9a-f-]{36}$/);
     expect(secondId).not.toBe(firstId);
@@ -165,21 +266,21 @@ describe("再生中サイトからの通知", () => {
     await seconds(1);
     audio.currentTime = 3;
     await seconds(151);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     audio.currentTime = 2;
     await seconds(31);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendListened).toHaveBeenCalledTimes(2);
   });
 
   it("再生位置が取れないときは長く聴き続けても同じ曲を1回だけ数える", async () => {
     await import("../src/content/nowplaying");
     await seconds(600);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     session.playbackState = "paused";
     await seconds(60);
     session.playbackState = "playing";
     await seconds(600);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
   });
 
   it("再生位置が取れない要素だけなら経過時間で新しい再生にしない", async () => {
@@ -191,12 +292,12 @@ describe("再生中サイトからの通知", () => {
     document.body.append(video);
     await import("../src/content/nowplaying");
     await seconds(400);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
   });
 
   it("前の再生の遅い応答が同じ曲の新しい再生を受理済みにしない", async () => {
     let acceptFirst!: (value: { accepted: boolean }) => void;
-    sendMessage.mockImplementationOnce(() => new Promise(resolve => { acceptFirst = resolve; }));
+    sendListened.mockImplementationOnce(() => new Promise(resolve => { acceptFirst = resolve; }));
     const audio = document.createElement("audio");
     Object.defineProperties(audio, { readyState: { value: 3 }, paused: { value: false } });
     audio.currentTime = 30;
@@ -207,21 +308,21 @@ describe("再生中サイトからの通知", () => {
     await seconds(1);
     acceptFirst({ accepted: true });
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
-    expect(sendMessage.mock.calls[1]![0].eventId).not.toBe(sendMessage.mock.calls[0]![0].eventId);
+    expect(sendListened).toHaveBeenCalledTimes(2);
+    expect(sendListened.mock.calls[1]![0].eventId).not.toBe(sendListened.mock.calls[0]![0].eventId);
   });
 
   it("応答待ちの送信を重複させず、前の曲の受理で次の曲を通知済みにしない", async () => {
     let acceptFirst!: (value: { accepted: boolean }) => void;
-    sendMessage.mockImplementationOnce(() => new Promise(resolve => { acceptFirst = resolve; }));
+    sendListened.mockImplementationOnce(() => new Promise(resolve => { acceptFirst = resolve; }));
     await import("../src/content/nowplaying");
     await seconds(60);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendListened).toHaveBeenCalledTimes(1);
     session.metadata.title = "次の曲";
     await seconds(1);
     acceptFirst({ accepted: true });
     await seconds(30);
-    expect(sendMessage).toHaveBeenCalledTimes(2);
-    expect(sendMessage).toHaveBeenNthCalledWith(2, expect.objectContaining({ title: "次の曲" }));
+    expect(sendListened).toHaveBeenCalledTimes(2);
+    expect(sendListened).toHaveBeenNthCalledWith(2, expect.objectContaining({ title: "次の曲" }));
   });
 });

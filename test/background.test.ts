@@ -4,7 +4,7 @@ import { tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
-import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, OverlayInbound, YoutubeInbound } from "../src/shared/messages";
+import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OverlayInbound, OverlayOutbound, YoutubeInbound } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
 import { defaultSettings } from "../src/shared/storage";
@@ -65,7 +65,7 @@ async function startBackground(
       getURL: (path: string) => `chrome-extension://test/${path}`,
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | NowPlayingListened, chrome.runtime.MessageSender, (result: DashboardResult | NowPlayingResult) => void]>(),
+      onMessage: event<[DashboardRequest | NowPlayingListened | NowPlayingState, chrome.runtime.MessageSender, (result: DashboardResult | NowPlayingResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event(),
     },
     storage: {
@@ -81,7 +81,7 @@ async function startBackground(
     },
     tabs: {
       get: vi.fn().mockResolvedValue({ url: "https://www.youtube.com/watch?v=dummyVid001" }),
-      onRemoved: event<[number]>(), onUpdated: event<[number, { url?: string }]>(),
+      onRemoved: event<[number]>(), onUpdated: event<[number, { url?: string; status?: string }, { url?: string }?]>(),
     },
   };
   vi.stubGlobal("chrome", chrome);
@@ -101,6 +101,34 @@ async function startBackground(
       (result) => resolve(result as NowPlayingResult),
     ));
   }
+  function pageState(message: Omit<Extract<NowPlayingState, { playing: boolean }>, "type"> | { cleared: true },
+    tabId = 95, url = "https://open.spotify.com/", sender: Partial<chrome.runtime.MessageSender> = {},
+  ): Promise<NowPlayingResult> {
+    return new Promise((resolve) => chrome.runtime.onMessage.emit(
+      { type: "np-state", ...message }, { id: "test", frameId: 0, tab: { id: tabId, url } as chrome.tabs.Tab, ...sender },
+      (result) => resolve(result as NowPlayingResult),
+    ));
+  }
+  function overlayTab(id = 95, url = "https://open.spotify.com/", documentId?: string) {
+    const port = {
+      name: "overlay", sender: { id: "test", frameId: 0, tab: { id, url }, documentId },
+      onMessage: event<[OverlayInbound]>(), onDisconnect: event(), postMessage: vi.fn<(message: OverlayOutbound) => void>(),
+    };
+    chrome.runtime.onConnect.emit(port);
+    return {
+      ...port,
+      latestState: () => port.postMessage.mock.calls.map(([message]) => message).reverse().find((message) => message.type === "state"),
+      add: async (message: OverlayInbound) => {
+        port.postMessage.mockClear();
+        port.onMessage.emit(message);
+        return vi.waitFor(() => {
+          const response = port.postMessage.mock.calls.map(([reply]) => reply).find((reply) => reply.type === "overlay-result");
+          expect(response).toBeDefined();
+          return response;
+        });
+      },
+    };
+  }
   function youtubeTab(id: number) {
     const port = {
       name: "yt", sender: { id: "test", frameId: 0, url: "https://www.youtube.com/watch", tab: { id } },
@@ -109,7 +137,7 @@ async function startBackground(
     chrome.runtime.onConnect.emit(port);
     return port.onMessage.emit;
   }
-  return { chrome, data, dashboard, listen, youtubeTab };
+  return { chrome, data, dashboard, listen, pageState, overlayTab, youtubeTab };
 }
 
 beforeEach(() => {
@@ -300,7 +328,8 @@ it("merges keyless enrichment into the latest library entry without reverting co
   response.resolve({ ...youtubeTrack, tags: ["rock", "pop"], durationSec: 123 });
   expect(await enrich).toEqual({ ok: true });
   expect(data.library).toEqual([{
-    ...libraryEntry, liked: true, metaCheckedAt: Date.now(), track: { ...youtubeTrack, tags: ["jazz", "pop"], durationSec: 123 },
+    ...libraryEntry, liked: true, metaCheckedAt: Date.now(), aliasKeys: ["yt:dummyVid001", "ta:artist|track"],
+    track: { ...youtubeTrack, tags: ["jazz", "pop"], durationSec: 123 },
   }]);
 });
 
@@ -323,6 +352,9 @@ it("merges official titles across YouTube IDs and keeps the existing video, hist
   expect(data.library).toEqual([
     {
       ...existing, liked: true, disliked: false, shared: true, plays: 6, skips: 4, lastPlayedAt: 20,
+      aliasKeys: expect.arrayContaining([
+        "yt:abcdefghijk", "sp:0123456789012345678901", "ta:artist|track alternate spelling", "yt:dummyVid001", "ta:artist|track",
+      ]),
       metaCheckedAt: Date.now(), track: {
         ...youtubeTrack, spotifyId: imported.spotifyId, artwork: youtubeThumbnail(youtubeTrack.youtubeId!), tags: ["jazz", "pop", "rock"],
       },
@@ -332,6 +364,51 @@ it("merges official titles across YouTube IDs and keeps the existing video, hist
   const merged = data.library![0].track;
   expect(data.player).toEqual({ queue: [merged, unrelated, merged], queueIndex: 2, source: "library" });
   expect(resolveYouTubeId).not.toHaveBeenCalled();
+});
+
+it("retains both entries' original aliases when enrichment merges them", async () => {
+  const imported = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Alternate Track" };
+  const { dashboard, data } = await startBackground({ library: [
+    { ...libraryEntry, aliasKeys: ["ext:dummy-existing-alias"] },
+    { ...libraryEntry, track: imported, aliasKeys: ["ext:dummy-imported-alias"] },
+  ] });
+  vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...imported, title: youtubeTrack.title });
+
+  expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
+
+  expect(data.library).toHaveLength(1);
+  expect(data.library?.[0].aliasKeys).toEqual(expect.arrayContaining([
+    "ext:dummy-existing-alias", "ext:dummy-imported-alias", "yt:dummyVid001", "yt:dummyVid002", "ta:artist|alternate track",
+  ]));
+});
+
+it("caps retained aliases at 16 when enrichment merges entries", async () => {
+  const imported = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Alternate Track" };
+  const { dashboard, data } = await startBackground({ library: [
+    { ...libraryEntry, aliasKeys: Array.from({ length: 10 }, (_, i) => `ext:dummy-existing-${i}`) },
+    { ...libraryEntry, track: imported, aliasKeys: Array.from({ length: 10 }, (_, i) => `ext:dummy-imported-${i}`) },
+  ] });
+  vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...imported, title: youtubeTrack.title });
+
+  expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
+
+  expect(data.library).toHaveLength(1);
+  expect(data.library?.[0].aliasKeys).toHaveLength(16);
+  expect(new Set(data.library?.[0].aliasKeys).size).toBe(16);
+});
+
+it("reuses a merged entry when its former YouTube URL is added again", async () => {
+  const imported = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Alternate Track" };
+  const { dashboard, data } = await startBackground({ library: [
+    libraryEntry, { ...libraryEntry, track: imported, addedAt: 2 },
+  ] });
+  vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...imported, title: youtubeTrack.title });
+  expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
+  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce(imported);
+
+  expect(await dashboard({ type: "library-add", url: "https://www.youtube.com/watch?v=dummyVid002" })).toEqual({ ok: true });
+
+  expect(data.library).toEqual([expect.objectContaining({ track: expect.objectContaining({ id: youtubeTrack.id }) })]);
 });
 
 it("shares a Spotify refresh and does not restore authorization after disconnect", async () => {
@@ -566,6 +643,187 @@ it("rejects now-playing messages from other extensions, unrelated hosts and with
   expect(data.library ?? []).toEqual([]);
 });
 
+const dummySpotifyTrackId = "DummySpotifyTrackId001";
+const spotifyPageTrack = { title: "Page Track", artist: "Page Artist", spotifyId: dummySpotifyTrackId, playing: true };
+
+it("keeps page snapshots tab-local and clears them on disappearance, tab close and navigation", async () => {
+  const { chrome, overlayTab, pageState } = await startBackground();
+  const spotify = overlayTab();
+  const appleUrl = "https://music.apple.com/jp/";
+  const apple = overlayTab(96, appleUrl);
+  await vi.waitFor(() => expect(apple.latestState()).toBeDefined());
+  apple.postMessage.mockClear();
+
+  expect(await pageState({ ...spotifyPageTrack, artwork: "https://untrusted.example/art.jpg" })).toEqual({ accepted: true });
+  expect(spotify.latestState()?.page).toEqual({
+    site: "Spotify", title: "Page Track", artist: "Page Artist", playing: true, inLibrary: false, liked: false,
+  });
+  expect(apple.postMessage).not.toHaveBeenCalled();
+  expect(await pageState({ ...spotifyPageTrack, title: "Apple Track", playing: false }, 96, appleUrl)).toEqual({ accepted: true });
+  expect(apple.latestState()?.page).toMatchObject({ site: "Apple Music", title: "Apple Track", playing: false });
+  expect(spotify.latestState()?.page?.title).toBe("Page Track");
+
+  chrome.tabs.onUpdated.emit(95, { url: "https://open.spotify.com/search" });
+  await pageState({ ...spotifyPageTrack, title: "Apple Track", playing: false }, 96, appleUrl);
+  expect(spotify.latestState()?.page?.title).toBe("Page Track");
+
+  expect(await pageState({ cleared: true })).toEqual({ accepted: true });
+  expect(spotify.latestState()?.page).toBeUndefined();
+  await pageState(spotifyPageTrack);
+  chrome.tabs.onRemoved.emit(95);
+  await vi.waitFor(() => expect(spotify.latestState()?.page).toBeUndefined());
+  chrome.tabs.onUpdated.emit(96, { url: "https://example.invalid/" });
+  await vi.waitFor(() => expect(apple.latestState()?.page).toBeUndefined());
+  expect(await chrome.storage.session.get()).toMatchObject({ pagePlaybackByTab: {} });
+});
+
+it("restores the page snapshot for the same document after a worker restart", async () => {
+  const session = {};
+  const first = await startBackground({}, {}, session);
+  await first.pageState(spotifyPageTrack, 95, "https://open.spotify.com/", { documentId: "music-document" });
+  vi.clearAllTimers();
+  vi.resetModules();
+  const restarted = await startBackground(first.data, {}, session);
+  const same = restarted.overlayTab(95, "https://open.spotify.com/", "music-document");
+  const different = restarted.overlayTab(95, "https://open.spotify.com/", "different-document");
+  await vi.waitFor(() => expect(different.latestState()).toBeDefined());
+  expect(same.latestState()?.page).toMatchObject({ site: "Spotify", title: "Page Track" });
+  expect(different.latestState()?.page).toBeUndefined();
+  expect(await restarted.pageState({ cleared: true }, 95, "https://open.spotify.com/", { documentId: "different-document" })).toEqual({ accepted: true });
+  expect(await restarted.chrome.storage.session.get()).toMatchObject({ pagePlaybackByTab: { 95: { documentId: "music-document" } } });
+});
+
+it("validates the extension, top frame, tab, host and metadata before storing a page snapshot", async () => {
+  const { chrome, pageState } = await startBackground();
+  for (const url of ["https://open.spotify.com.example.invalid/", "http://open.spotify.com/", "https://open.spotify.com:8443/"]) {
+    expect(await pageState(spotifyPageTrack, 95, url)).toEqual({ accepted: false });
+  }
+  const url = "https://open.spotify.com/";
+  for (const sender of [{ id: "other" }, { frameId: 1 }, { tab: undefined }]) {
+    expect(await pageState(spotifyPageTrack, 95, url, sender)).toEqual({ accepted: false });
+    expect(await pageState({ cleared: true }, 95, url, sender)).toEqual({ accepted: false });
+  }
+  expect(await pageState({ ...spotifyPageTrack, artist: " " })).toEqual({ accepted: false });
+  expect(chrome.storage.session.set).not.toHaveBeenCalled();
+});
+
+it("adds and rates the page track without changing the 30-second play receipt", async () => {
+  const { data, overlayTab, pageState, listen } = await startBackground();
+  const overlay = overlayTab();
+  const other = overlayTab(96, "https://open.spotify.com/");
+  await pageState(spotifyPageTrack);
+  expect(await other.add({ type: "add-page" })).toMatchObject({ type: "overlay-result", ok: false });
+  expect(await overlay.add({ type: "add-page" })).toEqual({ type: "overlay-result", ok: true });
+  expect(data.library).toEqual([expect.objectContaining({
+    track: expect.objectContaining({ spotifyId: dummySpotifyTrackId }), source: "Spotify", liked: false, plays: 0,
+  })]);
+  expect(overlay.latestState()?.page).toMatchObject({ inLibrary: true, liked: false });
+  await vi.waitFor(() => expect(data.library?.[0].metaCheckedAt).toEqual(expect.any(Number)));
+
+  await pageState({ ...spotifyPageTrack, title: "Renamed Track", playing: false });
+  expect(await overlay.add({ type: "add-page", liked: true })).toMatchObject({ ok: true });
+  expect(overlay.latestState()?.page).toMatchObject({ inLibrary: true, liked: true });
+  expect(await overlay.add({ type: "add-page" })).toMatchObject({ ok: true });
+  expect(data.library).toEqual([expect.objectContaining({ liked: true, plays: 0 })]);
+  expect(await listen({ title: "Renamed Track", artist: spotifyPageTrack.artist, spotifyId: dummySpotifyTrackId })).toEqual({ accepted: true });
+  expect(data.library).toEqual([expect.objectContaining({ liked: true, plays: 1 })]);
+  expect(await overlay.add({ type: "add-page", liked: false })).toMatchObject({ ok: true });
+  expect(overlay.latestState()?.page).toMatchObject({ inLibrary: true, liked: false });
+  expect(data.library).toEqual([expect.objectContaining({ liked: false, plays: 1 })]);
+});
+
+it("likes a new page track directly and deduplicates an existing track by title and artist", async () => {
+  const { data, overlayTab, pageState } = await startBackground({ library: [{ ...libraryEntry, disliked: true }] });
+  const overlay = overlayTab();
+  await pageState({ ...spotifyPageTrack, title: "Track (Lyrics)", artist: "Artist" });
+  expect(overlay.latestState()?.page).toMatchObject({ inLibrary: true, liked: false });
+  expect(await overlay.add({ type: "add-page", liked: true })).toMatchObject({ ok: true });
+  expect(data.library).toEqual([expect.objectContaining({
+    liked: true, disliked: false, plays: 0,
+    track: expect.objectContaining({ youtubeId: "dummyVid001", spotifyId: dummySpotifyTrackId }),
+  })]);
+
+  const appleUrl = "https://music.apple.com/jp/";
+  const apple = overlayTab(96, appleUrl);
+  await pageState(spotifyPageTrack, 96, appleUrl);
+  expect(await apple.add({ type: "add-page", liked: true })).toMatchObject({ ok: true });
+  expect(data.library?.[1]).toMatchObject({ source: "Apple Music", liked: true, plays: 0 });
+  expect(data.library?.[1].track.spotifyId).toBeUndefined();
+});
+
+it("counts an Apple Music play on the manually added entry after enrichment changes its identity", async () => {
+  vi.mocked(enrichKeyless).mockImplementation(async (track) => ({
+    ...track, title: "Official Track", artist: "Official Artist",
+  }));
+  const appleUrl = "https://music.apple.com/jp/";
+  const { data, overlayTab, pageState, listen } = await startBackground();
+  const overlay = overlayTab(95, appleUrl);
+  await pageState({ title: "Page Track", artist: "Page Artist", playing: true }, 95, appleUrl);
+  expect(await overlay.add({ type: "add-page" })).toMatchObject({ ok: true });
+  await vi.waitFor(() => expect(data.library?.[0].track).toMatchObject({
+    title: "Official Track", artist: "Official Artist",
+  }));
+
+  expect(await listen({ title: "Page Track", artist: "Page Artist" }, appleUrl)).toEqual({ accepted: true });
+
+  expect(data.library).toEqual([expect.objectContaining({
+    track: expect.objectContaining({ title: "Official Track", artist: "Official Artist" }), plays: 1,
+  })]);
+});
+
+it("reuses the manually added Apple Music entry after enrichment changes its identity", async () => {
+  vi.mocked(enrichKeyless).mockImplementation(async (track) => ({
+    ...track, title: "Official Track", artist: "Official Artist",
+  }));
+  vi.mocked(resolveYouTubeId).mockResolvedValue("dummyVid002");
+  const appleUrl = "https://music.apple.com/jp/";
+  const { data, overlayTab, pageState } = await startBackground();
+  const overlay = overlayTab(95, appleUrl);
+  await pageState({ title: "Page Track", artist: "Page Artist", playing: true }, 95, appleUrl);
+  expect(await overlay.add({ type: "add-page" })).toMatchObject({ ok: true });
+  await vi.waitFor(() => expect(data.library?.[0].track).toMatchObject({
+    id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Official Track", artist: "Official Artist",
+  }));
+
+  expect(await overlay.add({ type: "add-page", liked: true })).toMatchObject({ ok: true });
+
+  expect(data.library).toEqual([expect.objectContaining({
+    track: expect.objectContaining({ title: "Official Track", artist: "Official Artist" }), liked: true, plays: 0,
+  })]);
+});
+
+it.each([
+  ["track", dummySpotifyTrackId], ["album", "DummySpotifyAlbumId001"], ["playlist", "DummySpotifyListId0001"],
+])("imports the live Spotify %s page through the overlay without any playback", async (type, id) => {
+  const { chrome, data, overlayTab } = await startBackground();
+  const overlay = overlayTab();
+  chrome.tabs.get.mockResolvedValue({ url: `https://open.spotify.com/intl-ja/${type}/${id}` });
+  const track = { name: "Page Track", artists: [{ name: "Page Artist" }], uri: `spotify:track:${dummySpotifyTrackId}` };
+  const entity = type === "track" ? { type, ...track } : { type, trackList: [track] };
+  const html = `<script id="__NEXT_DATA__">${JSON.stringify({ props: { pageProps: { state: { data: { entity } } } } })}</script>`;
+  const fetch = vi.fn(async () => new Response(html));
+  vi.stubGlobal("fetch", fetch);
+  expect(await overlay.add({ type: "add-page-url" })).toEqual({ type: "overlay-result", ok: true });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(`https://open.spotify.com/embed/${type}/${id}`, expect.any(Object));
+  expect(data.library).toEqual([expect.objectContaining({ track: expect.objectContaining({ spotifyId: dummySpotifyTrackId }) })]);
+});
+
+it("rejects unsupported and mismatched overlay URLs without fetching", async () => {
+  const { chrome, overlayTab } = await startBackground();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const overlay = overlayTab();
+  for (const url of ["https://open.spotify.com/search", "https://open.spotify.com/track/dummy",
+    `https://open.spotify.com.example.invalid/track/${dummySpotifyTrackId}`]) {
+    chrome.tabs.get.mockResolvedValue({ url });
+    expect(await overlay.add({ type: "add-page-url" })).toMatchObject({ ok: false });
+  }
+  const apple = overlayTab(96, "https://music.apple.com/jp/");
+  chrome.tabs.get.mockResolvedValue({ url: `https://open.spotify.com/track/${dummySpotifyTrackId}` });
+  expect(await apple.add({ type: "add-page-url" })).toMatchObject({ ok: false });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("rejects the same song with autoImport off and confirms the retry after enabling it", async () => {
   const { data, dashboard, listen } = await startBackground();
   const event = { eventId: crypto.randomUUID() };
@@ -633,7 +891,10 @@ it("keeps the latest 200 acknowledged play IDs in session storage", async () => 
 it("records a playback on an existing track using its normalized artist and title", async () => {
   const { data, listen } = await startBackground({ library: [libraryEntry] });
   expect(await listen({ title: " ＴＲＡＣＫ ", artist: "artist" }, "https://music.apple.com/jp/")).toEqual({ accepted: true });
-  expect(data.library).toEqual([{ ...libraryEntry, plays: 1, lastPlayedAt: expect.any(Number) }]);
+  expect(data.library).toEqual([{
+    ...libraryEntry, plays: 1, lastPlayedAt: expect.any(Number),
+    aliasKeys: expect.arrayContaining(["yt:dummyVid001", "ta:artist|track", expect.stringMatching(/^ext:/)]),
+  }]);
 });
 
 it("imports a new track, retains a valid Spotify ID and applies the sharing default", async () => {
@@ -690,4 +951,32 @@ it("imports a non-player YouTube Music video once at 30 seconds and ignores the 
   await vi.waitFor(() => expect(enrichKeyless).toHaveBeenCalledWith(
     expect.objectContaining({ id: youtubeTrack.id, title: "Track - Part Two", artist: "Artist" }), expect.any(Object),
   ));
+});
+
+function dashboardMocks(chrome: Awaited<ReturnType<typeof startBackground>>['chrome'], tab?: { documentUrl: string; tabId: number; windowId: number }) {
+  const tabs = { create: vi.fn(), update: vi.fn().mockResolvedValue({}) };
+  const windows = { update: vi.fn().mockResolvedValue({}) };
+  Object.assign(chrome.tabs, tabs);
+  Object.assign(chrome, { windows });
+  chrome.runtime.getContexts.mockImplementation(async (filter: { contextTypes?: string[] }) => filter.contextTypes?.includes("TAB")
+    ? (tab ? [{ contextType: "TAB", ...tab }] : [])
+    : [{ contextId: "offscreen" }]);
+  return { tabs, windows };
+}
+
+it("focuses an already-open dashboard tab instead of creating another one", async () => {
+  const { chrome } = await startBackground();
+  const { tabs, windows } = dashboardMocks(chrome, { documentUrl: "chrome-extension://test/dashboard.html#settings", tabId: 41, windowId: 7 });
+  chrome.action.onClicked.emit();
+  await vi.waitFor(() => expect(tabs.update).toHaveBeenCalledWith(41, { active: true }));
+  expect(windows.update).toHaveBeenCalledWith(7, { focused: true });
+  expect(tabs.create).not.toHaveBeenCalled();
+});
+
+it("opens a new dashboard tab when none is open (other extension pages do not count)", async () => {
+  const { chrome } = await startBackground();
+  const { tabs } = dashboardMocks(chrome, { documentUrl: "chrome-extension://test/other.html", tabId: 3, windowId: 1 });
+  chrome.action.onClicked.emit();
+  await vi.waitFor(() => expect(tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html" }));
+  expect(tabs.update).not.toHaveBeenCalled();
 });

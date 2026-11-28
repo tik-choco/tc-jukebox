@@ -1,4 +1,6 @@
-import type { OverlayOutbound, PlayerView } from "../shared/messages";
+import { sanitizeArtwork } from "../core/protocol";
+import type { OverlayOutbound, OverlayState, PlayerView } from "../shared/messages";
+import { parseSpotifyUrl } from "../shared/spotify-embed";
 import type { OverlayUi } from "../shared/storage";
 
 const host = document.createElement("tc-jukebox-player");
@@ -26,6 +28,10 @@ style.textContent = `
   .artist { color: #b8b8c4; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .likes { color: #b8b8c4; font-size: 13px; }
   .heart { color: #b7a3ff; padding: 3px; }
+  .page-label { color: #b7a3ff; font-size: 12px; margin-bottom: 3px; }
+  .page-row { display: flex; align-items: center; gap: 5px; margin-bottom: 10px; font-size: 12px; }
+  .page-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-row button { flex-shrink: 0; padding: 4px; color: #b7a3ff; }
   .progress { height: 12px; width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
   .rail { width: 100%; height: 3px; border-radius: 4px; background: #3a3a44; overflow: hidden; }
   .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: #b7a3ff; border-radius: inherit; }
@@ -94,6 +100,9 @@ function button(label: string, action: () => void, name?: keyof typeof paths, cl
 
 let port: chrome.runtime.Port | undefined;
 let state: PlayerView | undefined;
+let page: OverlayState["page"];
+let preview = false;
+let failedArtwork: string | undefined;
 let receivedAt = performance.now();
 let isPlayerTab = false;
 let ui: OverlayUi | undefined;
@@ -120,15 +129,25 @@ const art = element("div", "art");
 const image = element("img");
 image.alt = "";
 image.referrerPolicy = "no-referrer";
-image.addEventListener("error", () => { image.hidden = true; });
+image.addEventListener("error", () => { failedArtwork = image.getAttribute("src") ?? undefined; image.hidden = true; });
 art.append(image);
 const details = element("div", "details");
+const pageLabel = element("div", "page-label");
 const title = element("div", "title");
 const artist = element("div", "artist");
 const likes = element("div", "likes");
-details.append(title, artist, likes);
-const heart = button("いいね", () => command("like"), "heart", "heart");
+details.append(pageLabel, title, artist, likes);
+const heart = button("いいね", () => {
+  if (preview) addPage(!page?.liked);
+  else command("like");
+}, "heart", "heart");
 track.append(art, details, heart);
+const pageRow = element("div", "page-row");
+const pageSummary = element("span");
+const rowAdd = button("＋ 追加", () => addPage());
+const rowHeart = button("♡ いいね", () => addPage(!page?.liked));
+pageRow.append(pageSummary, rowAdd, rowHeart);
+const pageAdd = button("＋ 追加", () => addPage(), undefined, "add page-add");
 const progress = element("div", "progress");
 progress.tabIndex = 0;
 progress.setAttribute("role", "slider");
@@ -152,6 +171,8 @@ progress.addEventListener("keydown", event => {
   command("seek", Math.max(0, Math.min(state.duration, position)));
 });
 const controls = element("div", "controls");
+controls.setAttribute("role", "group");
+controls.setAttribute("aria-label", "TC Jukebox の再生操作");
 const toggle = button("再生", () => command("toggle"), "play", "toggle");
 controls.append(button("前へ", () => command("prev"), "prev"), toggle, button("次へ", () => command("next"), "next"));
 const notice = element("p", "notice", "再生タブをクリックして開始してください");
@@ -162,9 +183,9 @@ result.setAttribute("role", "status");
 const add = button("＋ この曲を追加", () => {
   result.textContent = "追加しています…";
   result.hidden = false;
-  send({ type: "add-current" });
+  send({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" });
 }, undefined, "add");
-body.append(track, progress, controls, notice, empty, add, result);
+body.append(pageRow, track, pageAdd, progress, controls, notice, empty, add, result);
 const footer = element("div", "footer");
 const peers = element("span");
 footer.append(icon("people"), peers, button("ダッシュボードを開く", () => send({ type: "open-dashboard" }), "queue"));
@@ -222,32 +243,56 @@ function isWatchPage(): boolean {
   return url.hostname === "www.youtube.com" && url.pathname === "/watch" && /^[\w-]{11}$/.test(url.searchParams.get("v") || "");
 }
 
+function addPage(liked?: boolean): void {
+  result.textContent = "更新しています…";
+  result.hidden = false;
+  send(liked === undefined ? { type: "add-page" } : { type: "add-page", liked });
+}
+
 function render(): void {
   if (!state) return;
   host.style.display = state.overlayEnabled ? "block" : "none";
   if (!state.overlayEnabled) return;
   const current = state.current;
-  track.hidden = progress.hidden = controls.hidden = !current;
-  empty.hidden = !!current;
-  notice.hidden = !state.needsGesture;
-  title.textContent = current?.track.title || "";
-  title.title = current?.track.title || "";
-  artist.textContent = current?.track.artist || "";
-  likes.textContent = `${current?.likedBy || 0}人のピアがいいね`;
-  likes.hidden = !current?.likedBy;
-  heart.setAttribute("aria-pressed", String(!!current?.liked));
-  heart.setAttribute("aria-label", current?.liked ? "いいねを解除" : "いいね");
-  heart.firstElementChild?.setAttribute("fill", current?.liked ? "currentColor" : "none");
-  const artwork = current?.track.artwork;
-  let artworkAllowed = false;
-  if (artwork) {
-    try {
-      const url = new URL(artwork);
-      artworkAllowed = url.protocol === "https:" && /(^|\.)(ytimg\.com|scdn\.co|spotifycdn\.com)$/.test(url.hostname);
-    } catch { /* 曲情報に画像がない場合は背景を表示する。 */ }
+  const visiblePage = isPlayerTab ? undefined : page;
+  preview = !!visiblePage && !state.playing;
+  track.hidden = !current && !preview;
+  progress.hidden = !current || preview;
+  controls.hidden = !current;
+  empty.hidden = !!current || preview;
+  notice.hidden = !state.needsGesture || preview;
+  const displayed = preview ? visiblePage : current?.track;
+  title.textContent = displayed?.title || "";
+  title.title = displayed?.title || "";
+  artist.textContent = displayed?.artist || "";
+  const siteLabel = visiblePage ? `${visiblePage.site} で${visiblePage.playing ? "再生中" : "一時停止中"}` : "";
+  pageLabel.textContent = siteLabel;
+  pageLabel.hidden = !preview;
+  pageRow.hidden = !visiblePage || preview;
+  pageSummary.textContent = visiblePage ? `${siteLabel}: ${visiblePage.title} — ${visiblePage.artist}` : "";
+  pageSummary.title = pageSummary.textContent;
+  pageAdd.hidden = !preview;
+  for (const addButton of [pageAdd, rowAdd]) {
+    addButton.textContent = visiblePage?.inLibrary ? "追加済み" : "＋ 追加";
+    addButton.disabled = !!visiblePage?.inLibrary;
   }
-  image.hidden = !artworkAllowed;
-  if (artworkAllowed && artwork && image.getAttribute("src") !== artwork) image.src = artwork;
+  rowHeart.textContent = visiblePage?.liked ? "♥ いいね" : "♡ いいね";
+  rowHeart.setAttribute("aria-pressed", String(!!visiblePage?.liked));
+  rowHeart.setAttribute("aria-label", visiblePage?.liked ? "いいねを解除" : "いいね");
+  likes.textContent = `${current?.likedBy || 0}人のピアがいいね`;
+  likes.hidden = preview || !current?.likedBy;
+  const liked = preview ? visiblePage?.liked : current?.liked;
+  heart.replaceChildren(preview ? document.createTextNode(liked ? "♥ いいね" : "♡ いいね") : icon("heart"));
+  heart.setAttribute("aria-pressed", String(!!liked));
+  heart.setAttribute("aria-label", liked ? "いいねを解除" : "いいね");
+  heart.firstElementChild?.setAttribute("fill", liked ? "currentColor" : "none");
+  const artwork = sanitizeArtwork(displayed?.artwork);
+  image.hidden = !artwork || artwork === failedArtwork;
+  if (artwork && image.getAttribute("src") !== artwork) {
+    failedArtwork = undefined;
+    image.src = artwork;
+    image.hidden = false;
+  }
   const label = state.playing ? "一時停止" : "再生";
   for (const control of [toggle, pillToggle]) {
     control.replaceChildren(icon(state.playing ? "pause" : "play"));
@@ -255,9 +300,15 @@ function render(): void {
     control.setAttribute("aria-label", label);
   }
   pillToggle.disabled = !current;
-  pillTitle.textContent = current?.track.title || "ダッシュボードで曲を追加";
+  pillTitle.textContent = displayed?.title || "ダッシュボードで曲を追加";
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";
-  add.hidden = isPlayerTab || !isWatchPage();
+  const spotify = parseSpotifyUrl(location.href);
+  add.hidden = isPlayerTab || (!isWatchPage() && !spotify);
+  const addLabel = spotify?.type === "album" ? "＋ このアルバムを追加"
+    : spotify?.type === "playlist" ? "＋ このプレイリストを追加" : "＋ この曲を追加";
+  add.textContent = addLabel;
+  add.title = addLabel;
+  add.setAttribute("aria-label", addLabel);
   player.classList.toggle("minimized", ui?.minimized || false);
   if (!ui) {
     const bounds = player.getBoundingClientRect();
@@ -297,6 +348,16 @@ header.addEventListener("pointercancel", finishDrag);
 header.addEventListener("lostpointercapture", finishDrag);
 window.addEventListener("resize", () => positionHost(true));
 document.addEventListener("yt-navigate-finish", render);
+window.addEventListener("popstate", render);
+// Content scripts have an isolated history object, so observe the shared URL for SPA navigation.
+if (location.hostname === "open.spotify.com") {
+  let previousUrl = location.href;
+  setInterval(() => {
+    if (location.href === previousUrl) return;
+    previousUrl = location.href;
+    render();
+  }, 500);
+}
 
 function validUi(value: unknown): value is OverlayUi {
   if (!value || typeof value !== "object") return false;
@@ -306,13 +367,14 @@ function validUi(value: unknown): value is OverlayUi {
 
 function receive(message: OverlayOutbound): void {
   if (message.type === "overlay-result") {
-    result.textContent = message.ok ? "ライブラリに追加しました" : message.error;
+    result.textContent = message.ok ? "ライブラリを更新しました" : message.error;
     result.hidden = false;
     positionHost();
     return;
   }
   if (message.type !== "state" || !message.state) return;
   state = message.state;
+  page = message.page;
   receivedAt = performance.now();
   isPlayerTab = message.isPlayerTab || false;
   if (!dragging) ui = validUi(message.overlayUi) ? message.overlayUi : undefined;
