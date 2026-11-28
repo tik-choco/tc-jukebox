@@ -17,8 +17,11 @@
     "https://soundcloud.com/*",
     "https://music.amazon.co.jp/*",
     "https://music.amazon.com/*",
-    "https://data.tik-choco.com/*"
+    "https://data.tik-choco.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
   ],
+  "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
     "default_title": "TC Jukebox を開く",
@@ -44,6 +47,6 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss: ws://localhost:* ws://127.0.0.1:*"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss: ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*"
   }
 }

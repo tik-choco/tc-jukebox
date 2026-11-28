@@ -1,7 +1,7 @@
 import { normalizeTags } from "../core/features";
 import { sanitizeArtwork } from "../core/protocol";
 import type { Track } from "../core/types";
-import { parseVideoTitle } from "./metadata";
+import { parseVideoTitleDetails } from "./metadata";
 
 export const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const YOUTUBE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]);
@@ -36,7 +36,7 @@ export function youtubeThumbnail(videoId: string): string {
   return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 }
 
-export async function fetchYouTubeTrack(videoId: string, tags: string[] = []): Promise<Track> {
+export async function fetchYouTubeTrack(videoId: string, tags: string[] = []): Promise<Track & ReturnType<typeof parseVideoTitleDetails>> {
   if (!VIDEO_ID.test(videoId)) throw new Error("YouTube の動画 ID を確認してください。");
   const query = new URLSearchParams({ url: youtubeWatchUrl(videoId), format: "json" });
   const response = await fetch(`https://www.youtube.com/oembed?${query}`, { signal: AbortSignal.timeout(8000) });
@@ -46,7 +46,7 @@ export async function fetchYouTubeTrack(videoId: string, tags: string[] = []): P
   return {
     id: `yt:${videoId}`,
     youtubeId: videoId,
-    ...parseVideoTitle(data.title.trim(), data.author_name?.trim() ?? ""),
+    ...parseVideoTitleDetails(data.title.trim(), data.author_name?.trim() ?? ""),
     artwork: sanitizeArtwork(data.thumbnail_url) ?? youtubeThumbnail(videoId),
     tags: normalizeTags(tags),
   };

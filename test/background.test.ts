@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PEER_TTL_MS } from "../src/core/constants";
 import { tasteProfile } from "../src/core/features";
+import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
+import { defaultAiSettings } from "../src/shared/ai-config";
 import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, OverlayInbound, YoutubeInbound } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
@@ -57,6 +59,7 @@ async function startBackground(
       create: vi.fn(), onAlarm: event<[{ name: string }]>(),
     },
     action: { onClicked: event() },
+    permissions: { contains: vi.fn().mockResolvedValue(true) },
     runtime: {
       id: "test",
       getURL: (path: string) => `chrome-extension://test/${path}`,
@@ -121,6 +124,158 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+const aiHttpSettings = { ...defaultSettings, ai: { ...defaultAiSettings, mode: "http" as const,
+  baseUrl: "https://ai.example.invalid/v1", model: "dummy-model" } };
+
+function aiCompletion(content: string): Response {
+  return Response.json({ choices: [{ message: { content } }] });
+}
+
+it("never sends an AI request with AI disabled, including on an enrichment alarm or manual action", async () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const { chrome, dashboard, data } = await startBackground({ library: [libraryEntry] });
+  expect(await dashboard({ type: "ai-tag-now" })).toMatchObject({ ok: false });
+  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(send).not.toHaveBeenCalled();
+  expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message.type)).toEqual(["publish"]);
+  expect(data.library?.[0].aiCheckedAt).toBeUndefined();
+});
+
+it("runs AI after keyless metadata, retries malformed JSON once, and reuses the ta cache", async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(aiCompletion("{broken"))
+    .mockResolvedValueOnce(aiCompletion('{"tracks":[{"i":0,"tags":["j-pop","upbeat"]}]}'));
+  vi.stubGlobal("fetch", request);
+  vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...youtubeTrack, tags: ["jazz"] });
+  const { data, dashboard, chrome } = await startBackground({
+    settings: aiHttpSettings, library: [{ ...libraryEntry, metaCheckedAt: undefined }],
+  });
+  await vi.waitFor(() => expect(data.library?.[0].aiCheckedAt).toEqual(expect.any(Number)));
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(data.aiRequestTimes).toHaveLength(2);
+  const body = JSON.parse(request.mock.calls[0][1]?.body as string);
+  expect(JSON.parse(body.messages[1].content).tracks[0].tags).toEqual(["rock", "jazz"]);
+  expect(data.library?.[0].track.tags).toEqual(["rock", "jazz", "j-pop", "upbeat"]);
+  expect(data.aiTagCache?.["ta:artist|track"].tags).toEqual(["j-pop", "upbeat"]);
+
+  await dashboard({ type: "library-remove", trackId: youtubeTrack.id });
+  await dashboard({ type: "library-add", track: youtubeTrack });
+  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
+  await vi.waitFor(() => expect(data.library?.[0].aiCheckedAt).toEqual(expect.any(Number)));
+  expect(data.library?.[0].track.tags).toEqual(["rock", "j-pop", "upbeat"]);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("adopts an iTunes name only when the original video supports the proposal", async () => {
+  const raw = { ...youtubeTrack, artist: "Dummy Singer", title: "Dummy Song (Audio)" };
+  const other = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Another Track" };
+  const rejected = { ...youtubeTrack, id: "yt:dummyVid003", youtubeId: "dummyVid003", title: "Unknown Song (Audio)", artist: "Unknown Singer" };
+  const unrelated = { ...youtubeTrack, id: "yt:dummyVid004", youtubeId: "dummyVid004", title: "Unrelated Video", artist: "Unrelated Channel" };
+  const completion = aiCompletion(JSON.stringify({ tracks: [
+    { i: 0, tags: ["j-rock"], artist: "Dummy Singer", title: "Dummy Song" },
+    { i: 1, tags: ["pop"], artist: "Ignored Artist", title: "Ignored Title" },
+    { i: 2, tags: ["jazz"], artist: "Unknown Singer", title: "Unknown Song" },
+    { i: 3, tags: ["pop"], artist: other.artist, title: other.title },
+  ] }));
+  const request = vi.fn<typeof fetch>(async (input) => {
+    const url = new URL(String(input));
+    if (url.hostname === "ai.example.invalid") return completion;
+    const term = url.searchParams.get("term");
+    const results = term?.includes("Unknown Song") ? [{ trackName: "Unknown Song", artistName: "Wrong Artist" }]
+      : term?.includes(other.title) ? [{ trackName: other.title, artistName: other.artist }]
+      : [{ trackName: "Dummy Song", artistName: "Dummy Singer" }];
+    return Response.json({ results });
+  });
+  vi.stubGlobal("fetch", request);
+  const { data } = await startBackground({
+    settings: aiHttpSettings, library: [
+      { ...libraryEntry, track: raw, aiTitleFallback: true },
+      { ...libraryEntry, track: other, addedAt: 2 },
+      { ...libraryEntry, track: rejected, addedAt: 3, aiTitleFallback: true },
+      { ...libraryEntry, track: unrelated, addedAt: 4, aiTitleFallback: true },
+    ],
+  });
+  await vi.waitFor(() => expect(data.library?.filter(entry => entry.aiNameCheckedAt !== undefined)).toHaveLength(3), { timeout: 5000 });
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(data.library?.map(({ track }) => [track.artist, track.title])).toEqual([
+    ["Dummy Singer", "Dummy Song"], ["Artist", "Another Track"], ["Unknown Singer", "Unknown Song (Audio)"],
+    ["Unrelated Channel", "Unrelated Video"],
+  ]);
+  expect(data.library?.[0].aiTitleFallback).toBeUndefined();
+  expect(data.library?.[2].track.tags).toContain("jazz");
+  expect(data.library?.[3].track.tags).toContain("pop");
+});
+
+it("retries a persisted iTunes lookup after backoff and worker restart without re-requesting AI tags", async () => {
+  const tagRequest = vi.fn(() => aiCompletion('{"tracks":[{"i":0,"tags":["j-rock"],"artist":"Dummy Official","title":"Dummy Song"}]}'));
+  const itunesRequest = vi.fn()
+    .mockRejectedValueOnce(new TypeError("temporary network failure"))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ results: [{ trackName: "Dummy Song", artistName: "Dummy Official", trackTimeMillis: 180_000 }] }));
+  vi.stubGlobal("fetch", vi.fn((input) => new URL(String(input)).hostname === "ai.example.invalid" ? tagRequest() : itunesRequest()));
+  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce({
+    ...youtubeTrack, title: "Dummy Song", artist: "Dummy", durationSec: 180, aiTitleFallback: true,
+    aiVideoSource: { title: "Dummy Song (Official Video)", channel: "Dummy Official" },
+  });
+  const first = await startBackground({ settings: aiHttpSettings });
+  expect(await first.dashboard({ type: "library-add", url: "https://www.youtube.com/watch?v=dummyVid001" })).toMatchObject({ ok: true });
+  await vi.waitFor(() => expect(first.data.library?.[0].aiNameLookup?.failures).toBe(1));
+  const { aiCheckedAt, aiNameLookup } = first.data.library![0];
+  expect(aiCheckedAt).toEqual(expect.any(Number));
+  expect(first.data.library?.[0].aiNameCheckedAt).toBeUndefined();
+  expect(first.data.library?.[0].aiVideoSource?.channel).toBe("Dummy Official");
+  expect(first.data.library?.[0].track.tags).toContain("j-rock");
+  expect(aiNameLookup?.retryAt).toBe(first.data.aiStatus!.lastFailureAt! + 30_000);
+
+  vi.clearAllTimers();
+  vi.resetModules();
+  const { data, chrome, dashboard } = await startBackground(first.data);
+  await dashboard({ type: "ai-tag-now" });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(itunesRequest).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(aiNameLookup!.retryAt - Date.now());
+  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
+  await vi.waitFor(() => expect(data.library?.[0].aiNameLookup?.failures).toBe(2));
+  const retryAt = data.library![0].aiNameLookup!.retryAt;
+  expect(retryAt).toBe(data.aiStatus!.lastFailureAt! + 60_000);
+  expect(data.library?.[0].aiNameCheckedAt).toBeUndefined();
+  expect(await dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { tags: ["jazz"] } })).toMatchObject({ ok: true });
+  await vi.advanceTimersByTimeAsync(retryAt - Date.now());
+  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
+  await vi.waitFor(() => expect(data.library?.[0].aiNameCheckedAt).toEqual(expect.any(Number)));
+  expect(data.library?.[0]).toMatchObject({ aiCheckedAt, track: { artist: "Dummy Official", title: "Dummy Song", tags: ["jazz"] } });
+  expect(data.library?.[0].aiNameLookup).toBeUndefined();
+  expect(data.aiStatus?.error).toBeUndefined();
+  expect(itunesRequest).toHaveBeenCalledTimes(3);
+  expect(tagRequest).toHaveBeenCalledOnce();
+  expect(data.aiRequestTimes).toHaveLength(1);
+});
+
+it("blocks outbound AI calls at the persisted hourly limit", async () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  const history = Array(60).fill(Date.now());
+  const { data } = await startBackground({ settings: aiHttpSettings, library: [libraryEntry], aiRequestTimes: history });
+  await vi.waitFor(() => expect(data.aiStatus?.error).toContain("上限"));
+  expect(request).not.toHaveBeenCalled();
+  expect(data.library?.[0].aiCheckedAt).toBeUndefined();
+});
+
+it("keeps existing tags and puts validated AI tags within the existing shared-track limit", async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(aiCompletion('{"tracks":[{"i":0,"tags":["j-pop"]}]}'));
+  vi.stubGlobal("fetch", request);
+  const tags = Array.from({ length: 24 }, (_, i) => `dummy-tag-${i}`);
+  const { data } = await startBackground({ settings: aiHttpSettings,
+    library: [{ ...libraryEntry, shared: true, track: { ...youtubeTrack, tags } }] });
+  await vi.waitFor(() => expect(data.library?.[0].aiCheckedAt).toEqual(expect.any(Number)));
+  const track = data.library![0].track;
+  expect(track.tags).toHaveLength(25);
+  expect(track.tags).toEqual(expect.arrayContaining(tags));
+  expect(toWireTrack(track).tags).toContain("j-pop");
 });
 
 it("lets removals finish during keyless enrichment and drops results for removed tracks", async () => {

@@ -26,7 +26,7 @@
 ```
 
 - MV3 の service worker では WebRTC が使えないため、MistNode は offscreen document に置く (拡張機能内で 1 つだけ)。
-- シグナリングの relays は `relays.json` を取得して `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` に絞って渡す。CSP もこの範囲だけ許可 (取得失敗時は既定 3 件)。
+- シグナリングの relays は `relays.json` を取得して `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` に絞って渡す。CSP の WebSocket 許可範囲も同じ (取得失敗時は既定 3 件)。
 - dashboard.html (拡張機能アイコンのクリックで開く) でライブラリ・おすすめ・ピア・好みマップ・設定を扱う。
 
 ## 定数 (src/core/constants.ts)
@@ -96,12 +96,15 @@ interface PlayerView {
 - `trackKeys` の正規化された曲名・アーティストキー、YouTube ID、Spotify ID で既存曲を探す。一致時は `plays` と `lastPlayedAt` を更新する。新規時は liked=false、plays=1、shared=settings.shareByDefault として追加し、`source` にサイト名を保存する。推薦再計算と publish は既存の更新経路を使う。
 
 ### background ⇄ offscreen (`chrome.runtime.sendMessage`、`target` で宛先を区別)
-- bg → off: `{ target: "offscreen", type: "publish", nodeId, name, profile, rev, tracks }`
+- bg → off: `{ target: "offscreen", type: "publish", nodeId, name, profile, rev, tracks, aiRoomId? }`
 - off → bg: `{ target: "background", type: "net-status", status }`、`"peer-hello"` {id, name, profile, rev, count}、`"peer-list"` {id, rev, tracks}、`"peer-aoi"` {id, nearby}、`"peer-left"` {id}、`"offscreen-ready"`
+- bg → off: `"ai-request"` {nodeId, roomId, messages, model?}。応答は `{ ok: true, content }` または定型エラー付きの `{ ok: false, error }`。
+- off → bg: `"ai-providers"` {roomId, roomStatus, providers: {peerId, models}[]}。background は設定中のルームの情報だけを保存する。
 
 ### dashboard → background (`chrome.runtime.sendMessage`、`target: "background"`)
 `library-add` / `library-update` / `library-remove` / `play` {source, index | trackId} / `settings-update` / `spotify-connect` / `spotify-disconnect` / `spotify-import` / `enrich` / `clear-data`。
 dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage.onChanged` で再描画する (書き込みは background だけ)。
+`ai-tag-now` はタグ付けキューを起動する。`ai-probe-mistl` は設定を開くたびに 1 回だけ送信し、固定のループバック先でモデル一覧を確認する。`ai-models` {baseUrl, apiKey?} は選択した API の一覧を取得する。モデル取得の成功時は `{ ok: true, models }` を返す。
 
 ## 再生 (background/player.ts)
 
@@ -133,16 +136,28 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 検索結果を `metaCache` に保存する。キーは正規化済みの `ta:<artist>|<title>`、TTL は 30 日、上限は 500 件の LRU。曲名・アーティスト名は iTunes Search API と YouTube 検索へ、アーティスト名は MusicBrainz へ送る。再生時間の計測と取り込み元の記録はローカルで行う。
 
+## AI タグ付けと動画タイトル補助
+
+- `background/ai-queue.ts` はメタ情報補完済み (`metaCheckedAt`) の曲を最大 10 曲ずつ、1 リクエストずつ処理する。タグが 3 個未満か、`lookupGenre` で引けるタグがない曲が対象。新規追加、定期補完、AI の設定、手動操作で処理を再開する。直近 1 時間に最大 60 リクエストとし、再試行も送信前に記録する。
+- `shared/ai-tagging.ts` は辞書のキーをプロンプトに含め、応答のタグを既存のエイリアスで正規化して再検証する。1 曲あたり最大 5 タグを既存タグに合成する。壊れた JSON は 1 回だけ再試行し、その後は未処理として次回に回す。
+- `aiTitleFallback` の曲では、正規化した候補の曲名が元の動画タイトルに含まれ、アーティスト名が動画タイトルかチャンネル名に含まれる場合に iTunes で照合する。信頼できる一致があり、両方の長さが既知なら差が 20 秒以内の候補を採用する。
+- タグ補完の完了時刻は `aiCheckedAt`、曲名照合の完了時刻は `aiNameCheckedAt` に保存する。iTunes の取得に失敗したら `aiNameLookup` に候補と次回の試行時刻を保存し、既存の定期補完で iTunes 照合だけを再試行する。待機時間は 30 秒から最大 15 分。
+- ルーム接続では offscreen の単一 MistNode に AI ルームを追加する。イベントと送信先は roomId で分け、好み座標は楽曲共有ルームでのみ更新する。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧は最大 32 件とし、変更通知は 1 秒間にまとめる。mistai v1 の `ConsumerService` で応答を組み立てる。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はどちらも `reasoning_effort: "none"`、タイムアウトはそれぞれ 200 秒と 60 秒。
+- AI へ送る楽曲データは曲名・アーティスト名・既存タグと動画タイトル照合の要否。API キーは指定 API への認証で使う。プロンプトや応答本文はログに記録しない。
+
 ## データ (chrome.storage.local)
 
 | キー | 型 |
 |---|---|
-| `library` | `LibraryEntry[]`。`metaCheckedAt?: number` は補完完了時刻、`source?: string` は自動取り込み元のサイト名 |
+| `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は自動取り込み元 |
 | `peers` | `Record<string, PeerState>` (7 日で失効) |
 | `recommendations` | `Recommendation[]` |
-| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, openPlayerInForeground, spotifyClientId }`。`autoImport` は既定 true |
+| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, openPlayerInForeground, spotifyClientId, ai }`。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `player` | `{ queue: Track[], queueIndex, source }` |
 | `overlayUi` | `{ x, y, minimized }` |
 | `nodeId` | string (mistlib のノード ID、初回に crypto.randomUUID) |
 | `spotifyAuth` | `{ accessToken, refreshToken, expiresAt }` |
 | `metaCache` | 正規化された曲キーごとの補完結果。TTL 30 日、最大 500 件 LRU |
+| `aiTagCache` | `trackKeys` の `ta:` キーごとの検証済みタグと曲名候補。直近の書き込み最大 500 キー |
+| `aiRequestTimes` | 直近 1 時間の送信予約時刻。worker 再起動後もレート上限を維持 |
+| `aiStatus` | AI ルームの提供者、進行状態、最後の成功・失敗時刻 |

@@ -13,6 +13,7 @@ const dist = resolve(root, dev ? "dist-dev" : "dist");
 const publicDirectory = resolve(root, "public");
 const publicManifest = resolve(publicDirectory, "manifest.json");
 const mistlib = resolve(root, "node_modules/@tik-choco/mistlib");
+const mistai = resolve(root, "node_modules/@tik-choco/mistai");
 const watch = process.argv.includes("--watch");
 const base = {
   absWorkingDir: root, outdir: dist, bundle: true, target: "chrome120", logLevel: "info",
@@ -36,6 +37,7 @@ async function copyAssets() {
   await Promise.all([
     copyFile(resolve(mistlib, "mistlib_wasm_bg.wasm"), resolve(dist, "mistlib_wasm_bg.wasm")),
     copyFile(resolve(mistlib, "LICENSE"), resolve(dist, "mistlib-LICENSE")),
+    copyFile(resolve(mistai, "LICENSE"), resolve(dist, "mistai-LICENSE")),
   ]);
 }
 
@@ -63,7 +65,7 @@ async function finishBuild() {
 
 async function validateDist() {
   const manifest = JSON.parse(await readFile(resolve(dist, "manifest.json"), "utf8"));
-  const expectedCsp = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss: ws://localhost:* ws://127.0.0.1:*";
+  const expectedCsp = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss: ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*";
   if (manifest.manifest_version !== 3 || manifest.background?.type !== "module" ||
       manifest.options_page !== "dashboard.html" || !manifest.action || "default_popup" in manifest.action ||
       manifest.content_security_policy?.extension_pages !== expectedCsp) {
@@ -78,6 +80,7 @@ async function validateDist() {
     ...manifest.content_scripts.flatMap((script) => [...script.js, ...(script.css ?? [])]),
     "mistlib_wasm_bg.wasm",
     "mistlib-LICENSE",
+    "mistai-LICENSE",
   ]);
   for (const page of pages) {
     const html = await readFile(resolve(dist, page), "utf8");

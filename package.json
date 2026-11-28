@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@tik-choco/mistai": "git+https://github.com/tik-choco-lab/mistai.git#39374fe855d8a41690ddd9718703578775aff5da",
     "@tik-choco/mistlib": "0.7.3-beta.6",
     "@tik-choco/mistlib-web": "0.3.1-beta.5",
     "preact": "10.29.3"

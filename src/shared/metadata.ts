@@ -26,13 +26,23 @@ function cleanTitle(title: string): string {
 
 /** 動画の飾りとチャンネル表記を取り除く。カバーなど曲の意味を変える語は残す。 */
 export function parseVideoTitle(title: string, channel: string): { artist: string; title: string } {
+  const { artist, title: parsedTitle } = parseVideoTitleDetails(title, channel);
+  return { artist, title: parsedTitle };
+}
+
+export function parseVideoTitleDetails(title: string, channel: string): {
+  artist: string; title: string; aiTitleFallback?: true; aiVideoSource?: { title: string; channel: string };
+} {
   const cleaned = cleanTitle(title);
   const quoted = cleaned.match(/^(.+?)\s*[『「](.+?)[』」](.*)$/);
   if (quoted) return { artist: cleanChannel(quoted[1]), title: `${quoted[2]}${quoted[3]}`.trim() };
   const split = cleaned.match(/^(.+?)\s+[-–—－|／/]\s+(.+)$/);
   if (split) return { artist: cleanChannel(split[1]), title: split[2].trim() };
   const bareQuoted = cleaned.match(/^[『「](.+)[』」]$/);
-  return { artist: cleanChannel(channel), title: bareQuoted?.[1].trim() ?? cleaned };
+  return {
+    artist: cleanChannel(channel), title: bareQuoted?.[1].trim() ?? cleaned, aiTitleFallback: true,
+    aiVideoSource: { title: title.trim().slice(0, 200), channel: channel.trim().slice(0, 120) },
+  };
 }
 
 export interface ItunesMatch {
@@ -157,6 +167,12 @@ export function createMetadataDeps(options: { fetchImpl?: FetchImpl; storage?: C
 }
 export type MetadataDeps = ReturnType<typeof createMetadataDeps>;
 const defaultDeps = createMetadataDeps();
+
+export function metadataRetry(previousFailures: number, now = Date.now()): { failures: number; retryAt: number } {
+  const failures = Math.min(previousFailures + 1, 6);
+  const delay = Math.min(30_000 * 2 ** (failures - 1), 15 * 60_000);
+  return { failures, retryAt: now + delay };
+}
 
 export async function enrichKeyless(track: Track, deps: MetadataDeps = defaultDeps): Promise<Track> {
   // Track fields already contain song metadata. Raw video titles are parsed at import.

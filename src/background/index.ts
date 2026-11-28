@@ -4,10 +4,13 @@ import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
 import { recommend, trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type {
-  DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, OffscreenEvent, OverlayInbound, OverlayOutbound, PublishMessage, YoutubeInbound, YoutubeState,
+  AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, OffscreenEvent, OverlayInbound, OverlayOutbound, PublishMessage, YoutubeInbound, YoutubeState,
 } from "../shared/messages";
+import { MISTL_BASE_URL, normalizeAiBaseUrl, parseAiSettings } from "../shared/ai-config";
+import type { AiEnrichment } from "../shared/ai-config";
+import { listAiModels } from "../shared/ai-http";
 import { ListeningTracker } from "../shared/listening";
-import { createMetadataDeps, enrichKeyless, MetadataError, parseVideoTitle } from "../shared/metadata";
+import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry, parseVideoTitleDetails } from "../shared/metadata";
 import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError } from "../shared/spotify";
 import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
 import { defaultSettings, readLocal, writeLocal } from "../shared/storage";
@@ -18,6 +21,7 @@ import { nowPlayingSource, toListenedTrack } from "./listened";
 import { expirePeers } from "./peers";
 import { createPlayerController } from "./player";
 import { startDevReload } from "./dev-reload";
+import { createAiQueue, requireAiHost } from "./ai-queue";
 
 declare const __DEV__: boolean;
 
@@ -34,7 +38,7 @@ const overlays = new Set<chrome.runtime.Port>();
 const youtubePorts = new Map<number, chrome.runtime.Port>();
 const youtubeListening = new Map<number, {
   tracker: ListeningTracker; videoId?: string; position?: number;
-  title?: string; channel?: string; parsed?: ReturnType<typeof parseVideoTitle>;
+  title?: string; channel?: string; parsed?: ReturnType<typeof parseVideoTitleDetails>;
 }>();
 const nearby = new Set<string>();
 let local: LocalData;
@@ -94,6 +98,15 @@ const player = createPlayerController({
   save,
   changed: queueOverlayState,
   runSerialized: enqueue,
+});
+
+const aiQueue = createAiQueue({
+  run, save, getData: () => local, findCurrent: findCurrentEntry,
+  getMetadataDeps: () => metadataDeps ??= metadataDependencies(),
+  apply: (entry, result) => applyMetadata(entry, {
+    ...entry.track,
+    ...("tags" in result ? { tags: result.tags } : result.name),
+  }, false, undefined, undefined, result),
 });
 
 function queueOverlayState(): void {
@@ -166,6 +179,9 @@ async function syncOffscreen(): Promise<void> {
       offscreenContext = undefined;
       lastPublish = undefined;
       await networkStatus("connecting");
+      if (local.settings.ai.mode === "room") await save({
+        aiStatus: { ...local.aiStatus, providers: [], roomStatus: "connecting" },
+      });
       await chrome.offscreen.createDocument({
         url: "offscreen.html", reasons: [chrome.offscreen.Reason.WEB_RTC],
         justification: "WebRTC でピアの共有曲を受け取るため",
@@ -194,6 +210,7 @@ async function publish(force = false): Promise<void> {
   const message: PublishMessage = {
     target: "offscreen", type: "publish", nodeId: local.nodeId!,
     name: local.settings.displayName, profile: tasteProfile(local.library), rev: revision.rev, tracks,
+    ...(local.settings.ai.mode === "room" ? { aiRoomId: local.settings.ai.roomId } : {}),
   };
   const serialized = JSON.stringify(message);
   if (!force && lastPublish === serialized) return;
@@ -203,6 +220,7 @@ async function publish(force = false): Promise<void> {
 
 async function initialize(): Promise<void> {
   local = await readLocal();
+  if (local.aiStatus?.running) await save({ aiStatus: { ...local.aiStatus, running: false } });
   const alarm = await chrome.alarms.get(peerExpiryAlarm);
   if (alarm?.periodInMinutes !== 60) await chrome.alarms.create(peerExpiryAlarm, { periodInMinutes: 60 });
   const metadataTick = await chrome.alarms.get(metadataAlarm);
@@ -258,11 +276,15 @@ function metadataDuplicates(current: LibraryEntry, track: Track): LibraryEntry[]
 
 async function applyMetadata(
   entry: LibraryEntry, enriched: Track, complete: boolean,
-  youtubeId?: string, youtubeLookup?: LibraryEntry["youtubeLookup"],
+  youtubeId?: string, youtubeLookup?: LibraryEntry["youtubeLookup"], ai?: AiEnrichment,
 ): Promise<void> {
   const current = findCurrentEntry(entry);
   if (!current) return;
   const tags = enriched.tags.filter((tag) => !entry.track.tags.includes(tag));
+  // Shared tracks carry the first 12 tags. Leave room for the verified tags without dropping local tags.
+  const aiTags = ai && "tags" in ai ? ai.tags : undefined;
+  const mergedTags = aiTags ? [...current.track.tags.slice(0, 12 - aiTags.length), ...aiTags, ...current.track.tags]
+    : [...current.track.tags, ...tags];
   const resolved = current.track.youtubeId ?? youtubeId;
   const track: Track = {
     ...current.track,
@@ -273,7 +295,7 @@ async function applyMetadata(
     artwork: (enriched.artwork !== entry.track.artwork ? sanitizeArtwork(enriched.artwork) : undefined)
       ?? current.track.artwork ?? (resolved && !current.track.youtubeId ? youtubeThumbnail(resolved) : undefined),
     durationSec: enriched.durationSec !== entry.track.durationSec ? enriched.durationSec : current.track.durationSec,
-    tags: normalizeTags([...current.track.tags, ...tags], Math.max(24, current.track.tags.length)),
+    tags: normalizeTags(mergedTags, ai ? Infinity : Math.max(24, current.track.tags.length)),
   };
   const duplicates = metadataDuplicates(current, track);
   const removed = new Set([current, ...duplicates]);
@@ -284,6 +306,22 @@ async function applyMetadata(
     metaCheckedAt: complete ? Date.now() : current.metaCheckedAt,
     youtubeLookup: youtubeLookup ?? current.youtubeLookup,
   };
+  if (ai && "checkedAt" in ai) {
+    updated.aiCheckedAt = ai.checkedAt;
+    if (current.aiTitleFallback && ai.nameProposal !== undefined) {
+      if (ai.nameProposal) updated.aiNameLookup = { ...ai.nameProposal, failures: 0, retryAt: 0 };
+      else updated.aiNameCheckedAt = ai.checkedAt;
+    }
+  }
+  if (ai && "nameCheckedAt" in ai) {
+    updated.aiNameCheckedAt = ai.nameCheckedAt;
+    delete updated.aiNameLookup;
+  }
+  if (track.title !== current.track.title || track.artist !== current.track.artist || (ai && "name" in ai && ai.name)) {
+    delete updated.aiTitleFallback;
+    delete updated.aiNameLookup;
+    delete updated.aiVideoSource;
+  }
   const existingVideo = duplicates.length
     ? [first, ...duplicates, current].find((item) => item.track.youtubeId)
     : undefined;
@@ -307,6 +345,7 @@ async function applyMetadata(
     track.artwork ??= duplicate.track.artwork;
     track.durationSec ??= duplicate.track.durationSec;
     updated.youtubeLookup ??= duplicate.youtubeLookup;
+    if (duplicate.aiCheckedAt !== undefined) updated.aiCheckedAt ??= duplicate.aiCheckedAt;
   }
   const identityChanged = [current, ...duplicates].some((item) =>
     item.track.title !== track.title || item.track.artist !== track.artist);
@@ -319,7 +358,7 @@ async function applyMetadata(
     updated.addedAt = first.addedAt;
     updated.source = first.source;
     if (!track.youtubeId) track.id = first.track.id;
-    track.tags = normalizeTags([...current.track.tags, ...tags, ...duplicates.flatMap((item) => item.track.tags)], Infinity);
+    track.tags = normalizeTags([...mergedTags, ...duplicates.flatMap((item) => item.track.tags)], Infinity);
   }
   const library = local.library.flatMap((item) => item === first ? [updated] : removed.has(item) ? [] : [item]);
   await player.updateLibraryTrack(library, current.track, track, duplicates.map((item) => item.track));
@@ -367,9 +406,7 @@ function enrichEntry(entry: LibraryEntry, generation: number, force = false): Pr
         if (!youtubeId && !failure && (checkMetadata || current.metaCheckedAt !== undefined)) youtubeLookup = "not-found";
       } catch {
         const previousFailures = typeof current.youtubeLookup === "object" ? current.youtubeLookup.failures : 0;
-        const failures = Math.min(previousFailures + 1, 6);
-        const delay = Math.min(30_000 * 2 ** (failures - 1), 15 * 60_000);
-        youtubeLookup = { failures, retryAt: Date.now() + delay };
+        youtubeLookup = metadataRetry(previousFailures);
       }
     }
     if (!failure || enriched !== track || checkYouTube) {
@@ -411,6 +448,7 @@ function scheduleMetadataBatch(retry = false): void {
   })().catch(() => {}).finally(() => {
     metadataBatchRunning = false;
     if (metadataBatchRequested) scheduleMetadataBatch();
+    else aiQueue.schedule();
   });
 }
 
@@ -419,6 +457,16 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   if (event.nodeId && event.nodeId !== local.nodeId) return;
   if (event.type === "offscreen-ready") {
     await publish(true);
+    return;
+  }
+  if (event.type === "ai-providers") {
+    if (local.settings.ai.mode !== "room" || event.roomId !== local.settings.ai.roomId) return;
+    const previous = local.aiStatus;
+    const becameAvailable = event.roomStatus === "online" && event.providers.length &&
+      (previous?.roomStatus !== "online" || !previous.providers.length);
+    if (previous?.roomStatus === event.roomStatus && JSON.stringify(previous.providers) === JSON.stringify(event.providers)) return;
+    await save({ aiStatus: { ...previous, providers: event.providers, roomStatus: event.roomStatus } });
+    if (becameAvailable) aiQueue.schedule();
     return;
   }
   await prunePeers();
@@ -462,7 +510,7 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   if (recalculate) scheduleRecommendations();
 }
 
-function addEntries(tracks: Track[], liked = false): LibraryEntry[] {
+function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"]): LibraryEntry[] {
   const library = [...local.library];
   const index = new Map<string, number>();
   library.forEach((entry, at) => {
@@ -480,7 +528,8 @@ function addEntries(tracks: Track[], liked = false): LibraryEntry[] {
       for (const key of trackKeys(nextTrack)) if (!index.has(key)) index.set(key, at);
     } else {
       for (const key of trackKeys(track)) index.set(key, library.length);
-      library.push({ track, liked, disliked: false, shared: local.settings.shareByDefault, plays: 0, skips: 0, addedAt: Date.now() });
+      library.push({ track, liked, disliked: false, shared: local.settings.shareByDefault, plays: 0, skips: 0, addedAt: Date.now(),
+        ...(aiVideoSource ? { aiTitleFallback: true, aiVideoSource: { ...aiVideoSource, durationSec: track.durationSec } } : {}) });
     }
   }
   return library;
@@ -497,26 +546,23 @@ async function addCurrent(tabId: number): Promise<void> {
   if (!videoId) throw new Error("追加する曲の YouTube 視聴ページを開いてください。");
   const meta = state?.videoId === videoId && !state.ad ? state.meta : undefined;
   const tags = normalizeTags([...(meta?.keywords ?? []), ...(meta?.genre ? [meta.genre] : [])]);
-  const track = meta?.title ? sanitizeTrack({
-    ...parseVideoTitle(meta.title, meta.channel ?? ""), youtubeId: videoId,
+  const video = meta?.title ? {
+    ...parseVideoTitleDetails(meta.title, meta.channel ?? ""), id: `yt:${videoId}`, youtubeId: videoId,
     artwork: youtubeThumbnail(videoId), durationSec: state?.duration, tags,
-  }) : await fetchYouTubeTrack(videoId, tags);
+  } : await fetchYouTubeTrack(videoId, tags);
+  const track = sanitizeTrack(video);
   if (!track) throw new Error("動画の情報を取得できませんでした。");
-  await saveAddedTrack(track, generation);
+  await saveAddedTracks([track], generation, false, video.aiVideoSource);
 }
 
-async function saveAddedTrack(track: Track, generation: number, liked = false): Promise<void> {
-  await saveAddedTracks([track], generation, liked);
-}
-
-async function saveAddedTracks(tracks: Track[], generation: number, liked = false): Promise<void> {
+async function saveAddedTracks(tracks: Track[], generation: number, liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"]): Promise<void> {
   await run(async () => {
     if (generation !== dataGeneration) throw new Error("ライブラリが初期化されました。再度追加してください。");
-    await save({ library: addEntries(tracks, liked) });
+    await save({ library: addEntries(tracks, liked, aiVideoSource) });
   });
 }
 
-async function recordListened(track: Track, source: string, eventId?: string): Promise<void> {
+async function recordListened(track: Track, source: string, eventId?: string, aiVideoSource?: LibraryEntry["aiVideoSource"]): Promise<void> {
   // Commit the receipt with the play count so an interrupted session write can be retried.
   const persist = eventId ? (patch: Partial<LocalData>) => save({ ...patch, pendingNowPlayingEventId: eventId }) : save;
   const identity = local.library.find(({ track: candidate }) =>
@@ -536,8 +582,13 @@ async function recordListened(track: Track, source: string, eventId?: string): P
       durationSec: existing.track.durationSec ?? track.durationSec,
       tags: normalizeTags([...existing.track.tags, ...track.tags]),
     };
+    const videoSource = existing.aiVideoSource ?? aiVideoSource;
+    const sameVideo = track.youtubeId && track.youtubeId === existing.track.youtubeId;
+    const sourcePatch = existing.aiTitleFallback && sameVideo && videoSource
+      && videoSource.durationSec === undefined && track.durationSec !== undefined
+      ? { aiVideoSource: { ...videoSource, durationSec: track.durationSec } } : {};
     const library = local.library.map((entry) => entry === existing
-      ? { ...entry, track: updated, plays: entry.plays + 1, lastPlayedAt: now }
+      ? { ...entry, ...sourcePatch, track: updated, plays: entry.plays + 1, lastPlayedAt: now }
       : entry);
     await player.updateLibraryTrack(library, existing.track, updated, [], persist);
     return;
@@ -549,6 +600,7 @@ async function recordListened(track: Track, source: string, eventId?: string): P
     library: [...local.library, {
       track: { ...track, id }, source, liked: false, disliked: false, plays: 1, skips: 0,
       shared: local.settings.shareByDefault, addedAt: now, lastPlayedAt: now,
+      ...(aiVideoSource ? { aiTitleFallback: true, aiVideoSource: { ...aiVideoSource, durationSec: track.durationSec } } : {}),
     }],
   });
 }
@@ -594,7 +646,7 @@ async function trackYouTubeListening(tabId: number, state: YoutubeState, now: nu
   if (active && (!listening.parsed || listening.title !== state.meta.title || listening.channel !== state.meta.channel)) {
     listening.title = state.meta.title;
     listening.channel = state.meta.channel;
-    listening.parsed = parseVideoTitle(state.meta.title ?? "", state.meta.channel ?? "");
+    listening.parsed = parseVideoTitleDetails(state.meta.title ?? "", state.meta.channel ?? "");
   }
   const track = active && listening.parsed && toListenedTrack({
     ...listening.parsed,
@@ -602,7 +654,7 @@ async function trackYouTubeListening(tabId: number, state: YoutubeState, now: nu
     tags: [...(state.meta.keywords ?? []), state.meta.genre!],
   });
   if (listening.tracker.sample(state.videoId, Boolean(track && advanced), now) && track) {
-    await recordListened(track, "YouTube");
+    await recordListened(track, "YouTube", undefined, listening.parsed?.aiVideoSource);
   }
 }
 
@@ -709,17 +761,33 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
   for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground", "autoImport"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
+  if (patch.ai !== undefined) {
+    const ai = parseAiSettings(patch.ai);
+    if (ai.mode === "http") await requireAiHost(ai.baseUrl);
+    if (JSON.stringify(ai) !== JSON.stringify(settings.ai)) settings.ai = ai;
+  }
+  const updates: Partial<LocalData> = { settings };
+  const aiChanged = settings.ai !== local.settings.ai;
+  if (aiChanged) {
+    aiQueue.cancel();
+    const sameRoom = settings.ai.mode === "room" && local.settings.ai.mode === "room" && settings.ai.roomId === local.settings.ai.roomId;
+    updates.aiStatus = sameRoom ? { ...local.aiStatus, providers: local.aiStatus?.providers ?? [], running: false, error: undefined }
+      : { providers: [], ...(settings.ai.mode === "room" ? { roomStatus: "connecting" } : {}) };
+  }
   if (settings.spotifyClientId !== local.settings.spotifyClientId) {
     spotifyGeneration++;
-    await save({ settings, spotifyAuth: undefined });
-  } else await save({ settings });
+    updates.spotifyAuth = undefined;
+  }
+  await save(updates);
   if (!settings.autoImport) youtubeListening.clear();
   enqueue(syncOffscreen);
+  if (aiChanged && settings.ai.mode !== "none") aiQueue.schedule();
 }
 
 async function clearData(): Promise<void> {
   spotifyGeneration++;
   dataGeneration++;
+  aiQueue.cancel();
   metadataDeps = undefined;
   metadataAttempts.clear();
   youtubeListening.clear();
@@ -756,9 +824,10 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
         await saveAddedTracks(tracks.map((track) => ({ ...track, tags: normalizeTags([...track.tags, ...tags]) })), generation, message.liked === true);
         break;
       }
-      const track = sanitizeTrack(await fetchYouTubeTrack(id, message.tags));
+      const video = await fetchYouTubeTrack(id, message.tags);
+      const track = sanitizeTrack(video);
       if (!track) throw new Error("追加する曲を確認できませんでした。");
-      await saveAddedTrack(track, generation, message.liked === true);
+      await saveAddedTracks([track], generation, message.liked === true, video.aiVideoSource);
       break;
     }
     case "spotify-connect":
@@ -778,6 +847,7 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       }));
       if (!entry) throw new Error("ライブラリに曲が見つかりませんでした。");
       await enrichEntry(entry, generation, true);
+      aiQueue.schedule();
       break;
     }
   }
@@ -810,6 +880,14 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
     case "settings-update":
       await updateSettings(message.settings);
       break;
+    case "ai-tag-now":
+      if (local.settings.ai.mode === "none") throw new Error("設定で AI の接続方式を選択してください。");
+      scheduleMetadataBatch(true);
+      aiQueue.schedule();
+      break;
+    case "ai-probe-mistl":
+    case "ai-models":
+      break;
     case "spotify-disconnect":
       spotifyGeneration++;
       await save({ spotifyAuth: undefined });
@@ -820,7 +898,16 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | NowPlayingListened, sender, reply: (result: DashboardResult | NowPlayingResult) => void) => {
+async function dashboardAiModels(request: Extract<DashboardRequest, { type: "ai-probe-mistl" | "ai-models" }>): Promise<AiModelsResult> {
+  if (request.type === "ai-probe-mistl") return { ok: true, models: await listAiModels({ baseUrl: MISTL_BASE_URL }) };
+  const baseUrl = normalizeAiBaseUrl(request.baseUrl);
+  if (!baseUrl) throw new Error("API の Base URL を確認してください。");
+  const { apiKey } = parseAiSettings({ mode: "none", apiKey: request.apiKey });
+  await requireAiHost(baseUrl);
+  return { ok: true, models: await listAiModels({ baseUrl, apiKey }) };
+}
+
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | NowPlayingListened, sender, reply: (result: DashboardResult | NowPlayingResult | AiModelsResult) => void) => {
   if (message?.type === "np-listened") {
     const source = nowPlayingSource(sender);
     const track = source && toListenedTrack({
@@ -844,6 +931,10 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
   }
   if (sender.url?.split(/[?#]/, 1)[0] !== dashboardUrl) return;
   const request = message as DashboardRequest;
+  if (request.type === "ai-probe-mistl" || request.type === "ai-models") {
+    void dashboardAiModels(request).then(reply, () => reply({ ok: false, error: "AI のモデル一覧を取得できませんでした。" }));
+    return true;
+  }
   const operation = request.type === "spotify-connect" || request.type === "spotify-import" ||
     request.type === "enrich" || request.type === "library-add"
     ? dashboardNetworkMessage(request) : run(() => dashboardMessage(request));

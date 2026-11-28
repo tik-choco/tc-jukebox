@@ -6,6 +6,8 @@ import {
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import type { OffscreenEvent, PublishMessage } from "../shared/messages";
 import { ProtocolHost } from "./protocol";
+import { AiNetwork } from "./ai-network";
+import type { AiMessage } from "../shared/ai-config";
 
 export interface NodeTransport {
   init(): Promise<void>;
@@ -29,6 +31,8 @@ export const retryDelay = (attempt: number): number => Math.min(300_000, 1000 * 
 
 export class OffscreenHost {
   private readonly protocol: ProtocolHost;
+  private readonly ai: AiNetwork;
+  private aiRoomId = "";
   private joined = false;
   private stopped = false;
   private joining = false;
@@ -38,6 +42,9 @@ export class OffscreenHost {
   private announce?: ReturnType<typeof setInterval>;
 
   constructor(private readonly node: NodeTransport, private readonly notify: (event: OffscreenEvent) => void) {
+    this.ai = new AiNetwork(node, (roomId, providers, roomStatus) => {
+      notify({ target: "background", type: "ai-providers", roomId, providers, roomStatus });
+    });
     this.protocol = new ProtocolHost({
       sendMessage: (to, payload) => {
         if (this.joined) node.sendMessage(to, payload, DELIVERY_RELIABLE, JUKEBOX_ROOM_ID);
@@ -59,12 +66,22 @@ export class OffscreenHost {
     await this.join();
   }
 
-  publish(message: PublishMessage): void { this.protocol.publish(message); }
+  publish(message: PublishMessage): void {
+    this.protocol.publish(message);
+    this.aiRoomId = message.aiRoomId ?? "";
+    if (this.initialized) this.ai.setRoom(this.aiRoomId);
+  }
+
+  requestAi(roomId: string, messages: AiMessage[], model?: string): Promise<string> {
+    if (roomId !== this.ai.roomId) return Promise.reject(new Error("AI ルームに接続されていません"));
+    return this.ai.request(messages, model);
+  }
 
   stop(): void {
     this.stopped = true;
     this.joined = false;
     this.protocol.disconnect();
+    this.ai.disconnect();
     clearTimeout(this.retry);
     clearInterval(this.announce);
     if (this.initialized) this.node.leaveRoom(JUKEBOX_ROOM_ID);
@@ -82,6 +99,7 @@ export class OffscreenHost {
       if (!this.initialized) {
         await this.node.init();
         this.initialized = true;
+        if (!this.stopped) this.ai.setRoom(this.aiRoomId);
       }
       if (this.stopped) return;
       await deadline(this.node.joinRoomAsync(JUKEBOX_ROOM_ID), 30_000);
@@ -116,7 +134,9 @@ export class OffscreenHost {
   }
 
   private event(type: number, from: string, payload: unknown, room: string): void {
-    if (this.stopped || (room && room !== JUKEBOX_ROOM_ID)) return;
+    if (this.stopped) return;
+    this.ai.event(type, from, payload, room);
+    if (room !== JUKEBOX_ROOM_ID && !(room === "" && type === EVENT_ALL_CONNECTIONS_LOST)) return;
     switch (type) {
       case EVENT_RAW:
         if (this.joined) this.protocol.receive(from, payload);

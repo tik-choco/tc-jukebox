@@ -1,5 +1,6 @@
 import type { SharedTrack, TasteProfile, Track } from "../core/types";
 import type { OverlayUi, Settings } from "./storage";
+import type { AiMessage, AiStatus } from "./ai-config";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type PlaySource = "mix" | "library" | "recommendations";
@@ -33,6 +34,7 @@ export interface OverlayState {
 }
 
 export type DashboardResult = { ok: true } | { ok: false; error: string };
+export type AiModelsResult = { ok: true; models: string[] } | Extract<DashboardResult, { ok: false }>;
 export type OverlayOutbound = OverlayState | ({ type: "overlay-result" } & DashboardResult);
 
 export interface VideoMetadata {
@@ -87,7 +89,19 @@ export interface PublishMessage {
   profile: TasteProfile;
   rev: number;
   tracks: SharedTrack[];
+  aiRoomId?: string;
 }
+
+export interface AiRoomRequest {
+  target: "offscreen";
+  type: "ai-request";
+  nodeId: string;
+  roomId: string;
+  messages: AiMessage[];
+  model?: string;
+}
+
+export type AiRoomReply = { ok: true; content: string } | Extract<DashboardResult, { ok: false }>;
 
 export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "net-status"; status: NetworkStatus }
@@ -96,6 +110,7 @@ export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "peer-aoi"; id: string; nearby: boolean }
   | { type: "peer-left"; id: string }
   | { type: "offscreen-ready" }
+  | ({ type: "ai-providers"; roomId: string } & Required<Pick<AiStatus, "providers" | "roomStatus">>)
 );
 
 export interface LibraryPatch {
@@ -112,6 +127,9 @@ export type DashboardRequest = { target: "background" } & (
   | { type: "enrich"; trackId: string }
   | { type: "play"; source: PlaySource; index?: number; trackId?: string }
   | { type: "settings-update"; settings: Partial<Settings> }
+  | { type: "ai-probe-mistl" }
+  | { type: "ai-models"; baseUrl: string; apiKey?: string }
+  | { type: "ai-tag-now" }
   | { type: "spotify-connect" }
   | { type: "spotify-disconnect" }
   | { type: "spotify-import" }

@@ -1,7 +1,7 @@
 import init from "@tik-choco/mistlib";
 import { MistNode } from "@tik-choco/mistlib-web";
 import { AOI_RANGE, MIST_INVITE_CODE, MIST_INVITE_SALT } from "../core/constants";
-import type { OffscreenEvent, PublishMessage } from "../shared/messages";
+import type { AiRoomRequest, OffscreenEvent, PublishMessage } from "../shared/messages";
 import { OffscreenHost } from "./host";
 import { resolveRelays } from "./relays";
 
@@ -48,8 +48,20 @@ async function start(message: PublishMessage): Promise<void> {
   });
 }
 
-chrome.runtime.onMessage.addListener((message: PublishMessage, sender, sendResponse) => {
-  if (sender.id !== chrome.runtime.id || message?.target !== "offscreen" || message.type !== "publish") return;
+chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
+  if (message.type === "ai-request") {
+    if (!host || message.nodeId !== latest?.nodeId) {
+      sendResponse({ ok: false, error: "AI ルームに接続されていません" });
+      return;
+    }
+    void host.requestAi(message.roomId, message.messages, message.model).then(
+      content => sendResponse({ ok: true, content }),
+      () => sendResponse({ ok: false, error: "AI の応答を取得できませんでした" }),
+    );
+    return true;
+  }
+  if (message.type !== "publish") return;
   latest = message;
   if (host) host.publish(message);
   else void start(message).catch(() => {

@@ -1,0 +1,241 @@
+import type { LibraryEntry } from "../core/types";
+import { aiHttpsPermission } from "../shared/ai-config";
+import type { AiCachedTags, AiEnrichment, AiNameProposal, AiSettings } from "../shared/ai-config";
+import { requestAiHttp } from "../shared/ai-http";
+import {
+  aiBatches, aiCacheKey, buildTaggingMessages, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
+} from "../shared/ai-tagging";
+import type { AiTagResult } from "../shared/ai-tagging";
+import type { AiRoomReply, AiRoomRequest } from "../shared/messages";
+import { metadataRetry } from "../shared/metadata";
+import type { MetadataDeps } from "../shared/metadata";
+import type { LocalData } from "../shared/storage";
+import { verifyAiName } from "./ai-name";
+
+const nameLookupError = "iTunes で曲名を確認できませんでした。";
+
+interface QueueDeps {
+  run<T>(task: () => Promise<T>): Promise<T>;
+  getData(): LocalData;
+  save(patch: Partial<LocalData>): Promise<void>;
+  findCurrent(entry: LibraryEntry): LibraryEntry | undefined;
+  apply(entry: LibraryEntry, result: AiEnrichment): Promise<void>;
+  getMetadataDeps(): MetadataDeps;
+}
+
+export async function requireAiHost(baseUrl: string): Promise<void> {
+  const origin = aiHttpsPermission(baseUrl);
+  if (origin && !await chrome.permissions.contains({ origins: [origin] })) {
+    throw new Error("設定画面で API 接続先へのアクセスを許可してください。");
+  }
+}
+
+export function createAiQueue(deps: QueueDeps) {
+  let requested = false;
+  let active: AbortController | undefined;
+  const data = deps.getData;
+
+  async function cacheTags(key: string | undefined, result: AiCachedTags): Promise<void> {
+    if (!key) return;
+    const cache = { ...data().aiTagCache };
+    delete cache[key];
+    cache[key] = result;
+    await deps.save({ aiTagCache: Object.fromEntries(Object.entries(cache).slice(-500)) });
+  }
+
+  function pendingEntry(entry: LibraryEntry): LibraryEntry | undefined {
+    const current = deps.findCurrent(entry);
+    if (current?.metaCheckedAt !== undefined && needsAiTagging(current)) return current;
+  }
+
+  function dueNameLookup(entry: LibraryEntry, now: number) {
+    const lookup = entry.aiNameLookup;
+    if (entry.aiTitleFallback && entry.aiNameCheckedAt === undefined && lookup && lookup.retryAt <= now) return lookup;
+  }
+
+  async function processNames(isCurrent: () => boolean): Promise<void> {
+    const entries = await deps.run(async () => {
+      const now = Date.now();
+      return isCurrent() ? data().library.filter((entry) => dueNameLookup(entry, now)) : [];
+    });
+    for (const entry of entries) {
+      const planned = await deps.run(async () => {
+        if (!isCurrent()) return;
+        const current = deps.findCurrent(entry);
+        const lookup = current && dueNameLookup(current, Date.now());
+        if (current && lookup) return { current, lookup };
+      });
+      if (!planned) continue;
+      const { current: source, lookup } = planned;
+      let name: AiNameProposal | undefined;
+      let failed = false;
+      try {
+        name = await verifyAiName(source, lookup, deps.getMetadataDeps(), source.aiVideoSource);
+      } catch {
+        failed = true;
+      }
+      await deps.run(async () => {
+        if (!isCurrent()) return;
+        const current = deps.findCurrent(source);
+        if (!current?.aiTitleFallback || current.aiNameLookup !== lookup
+          || current.aiVideoSource !== source.aiVideoSource || current.track.title !== source.track.title
+          || current.track.artist !== source.track.artist || current.track.durationSec !== source.track.durationSec) return;
+        const now = Date.now();
+        const status = data().aiStatus;
+        if (failed) {
+          const updated = { ...current, aiNameLookup: { ...lookup, ...metadataRetry(lookup.failures, now) } };
+          await deps.save({
+            library: data().library.map((item) => item === current ? updated : item),
+            aiStatus: { ...status, providers: status?.providers ?? [], lastFailureAt: now, error: nameLookupError },
+          });
+          return;
+        }
+        if (name) {
+          const before = aiCacheKey(current.track);
+          const after = aiCacheKey({ ...current.track, ...name });
+          const cached = before ? data().aiTagCache?.[before] : undefined;
+          if (after && after !== before && cached && !data().aiTagCache?.[after]) {
+            await cacheTags(after, { checkedAt: cached.checkedAt, tags: cached.tags });
+          }
+        }
+        await deps.apply(current, { nameCheckedAt: now, name });
+        if (status?.error === nameLookupError && !data().library.some((item) => item.aiNameLookup?.failures)) {
+          await deps.save({ aiStatus: { ...status, error: undefined } });
+        }
+      });
+    }
+  }
+
+  async function processBatch(entries: LibraryEntry[], settings: AiSettings, signal: AbortSignal): Promise<boolean> {
+    const isCurrent = () => !signal.aborted && data().settings.ai === settings;
+    const plan = await deps.run(async () => {
+      if (!isCurrent()) return;
+      const batch: LibraryEntry[] = [];
+      for (const entry of entries) {
+        const current = pendingEntry(entry);
+        if (!current) continue;
+        const key = aiCacheKey(current.track);
+        const cached = key ? data().aiTagCache?.[key] : undefined;
+        if (cached && (!current.aiTitleFallback || cached.nameProposal !== undefined)) await deps.apply(current, cached);
+        else batch.push(current);
+      }
+      if (!batch.length) return { batch };
+      const status = data().aiStatus;
+      if (settings.mode === "room" && (!data().nodeId || status?.roomStatus !== "online" || !status.providers.length)) return;
+      const nodeId = data().nodeId;
+      return { batch, nodeId };
+    });
+    if (!plan) return false;
+    const { batch, nodeId } = plan;
+    if (!batch.length) return true;
+
+    const request = async () => {
+      const reserved = await deps.run(async () => {
+        if (!isCurrent()) return false;
+        const now = Date.now();
+        const aiRequestTimes = reserveAiRequest(data().aiRequestTimes ?? [], now);
+        if (!aiRequestTimes) {
+          await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
+            running: false, lastFailureAt: now, error: "1 時間あたりの AI リクエスト上限に達しました。" } });
+          return false;
+        }
+        await deps.save({ aiRequestTimes, aiStatus: { ...data().aiStatus,
+          providers: data().aiStatus?.providers ?? [], running: true, error: undefined } });
+        return true;
+      });
+      if (!reserved || !isCurrent()) return;
+      const messages = buildTaggingMessages(batch);
+      // A long room request can outlive the worker's idle timer. Touch an extension API only while it is pending.
+      const heartbeat = setInterval(() => {
+        void chrome.storage.local.get("aiRequestTimes").catch(() => {});
+      }, 20_000);
+      try {
+        if (settings.mode === "http") {
+          await requireAiHost(settings.baseUrl);
+          if (!isCurrent()) return;
+          return await requestAiHttp(settings, messages, fetch, signal);
+        }
+        const message: AiRoomRequest = { target: "offscreen", type: "ai-request", nodeId: nodeId!,
+          roomId: settings.roomId, model: settings.model || undefined, messages };
+        const reply: AiRoomReply | undefined = await chrome.runtime.sendMessage(message);
+        if (reply?.ok && typeof reply.content === "string") return reply.content;
+        throw new Error("AI Network から応答を取得できませんでした。");
+      } finally { clearInterval(heartbeat); }
+    };
+
+    try {
+      const content = await request();
+      if (content === undefined || !isCurrent()) return false;
+      let results: AiTagResult[];
+      try {
+        results = parseTaggingResponse(content, batch.length);
+      } catch (error) {
+        if (!(error instanceof InvalidAiResponseError)) throw error;
+        const retry = await request();
+        if (retry === undefined || !isCurrent()) return false;
+        results = parseTaggingResponse(retry, batch.length);
+      }
+      for (const result of results) {
+        if (!isCurrent()) return false;
+        const entry = batch[result.i];
+        await deps.run(async () => {
+          if (!isCurrent()) return;
+          const current = pendingEntry(entry);
+          if (!current || current.track.title !== entry.track.title || current.track.artist !== entry.track.artist) return;
+          const { tags, artist, title } = result;
+          const enrichment: AiCachedTags = { checkedAt: Date.now(), tags };
+          if (entry.aiTitleFallback) enrichment.nameProposal = artist && title ? { artist, title } : null;
+          await cacheTags(aiCacheKey(entry.track), enrichment);
+          await deps.apply(current, enrichment);
+        });
+      }
+      await deps.run(async () => {
+        if (!isCurrent()) return;
+        await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
+          lastSuccessAt: Date.now() } });
+      });
+      return true;
+    } catch (error) {
+      await deps.run(async () => {
+        if (!isCurrent()) return;
+        const message = error instanceof InvalidAiResponseError ? error.message : "AI に接続できないか、応答を取得できませんでした。";
+        await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
+          lastFailureAt: Date.now(), error: message } });
+      });
+      return error instanceof InvalidAiResponseError;
+    } finally {
+      await deps.run(async () => {
+        if (isCurrent() && data().aiStatus?.running) await deps.save({ aiStatus: { ...data().aiStatus!, running: false } });
+      });
+    }
+  }
+
+  function schedule(): void {
+    requested = true;
+    if (active) return;
+    const controller = new AbortController();
+    active = controller;
+    void (async () => {
+      while (requested && !controller.signal.aborted) {
+        requested = false;
+        const { settings, batches } = await deps.run(async () => ({
+          settings: data().settings.ai,
+          batches: aiBatches(data().library.filter((entry) => entry.metaCheckedAt !== undefined)),
+        }));
+        if (settings.mode === "none") return;
+        const isCurrent = () => !controller.signal.aborted && data().settings.ai === settings;
+        await processNames(isCurrent);
+        for (const batch of batches) {
+          const proceed = await processBatch(batch, settings, controller.signal);
+          await processNames(isCurrent);
+          if (!proceed || !isCurrent()) break;
+        }
+      }
+    })().catch(() => {}).finally(() => {
+      active = undefined;
+      if (requested) schedule();
+    });
+  }
+
+  return { schedule, cancel: () => { requested = false; active?.abort(); } };
+}

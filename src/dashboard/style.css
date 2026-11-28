@@ -1,12 +1,12 @@
 :root { font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif; color: #f2f2f5; background: #15151a; color-scheme: dark; font-synthesis: none; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 button { border: 1px solid #444350; border-radius: 8px; background: #292930; color: #e4e3ec; padding: 9px 14px; cursor: pointer; transition: background .15s, border-color .15s; }
 button:hover { background: #37353f; border-color: #79708f; }
 button:disabled { opacity: .45; cursor: default; }
-button:focus-visible, input:focus-visible, canvas:focus-visible, a:focus-visible { outline: 2px solid #b7a3ff; outline-offset: 3px; }
-input { width: 100%; min-width: 0; padding: 11px 12px; border: 1px solid #444350; border-radius: 8px; background: #1a1a20; color: #f2f2f5; }
+button:focus-visible, input:focus-visible, select:focus-visible, canvas:focus-visible, a:focus-visible { outline: 2px solid #b7a3ff; outline-offset: 3px; }
+input, select { width: 100%; min-width: 0; padding: 11px 12px; border: 1px solid #444350; border-radius: 8px; background: #1a1a20; color: #f2f2f5; }
 input::placeholder { color: #82818f; }
 label { display: grid; gap: 8px; color: #c5c3cf; font-size: 13px; }
 h1, h2, p { margin: 0; }
@@ -71,6 +71,11 @@ main { width: 100%; max-width: 1340px; padding: 38px 48px 80px; }
 .spotify-details > summary { cursor: pointer; padding: 24px 26px; font-size: 14px; color: #c5c3cf; }
 .spotify-details[open] > summary { padding-bottom: 0; }
 .danger-zone { border-color: #5b353d; }
+.ai-discovery { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.ai-status { overflow-wrap: anywhere; }
+.ai-providers { width: 100%; margin: 0; padding-left: 20px; color: #b8b8c4; font-size: 12px; }
+.ai-providers li { padding: 6px 0; overflow-wrap: anywhere; }
+.ai-providers span { display: block; line-height: 1.7; }
 .map-panel { padding: 0 24px 24px; }
 .map-panel canvas { display: block; width: 100%; height: min(58vh, 560px); min-height: 300px; touch-action: none; cursor: grab; }
 .map-panel canvas:active { cursor: grabbing; }

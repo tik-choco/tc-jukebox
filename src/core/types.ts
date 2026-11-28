@@ -23,6 +23,16 @@ export interface LibraryEntry {
   lastPlayedAt?: number;
   /** 登録不要のメタ情報補完を完了した日時。未設定なら補完待ち。 */
   metaCheckedAt?: number;
+  /** AI によるタグ候補の確認が完了した日時。 */
+  aiCheckedAt?: number;
+  /** AI による曲名候補の確認が完了した日時。 */
+  aiNameCheckedAt?: number;
+  /** 未確認の曲名候補と、次に iTunes 照合を行う時刻。 */
+  aiNameLookup?: { artist: string; title: string; failures: number; retryAt: number };
+  /** 動画タイトルの分割に失敗し、チャンネル名をアーティストとして保存した曲。 */
+  aiTitleFallback?: boolean;
+  /** 曲名候補の照合に使う、整形前の動画情報。 */
+  aiVideoSource?: { title: string; channel: string; durationSec?: number };
   /** YouTube 検索の該当なし、または一時失敗後の再試行状態。 */
   youtubeLookup?: "not-found" | { failures: number; retryAt: number };
   /** 自動取り込み元の音楽サイト名。 */

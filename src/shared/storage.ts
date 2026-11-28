@@ -1,5 +1,7 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import type { NetworkStatus, PlaySource } from "./messages";
+import { defaultAiSettings, parseAiSettings } from "./ai-config";
+import type { AiSettings, AiStatus, AiTagCache } from "./ai-config";
 
 export interface Settings {
   displayName: string;
@@ -8,6 +10,7 @@ export interface Settings {
   openPlayerInForeground: boolean;
   autoImport: boolean;
   spotifyClientId: string;
+  ai: AiSettings;
 }
 
 export interface PlayerState {
@@ -41,6 +44,9 @@ export interface LocalData {
   onlinePeerIds: string[];
   network: NetworkStatus;
   publishRevision?: { digest: string; rev: number };
+  aiStatus?: AiStatus;
+  aiRequestTimes?: number[];
+  aiTagCache?: AiTagCache;
 }
 
 export const defaultSettings: Settings = {
@@ -50,12 +56,15 @@ export const defaultSettings: Settings = {
   openPlayerInForeground: true,
   autoImport: true,
   spotifyClientId: "",
+  ai: defaultAiSettings,
 };
 
 export const defaultPlayer: PlayerState = { queue: [], queueIndex: -1, source: "mix" };
 
 export async function readLocal(): Promise<LocalData> {
   const stored = await chrome.storage.local.get<Partial<LocalData>>();
+  let ai = defaultAiSettings;
+  try { if (stored.settings?.ai) ai = parseAiSettings(stored.settings.ai); } catch { /* Use the disabled default. */ }
   return {
     library: [],
     peers: {},
@@ -64,7 +73,7 @@ export async function readLocal(): Promise<LocalData> {
     onlinePeerIds: [],
     network: "offline",
     ...stored,
-    settings: { ...defaultSettings, ...stored.settings },
+    settings: { ...defaultSettings, ...stored.settings, ai },
   };
 }
 
