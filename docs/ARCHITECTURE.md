@@ -154,13 +154,17 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 ## 再生 (background/player.ts)
 
 - キューの種類: `mix` (既定。ライブラリのいいね曲 2 曲ごとにおすすめ 1 曲を挟む)、`library`、`recommendations`。
-- `player.ts` がキューと `PlayerView` を管理し、表示中のサイドパネルを `embed`、従来の YouTube 視聴タブを `tab` として扱う。ダッシュボードとミニプレーヤーは同じ再生状態を操作する。切り替えの際は先に現在の再生先を停止する。サイドパネルを閉じると iframe またはフォールバックで開いた視聴タブを閉じ、再生位置を `chrome.storage.session` に残す。キューは `chrome.storage.local` に保存する。
+- `player.ts` がキューと `PlayerView` を管理する。再生先はサイドパネルの `embed`、選択中のタブのミニプレーヤー `overlay`、YouTube 視聴タブの `tab` のいずれかで、開いているサイドパネルを優先する。`inPagePlayback` は既定 `off` で、ミニプレーヤーの再生ボタンはサイドパネルを開き、開けなければ視聴タブで再生する。ミニプレーヤーとダッシュボードの確認ダイアログで同意すると `on` を保存する。`off` に戻すとページ内再生を停止して位置を保持する。他のタブのミニプレーヤーは同じ再生状態を操作する。
+- `overlay-output.ts` は選択中のタブと iframe の接続を管理する。同じタブでページ移動・再読み込みすると、新しいコンテンツスクリプトと iframe の接続を待って再生を引き継ぐ。タブやミニプレーヤーを閉じると停止し、位置は `chrome.storage.session` に残る。キューは `chrome.storage.local` に保存する。
 - `player.html` は `player-panel` ポートで background と接続する。`panel/embed.ts` は `shared/yt-embed.ts` と `postMessage` を使い、公式 iframe に再生コマンドを送り、イベントを受信する。iframe のオリジンとウィンドウを検証し、曲が替わっても同じ iframe に `loadVideoById` を送る。拡張機能のスクリプトはビルドに同梱する。
 - 埋め込みプレーヤーは表示領域を 200 × 200 CSS ピクセル以上に保ち、YouTube の公式コントロールを表示する。`sidePanel` 権限でパネルを開く。`declarativeNetRequestWithHostAccess` と `www.youtube-nocookie.com` のホスト権限で、拡張機能 ID を `initiatorDomains` に指定した動的ルールを登録する。`www.youtube-nocookie.com` と `www.youtube.com` の HTTPS `/embed/` への `sub_frame` にだけ、アプリの公開リポジトリ URL を `Referer` として設定する。 [YouTube の埋め込みプレーヤー要件](https://developers.google.com/youtube/terms/required-minimum-functionality)
-- 埋め込み不可エラーや埋め込みが利用できない場合は、従来の YouTube 視聴タブで再生する。`youtubeId` がない曲は、埋め込みの前に `shared/youtube-search.ts` で検索する。解決できない場合は視聴タブ方式の検索ページを開き、`youtube.ts` の `yt-resolved` を待つ。検索ページで 10 秒以内に解決しなければ次の曲へ進む。
+- ページ内の閉じた Shadow DOM には `embed-frame.html` を置く。マニフェストは `<all_urls>` にセッションごとの動的 URL でこのページを公開する。外側の iframe の `referrerpolicy="no-referrer"` を維持し、YouTube iframe は拡張ページから生成する。拡張機能は閲覧ページの URL や内容を送信しないが、Chromium の `location.ancestorOrigins` から閲覧サイトのオリジンが YouTube に伝わる場合がある。サイドパネルの iframe は閲覧ページの子孫に置かれないため、閲覧サイトのオリジンは伝わらない。プレーヤーの操作には拡張機能の Port を使い、拡張 ID、タブ、サブフレーム、URL と接続キーを照合する。[Chromium の `Location::ancestorOrigins`](https://chromium.googlesource.com/chromium/src/+/fb0f9e392b20395b45fe3aa7bcaaae3bdb8faf5d/third_party/blink/renderer/core/frame/location.cc)
+- ミニプレーヤーは接続時と `visibilitychange` 時に `document.visibilityState` を background に報告する。再生中のタブが非表示になったら一時停止と位置保存を行い、同じウィンドウで表示を報告した対象タブへ引き継ぐ。1.5 秒以内に対象タブが現れない場合は元のタブで再生を続ける。引き継ぎは旧フレームの停止確認後に行い、新しいフレームで自動再生がブロックされると「▶ 続きから再生」を表示する。
+- 展開時は幅 240 ピクセル以上、高さ 200 ピクセルの動画欄に YouTube の動画を表示する。最小化時は同じ iframe を 200 × 200 ピクセルで表示する。「一時停止して最小化」では動画をたたむ。ドラッグ中は iframe のポインターイベントを無効化する。
+- CSP で拡張ページを読み込めない場合は、Port の準備完了通知を待ち、届かなければサイドパネルへの案内を表示する。YouTube 側の埋め込み不可エラーでは、従来の視聴タブで再生する。`youtubeId` がない曲は、埋め込みの前に `shared/youtube-search.ts` で検索する。解決できない場合は視聴タブ方式の検索ページを開き、`youtube.ts` の `yt-resolved` を待つ。検索ページで 10 秒以内に解決しなければ次の曲へ進む。
 - 再生完了イベントで再生回数を加算し、次の曲へ進む。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
 - おすすめ曲を最後まで再生したら、ライブラリに追加 (plays=1, liked=false, shared=settings.shareByDefault)。
-- 自動再生がブロックされたら `needsGesture=true` とする。埋め込みではサイドパネルに「▶ 再生」を表示し、視聴タブではタブを前面化する。
+- 自動再生がブロックされたら `needsGesture=true` とする。サイドパネルに「▶ 再生」、ミニプレーヤーに「▶ 続きから再生」を表示する。視聴タブではタブを前面化する。
 
 ## Spotify (src/shared/spotify.ts)
 
