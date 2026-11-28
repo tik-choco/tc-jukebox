@@ -9,6 +9,8 @@ import { aiTarget } from "../src/shared/ai-consent";
 import { aiSongTrack } from "../src/shared/ai-songs";
 import type { AiSong } from "../src/shared/ai-songs";
 import type { AiSongContextReply, AiSongContextRequest, AiSongDashboardRequest, AiSongReply } from "../src/shared/ai-song-messages";
+import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiOffer, type GlobalAiPreviewEvent } from "../src/shared/global-ai";
+import type { VaultDataRequest, VaultDataResult } from "../src/background/vault";
 import { emptyFriendState } from "../src/shared/friends";
 import { LIBRARY_TOMBSTONE_TTL } from "../src/shared/library-tombstones";
 import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
@@ -93,7 +95,7 @@ async function startBackground(
       getManifest: () => ({ content_scripts: [{ js: ["overlay.js"], matches: ["https://www.youtube.com/*"] }] }),
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | AiSongContextRequest | AiSongDashboardRequest | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult | AiSongContextReply | AiSongReply) => void]>(),
+      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | AiSongContextRequest | AiSongDashboardRequest | GlobalAiDashboardRequest | GlobalAiPreviewEvent | VaultDataRequest | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult | AiSongContextReply | AiSongReply | VaultDataResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event<[chrome.runtime.InstalledDetails]>(),
     },
     storage: {
@@ -1957,6 +1959,91 @@ it("composes through the dashboard and serves AI song context exclusively to the
   const received = await new Promise(resolve => chrome.runtime.onMessage.emit(read,
     { id: "test", url: chrome.runtime.getURL("offscreen.html") }, resolve));
   expect(received).toEqual({ ok: true, song });
+});
+
+it("publishes only explicit eligible opt-ins, updates a rename, and revokes with GLOBAL consent off", async () => {
+  const makeSong = (key: string): AiSong => ({ id: `ai:${key.repeat(64)}`, partId: `f:${key.repeat(64)}`,
+    title: "試験曲", prompt: "試験プロンプト", model: "dummy-music", bytes: 12, mime: "audio/wav",
+    createdAt: 1, updatedAt: 1, visibility: "private" });
+  const song = makeSong("a");
+  const oversized = { ...makeSong("b"), bytes: MAX_GLOBAL_AI_SONG_BYTES + 1 };
+  const received = makeSong("c");
+  const { did } = await createDidIdentity();
+  received.source = { did, id: received.id, name: "試験フレンド" };
+  const { chrome, data, dashboard } = await startBackground({
+    aiSongs: { items: Object.fromEntries([song, oversized, received].map(item => [item.id, item])), deleted: {} },
+  });
+  const sender = { id: "test", url: chrome.runtime.getURL("dashboard.html") };
+  const request = (message: WithoutTarget<AiSongDashboardRequest>) => new Promise(resolve =>
+    chrome.runtime.onMessage.emit({ ...message, target: "background" }, sender, resolve));
+  const share = (id: string, globalShare: boolean) => request({ type: "ai-song-global-share", id, globalShare });
+  const publish = () => chrome.runtime.sendMessage.mock.calls.map(([message]) => message).reverse().find(message => message.type === "publish");
+  expect(publish()?.globalAiSongs).toEqual([]);
+  expect(await share(oversized.id, true)).toMatchObject({ ok: false });
+  expect(await share(received.id, true)).toMatchObject({ ok: false });
+  expect(await share(song.id, true)).toEqual({ ok: true });
+  expect(data.aiSongs?.items[song.id]).toMatchObject({ globalShare: true, visibility: "private" });
+  expect(publish()).toMatchObject({ tracks: [], globalAiSongs: [{ id: song.id, title: song.title, globalShare: true }] });
+  expect(JSON.stringify(publish())).not.toMatch(/試験プロンプト|dummy-music|試験フレンド/);
+  expect(await request({ type: "ai-song-rename", id: song.id, title: "変更した曲名" })).toEqual({ ok: true });
+  expect(publish()?.globalAiSongs[0].title).toBe("変更した曲名");
+  expect(await dashboard({ type: "consent-update", global: "receive", autoImport: true, allSites: false })).toEqual({ ok: true });
+  expect(publish()).toMatchObject({ global: "receive", tracks: [] });
+  expect(publish()?.globalAiSongs).toBeUndefined();
+  expect(await share(song.id, false)).toEqual({ ok: true });
+  expect(data.aiSongs?.items[song.id].globalShare).toBeUndefined();
+  expect(await share(song.id, true)).toMatchObject({ ok: false });
+});
+
+it("previews only on click without persisting remote metadata, playback, or vault entries", async () => {
+  const session: Record<string, unknown> = {};
+  const { chrome, data, dashboard, popup } = await startBackground({ library: [libraryEntry] }, {}, session);
+  const offer: GlobalAiOffer = { peer: "peer1", gid: `g:${"A".repeat(22)}`, title: "試聴だけの曲", mime: "audio/mpeg", bytes: 3, durationSec: 20 };
+  const offscreen = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  const sender = { id: "test", url: chrome.runtime.getURL("dashboard.html") };
+  const request = (type: "global-ai-preview" | "global-ai-hide") => new Promise(resolve =>
+    chrome.runtime.onMessage.emit({ target: "background", type, peer: offer.peer, gid: offer.gid }, sender, resolve));
+  const vaultSnapshot = () => new Promise<unknown>(resolve =>
+    chrome.runtime.onMessage.emit({ target: "background", type: "vault-snapshot" }, offscreen,
+      result => resolve("state" in result ? result.state : undefined)));
+  const beforeVault = await vaultSnapshot();
+  expect(beforeVault).toBeDefined();
+  const before = structuredClone(data);
+  const port = { name: "global-ai-catalog", sender, onDisconnect: event(), postMessage: vi.fn() };
+  chrome.runtime.onConnect.emit(port);
+  chrome.storage.local.set.mockClear();
+  chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-catalog", nodeId: "self", songs: [offer] }, offscreen, vi.fn());
+  await popup({ type: "popup-state" });
+  expect(port.postMessage).toHaveBeenLastCalledWith({ type: "global-ai-catalog", songs: [offer] });
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "global-ai-audio" }));
+  const fetchAudio = deferred<{ ok: true }>();
+  chrome.runtime.sendMessage.mockImplementation(async message =>
+    message.type === "global-ai-audio" && message.cmd === "load" ? fetchAudio.promise : { ok: true });
+  const operation = request("global-ai-preview");
+  const load = await vi.waitFor(() => {
+    const message = chrome.runtime.sendMessage.mock.calls.map(([item]) => item).find(item => item.type === "global-ai-audio" && item.cmd === "load");
+    expect(message).toMatchObject({ peer: offer.peer, gid: offer.gid });
+    return message;
+  });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { preview: { title: offer.title, loading: true } } });
+  fetchAudio.resolve({ ok: true });
+  expect(await operation).toEqual({ ok: true });
+  chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-audio-event", token: load.token,
+    event: "state", playing: true, ended: false, position: 4, duration: 20 }, offscreen, vi.fn());
+  expect(await popup({ type: "player-command", cmd: "like" })).toEqual({ ok: true });
+  chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-audio-event", token: load.token,
+    event: "state", playing: false, ended: true, position: 20, duration: 20 }, offscreen, vi.fn());
+  const result = await popup({ type: "popup-state" });
+  expect(result).not.toMatchObject({ state: { preview: expect.anything() } });
+  expect(data).toEqual(before);
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  expect(session).not.toHaveProperty("nowPlayingEventIds");
+  expect(await vaultSnapshot()).toEqual(beforeVault);
+  expect(await request("global-ai-hide")).toEqual({ ok: true });
+  expect(port.postMessage).toHaveBeenLastCalledWith({ type: "global-ai-catalog", songs: [] });
+  expect(await request("global-ai-preview")).toMatchObject({ ok: false });
+  expect(await dashboard({ type: "consent-update", global: "off", autoImport: true, allSites: false })).toEqual({ ok: true });
+  expect(port.postMessage).toHaveBeenLastCalledWith({ type: "global-ai-catalog", songs: [] });
 });
 
 it("plays a track from a saved friend library without adding it before playback", async () => {

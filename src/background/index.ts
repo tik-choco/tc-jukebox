@@ -55,6 +55,8 @@ import { AI_SONG_ID, isAiSongTrack, publicMusicLibrary } from "../shared/ai-song
 import { isAiSongDashboardRequest, isAiSongInternalRequest } from "../shared/ai-song-messages";
 import type { AiSongContextReply, AiSongContextRequest, AiSongDashboardRequest, AiSongInternalRequest, AiSongReply } from "../shared/ai-song-messages";
 import type { LocalAudioEvent } from "../shared/local-audio";
+import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiPreviewEvent, type GlobalAiPreviewRequest } from "../shared/global-ai";
+import { createGlobalAiCatalog } from "./global-ai-catalog";
 
 declare const __DEV__: boolean;
 
@@ -75,6 +77,7 @@ const overlayTabs = createOverlayTabs();
 const panels = new Set<chrome.runtime.Port>();
 const popups = new Map<chrome.runtime.Port, number | undefined>();
 const youtubePorts = new Map<number, chrome.runtime.Port>();
+const globalAiCatalog = createGlobalAiCatalog();
 interface PagePlayback {
   site: string;
   origin: string;
@@ -153,6 +156,7 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
   }
   await writeLocal(patch);
   local = { ...local, ...patch };
+  if (patch.aiSongs && local.consent?.global === "share") await publishGlobalAiChanges();
   if (fromVault && patch.aiSongs) {
     for (const song of Object.values(previousSongs?.items ?? {})) {
       if (song.visibility === "friends" && patch.aiSongs.items[song.id]?.visibility !== "friends") {
@@ -439,11 +443,18 @@ function resetPublish(): void {
   lastFriendPublish = undefined;
 }
 
+async function publishGlobalAiChanges(): Promise<void> {
+  try { await publish(); }
+  catch { await syncOffscreen(true); }
+}
+
 async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
   if (!local.consent) {
     if (await findOffscreen()) await chrome.offscreen.closeDocument();
     offscreenContext = undefined;
     resetPublish();
+    await globalAiCatalog.clear();
+    await player.preview.stop();
     return;
   }
   try {
@@ -451,6 +462,8 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
     if (!context) {
       offscreenContext = undefined;
       resetPublish();
+      await globalAiCatalog.clear();
+      await player.preview.stop();
       if (local.friendState.friends.some(friend => friend.online)) await save({
         friendState: { ...local.friendState, friends: local.friendState.friends.map(friend => ({ ...friend, online: false })) },
       });
@@ -464,7 +477,11 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
       });
       context = await findOffscreen();
     }
-    if (offscreenContext?.contextId !== context?.contextId) resetPublish();
+    if (offscreenContext && offscreenContext.contextId !== context?.contextId) {
+      resetPublish();
+      await globalAiCatalog.clear();
+      await player.preview.stop();
+    }
     offscreenContext = context;
     await publish();
     await publishFriends().catch(() => {});
@@ -473,6 +490,8 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
       await chrome.offscreen.closeDocument();
       offscreenContext = undefined;
       resetPublish();
+      await globalAiCatalog.clear();
+      await player.preview.stop();
     }
     await networkStatus("error");
   }
@@ -507,6 +526,9 @@ async function publish(force = false): Promise<void> {
   const message: PublishMessage = {
     target: "offscreen", type: "publish", nodeId: local.nodeId!,
     global: local.consent.global, profile: tasteProfile(publicLibrary), rev: share ? revision!.rev : 0, tracks,
+    ...(share ? { globalAiSongs: Object.values(local.aiSongs?.items ?? {})
+      .filter(song => !song.source && song.globalShare === true && song.bytes <= MAX_GLOBAL_AI_SONG_BYTES)
+      .map(({ id, partId, title, mime, bytes, durationSec, globalShare }) => ({ id, partId, title, mime, bytes, durationSec, globalShare })) } : {}),
     ...(local.settings.ai.mode === "room" && hasAiConsent(local) ? { aiRoomId: local.settings.ai.roomId } : {}),
   };
   const serialized = JSON.stringify(message);
@@ -534,6 +556,7 @@ async function publishFriends(force = false): Promise<void> {
 
 async function initialize(): Promise<void> {
   local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true });
+  await globalAiCatalog.initialize();
   await writeLocal({ spotifyAuth: local.spotifyAuth });
   const spotifySession = await chrome.storage.session.get<{ spotifyError?: string }>(["spotifyError"]);
   spotifyError = typeof spotifySession.spotifyError === "string" ? spotifyLoginError(new Error(spotifySession.spotifyError)) : undefined;
@@ -559,6 +582,7 @@ async function initialize(): Promise<void> {
   await prunePeers();
   await player.initialize();
   await syncOffscreen();
+  await player.preview.discardPreviousWorkerPreview();
   scheduleRecommendations();
   scheduleMetadataBatch(true);
 }
@@ -855,6 +879,10 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   if (!local.consent) return;
   if (documentId && offscreenContext?.documentId && documentId !== offscreenContext.documentId) return;
   if (event.nodeId && event.nodeId !== local.nodeId) return;
+  if (event.type === "global-ai-catalog") {
+    if (local.consent.global !== "off") globalAiCatalog.replace(event.songs);
+    return;
+  }
   if (event.type === "offscreen-ready") {
     await publish(true);
     await publishFriends(true);
@@ -1417,6 +1445,10 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
     if (local.aiStatus?.running) updates.aiStatus = { ...local.aiStatus, running: false };
   }
   await save(updates);
+  if (previous?.global !== request.global) {
+    globalAiCatalog.replace([]);
+    await player.preview.stop();
+  }
   await syncOffscreen(previous?.global === "share" && request.global !== "share");
   if (!request.autoImport) {
     pagePlaybackByTab = {};
@@ -1439,6 +1471,7 @@ async function clearData(): Promise<void> {
   clearTimeout(recommendationTimer);
   nearby.clear();
   vault.reset();
+  await globalAiCatalog.clear();
   const message: FriendOffscreenRequest = { target: "offscreen", type: "friend-clear", nodeId: local.nodeId ?? "" };
   let offscreenCleared = false;
   try {
@@ -1468,6 +1501,28 @@ async function clearData(): Promise<void> {
   if (!offscreenCleared || otherStores.some(result => result.status === "rejected")) {
     throw new Error("一部のデータを消去できませんでした。もう一度消去してください。");
   }
+}
+
+async function globalAiDashboard(message: Extract<GlobalAiDashboardRequest, { peer: string }>): Promise<DashboardResult> {
+  const plan = await run(async () => {
+    if (!recommendationsEnabled() || typeof message.peer !== "string" || typeof message.gid !== "string") {
+      throw new Error("試聴できる曲が見つかりません。");
+    }
+    const offer = globalAiCatalog.find(message.peer, message.gid);
+    if (!offer) throw new Error("試聴できる曲が見つかりません。");
+    if (message.type === "global-ai-hide") {
+      await globalAiCatalog.hide(offer);
+      return;
+    }
+    const token = await player.prepareGlobalPreview(offer);
+    const { volume, muted } = local.settings;
+    const request = { target: "offscreen", type: "global-ai-audio", cmd: "load", token,
+      peer: offer.peer, gid: offer.gid, volume, muted } satisfies GlobalAiPreviewRequest;
+    return { token, result: chrome.runtime.sendMessage<GlobalAiPreviewRequest, DashboardResult>(request).catch(() => undefined) };
+  });
+  if (!plan || (await plan.result)?.ok === true) return { ok: true };
+  await run(() => player.preview.finish(plan.token));
+  return { ok: false, error: "試聴の音声を取得または再生できませんでした。" };
 }
 
 type NetworkDashboardRequest = Extract<DashboardRequest, { type: "spotify-connect" | "spotify-import" | "enrich" | "library-add" }>;
@@ -1798,7 +1853,7 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | AiSongReply | AiSongContextReply) => void) => {
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | AiSongReply | AiSongContextReply) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1836,7 +1891,8 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     return true;
   }
   if (sender.url === offscreenUrl) {
-    if (!sender.tab && isAiSongInternalRequest(message)) {
+    if (sender.tab) return;
+    if (isAiSongInternalRequest(message)) {
       void aiSongs.internal(message).then(reply, error => reply(errorResult(error)));
       return true;
     }
@@ -1844,10 +1900,21 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
       enqueue(() => player.handleLocal(message as unknown as LocalAudioEvent));
       return;
     }
+    if (message.type === "global-ai-audio-event") {
+      enqueue(async () => {
+        if (!sender.documentId || sender.documentId === offscreenContext?.documentId) await player.preview.handle(message);
+      });
+      return;
+    }
     enqueue(() => handleOffscreen(message as OffscreenEvent, sender.documentId));
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (message.type === "global-ai-preview" || message.type === "global-ai-hide") {
+    if (page !== dashboardUrl) return;
+    void globalAiDashboard(message).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
   if (page === dashboardUrl && isAiSongDashboardRequest(message)) {
     void aiSongs.dashboard(message).then(reply, error => reply(errorResult(error)));
     return true;
@@ -1916,6 +1983,11 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.sender?.id !== chrome.runtime.id) return;
+  if (port.name === "global-ai-catalog" && port.sender.url?.split(/[?#]/, 1)[0] === dashboardUrl) {
+    globalAiCatalog.connect(port);
+    enqueue(async () => {});
+    return;
+  }
   if (port.name === "vault-data" && port.sender.url === offscreenUrl && !port.sender.tab) {
     vaultPorts.add(port);
     port.onDisconnect.addListener(() => vaultPorts.delete(port));

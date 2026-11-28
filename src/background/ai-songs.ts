@@ -1,7 +1,7 @@
 import type { Track } from "../core/types";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import type { AiSongDashboardRequest, AiSongInternalRequest, AiSongOffscreenRequest, AiSongReply } from "../shared/ai-song-messages";
-import { aiSongTrack, AI_SONG_ID, emptyAiSongs, parseAiSong } from "../shared/ai-songs";
+import { aiSongTrack, AI_SONG_ID, MAX_GLOBAL_AI_SONG_BYTES, emptyAiSongs, parseAiSong } from "../shared/ai-songs";
 import type { AiSong, AiSongs } from "../shared/ai-songs";
 import type { LocalData } from "../shared/storage";
 
@@ -152,6 +152,20 @@ export function createAiSongManager(deps: Deps) {
           await save({ library: [...getData().library, entry] });
         }
         if (message.type === "ai-song-delete") { await remove(song); return song.visibility === "friends" ? "ai-song-revoke" : undefined; }
+        if (message.type === "ai-song-global-share") {
+          if (typeof message.globalShare !== "boolean") throw new Error("公開範囲が不正です。");
+          if (message.globalShare && (getData().consent?.global !== "share" || song.source || song.bytes > MAX_GLOBAL_AI_SONG_BYTES)) {
+            throw new Error("この AI 曲は GLOBAL に公開できません。");
+          }
+          if (message.globalShare === (song.globalShare === true)) return;
+          const next = copy();
+          const updated: AiSong = { ...song, updatedAt: Math.max(Date.now(), song.updatedAt + 1) };
+          if (message.globalShare) updated.globalShare = true;
+          else delete updated.globalShare;
+          next.items[id] = updated;
+          await update(next);
+          return;
+        }
         if (message.type === "ai-song-rename" || message.type === "ai-song-visibility") {
           const next = copy();
           const updated = { ...song, updatedAt: Math.max(Date.now(), song.updatedAt + 1) };
