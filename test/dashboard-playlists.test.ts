@@ -5,6 +5,7 @@ import { defaultSettings } from "../src/shared/storage";
 import { emptyFriendState } from "../src/shared/friends";
 import { emptyPlaylists } from "../src/shared/playlists";
 import type { Playlist } from "../src/shared/playlists";
+import { aiSongTrack } from "../src/shared/ai-songs";
 
 let container: HTMLDivElement;
 let data: Partial<LocalData>;
@@ -132,6 +133,31 @@ it("saves a mix as a playlist and closes the picker with Escape", async () => {
   await act(async () => { container.querySelector(".playlist-menu")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(container.querySelector(".playlist-menu")).toBeNull();
   expect(document.activeElement).toBe(button("＋ プレイリストに追加"));
+});
+
+it.each(["ライブラリ", "おすすめ", "フレンド", "ミックス"])("adds tracks to either queue position from %s", async tab => {
+  await mount();
+  if (tab !== "ライブラリ") await click(tab);
+  await click("次に再生");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-add", tracks: [tab === "おすすめ" ? second : first], next: true });
+  await click("キューに追加");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-add", tracks: [tab === "おすすめ" ? second : first] });
+});
+
+it("adds a playlist track without replacing the playing queue", async () => {
+  await mount(); await click("プレイリスト");
+  await act(async () => { container.querySelector<HTMLButtonElement>(".playlist-select")!.click(); });
+  await click("次に再生");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-add", tracks: [first], next: true });
+});
+
+it("offers queue insertion for saved AI audio", async () => {
+  const song = { id: `ai:${"a".repeat(64)}`, title: "ダミー AI 曲", prompt: "", model: "dummy", mime: "audio/wav" as const, bytes: 12,
+    partId: `f:${"a".repeat(64)}`, createdAt: 1, updatedAt: 1, visibility: "private" as const };
+  data.aiSongs = { items: { [song.id]: song }, deleted: {} };
+  await mount(); await click("AI で作曲");
+  await click("キューに追加");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-add", tracks: [aiSongTrack(song)] });
 });
 
 it("marks aliased snapshots as already present and reports background duplicate validation", async () => {

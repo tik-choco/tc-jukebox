@@ -1,0 +1,56 @@
+import { createQueueEditor } from "../shared/queue-editor";
+import type { QueueRequest, QueueResult } from "../shared/messages";
+
+export function openDashboardQueue() {
+  const existing = document.querySelector<HTMLDialogElement>("dialog.dashboard-queue");
+  if (existing) { existing.focus(); return; }
+  const previous = document.activeElement;
+  const dialog = document.createElement("dialog");
+  dialog.className = "confirm-dialog glass dashboard-queue";
+  dialog.setAttribute("aria-label", "再生キュー");
+  const status = document.createElement("p");
+  status.setAttribute("role", "alert");
+  let active = true;
+  let sequence = 0;
+  const load = async () => {
+    const request = ++sequence;
+    const result: QueueResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "queue-state" });
+    if (!active || request !== sequence) return;
+    if (!result?.ok) throw new Error(result && !result.ok ? result.error : "キューを取得できませんでした。");
+    editor.update(result.queue, result.queueIndex);
+  };
+  const reload = () => { void load().catch(error => { if (active) status.textContent = error instanceof Error ? error.message : "キューを取得できませんでした。"; }); };
+  const send = async (request: QueueRequest | { type: "player-command"; cmd: "select"; value: number }) => {
+    status.textContent = "";
+    try {
+      const result = await chrome.runtime.sendMessage({ target: "background", ...request });
+      if (!result?.ok) throw new Error(result?.error ?? "キュー操作に失敗しました。");
+      await load();
+    } catch (error) { if (active) status.textContent = error instanceof Error ? error.message : "キュー操作に失敗しました。"; }
+  };
+  const editor = createQueueEditor({ command: (cmd, value) => { void send({ type: "player-command", cmd, value }); }, request: request => { void send(request); } });
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "text";
+  close.textContent = "閉じる";
+  const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area === "local" && changes.player) reload();
+  };
+  chrome.storage.onChanged.addListener(changed);
+  const finish = () => {
+    if (!active) return;
+    active = false;
+    chrome.storage.onChanged.removeListener(changed);
+    dialog.close();
+    dialog.remove();
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+  };
+  close.addEventListener("click", finish);
+  dialog.addEventListener("cancel", event => { event.preventDefault(); finish(); });
+  dialog.addEventListener("close", finish);
+  dialog.append(editor.element, status, close);
+  document.body.append(dialog);
+  dialog.showModal();
+  close.focus();
+  reload();
+}

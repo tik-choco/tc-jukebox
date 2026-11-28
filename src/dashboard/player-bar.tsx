@@ -3,6 +3,10 @@ import { sanitizeArtwork } from "../core/protocol";
 import { playerTrackArtist } from "../shared/ai-songs";
 import type { PlayerCommand, PopupRequest, PopupStateResult } from "../shared/messages";
 import { Volume } from "../popup/volume";
+import { installPlayerKeyboard } from "../shared/player-keyboard";
+import type { PlayerView } from "../shared/messages";
+import { PlayerExtras } from "../shared/player-extras";
+import { openDashboardQueue } from "./queue-dialog";
 
 type State = Extract<PopupStateResult, { ok: true }>;
 
@@ -13,6 +17,9 @@ export function PlayerBar({ onSettings }: { onSettings: () => void }) {
   const bar = useRef<HTMLElement>(null);
   const visible = !!(data?.state?.current || data?.state?.preview);
   const refresh = useRef<() => Promise<void>>(async () => undefined);
+  const keyboardState = useRef<PlayerView>();
+  const keyboardCommand = useRef<(cmd: PlayerCommand, value?: number) => void>(() => undefined);
+  useEffect(() => installPlayerKeyboard({ getState: () => keyboardState.current, command: (cmd, value) => keyboardCommand.current(cmd, value) }), []);
   useEffect(() => {
     const element = bar.current;
     const shell = element?.closest<HTMLElement>(".app-shell");
@@ -74,8 +81,7 @@ export function PlayerBar({ onSettings }: { onSettings: () => void }) {
     } catch (reason) { setError(reason instanceof Error ? reason.message : "再生操作に失敗しました。"); }
   };
   const command = async (cmd: PlayerCommand, value?: number) => {
-    if (cmd === "seek" || cmd === "select") return;
-    if (cmd === "volume" || cmd === "mute") {
+    if (cmd === "volume" || cmd === "mute" || cmd === "seek" || cmd === "select") {
       await send({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
       return;
     }
@@ -88,6 +94,8 @@ export function PlayerBar({ onSettings }: { onSettings: () => void }) {
     } finally { setPending(false); }
   };
   const state = data?.state;
+  keyboardState.current = state;
+  keyboardCommand.current = (cmd, value) => { void command(cmd, value); };
   if (!state || (!state.current && !state.preview)) return null;
   const preview = state.preview;
   const title = preview?.title ?? state.current!.track.title;
@@ -104,8 +112,10 @@ export function PlayerBar({ onSettings }: { onSettings: () => void }) {
       <button type="button" class="playback-button tonal player-bar-skip" aria-label="次へ" disabled={pending || !!preview} onClick={() => void command("next")}>⏭</button>
     </div>
     <div class="player-bar-volume"><Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} /></div>
-    <div class="player-bar-destination"><span>再生先　{output}</span>{state.playerTabOpen ? <button type="button" class="text" onClick={() => void send({ target: "background", type: "open-player-tab" })}>プレーヤーのタブを開く</button> : <button type="button" class="text" onClick={onSettings}>再生の設定を開く</button>}</div>
     {preview?.loading && <p id="player-bar-status" class="player-bar-status" role="status">試聴の音声を取得しています…</p>}
+    <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
+    <button class="text player-bar-queue" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー ({state.queueLength})</button>
+    <div class="player-bar-destination"><span>再生先　{output}</span>{state.playerTabOpen ? <button type="button" class="text" onClick={() => void send({ target: "background", type: "open-player-tab" })}>プレーヤーのタブを開く</button> : <button type="button" class="text" onClick={onSettings}>再生の設定を開く</button>}</div>
     {error && <p class="player-bar-status" role="alert">{error}</p>}
   </section>;
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Playlist, PlaylistStore } from "../shared/playlists";
 import type { PlaylistSend } from "./playlist-picker";
 import { DELETE_UNDO_MS } from "./undo-delete";
+import { QueueTrackActions } from "./queue-track-actions";
 
 function displayName(playlist: Playlist): string { return playlist.name || "無題のプレイリスト"; }
 function duration(playlist: Playlist): string {
@@ -107,6 +108,7 @@ function PlaylistDetail({ playlist, pending, send, back, deleted }: {
       <span class="playlist-track-title">{track.title}<span class="description">{track.artist}</span></span>
       <div class="actions"><button disabled={pending} onClick={() => void send({ type: "play", source: `playlist:${playlist.id}`, index }, "再生を開始しました。")}>この曲から再生</button>
         <button class="danger text" disabled={pending} aria-label={`${track.title} をプレイリストから削除`} onClick={() => void send({ type: "playlist-remove", id: playlist.id, index }, "曲を削除しました。")}>削除</button></div>
+      <QueueTrackActions track={track} pending={pending} send={send} />
     </li>)}</ol>
   </section>;
 }

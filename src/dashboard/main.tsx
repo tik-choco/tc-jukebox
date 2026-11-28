@@ -1,6 +1,8 @@
 import { confirmDialog } from "../shared/confirm-dialog";
 import { BrandLogo } from "../shared/brand";
 import { PlayerBar } from "./player-bar";
+import { QueueTrackActions } from "./queue-track-actions";
+import { openDashboardQueue } from "./queue-dialog";
 import { useUndoDelete } from "./undo-delete";
 import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
@@ -171,7 +173,7 @@ function App() {
   const play = (source: "library" | "recommendations" | "mix", trackId?: string) => void send({ type: "play", source, trackId }, "再生を開始しました。");
   const update = (trackId: string, patch: LibraryPatch) => void send({ type: "library-update", trackId, patch });
   const addTrack = (track: Track, liked = false) => void send({ type: "library-add", track, liked }, "ライブラリに追加しました。");
-  const playlistAction = (track: Track) => <PlaylistPicker track={track} library={data.library} playlists={data.playlists} pending={pending > 0} send={send} />;
+  const playlistAction = (track: Track) => <><QueueTrackActions track={track} pending={pending > 0} send={send} /><PlaylistPicker track={track} library={data.library} playlists={data.playlists} pending={pending > 0} send={send} /></>;
   const statusText = enriching ? "曲情報を補完中…" : pending ? "処理中…" : status?.error ? undefined : status?.text;
 
   return <div class="app-shell">
@@ -184,7 +186,7 @@ function App() {
       <div class="sidebar-summary" aria-live="polite"><span class={`connection-dot ${data.network}`} aria-hidden="true" />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
     </aside>
     <main>
-      <header class="page-header"><h1>{tab}</h1><button class="tonal" disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><span class="user-name">{data.settings.displayName}</span></header>
+      <header class="page-header"><h1>{tab}</h1><button class="tonal" disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><button class="text" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー</button><span class="user-name">{data.settings.displayName}</span></header>
       {consentPending && tab !== "はじめに" && <div class="notice panel"><p>共有・自動取り込み・AI を使う前に利用方法を選んでください。</p><button onClick={() => setTab("はじめに")}>利用方法を選ぶ</button></div>}
       {tab === "はじめに" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => { const saved = await send(request, success); if (saved) setTab("ライブラリ"); return saved; }} />}
       <div role="status" aria-live="polite" class={enriching || pending ? "status" : "status snackbar"}>{statusText && <span class="snackbar-message">{statusText}</span>}</div>

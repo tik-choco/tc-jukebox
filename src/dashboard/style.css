@@ -196,7 +196,15 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
 .player-bar-volume { flex-shrink: 0; }
 .player-bar-volume .volume-row { display: flex; }
 .player-bar-destination { display: grid; justify-items: start; gap: .25rem; font: var(--type-body-small); color: var(--glass-on-surface-variant); }
-.player-bar-status { flex-basis: 100%; font: var(--type-body-small); }
+.player-bar-status { flex-basis: 100%; font: var(--type-body-small); order: 10; }
+.queue-track-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-controls); }
+.playlist-tracks > li { flex-wrap: wrap; }
+.dashboard-player-bar .player-extras { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-controls); }
+.dashboard-queue { width: min(48rem, calc(100vw - 2rem)); }
+.dashboard-queue .queue { list-style: none; padding: 0; display: grid; gap: .5rem; }
+.dashboard-queue .queue li { display: flex; align-items: center; gap: .25rem; border-radius: var(--shape-medium); background: var(--glass-surface, var(--color-surface-container-high)); }
+.dashboard-queue .queue li > button:first-child { flex: 1; min-width: 0; text-align: start; overflow-wrap: anywhere; }
+.dashboard-queue .queue li > button[aria-current="true"] { color: var(--color-on-secondary-container); font-weight: 700; }
 .app-shell:has(.dashboard-player-bar) .snackbar { inset-block-end: var(--player-bar-clearance); }
 @media (max-width: 960px) { .dashboard-player-bar { inset-inline-start: 12rem; } }
 @media (max-width: 640px) {
@@ -204,6 +212,17 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
   .player-bar-art { width: 2.5rem; height: 2.5rem; flex-basis: 2.5rem; }
   .player-bar-skip, .player-bar-artist, .player-bar-volume, .player-bar-destination { display: none; }
   .player-bar-title { font: var(--type-body-medium); }
-  .player-bar-status { position: absolute; inset-inline: .75rem; bottom: 100%; padding: .5rem; background: var(--glass-surface); border-radius: var(--shape-small); }
+  .dashboard-player-bar .player-extras { flex-basis: 100%; order: 1; gap: .5rem; }
+  .dashboard-player-bar:has(.player-extras) { flex-wrap: wrap; gap: .5rem; }
+  .dashboard-player-bar .playback-modes, .dashboard-player-bar .sleep-control { margin: 0; gap: .25rem; }
+  .dashboard-player-bar .sleep-control { flex: 1; min-width: 0; }
+  .dashboard-player-bar .sleep-control label { width: 100%; }
+  .dashboard-player-bar .sleep-control label::before { content: "☾"; font: var(--type-title-medium); }
+  .dashboard-player-bar .sleep-control-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .dashboard-player-bar .sleep-control select { flex: 1; width: 0; padding: .375rem .5rem; font: var(--type-body-small); }
+  .player-bar-metadata { flex-basis: 5rem; }
+  .player-bar-queue { font-size: 0; padding: .375rem; }
+  .player-bar-queue::after { content: "☷"; font: var(--type-title-medium); }
+  .player-bar-status { position: absolute; inset-inline: .75rem; bottom: 100%; padding: .5rem; background: var(--glass-surface, var(--color-surface-container-high)); border-radius: var(--shape-small); }
   .app-shell:has(.dashboard-player-bar) { --player-bar-clearance: calc(var(--player-bar-height, 5rem) + max(1rem, env(safe-area-inset-bottom)) + .75rem); }
 }

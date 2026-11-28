@@ -135,6 +135,23 @@ it("reconnects the state watcher after a worker disconnect", async () => {
   expect(chrome.runtime.connect).toHaveBeenCalledTimes(2);
 });
 
+it("wires playback modes, sleep timer and dashboard keyboard to background", async () => {
+  await mount();
+  await click("リピート オフ");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd: "repeat" });
+  await click("シャッフル");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd: "shuffle" });
+  const timer = container.querySelector<HTMLSelectElement>('[aria-label="スリープタイマー"]')!;
+  await act(async () => { timer.value = "30"; timer.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "sleep-timer", value: 30 });
+  await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd: "seek", value: 5 });
+  data.state.repeat = "one"; data.state.shuffled = true;
+  await update();
+  expect(container.querySelector('[aria-label="リピート 1 曲"]')?.getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector('[aria-label="シャッフル"]')?.getAttribute("aria-pressed")).toBe("true");
+});
+
 it("measures wrapped bar height and clears the layout reservation when playback disappears", async () => {
   container.className = "app-shell";
   let resize = () => {};
