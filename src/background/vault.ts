@@ -2,18 +2,21 @@ import { createVaultSnapshot, parseVaultData, protectVaultChanges } from "../sha
 import type { VaultData } from "../shared/vault-data";
 import { pruneLibraryTombstones } from "../shared/library-tombstones";
 import { mixStoreViews } from "../shared/mixes";
-import type { LocalData } from "../shared/storage";
+import type { LocalData, LocalLibraryEntry } from "../shared/storage";
 import { trackKeys } from "../core/recommender";
 import type { LibraryEntry } from "../core/types";
 
 const localLibraryFields = ["metaCheckedAt", "aiCheckedAt", "aiNameCheckedAt", "aiNameLookup", "aiTitleFallback", "aiVideoSource", "youtubeLookup", "source"] as const;
 
-function preserveLocalLibraryFields(current: readonly LibraryEntry[], incoming: LibraryEntry[]): LibraryEntry[] {
+function preserveLocalLibraryFields(current: readonly LocalLibraryEntry[], incoming: LibraryEntry[]): LocalLibraryEntry[] {
   const byKey = new Map(current.map(entry => [trackKeys(entry.track)[0], entry]));
   return incoming.map(entry => {
     const existing = byKey.get(trackKeys(entry.track)[0]);
     const localFields = existing && Object.fromEntries(localLibraryFields.filter(key => Object.hasOwn(existing, key)).map(key => [key, existing[key]]));
-    return { ...localFields, ...entry };
+    const sameMetadata = existing && existing.addedAt === entry.addedAt
+      && existing.track.title === entry.track.title && existing.track.artist === entry.track.artist;
+    return { ...localFields, ...entry, ...(sameMetadata && existing.metadataPermission
+      ? { metadataPermission: existing.metadataPermission } : {}) };
   });
 }
 
@@ -60,5 +63,5 @@ export function createVaultBridge({ getData, save }: VaultBridgeDeps) {
     return { ok: true };
   }
 
-  return { handle };
+  return { handle, reset: () => snapshots.clear() };
 }

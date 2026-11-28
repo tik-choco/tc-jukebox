@@ -4,7 +4,7 @@ import type { VaultData } from "../shared/vault-data";
 import { createVaultParts } from "./vault-parts";
 
 /** Application records stay in the service worker's serialized storage queue. */
-export function createVaultAdapter(): { adapter: VaultAdapter<VaultData>; changed(): void } {
+export function createVaultAdapter(isCurrent = () => true): { adapter: VaultAdapter<VaultData>; changed(): void } {
   const listeners = new Set<() => void>();
   let revision: string | undefined;
   const adapter: VaultAdapter<VaultData> = {
@@ -20,6 +20,7 @@ export function createVaultAdapter(): { adapter: VaultAdapter<VaultData>; change
     parse: parseVaultData,
     merge: mergeVaultData,
     async apply(state) {
+      if (!isCurrent()) throw new Error("Vault storage was cleared");
       if (revision === undefined) throw new Error("バックアップ対象のリビジョンがありません");
       const response = await chrome.runtime.sendMessage({ target: "background", type: "vault-apply", state, revision });
       if (!response?.ok) throw new Error("バックアップを適用できませんでした");
@@ -28,7 +29,7 @@ export function createVaultAdapter(): { adapter: VaultAdapter<VaultData>; change
       listeners.add(onChange);
       return () => { listeners.delete(onChange); };
     },
-    parts: createVaultParts(),
+    parts: createVaultParts(undefined, undefined, isCurrent),
   };
   return { adapter, changed: () => { for (const listener of listeners) listener(); } };
 }

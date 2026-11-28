@@ -1,19 +1,24 @@
 import init from "@tik-choco/mistlib";
-import { configureNode, currentNodeId, ensureNode, mistSignalingConfig, ensureSharedDidIdentity } from "@tik-choco/mistseed";
+import { configureNode, currentNodeId, ensureNode, mistSignalingConfig, ensureSharedDidIdentity, setNetworkEnabled } from "@tik-choco/mistseed";
 import type { MistNode } from "@tik-choco/mistlib-web";
 import type { NodeTransport } from "./host";
 import { AOI_RANGE } from "../core/constants";
-import type { AiRoomRequest, FriendOffscreenRequest, OffscreenEvent, PublishMessage } from "../shared/messages";
+import type { AiRoomCancel, AiRoomRequest, FriendOffscreenRequest, OffscreenEvent, PublishMessage } from "../shared/messages";
 import { FriendNetwork } from "./friend-network";
-import { emptyFriendState, friendInviteDisplayKey, friendInviteInputKey } from "../shared/friends";
+import { friendInviteInputKey } from "../shared/friends";
 import type { FriendCommand, FriendTrack } from "../shared/friends";
 import { OffscreenHost, deadline, retryDelay, sharedRooms } from "./host";
 import { resolveRelays } from "./relays";
 import { createVaultRuntime } from "./vault-runtime";
+import { hasAiConsent } from "../shared/ai-consent";
+import { readLocal } from "../shared/storage";
+import { createPrivateStorage } from "./private-storage";
+
+const privateStorage = createPrivateStorage(localStorage);
 
 let resolveVaultNode: () => void;
 const vaultNodeReady = new Promise<void>(resolve => { resolveVaultNode = resolve; });
-const vault = createVaultRuntime(() => deadline(vaultNodeReady, 30_000));
+let vault: ReturnType<typeof createVaultRuntime> | undefined;
 
 const notify = (event: OffscreenEvent): void => {
   const message = latest ? { ...event, nodeId: latest.nodeId } : event;
@@ -37,6 +42,8 @@ let configured = false;
 let attempt = 0;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let closing = false;
+let startup: Promise<void> | undefined;
+const aiRequests = new Map<string, AbortController>();
 const boundedNodes = new WeakSet<object>();
 
 function resetFriendReady(): Promise<FriendNetwork> {
@@ -66,10 +73,11 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
   friendFailed = false;
   let network: FriendNetwork | undefined;
   try {
-    const identity = await deadline(ensureSharedDidIdentity({ app: "tc-jukebox" }), 30_000);
+    const pending = ensureSharedDidIdentity({ app: "tc-jukebox", storage: privateStorage.storage });
+    const identity = await deadline(pending, 30_000);
     if (closing || generation !== friendGeneration || attempt !== friendAttempt) return;
     notify({ target: "background", type: "offscreen-identity", did: identity.did });
-    network = new FriendNetwork(node, sharedRooms, identity, currentNodeId(), localStorage, state => {
+    network = new FriendNetwork(node, sharedRooms, identity, currentNodeId(), privateStorage.storage, state => {
       if (generation === friendGeneration && attempt === friendAttempt) notify({ target: "background", type: "friend-state", state });
     });
     friends = network;
@@ -116,8 +124,36 @@ function scheduleStart(): void {
   if (closing || retry) return;
   retry = setTimeout(() => {
     retry = undefined;
-    if (latest) void start(latest).catch(scheduleStart);
+    if (latest) launchStart(latest);
   }, retryDelay(attempt++));
+}
+
+function launchStart(message: PublishMessage): void {
+  startup = start(message).catch(() => {
+    starting = false;
+    notify({ target: "background", type: "net-status", status: "error" });
+    scheduleStart();
+  });
+}
+
+async function clearPrivateData(): Promise<void> {
+  closing = true;
+  privateStorage.invalidate();
+  for (const controller of aiRequests.values()) controller.abort();
+  clearTimeout(retry);
+  if (vault && vault.controller.getView().mode !== "off") vault.controller.disable();
+  vault?.dispose();
+  vault = undefined;
+  friendPublication = undefined;
+  host?.stop();
+  // Give connected friends a chance to receive bye before releasing their rooms.
+  if (friends) await deadline(friends.clear(), 3000).catch(() => {});
+  stopFriends();
+  try { setNetworkEnabled(false); } catch { /* Finish clearing storage after room cleanup failures. */ }
+  release?.();
+  if (startup) await deadline(startup, 3000).catch(() => {});
+  latest = undefined;
+  localStorage.clear();
 }
 
 async function start(message: PublishMessage): Promise<void> {
@@ -157,8 +193,10 @@ async function start(message: PublishMessage): Promise<void> {
       void host.start();
       await new Promise<void>(resolve => { release = resolve; });
     } catch {
-      notify({ target: "background", type: "net-status", status: "error" });
-      scheduleStart();
+      if (!closing) {
+        notify({ target: "background", type: "net-status", status: "error" });
+        scheduleStart();
+      }
     } finally {
       stopFriends();
       host?.stop();
@@ -169,29 +207,14 @@ async function start(message: PublishMessage): Promise<void> {
   });
 }
 
-chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | FriendOffscreenRequest, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
+  // Only the service worker may enable transport or send payloads on this channel.
+  if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
   if (message.type === "friend-command" || message.type === "friend-publish" || message.type === "friend-clear") {
-    // Service-worker senders may omit url. Extension documents always have one.
-    if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
     if (message.type === "friend-clear") {
-      if (vault.controller.getView().mode !== "off") vault.controller.disable();
-      friendPublication = undefined;
-      if (friends) {
-        friends.publish(0, []);
-        void friends.clear().then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false, error: "フレンドデータを消去できませんでした" }));
-      }
-      else {
-        try {
-          const saved = JSON.parse(localStorage.getItem("tc-jukebox:friends:v1") ?? "{}");
-          for (const invite of saved.invites ?? []) if (typeof invite.id === "string") localStorage.removeItem(friendInviteDisplayKey(invite.id));
-        } catch { /* Clear corrupt state as well. */ }
-        try {
-          localStorage.setItem("tc-jukebox:friends:v1", "{}");
-          notify({ target: "background", type: "friend-state", state: emptyFriendState() });
-          sendResponse({ ok: true });
-        } catch { sendResponse({ ok: false, error: "フレンドデータを消去できませんでした" }); }
-      }
+      void clearPrivateData().then(() => sendResponse({ ok: true }),
+        () => sendResponse({ ok: false, error: "端末内の秘密データを消去できませんでした" }));
       return true;
     }
     if (message.nodeId !== latest?.nodeId) { sendResponse({ ok: false, error: "接続を準備しています" }); return; }
@@ -221,26 +244,40 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
     }).then(sendResponse, () => sendResponse({ ok: false, error: "フレンド接続を準備できませんでした" }));
     return true;
   }
+  if (message.type === "ai-cancel") {
+    aiRequests.get(message.requestId)?.abort();
+    sendResponse({ ok: true });
+    return;
+  }
   if (message.type === "ai-request") {
-    if (!host || message.nodeId !== latest?.nodeId) {
+    if (closing || !host || message.nodeId !== latest?.nodeId || aiRequests.has(message.requestId)) {
       sendResponse({ ok: false, error: "AI ルームに接続されていません" });
       return;
     }
-    void host.requestAi(message.roomId, message.messages, message.model).then(
+    const controller = new AbortController();
+    aiRequests.set(message.requestId, controller);
+    void readLocal().then(data => {
+      controller.signal.throwIfAborted();
+      if (closing || !host || !hasAiConsent(data) || data.settings.ai.mode !== "room"
+        || data.settings.ai.roomId !== message.roomId || data.settings.ai.model !== (message.model ?? "")) {
+        throw new Error("AI への送信に同意してください");
+      }
+      return host.requestAi(message.roomId, message.messages, message.model, controller.signal);
+    }).finally(() => {
+      aiRequests.delete(message.requestId);
+    }).then(
       content => sendResponse({ ok: true, content }),
       () => sendResponse({ ok: false, error: "AI の応答を取得できませんでした" }),
     );
     return true;
   }
   if (message.type !== "publish") return;
+  if (closing) return;
+  vault ??= createVaultRuntime(() => deadline(vaultNodeReady, 30_000), privateStorage);
   latest = message;
   if (host) host.publish(message);
-  else void start(message).catch(() => {
-    starting = false;
-    notify({ target: "background", type: "net-status", status: "error" });
-    scheduleStart();
-  });
+  else if (!starting) launchStart(message);
   sendResponse({ ok: true });
 });
-window.addEventListener("pagehide", () => { closing = true; vault.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
+window.addEventListener("pagehide", () => { closing = true; vault?.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
 notify({ target: "background", type: "offscreen-ready" });

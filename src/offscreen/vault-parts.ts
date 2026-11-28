@@ -40,9 +40,12 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
 
 async function useStore<T>(
   factory: IDBFactory, mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>,
+  isCurrent = () => true,
 ): Promise<T> {
+  if (!isCurrent()) throw new Error("Vault storage was cleared");
   const database = await openDatabase(factory);
   try {
+    if (!isCurrent()) throw new Error("Vault storage was cleared");
     return await new Promise<T>((resolve, reject) => {
       const transaction = database.transaction(STORE, mode);
       const request = operation(transaction.objectStore(STORE));
@@ -56,10 +59,10 @@ async function useStore<T>(
 
 /** Only parts referenced by the snapshot are synchronized. Stage 1 has no references. */
 export function createVaultParts<S = unknown>(
-  list: (state: S) => VaultPartReference[] = () => [], factory?: IDBFactory,
+  list: (state: S) => VaultPartReference[] = () => [], factory?: IDBFactory, isCurrent = () => true,
 ): VaultPartStore<S> {
   const storePart = (id: string, bytes: Uint8Array<ArrayBuffer>) =>
-    useStore(factory ?? indexedDB, "readwrite", store => store.put(bytes, id));
+    useStore(factory ?? indexedDB, "readwrite", store => store.put(bytes, id), isCurrent);
   return {
     list,
     maxBytes: DEFAULT_MAX_PART_BYTES,

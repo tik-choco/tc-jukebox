@@ -6,14 +6,16 @@ import { serveVaultSecrets } from "./vault-secret";
 import { pollOffscreenVault } from "./vault-poll";
 import { subscribeVaultChanges } from "./vault-changes";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
+import { createPrivateStorage } from "./private-storage";
 
 const COMMANDS = new Set(["getView", "enable", "disable", "setAppEnabled", "configure", "saveNow", "restoreNow"]);
 type Reply = (response: { ok: boolean; value?: unknown; error?: string }) => void;
 
 /** The secret is returned only to a direct, explicit dashboard request. */
-export function createVaultRuntime(ensureReady: () => Promise<void>) {
-  const { adapter, changed } = createVaultAdapter();
-  const controller = createVault({ adapter, transport: () => createVaultTransport(ensureReady) });
+export function createVaultRuntime(ensureReady: () => Promise<void>,
+  persistence = createPrivateStorage(localStorage)) {
+  const { adapter, changed } = createVaultAdapter(persistence.isCurrent);
+  const controller = createVault({ adapter, storage: persistence.storage, transport: () => createVaultTransport(ensureReady) });
   const stopSecrets = serveVaultSecrets(controller);
   const stopPolling = pollOffscreenVault(controller);
   const stopChanges = subscribeVaultChanges(controller, changed);
@@ -38,6 +40,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>) {
       : args.length === 0;
     if (!valid) { reply({ ok: false, error: "保管庫の入力が不正です" }); return; }
     void Promise.resolve().then(() => {
+      if (!persistence.isCurrent()) throw new Error("Vault storage was cleared");
       const action = controller[method] as (...input: unknown[]) => unknown;
       return action.apply(controller, args);
     }).then(value => reply({ ok: true, value }), () => reply({ ok: false, error: "保管庫を操作できませんでした" }));
@@ -47,6 +50,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>) {
   return {
     controller,
     dispose() {
+      persistence.invalidate();
       chrome.runtime.onMessage.removeListener(onMessage);
       stopSecrets();
       stopPolling();

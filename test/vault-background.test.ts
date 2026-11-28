@@ -13,7 +13,7 @@ function fixture() {
       track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "Dummy", artist: "Example", tags: [] },
       liked: false, disliked: false, shared: true, addedAt: 10, updatedAt: 10, plays: 0, skips: 0,
       source: "YouTube", metaCheckedAt: 15, aiNameLookup: { artist: "Example", title: "Dummy", failures: 1, retryAt: 25 },
-      friendHidden: true,
+      friendHidden: true, metadataPermission: "manual",
     }],
     peers: {}, recommendations: [], settings: defaultSettings, overlayVisibilityTokens: {}, player: defaultPlayer,
     onlinePeerIds: [], network: "offline", friendState: emptyFriendState(), mixes: [], mixTracks: {}, playlists: emptyPlaylists(),
@@ -52,13 +52,14 @@ describe("background vault revisions", () => {
     const { bridge, get } = fixture();
     const snapshot = await bridge.handle({ target: "background", type: "vault-snapshot" });
     if (!("state" in snapshot)) throw new Error("Expected snapshot");
+    expect(snapshot.state.library[0]).not.toHaveProperty("metadataPermission");
     const remote = structuredClone(snapshot.state);
     remote.library[0].liked = true;
     remote.library[0].updatedAt = 30;
     delete remote.library[0].friendHidden;
     await bridge.handle({ target: "background", type: "vault-apply", state: mergeVaultData(snapshot.state, remote), revision: snapshot.revision });
     expect(get().library[0]).toMatchObject({ liked: true, updatedAt: 30, source: "YouTube", metaCheckedAt: 15,
-      aiNameLookup: { artist: "Example", title: "Dummy", failures: 1, retryAt: 25 } });
+      aiNameLookup: { artist: "Example", title: "Dummy", failures: 1, retryAt: 25 }, metadataPermission: "manual" });
     expect(get().library[0].friendHidden).toBeUndefined();
   });
 
