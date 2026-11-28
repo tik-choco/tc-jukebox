@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { connect, evaluate, until } from "./ui-cdp.mjs";
+
+const [chromePath, extensionPath = "dist-dev"] = process.argv.slice(2);
+if (!chromePath) throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev]");
+const chrome = await realpath(chromePath);
+const extension = await realpath(extensionPath);
+const output = resolve("ui-screenshots");
+await mkdir(output, { recursive: true });
+const profileRoot = await realpath(tmpdir());
+const profile = await mkdtemp(join(profileRoot, "tc-jukebox-ui-"));
+const browser = spawn(chrome, ["--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+  `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking",
+  "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"],
+{ stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true });
+const exited = once(browser, "exit");
+void exited.catch(() => {});
+const call = connect(browser);
+const run = (sessionId, expression) => evaluate(call, sessionId, expression);
+const screenSize = (sessionId, width, height = 900) => call("Emulation.setDeviceMetricsOverride", {
+  width, height, deviceScaleFactor: 1, mobile: false,
+}, sessionId);
+
+async function openPage(url, width, height, scheme) {
+  const { targetId } = await call("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
+  await call("Page.enable", {}, sessionId);
+  await screenSize(sessionId, width, height);
+  await call("Emulation.setEmulatedMedia", { features: [
+    { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" },
+  ] }, sessionId);
+  await call("Network.enable", {}, sessionId);
+  await call("Network.emulateNetworkConditions", {
+    offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
+  }, sessionId);
+  await call("Page.navigate", { url }, sessionId);
+  await until(() => run(sessionId, "!!globalThis.chrome?.runtime?.id && document.readyState === 'complete' && !!document.querySelector('#app')?.children.length"), url);
+  return { sessionId, targetId };
+}
+
+async function capture(sessionId, name, scheme) {
+  await run(sessionId, "document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))");
+  assert.equal(await run(sessionId, "getComputedStyle(document.documentElement).colorScheme"), scheme, `${name} did not apply ${scheme}`);
+  const { cssContentSize } = await call("Page.getLayoutMetrics", {}, sessionId);
+  const { data } = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width: Math.ceil(cssContentSize.width), height: Math.ceil(cssContentSize.height), scale: 1 },
+  }, sessionId);
+  const path = join(output, `${name}-${scheme}.png`);
+  await writeFile(path, Buffer.from(data, "base64"));
+  console.log(`${path} (${Math.ceil(cssContentSize.width)} × ${Math.ceil(cssContentSize.height)})`);
+}
+
+async function verifyWidth(sessionId, width, name) {
+  await screenSize(sessionId, width);
+  const actual = await run(sessionId, "document.documentElement.scrollWidth");
+  assert.ok(actual <= width, `${name} overflows at ${width}px: ${actual}px`);
+}
+
+async function verifyDialog(sessionId) {
+  const opener = "document.querySelector('.danger-zone button')";
+  await run(sessionId, `${opener}.focus(); ${opener}.click();`);
+  assert.equal(await run(sessionId, "document.activeElement?.textContent"), "キャンセル");
+  assert.equal(await run(sessionId, "document.querySelector('dialog[open] button.danger')?.textContent"), "すべて消去する");
+  const escape = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
+  await call("Input.dispatchKeyEvent", { ...escape, type: "rawKeyDown" }, sessionId);
+  await call("Input.dispatchKeyEvent", { ...escape, type: "keyUp" }, sessionId);
+  await until(() => run(sessionId, `!document.querySelector('dialog[open]') && document.activeElement === ${opener}`), "Escape and focus restoration");
+}
+
+async function verifyAccessibility(sessionId, scheme) {
+  await call("Emulation.setEmulatedMedia", { features: [
+    { name: "prefers-color-scheme", value: scheme }, { name: "prefers-contrast", value: "more" },
+  ] }, sessionId);
+  assert.equal(await run(sessionId, `(() => {
+    const style = getComputedStyle(document.documentElement);
+    const color = name => style.getPropertyValue(name).trim();
+    return color("--border") === color("--text") && color("--text-secondary") === color("--text");
+  })()`), true, "High-contrast colors were not applied");
+  await call("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 }, sessionId);
+  assert.equal(await run(sessionId, "matchMedia('(pointer: coarse)').matches"), true);
+  const undersized = await run(sessionId, `[...document.querySelectorAll('button')].filter(button => {
+    const rect = button.getBoundingClientRect();
+    return button.getClientRects().length && (rect.width < 44 || rect.height < 44);
+  }).map(button => button.textContent)`);
+  assert.deepEqual(undersized, [], "Touch buttons must be at least 44px in both dimensions");
+}
+
+try {
+  const { product } = await call("Browser.getVersion");
+  const { id } = await call("Extensions.loadUnpacked", { path: extension });
+  const origin = `chrome-extension://${id}`;
+  const seed = await openPage(`${origin}/dashboard.html`, 1280, 900, "light");
+  // This disposable profile records a local-only choice so onboarding doesn't obscure each page.
+  const seeded = await run(seed.sessionId, `chrome.runtime.sendMessage({
+    target: "background", type: "consent-update", global: "off", autoImport: false, allSites: false
+  })`);
+  assert.equal(seeded?.ok, true, "Could not configure the disposable profile for offline use");
+  await call("Target.closeTarget", { targetId: seed.targetId });
+  console.log(`${product}; offline extension ${id}`);
+  const pages = [
+    ["library", "ライブラリ"], ["recommendations", "おすすめ"], ["friends", "フレンド"],
+    ["playlists", "プレイリスト"], ["settings", "設定"],
+  ];
+  for (const scheme of ["light", "dark"]) {
+    const dashboard = await openPage(`${origin}/dashboard.html`, 1280, 900, scheme);
+    for (const [name, label] of pages) {
+      await run(dashboard.sessionId, `Array.from(document.querySelectorAll('nav button')).find(button => button.textContent === ${JSON.stringify(label)})?.click()`);
+      await until(() => run(dashboard.sessionId, `document.querySelector('h1')?.textContent === ${JSON.stringify(label)}`), label);
+      await capture(dashboard.sessionId, `dashboard-${name}`, scheme);
+      await verifyWidth(dashboard.sessionId, 640, name);
+      await verifyWidth(dashboard.sessionId, 320, name);
+      if (name === "settings") {
+        await verifyDialog(dashboard.sessionId);
+        await verifyAccessibility(dashboard.sessionId, scheme);
+      }
+      await screenSize(dashboard.sessionId, 1280);
+    }
+    await call("Target.closeTarget", { targetId: dashboard.targetId });
+    for (const [name, file] of [["popup", "popup.html"], ["panel", "player.html"]]) {
+      const page = await openPage(`${origin}/${file}`, 320, 900, scheme);
+      if (name === "popup") {
+        await until(() => run(page.sessionId, "!!document.querySelector('#quick-settings')"), "popup settings");
+      }
+      await verifyWidth(page.sessionId, 320, name);
+      await capture(page.sessionId, name, scheme);
+      await verifyAccessibility(page.sessionId, scheme);
+      await call("Target.closeTarget", { targetId: page.targetId });
+    }
+  }
+  console.log("Responsive widths verified: dashboard 640px / 320px, popup and panel 320px");
+  console.log("High contrast and 44px touch targets verified in all three extension surfaces");
+  console.log("Confirmation verified: danger style, initial focus, Escape, restored focus");
+  console.log(`Saved 14 screenshots to ${output}`);
+} finally {
+  await call("Browser.close").catch(() => browser.kill());
+  await exited.catch(() => {});
+  const target = await realpath(profile);
+  assert.ok(target === profile && dirname(target) === profileRoot && basename(target).startsWith("tc-jukebox-ui-"));
+  await rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+}
