@@ -1,7 +1,7 @@
 # TC Jukebox アーキテクチャ
 
 好みが近い人の曲リストを mistseed と mistlib を使って匿名で P2P 共有し、協調フィルタリングで知らない曲を推薦する Chrome 拡張機能 (Manifest V3)。
-音源は扱わず、再生は YouTube の公式ページを拡張機能が開いて操作する。閲覧中のページ右下にドラッグ可能なミニプレーヤーを常駐させる。
+再生には YouTube の公式埋め込みプレーヤーと視聴ページを使う。閲覧中のページ右下にドラッグ可能なミニプレーヤーを常駐させる。
 
 ## 全体構成
 
@@ -14,7 +14,7 @@
  ┌──────────────── background/index.ts (service worker) ────────────────┐
  │ 単一の書き込み主体。chrome.storage.local に状態を保存                  │
  │  library / peers / recommendations / settings / player                │
- │  player.ts: キュー・YouTube タブ制御   shared/metadata.ts: 自動補完    │
+ │  player.ts: キュー・再生先の制御       shared/metadata.ts: 自動補完    │
  │  core/recommender.ts: 推薦計算 (ピア/ライブラリ変化時に debounce 1s)    │
  └───────────────┬───────────────────────────────────────────────────────┘
                  │ chrome.runtime.sendMessage (target: "offscreen"/"background")
@@ -154,11 +154,13 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 ## 再生 (background/player.ts)
 
 - キューの種類: `mix` (既定。ライブラリのいいね曲 2 曲ごとにおすすめ 1 曲を挟む)、`library`、`recommendations`。
-- 再生: 再生タブがなければ `chrome.tabs.create({ url: https://www.youtube.com/watch?v=ID, active: settings.openPlayerInForeground })`、あれば `chrome.tabs.update`。
-- メタ情報補完後も youtubeId が無い曲は `https://www.youtube.com/results?search_query=<artist> <title>&tcjb=resolve` を開き、youtube.ts が 1 件目の動画を選んで `yt-resolved` を返す → ライブラリの曲に youtubeId を保存して視聴ページへ。10 秒で解決しなければ次の曲へ。
-- `yt-ended` で再生回数 +1 → 次の曲。再生位置 80% 未満で「次へ」ならスキップ +1。「前へ」は 5 秒以上再生済みなら頭出し。
+- `player.ts` がキューと `PlayerView` を管理し、表示中のサイドパネルを `embed`、従来の YouTube 視聴タブを `tab` として扱う。ダッシュボードとミニプレーヤーは同じ再生状態を操作する。切り替えの際は先に現在の再生先を停止する。サイドパネルを閉じると iframe またはフォールバックで開いた視聴タブを閉じ、再生位置を `chrome.storage.session` に残す。キューは `chrome.storage.local` に保存する。
+- `player.html` は `player-panel` ポートで background と接続する。`panel/embed.ts` は `shared/yt-embed.ts` と `postMessage` を使い、公式 iframe に再生コマンドを送り、イベントを受信する。iframe のオリジンとウィンドウを検証し、曲が替わっても同じ iframe に `loadVideoById` を送る。拡張機能のスクリプトはビルドに同梱する。
+- 埋め込みプレーヤーは表示領域を 200 × 200 CSS ピクセル以上に保ち、YouTube の公式コントロールを表示する。`sidePanel` 権限でパネルを開く。`declarativeNetRequestWithHostAccess` と `www.youtube-nocookie.com` のホスト権限で、拡張機能 ID を `initiatorDomains` に指定した動的ルールを登録する。`www.youtube-nocookie.com` と `www.youtube.com` の HTTPS `/embed/` への `sub_frame` にだけ、アプリの公開リポジトリ URL を `Referer` として設定する。 [YouTube の埋め込みプレーヤー要件](https://developers.google.com/youtube/terms/required-minimum-functionality)
+- 埋め込み不可エラーや埋め込みが利用できない場合は、従来の YouTube 視聴タブで再生する。`youtubeId` がない曲は、埋め込みの前に `shared/youtube-search.ts` で検索する。解決できない場合は視聴タブ方式の検索ページを開き、`youtube.ts` の `yt-resolved` を待つ。検索ページで 10 秒以内に解決しなければ次の曲へ進む。
+- 再生完了イベントで再生回数を加算し、次の曲へ進む。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
 - おすすめ曲を最後まで再生したら、ライブラリに追加 (plays=1, liked=false, shared=settings.shareByDefault)。
-- 自動再生がブロックされたら `needsGesture=true` にし、再生タブを前面化する。
+- 自動再生がブロックされたら `needsGesture=true` とする。埋め込みではサイドパネルに「▶ 再生」を表示し、視聴タブではタブを前面化する。
 
 ## Spotify (src/shared/spotify.ts)
 
