@@ -1592,6 +1592,8 @@ it("rejects the same song with autoImport off and confirms the retry after enabl
 it("accepts retries once and ignores observations when import is disabled after a worker restart", async () => {
   const session = {};
   const first = await startBackground({ library: [libraryEntry] }, {}, session);
+  Object.assign(first.data, { lyricsConsent: { version: 1, decidedAt: 1, enabled: true },
+    lyricsCache: { dummy: { at: 1, result: { status: "not-found" } } } });
   const event = { eventId: crypto.randomUUID() };
   // The caller may retry before seeing the first response.
   expect(await Promise.all([first.listen(event), first.listen(event)])).toEqual([{ accepted: true }, { accepted: true }]);
@@ -2238,6 +2240,26 @@ it("clears local and session stores and returns to onboarding without restarting
   expect(first.chrome.offscreen.closeDocument).toHaveBeenCalledOnce();
   expect(first.chrome.runtime.sendMessage.mock.calls.map(([message]) => message.type)).toEqual(["friend-clear"]);
   expect(first.chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html#welcome" });
+});
+
+it("limits lyrics messages to dashboard and side panel and keeps revoked access disabled", async () => {
+  const { chrome, data } = await startBackground();
+  const invoke = (type: string, extra: Record<string, unknown> = {}) => new Promise<unknown>(resolve => {
+    chrome.runtime.onMessage.emit({ target: "background", type, ...extra } as unknown as DashboardRequest,
+      { id: "test", url: chrome.runtime.getURL("dashboard.html") }, resolve);
+  });
+  expect(await invoke("lyrics-state")).toEqual({ enabled: false });
+  expect(await invoke("lyrics-consent", { enabled: true, confirmed: true })).toEqual({ ok: true });
+  expect(await invoke("lyrics-state")).toEqual({ enabled: true });
+  const blocked = vi.fn();
+  chrome.runtime.onMessage.emit({ target: "background", type: "lyrics-get" } as unknown as DashboardRequest,
+    { id: "test", url: "https://www.youtube.com/", tab: { id: 95 } as chrome.tabs.Tab }, blocked);
+  expect(blocked).not.toHaveBeenCalled();
+  chrome.permissions.contains.mockResolvedValue(false);
+  chrome.permissions.onRemoved.emit({ origins: ["https://lrclib.net/*"] });
+  await vi.waitFor(() => expect((data as unknown as { lyricsConsent: { enabled: boolean } }).lyricsConsent.enabled).toBe(false));
+  chrome.permissions.contains.mockResolvedValue(true);
+  expect(await invoke("lyrics-state")).toEqual({ enabled: false });
 });
 
 it("aborts iTunes on erase and discards its late reply and already queued enrichment", async () => {

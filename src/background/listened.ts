@@ -30,7 +30,7 @@ export function nowPlayingSource(sender: chrome.runtime.MessageSender): string |
   return nowPlayingPage(sender)?.site;
 }
 
-type ListenedTrack = Pick<NowPlayingListened, "title" | "artist" | "artwork" | "spotifyId"> & {
+type ListenedTrack = Pick<NowPlayingListened, "title" | "artist" | "album" | "artwork" | "spotifyId"> & {
   youtubeId?: string;
   durationSec?: number;
   tags?: string[];
@@ -40,6 +40,7 @@ export function toListenedTrack(input: ListenedTrack): Track | undefined {
   if (typeof input.title !== "string" || typeof input.artist !== "string") return;
   const title = input.title.trim().slice(0, 200).trim();
   const artist = input.artist.trim().slice(0, 120).trim();
+  const album = typeof input.album === "string" ? input.album.trim().slice(0, 200).trim() : "";
   if (!normalizeTag(title) || !normalizeTag(artist)) return;
   const youtubeId = typeof input.youtubeId === "string" && VIDEO_ID.test(input.youtubeId) ? input.youtubeId : undefined;
   const spotifyId = typeof input.spotifyId === "string" && /^[A-Za-z0-9]{22}$/.test(input.spotifyId) ? input.spotifyId : undefined;
@@ -47,6 +48,7 @@ export function toListenedTrack(input: ListenedTrack): Track | undefined {
   const duration = input.durationSec ?? 0;
   return {
     id, title, artist, youtubeId, spotifyId,
+    ...(album ? { album } : {}),
     artwork: sanitizeArtwork(input.artwork) ?? (youtubeId ? youtubeThumbnail(youtubeId) : undefined),
     durationSec: Number.isFinite(duration) && duration > 0 && duration < 36_000 ? Math.round(duration) : undefined,
     tags: normalizeTags(input.tags ?? []),

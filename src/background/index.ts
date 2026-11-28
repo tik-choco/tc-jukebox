@@ -64,6 +64,8 @@ import { createSmartVaultBridge } from "./smart-vault";
 import type { SmartVaultRequest, SmartVaultResult } from "./smart-vault";
 import { reconcileSmartQueue } from "./smart-playback";
 import { emptySmartPlaylists } from "../shared/smart-playlists";
+import { createLyricsService } from "./lyrics";
+import type { LyricsRequest, LyricsResult } from "../shared/lyrics-types";
 
 declare const __DEV__: boolean;
 
@@ -85,6 +87,13 @@ const panels = new Set<chrome.runtime.Port>();
 const popups = new Map<chrome.runtime.Port, number | undefined>();
 const youtubePorts = new Map<number, chrome.runtime.Port>();
 const globalAiCatalog = createGlobalAiCatalog();
+const lyrics = createLyricsService({ storage: chrome.storage.local, permissions: chrome.permissions,
+  version: chrome.runtime.getManifest().version,
+  isCurrent: id => !player.preview.current && local.player.queue[local.player.queueIndex]?.id === id });
+chrome.permissions.onRemoved?.addListener(() => { void lyrics.permissionsRemoved().catch(() => {}); });
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes.lyricsConsent) lyrics.cancel();
+});
 interface PagePlayback {
   site: string;
   origin: string;
@@ -723,6 +732,7 @@ async function applyMetadata(
     artwork: (enriched.artwork !== entry.track.artwork ? sanitizeArtwork(enriched.artwork) : undefined)
       ?? current.track.artwork ?? (resolved && !current.track.youtubeId ? youtubeThumbnail(resolved) : undefined),
     durationSec: enriched.durationSec !== entry.track.durationSec ? enriched.durationSec : current.track.durationSec,
+    ...(enriched.album && !current.track.album ? { album: enriched.album } : {}),
     tags: normalizeTags(mergedTags, ai ? Infinity : Math.max(24, current.track.tags.length)),
   };
   const duplicates = metadataDuplicates(current, track);
@@ -773,6 +783,7 @@ async function applyMetadata(
     track.spotifyId ??= duplicate.track.spotifyId;
     track.artwork ??= duplicate.track.artwork;
     track.durationSec ??= duplicate.track.durationSec;
+    if (!track.album && duplicate.track.album) track.album = duplicate.track.album;
     updated.youtubeLookup ??= duplicate.youtubeLookup;
     if (duplicate.aiCheckedAt !== undefined) updated.aiCheckedAt ??= duplicate.aiCheckedAt;
   }
@@ -1009,7 +1020,8 @@ function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry
       const tags = normalizeTags([...entry.track.tags, ...track.tags]);
       const spotifyId = entry.track.spotifyId ?? track.spotifyId;
       const youtubeId = entry.track.youtubeId ?? track.youtubeId;
-      const nextTrack = { ...entry.track, tags, spotifyId, youtubeId, id: youtubeId ? `yt:${youtubeId}` : entry.track.id };
+      const nextTrack = { ...entry.track, tags, spotifyId, youtubeId, id: youtubeId ? `yt:${youtubeId}` : entry.track.id,
+        ...(track.album && !entry.track.album ? { album: track.album } : {}) };
       const aliasKeys = mergeAliasKeys(entry.aliasKeys ?? [], trackKeys(entry.track), trackKeys(track), trackKeys(nextTrack));
       library[at] = { ...entry, track: nextTrack, aliasKeys, liked: liked || entry.liked, disliked: entry.disliked && !liked };
       const nextKeys = entryKeys(library[at]);
@@ -1086,8 +1098,9 @@ async function addPageTrack(port: chrome.runtime.Port, tabId: number, liked?: bo
   }
   const spotifyId = existing.track.spotifyId ?? page.track.spotifyId;
   const artwork = existing.track.artwork ?? page.track.artwork;
-  const track = spotifyId === existing.track.spotifyId && artwork === existing.track.artwork
-    ? existing.track : { ...existing.track, spotifyId, artwork };
+  const album = existing.track.album ?? page.track.album;
+  const track = spotifyId === existing.track.spotifyId && artwork === existing.track.artwork && album === existing.track.album
+    ? existing.track : { ...existing.track, spotifyId, artwork, ...(album ? { album } : {}) };
   const nextLiked = liked ?? existing.liked;
   const disliked = liked === true ? false : existing.disliked;
   const aliasKeys = mergeAliasKeys(existing.aliasKeys ?? [], trackKeys(existing.track), trackKeys(page.track), trackKeys(track));
@@ -1111,6 +1124,7 @@ async function recordListened(track: Track, source: string, eventId?: string, ai
       id: youtubeId ? `yt:${youtubeId}` : existing.track.id,
       youtubeId,
       spotifyId: existing.track.spotifyId ?? track.spotifyId,
+      ...(track.album && !existing.track.album ? { album: track.album } : {}),
       artwork: existing.track.artwork ?? track.artwork,
       durationSec: existing.track.durationSec ?? track.durationSec,
       tags: normalizeTags([...existing.track.tags, ...track.tags]),
@@ -1486,6 +1500,7 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
 }
 
 async function clearData(): Promise<void> {
+  await lyrics.clear();
   spotifyGeneration++;
   spotifyError = undefined;
   dataGeneration++;
@@ -1735,7 +1750,7 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
       return true;
     }
     const track = toListenedTrack({
-      title: message.title, artist: message.artist, artwork: message.artwork,
+      title: message.title, artist: message.artist, artwork: message.artwork, album: message.album,
       spotifyId: site === "Spotify" ? message.spotifyId : undefined,
     });
     const album = typeof message.album === "string" ? message.album.trim().slice(0, 200) || undefined : undefined;
@@ -1882,7 +1897,7 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply) => void) => {
+chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: LyricsResult | { enabled: boolean } | DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1893,7 +1908,7 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     void run(async () => {
       if (!local.consent?.autoImport || sender.tab?.id === player.tabId) return false;
       const source = nowPlayingSource(sender);
-      const track = source && toListenedTrack({ title: message.title, artist: message.artist, artwork: message.artwork,
+      const track = source && toListenedTrack({ title: message.title, artist: message.artist, artwork: message.artwork, album: message.album,
         spotifyId: source === "Spotify" ? message.spotifyId : undefined });
       const album = typeof message.album === "string" ? message.album.trim() : undefined;
       if (source === "YouTube" && track && !isYouTubeMusicMetadata(track.artist, album)) return false;
@@ -1950,6 +1965,14 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (message.type === "lyrics-state" || message.type === "lyrics-consent" || message.type === "lyrics-get") {
+    if (page !== dashboardUrl && page !== panelUrl) return;
+    const operation = message.type === "lyrics-state" ? lyrics.enabled().then(enabled => ({ enabled }))
+      : message.type === "lyrics-consent" ? lyrics.consent(message)
+      : run(() => playerView()).then(view => lyrics.get(view));
+    void operation.then(reply, () => reply({ status: "disabled" }));
+    return true;
+  }
   if (["queue-add", "queue-remove", "queue-move", "queue-clear", "queue-state", "queue-select"].includes(message.type)) {
     if (page !== dashboardUrl && page !== panelUrl) return;
     const request = message as import("../shared/messages").QueueRequest;
@@ -2155,7 +2178,10 @@ chrome.alarms.onAlarm.addListener(({ name }) => {
     enqueue(prunePeers);
     enqueue(expireTombstones);
   }
-  if (name === metadataAlarm) scheduleMetadataBatch(true);
+  if (name === metadataAlarm) {
+    scheduleMetadataBatch(true);
+    void lyrics.prune().catch(() => {});
+  }
 });
 chrome.commands.onCommand.addListener((command, tab) => enqueue(() => shortcut(command, tab)));
 chrome.runtime.onStartup.addListener(() => enqueue(() => syncOffscreen()));

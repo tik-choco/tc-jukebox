@@ -20,6 +20,10 @@ export function validatePlaylistTrack(value: unknown): Track {
   }
   const tags = raw.tags.map(tag => playlistText(tag, 80));
   const track: Track = { id, title, artist, tags };
+  if (typeof raw.album === "string") {
+    const album = raw.album.trim().slice(0, 200);
+    if (album) track.album = album;
+  }
   if (raw.localAudioId !== undefined) {
     if (raw.localAudioId !== id || !AI_SONG_ID.test(id) || raw.youtubeId !== undefined || raw.spotifyId !== undefined) {
       throw new Error("AI 曲の識別子が不正です。");
