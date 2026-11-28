@@ -23,7 +23,7 @@ describe("再生先の切り替え", () => {
         track: { id: `yt:${youtubeId}`, title: youtubeId, artist: "ダミー", youtubeId, tags: [] },
         liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 0,
       })),
-      recommendations: [], settings: { shareByDefault: false, overlayEnabled: true, openPlayerInForeground: false },
+      recommendations: [], settings: { shareByDefault: false, overlayEnabled: true, openPlayerInForeground: false, inPagePlayback: "off" },
       player: { queue: [], queueIndex: -1, source: "mix" },
     };
     vi.stubGlobal("chrome", {

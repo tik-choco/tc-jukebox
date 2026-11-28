@@ -21,8 +21,8 @@ export function createEmbedOutput() {
       post({ type: "embed-load", generation, videoId, position, playing });
       loaded = true;
     },
-    command(generation: number, cmd: "play" | "pause" | "seek", value?: number) {
-      post({ type: "embed-command", generation, cmd, value });
+    command(generation: number, cmd: "play" | "pause" | "seek", value?: number, allowHidden = false) {
+      post({ type: "embed-command", generation, cmd, value, ...(allowHidden ? { allowHidden: true } : {}) });
     },
     stopped(port: chrome.runtime.Port, generation: number) {
       if (stopWaiter?.port === port && stopWaiter.generation === generation) stopWaiter.finish();

@@ -39,7 +39,7 @@ describe("再生の純粋関数", () => {
   });
   it("近くの接続中ピアとキャッシュのいいね数をビューへ反映する", () => {
     const current = entry("current");
-    const data: PlayerData = { library: [current], recommendations: [], settings: { shareByDefault: false, overlayEnabled: true, openPlayerInForeground: false }, player: { queue: [current.track], queueIndex: 0, source: "mix" } };
+    const data: PlayerData = { library: [current], recommendations: [], settings: { shareByDefault: false, overlayEnabled: true, openPlayerInForeground: false, inPagePlayback: "off" }, player: { queue: [current.track], queueIndex: 0, source: "mix" } };
     const peer: PeerState = { id: "p", name: "ピア", profile: { vector: [], position: [0, 0, 0] }, tracks: [{ track: current.track, rating: 1 }], nearby: true, lastSeen: 0 };
     const view = createPlayerView(data, { playing: true, position: 5, duration: 10, needsGesture: false }, { p: peer }, new Set(["p"]), "online");
     expect(view.current).toEqual({ track: current.track, liked: true, likedBy: 1 });
@@ -54,7 +54,7 @@ describe("再生タブと再生履歴", () => {
   const postMessage = vi.fn();
   beforeEach(() => {
     session = {};
-    data = { library: [entry("a"), entry("b")], recommendations: [], settings: { shareByDefault: true, overlayEnabled: true, openPlayerInForeground: false }, player: { queue: [], queueIndex: -1, source: "mix" } };
+    data = { library: [entry("a"), entry("b")], recommendations: [], settings: { shareByDefault: true, overlayEnabled: true, openPlayerInForeground: false, inPagePlayback: "off" }, player: { queue: [], queueIndex: -1, source: "mix" } };
     data.library[1].track.youtubeId = "lmnopqrstuv";
     postMessage.mockReset();
     vi.stubGlobal("chrome", {

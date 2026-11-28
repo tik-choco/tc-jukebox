@@ -4,10 +4,11 @@ import type { PlaySource, PlayerCommand, PlayerView, YoutubeInbound, YoutubeStat
 import type { LocalData } from "../shared/storage";
 import type { EmbedEvent } from "../shared/yt-embed";
 import { createEmbedOutput } from "./embed-output";
+import { createOverlayOutput } from "./overlay-output";
 
 export type QueueSource = PlaySource;
 type SavedMixData = { mixes?: readonly { id: string; name: string; trackKeys: readonly string[] }[]; mixTracks?: Record<string, { tracks: Record<string, Track> }> };
-export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player"> & SavedMixData & { settings: Pick<LocalData["settings"], "shareByDefault" | "openPlayerInForeground" | "overlayEnabled"> };
+export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player"> & SavedMixData & { settings: Pick<LocalData["settings"], "shareByDefault" | "openPlayerInForeground" | "overlayEnabled" | "inPagePlayback"> };
 export type YoutubeMessage = YoutubeInbound;
 export type { YoutubeState } from "../shared/messages";
 
@@ -88,8 +89,51 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   let resolveDeadline = 0;
   let pendingSeek: number | undefined;
   const embed = createEmbedOutput();
-  let output: "embed" | "tab" = "tab";
+  const overlay = createOverlayOutput();
+  let overlayPlayRequest = 0;
+  let output: "embed" | "overlay" | "tab" = "tab";
   let embedFailedVideo: string | undefined;
+  let hiddenOverlay: { id: number; since: number; waiting: boolean } | undefined;
+  let visibilityTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function cancelVisibilityWait() {
+    clearTimeout(visibilityTimer);
+    hiddenOverlay = undefined;
+  }
+
+  async function transferVisibleOverlay() {
+    if (!hiddenOverlay || output !== "overlay" || !overlay.hidden(hiddenOverlay.id)) return false;
+    const target = overlay.visibleTarget(hiddenOverlay.since - 1_500);
+    if (target === undefined) return false;
+    const playing = wantsPlay;
+    cancelVisibilityWait();
+    await overlay.select(target, ++generation);
+    await navigate({ position: playback.position, playing });
+    return true;
+  }
+
+  async function waitForVisibleOverlay(id: number, since: number) {
+    hiddenOverlay = { id, since, waiting: true };
+    await sendCommand("pause");
+    playback.playing = false;
+    awaitingPlayback = wantsPlay;
+    await persistSession();
+    if (await transferVisibleOverlay()) return;
+    const pending = hiddenOverlay;
+    visibilityTimer = setTimeout(() => {
+      const task = async () => {
+        if (!pending || hiddenOverlay !== pending || output !== "overlay" || overlay.tabId !== pending.id) return;
+        pending.waiting = false;
+        if (wantsPlay) {
+          awaitingPlayback = true;
+          await sendCommand("play", undefined, true);
+        }
+        await persistSession();
+      };
+      if (dependencies.runSerialized) dependencies.runSerialized(task);
+      else void task();
+    }, Math.max(0, since + 1_500 - Date.now()));
+  }
 
   function scheduleResolveTimeout() {
     const token = generation;
@@ -101,11 +145,12 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   }
 
   async function persistSession() {
-    await chrome.storage.session.set({ playerOutput: output, playerTabId: tabId ?? null, playback, playbackVideoId: playbackVideoId ?? null, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
+    await chrome.storage.session.set({ playerOutput: output, playerOverlayTabId: overlay.tabId ?? null, playerTabId: tabId ?? null, playback, playbackVideoId: playbackVideoId ?? null, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
     dependencies.changed();
   }
-  async function sendCommand(cmd: "play" | "pause" | "seek", value?: number) {
+  async function sendCommand(cmd: "play" | "pause" | "seek", value?: number, allowHidden = false) {
     if (output === "embed") { if (embed.available) embed.command(generation, cmd, value); return; }
+    if (output === "overlay") { if (overlay.available) overlay.command(generation, cmd, value, allowHidden); return; }
     if (tabId === undefined) return;
     const port = ports.get(tabId);
     if (!port) return;
@@ -140,6 +185,8 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     return resolved(track);
   }
   async function navigate(options: { position?: number; playing?: boolean; forceTab?: boolean } = {}) {
+    const previousHidden = hiddenOverlay;
+    cancelVisibilityWait();
     const keepCompletion = options.playing === false && completedGeneration === generation;
     const token = ++generation;
     if (keepCompletion) completedGeneration = token;
@@ -154,8 +201,9 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     resolvingTrackId = undefined;
     resolveDeadline = 0;
     const data = await dependencies.getData();
+    const inPageAvailable = data.settings.inPagePlayback === "on" && overlay.selected;
     let track = data.player.queue[data.player.queueIndex];
-    if (track && !track.youtubeId && embed.available && !options.forceTab) track = await resolveTrack(track, data);
+    if (track && !track.youtubeId && (embed.available || inPageAvailable) && !options.forceTab) track = await resolveTrack(track, data);
     if (token !== generation) return;
     playbackVideoId = track?.youtubeId;
     playback = { playing: false, position: options.position ?? 0, duration: track?.durationSec ?? 0, needsGesture: false };
@@ -164,12 +212,26 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     if (!track) { await persistSession(); return; }
     if (embed.available && track.youtubeId && track.youtubeId !== embedFailedVideo && !options.forceTab) {
       await stopTab();
+      await overlay.stop(token);
       output = "embed";
       embed.load(token, track.youtubeId, playback.position, wantsPlay);
       await persistSession();
       return;
     }
     await embed.stop(token);
+    if (inPageAvailable && track.youtubeId && track.youtubeId !== embedFailedVideo && !options.forceTab) {
+      await stopTab();
+      output = "overlay";
+      if (wantsPlay) ++overlayPlayRequest;
+      if (overlay.available) overlay.load(token, track.youtubeId, playback.position, wantsPlay);
+      await persistSession();
+      if (wantsPlay && overlay.tabId !== undefined && overlay.hidden(overlay.tabId)) {
+        await waitForVisibleOverlay(overlay.tabId,
+          previousHidden?.id === overlay.tabId ? previousHidden.since : Date.now());
+      }
+      return;
+    }
+    await overlay.stop(token);
     output = "tab";
     if (options.position) pendingSeek = options.position;
     const url = track.youtubeId
@@ -232,7 +294,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       && Number.isFinite(message.duration) && message.duration > 0 && message.currentTime < message.duration - 1.5) {
       completedGeneration = -1;
     }
-    if (pendingSeek !== undefined && Number.isFinite(message.duration) && message.duration > 0 && (output === "embed" ? embed.available : id !== undefined && ports.has(id))) {
+    if (pendingSeek !== undefined && Number.isFinite(message.duration) && message.duration > 0 && (output === "embed" ? embed.available : output === "overlay" ? overlay.available : id !== undefined && ports.has(id))) {
       await sendCommand("seek", Math.min(pendingSeek, message.duration));
       pendingSeek = undefined;
     }
@@ -240,11 +302,108 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     if (playback.playing) awaitingPlayback = false;
     if (awaitingPlayback && message.paused && !message.ended) {
       if (output === "tab") await sendCommand("play");
-    } else wantsPlay = playback.playing;
+    } else if (!hiddenOverlay?.waiting) wantsPlay = playback.playing;
     await persistSession();
   }
   return {
     get tabId() { return tabId; },
+    get panelAvailable() { return embed.available; },
+    overlayState(id: number | undefined, port?: chrome.runtime.Port) {
+      const state = output === "overlay" ? overlay.state(id, port) : undefined;
+      return state ? { ...state, wantsPlay, playRequest: overlayPlayRequest } : undefined;
+    },
+    async overlayConnected(port: chrome.runtime.Port) {
+      const replacing = output === "overlay" && overlay.replacesOwner(port);
+      if (replacing) {
+        await overlay.suspend(++generation);
+        playback.playing = false;
+      }
+      overlay.connected(port);
+      if (replacing) await persistSession();
+    },
+    async overlayVisibility(port: chrome.runtime.Port, visible: boolean, eligible = true, observedAt = Date.now()) {
+      if (!overlay.reportVisibility(port, visible && eligible, observedAt)) return;
+      const id = port.sender?.tab?.id;
+      if (output !== "overlay" || id === undefined) return;
+      if (visible && eligible) {
+        if (id === overlay.tabId) {
+          const resume = hiddenOverlay?.waiting && wantsPlay;
+          cancelVisibilityWait();
+          if (resume) await sendCommand("play");
+          return;
+        }
+        await transferVisibleOverlay();
+        return;
+      }
+      if (id !== overlay.tabId || hiddenOverlay || !wantsPlay) return;
+      await waitForVisibleOverlay(id, observedAt);
+    },
+    async overlayDisconnected(port: chrome.runtime.Port) {
+      if (!overlay.disconnected(port) || output !== "overlay") return;
+      cancelVisibilityWait();
+      await overlay.suspend(++generation);
+      playback.playing = false;
+      await persistSession();
+    },
+    async overlaySelect(id: number) {
+      if (embed.available) return;
+      const data = await dependencies.getData();
+      if (data.settings.inPagePlayback !== "on") return;
+      if (!data.player.queue.length && !buildMixQueue(data.library, data.recommendations).length) {
+        throw new Error("再生できる曲がありません。ライブラリに曲を追加してください。");
+      }
+      await overlay.select(id, ++generation);
+      embedFailedVideo = undefined;
+      if (!data.player.queue.length) {
+        output = "overlay";
+        return this.play();
+      }
+      await navigate({ position: playback.position, playing: true });
+    },
+    async overlayClose(id: number) {
+      if (id !== overlay.tabId) return;
+      cancelVisibilityWait();
+      const active = output === "overlay";
+      await overlay.clear(active ? ++generation : generation);
+      if (active) {
+        output = "tab";
+        playback.playing = false;
+        playback.needsGesture = false;
+        wantsPlay = false;
+        awaitingPlayback = false;
+      }
+      await persistSession();
+    },
+    async overlayPause(id: number) {
+      if (id !== overlay.tabId || output !== "overlay") return;
+      cancelVisibilityWait();
+      await sendCommand("pause");
+      playback.playing = false; wantsPlay = false; awaitingPlayback = false;
+      await persistSession();
+    },
+    async overlayUnavailable(id: number, key: string) {
+      if (!await overlay.unavailable(id, key, generation)) return;
+      cancelVisibilityWait();
+      ++generation;
+      playback.playing = false;
+      awaitingPlayback = false;
+      await persistSession();
+    },
+    overlayFrameStopped(port: chrome.runtime.Port, token: number) { overlay.stopped(port, token); },
+    overlayFrameDisconnected(port: chrome.runtime.Port) { overlay.frameDisconnected(port); },
+    async overlayFrameHidden(port: chrome.runtime.Port) {
+      if (!overlay.detach(port) || output !== "overlay") return;
+      playback.playing = false;
+      await persistSession();
+    },
+    async overlayFrameReady(port: chrome.runtime.Port) {
+      if (embed.available || output !== "overlay" || (await dependencies.getData()).settings.inPagePlayback !== "on"
+        || !await overlay.attach(port, generation)) return false;
+      await navigate({ position: playback.position, playing: playback.playing || wantsPlay });
+      const owner = overlay.owner();
+      if (owner && overlay.tabId !== undefined && overlay.hidden(overlay.tabId)) await this.overlayVisibility(owner, false);
+      return true;
+    },
     panelStopped(port: chrome.runtime.Port, token: number) { embed.stopped(port, token); },
     panelDisconnected(port: chrome.runtime.Port) { embed.disconnected(port); },
     async panelReady(port: chrome.runtime.Port) {
@@ -275,12 +434,13 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await persistSession();
     },
     async handleEmbed(port: chrome.runtime.Port, token: number, event: EmbedEvent) {
-      if (!embed.owns(port) || output !== "embed" || token !== generation) return;
+      if (!(output === "embed" && embed.owns(port) || output === "overlay" && overlay.owns(port)) || token !== generation) return;
       if (event.type === "error") {
         embedFailedVideo = playbackVideoId;
         return navigate({ position: playback.position, playing: playback.playing || wantsPlay, forceTab: true });
       }
       if (event.type === "blocked") {
+        cancelVisibilityWait();
         playback.playing = false;
         playback.needsGesture = true;
         wantsPlay = false;
@@ -308,7 +468,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       const current = player.queue[player.queueIndex];
       const currentMatches = current && matches(current);
       const resolving = currentMatches && current.id === resolvingTrackId;
-      if ((tabId !== undefined || output === "embed") && currentMatches && current.youtubeId && current.youtubeId !== updated.youtubeId) {
+      if ((tabId !== undefined || output === "embed" || output === "overlay") && currentMatches && current.youtubeId && current.youtubeId !== updated.youtubeId) {
         playbackVideoId ??= current.youtubeId;
         await persistSession();
       }
@@ -323,7 +483,8 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       }
     },
     async initialize() {
-      const session = await chrome.storage.session.get(["playerOutput", "playerTabId", "playback", "playbackVideoId", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration"]);
+      const data = await dependencies.getData();
+      const session = await chrome.storage.session.get(["playerOutput", "playerOverlayTabId", "playerTabId", "playback", "playbackVideoId", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration"]);
       if (typeof session.playerGeneration === "number" && Number.isSafeInteger(session.playerGeneration) && session.playerGeneration >= 0) generation = session.playerGeneration;
       if (typeof session.playerCompletedGeneration === "number" && Number.isSafeInteger(session.playerCompletedGeneration) && session.playerCompletedGeneration >= 0) completedGeneration = session.playerCompletedGeneration;
       if (typeof session.playerTabId === "number") {
@@ -339,10 +500,19 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         // A restored worker waits for the visible panel to reconnect before sending media commands.
         tabId = undefined;
       }
-      const data = await dependencies.getData();
+      if (session.playerOutput === "overlay" && typeof session.playerOverlayTabId === "number") {
+        if (session.playback) playback = { ...session.playback as PlaybackStatus, playing: false, needsGesture: false };
+        if (data.settings.inPagePlayback === "on") {
+          try {
+            await chrome.tabs.get(session.playerOverlayTabId);
+            overlay.restore(session.playerOverlayTabId);
+            output = "overlay";
+          } catch { /* The selected page has been closed. */ }
+        }
+      }
       playbackVideoId = typeof session.playbackVideoId === "string" && /^[\w-]{11}$/.test(session.playbackVideoId)
         ? session.playbackVideoId : data.player.queue[data.player.queueIndex]?.youtubeId;
-      wantsPlay = tabId !== undefined && session.playerWantsPlay === true;
+      wantsPlay = (tabId !== undefined || output === "overlay") && session.playerWantsPlay === true;
       awaitingPlayback = wantsPlay;
       if (tabId !== undefined && typeof session.resolvingTrackId === "string") {
         resolvingTrackId = session.resolvingTrackId;
@@ -365,7 +535,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       });
       if (id === tabId && !resolvingTrackId) port.postMessage({ type: "yt-cmd", cmd: wantsPlay ? "play" : "pause" });
     },
-    async play(source: QueueSource = "mix", index = 0, trackId?: string) {
+    async play(source: QueueSource = "mix", index = 0, trackId?: string, forceTab = false) {
       const data = await dependencies.getData();
       const queue = buildQueue(source, data.library, data.recommendations, data);
       if (!queue.length) throw new Error("再生できる曲がありません。ライブラリに曲を追加してください。");
@@ -373,7 +543,17 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       if (trackId && found < 0) throw new Error("再生する曲が見つかりません。");
       const queueIndex = Math.max(0, Math.min(found, queue.length - 1));
       await dependencies.save({ player: { queue, queueIndex, source } });
-      await navigate();
+      await navigate({ forceTab });
+    },
+    async startFromMiniPlayer(forceTab: boolean) {
+      if ((playback.playing || wantsPlay) && (!forceTab || output === "tab")) return;
+      if (!forceTab) return this.command("toggle");
+      const { player } = await dependencies.getData();
+      if (!player.queue.length) return this.play(player.source === "friend" ? "mix" : player.source, 0, undefined, true);
+      await navigate({ position: completedGeneration === generation ? 0 : playback.position, forceTab: true });
+    },
+    async overlayPlaybackDisabled() {
+      if (overlay.tabId !== undefined) await this.overlayClose(overlay.tabId);
     },
     async playFriendTrack(track: Track) {
       await dependencies.save({ player: { queue: [track], queueIndex: 0, source: "friend" } });
@@ -396,7 +576,11 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       if (cmd === "seek") {
         if (typeof value === "number" && Number.isFinite(value)) {
           const position = Math.max(0, playback.duration > 0 ? Math.min(value, playback.duration) : value);
-          if (output === "embed" && embed.available) await sendCommand("seek", position);
+          if (output === "overlay" || output === "embed" && embed.available) {
+            playback.position = position;
+            await sendCommand("seek", position);
+            await persistSession();
+          }
           else if (tabId === undefined || !ports.has(tabId)) {
             await navigate();
             pendingSeek = position;
@@ -414,10 +598,17 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         return;
       }
       if (!data.player.queue.length) return this.play(data.player.source === "friend" ? "mix" : data.player.source);
-      if (output === "embed" && embed.available && completedGeneration !== generation) {
-        wantsPlay = !playback.playing;
+      if ((output === "overlay" || output === "embed" && embed.available) && completedGeneration !== generation) {
+        const wasPlaying = hiddenOverlay ? wantsPlay : playback.playing;
+        const allowHidden = hiddenOverlay?.waiting === false;
+        cancelVisibilityWait();
+        wantsPlay = !wasPlaying;
         awaitingPlayback = wantsPlay;
-        await sendCommand(wantsPlay ? "play" : "pause");
+        if (output === "overlay" && wantsPlay) ++overlayPlayRequest;
+        await sendCommand(wantsPlay ? "play" : "pause", undefined, allowHidden);
+        if (wantsPlay && output === "overlay" && overlay.tabId !== undefined && overlay.hidden(overlay.tabId)) {
+          return waitForVisibleOverlay(overlay.tabId, Date.now());
+        }
         return persistSession();
       }
       if (completedGeneration === generation) return navigate();
@@ -458,6 +649,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     },
     async tabRemoved(id: number) {
       ports.delete(id); metadata.delete(id);
+      if (id === overlay.tabId) await this.overlayClose(id);
       if (id !== tabId) return;
       clearTimeout(resolveTimer); tabId = undefined; resolvingTrackId = undefined;
       pendingSeek = undefined;
@@ -477,11 +669,13 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await this.tabRemoved(id);
     },
     async reset() {
+      cancelVisibilityWait();
       clearTimeout(resolveTimer);
       ++generation;
       pendingSeek = undefined;
       await sendCommand("pause");
       await embed.stop(generation);
+      await overlay.clear(generation);
       tabId = undefined;
       resolvingTrackId = undefined;
       playbackVideoId = undefined;
@@ -494,7 +688,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     async view(options: { peers: Record<string, PeerState>; onlinePeerIds: ReadonlySet<string>; network: PlayerView["network"]; overlayEnabled?: boolean }) {
       const data = await dependencies.getData();
       if (options.overlayEnabled !== undefined) data.settings = { ...data.settings, overlayEnabled: options.overlayEnabled };
-      return { ...createPlayerView(data, playback, options.peers, options.onlinePeerIds, options.network), output };
+      return { ...createPlayerView(data, playback, options.peers, options.onlinePeerIds, options.network), output, panelOpen: embed.available };
     },
   };
 }
