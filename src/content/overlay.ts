@@ -319,7 +319,11 @@ const add = button("＋ この曲を追加", () => {
   showResult("追加しています…");
   send({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" });
 }, undefined, "add");
-body.append(pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, controls, notice, openPlayerTab, empty, add, urlPlaylistAdd, result);
+const consentNotice = element("p", "consent-notice", "ネットワーク機能を使う前に設定してください。");
+const welcome = button("はじめに", () => send({ type: "open-dashboard", welcome: true }));
+consentNotice.append(welcome);
+consentNotice.hidden = true;
+body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, controls, notice, openPlayerTab, empty, add, urlPlaylistAdd, result);
 const footer = element("div", "footer");
 const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
@@ -635,9 +639,11 @@ function render(): void {
   if (!state) return;
   const first = player.getBoundingClientRect();
   const wasVisible = playerVisible;
-  const visible = state.overlayEnabled && !siteHidden && !tabHidden && pendingVisibility?.type !== "overlay-hide";
+  const musicSite = ["www.youtube.com", "open.spotify.com", "music.youtube.com", "music.apple.com", "soundcloud.com", "music.amazon.co.jp", "music.amazon.com"].includes(location.hostname);
+  const visible = (musicSite || state.allSitesEnabled !== false) && state.overlayEnabled && !siteHidden && !tabHidden && pendingVisibility?.type !== "overlay-hide";
   updateVisibility(visible);
   if (!visible) return;
+  consentNotice.hidden = !state.consentPending;
   const current = state.current;
   const visiblePage = isPlayerTab ? undefined : page;
   preview = !!visiblePage && !state.playing;

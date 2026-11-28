@@ -107,6 +107,27 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await import("../src/content/overlay");
   }
 
+  it("guides users to onboarding while keeping local playback controls available", async () => {
+    await mount();
+    update({ consentPending: true, current });
+    expect(node<HTMLElement>(".consent-notice").hidden).toBe(false);
+    const welcome = [...root.querySelectorAll("button")].find(button => button.textContent === "はじめに")!;
+    welcome.click();
+    expect(postMessage).toHaveBeenCalledWith({ type: "open-dashboard", welcome: true });
+    expect(node<HTMLButtonElement>(".toggle").disabled).toBe(false);
+    update({ consentPending: false });
+    expect(node<HTMLElement>(".consent-notice").hidden).toBe(true);
+  });
+
+  it("hides an already injected overlay when all-site access is revoked", async () => {
+    await mount("https://ordinary.example.test/");
+    update({ allSitesEnabled: true });
+    expect(node<HTMLElement>(".player").hidden).toBe(false);
+    update({ allSitesEnabled: false });
+    vi.runOnlyPendingTimers();
+    expect(node<HTMLElement>(".player").hidden).toBe(true);
+  });
+
   it("hides the nearby peer count by default and shows it only with developer info enabled", async () => {
     await mount();
     update({ network: "online", nearbyPeers: 3 });
