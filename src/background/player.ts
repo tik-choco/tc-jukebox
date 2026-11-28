@@ -1,14 +1,16 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import { trackKeys } from "../core/recommender";
-import type { PlaySource, PlayerCommand, PlayerView, YoutubeInbound, YoutubeState } from "../shared/messages";
-import type { LocalData } from "../shared/storage";
+import type { PlaySource, PlayerCommand, PlayerView, YoutubeCommand, YoutubeInbound, YoutubeState } from "../shared/messages";
+import type { LocalData, Settings } from "../shared/storage";
+import { isVolume, VOLUME_STEP } from "../shared/volume";
 import type { EmbedEvent } from "../shared/yt-embed";
 import { createEmbedOutput } from "./embed-output";
 import { createOverlayOutput } from "./overlay-output";
 
 export type QueueSource = PlaySource;
 type SavedMixData = { mixes?: readonly { id: string; name: string; trackKeys: readonly string[] }[]; mixTracks?: Record<string, { tracks: Record<string, Track> }> };
-export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player"> & SavedMixData & { settings: Pick<LocalData["settings"], "shareByDefault" | "openPlayerInForeground" | "overlayEnabled" | "inPagePlayback"> };
+type AudioSettings = Pick<Settings, "volume" | "muted">;
+export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player" | "settings"> & SavedMixData;
 export type YoutubeMessage = YoutubeInbound;
 export type { YoutubeState } from "../shared/messages";
 
@@ -56,6 +58,8 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
   return {
     current: track ? { track, liked: data.library.some(entry => entry.liked && sameTrack(entry.track, track)), likedBy } : undefined,
     ...playback,
+    volume: data.settings.volume,
+    muted: data.settings.muted,
     queueIndex: data.player.queueIndex,
     queueLength: data.player.queue.length,
     sourceName: data.player.source.startsWith("mix:") ? data.mixes?.find(mix => mix.id === data.player.source.slice(4))?.name : undefined,
@@ -68,7 +72,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
 
 export interface PlayerDependencies {
   getData(): Promise<PlayerData>;
-  save(patch: Partial<Pick<PlayerData, "library" | "player">>): Promise<void>;
+  save(patch: Partial<Pick<PlayerData, "library" | "player" | "settings">>): Promise<void>;
   changed(): void;
   runSerialized?(task: () => Promise<void>): void;
   resolveVideo?(track: Track): Promise<string | undefined>;
@@ -148,14 +152,32 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     await chrome.storage.session.set({ playerOutput: output, playerOverlayTabId: overlay.tabId ?? null, playerTabId: tabId ?? null, playback, playbackVideoId: playbackVideoId ?? null, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
     dependencies.changed();
   }
-  async function sendCommand(cmd: "play" | "pause" | "seek", value?: number, allowHidden = false) {
-    if (output === "embed") { if (embed.available) embed.command(generation, cmd, value); return; }
-    if (output === "overlay") { if (overlay.available) overlay.command(generation, cmd, value, allowHidden); return; }
+  function postTab(message: YoutubeCommand) {
     if (tabId === undefined) return;
     const port = ports.get(tabId);
     if (!port) return;
-    try { port.postMessage({ type: "yt-cmd", cmd, value }); }
+    try { port.postMessage(message); }
     catch { ports.delete(tabId); }
+  }
+  async function sendCommand(cmd: "play" | "pause" | "seek", value?: number, allowHidden = false) {
+    if (output === "embed") { if (embed.available) embed.command(generation, cmd, value); return; }
+    if (output === "overlay") { if (overlay.available) overlay.command(generation, cmd, value, allowHidden); return; }
+    postTab({ type: "yt-cmd", cmd, value });
+  }
+  function applyTabAudio({ volume, muted }: AudioSettings) {
+    postTab({ type: "yt-cmd", cmd: "audio", volume, muted });
+  }
+  async function updateAudio(previous: Settings, next: AudioSettings, fromEmbed = false) {
+    const volumeChanged = next.volume !== previous.volume;
+    const muteChanged = next.muted !== previous.muted;
+    if (!volumeChanged && !muteChanged) return;
+    await dependencies.save({ settings: { ...previous, volume: next.volume, muted: next.muted } });
+    if (fromEmbed) return;
+    if (output === "tab") { applyTabAudio(next); return; }
+    const target = output === "embed" ? embed : overlay;
+    if (!target.available) return;
+    if (volumeChanged) target.command(generation, "volume", next.volume);
+    if (muteChanged) target.command(generation, "mute", Number(next.muted));
   }
   async function stopTab() {
     if (tabId === undefined) return;
@@ -214,7 +236,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await stopTab();
       await overlay.stop(token);
       output = "embed";
-      embed.load(token, track.youtubeId, playback.position, wantsPlay);
+      embed.load(token, track.youtubeId, playback.position, wantsPlay, data.settings.volume, data.settings.muted);
       await persistSession();
       return;
     }
@@ -223,7 +245,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await stopTab();
       output = "overlay";
       if (wantsPlay) ++overlayPlayRequest;
-      if (overlay.available) overlay.load(token, track.youtubeId, playback.position, wantsPlay);
+      if (overlay.available) overlay.load(token, track.youtubeId, playback.position, wantsPlay, data.settings.volume, data.settings.muted);
       await persistSession();
       if (wantsPlay && overlay.tabId !== undefined && overlay.hidden(overlay.tabId)) {
         await waitForVisibleOverlay(overlay.tabId,
@@ -435,6 +457,11 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     },
     async handleEmbed(port: chrome.runtime.Port, token: number, event: EmbedEvent) {
       if (!(output === "embed" && embed.owns(port) || output === "overlay" && overlay.owns(port)) || token !== generation) return;
+      if (event.type === "volume") {
+        if (!isVolume(event.volume) || typeof event.muted !== "boolean") return;
+        const { settings } = await dependencies.getData();
+        return updateAudio(settings, event, true);
+      }
       if (event.type === "error") {
         embedFailedVideo = playbackVideoId;
         return navigate({ position: playback.position, playing: playback.playing || wantsPlay, forceTab: true });
@@ -520,7 +547,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         scheduleResolveTimeout();
       }
     },
-    connectYoutube(port: chrome.runtime.Port) {
+    async connectYoutube(port: chrome.runtime.Port) {
       const id = port.sender?.tab?.id;
       if (id === undefined) return;
       ports.set(id, port);
@@ -533,7 +560,11 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         if (dependencies.runSerialized) dependencies.runSerialized(task);
         else void task();
       });
-      if (id === tabId && !resolvingTrackId) port.postMessage({ type: "yt-cmd", cmd: wantsPlay ? "play" : "pause" });
+      if (output !== "tab" || id !== tabId || resolvingTrackId) return;
+      const { settings } = await dependencies.getData();
+      if (ports.get(id) !== port || id !== tabId) return;
+      applyTabAudio(settings);
+      postTab({ type: "yt-cmd", cmd: wantsPlay ? "play" : "pause" });
     },
     async play(source: QueueSource = "mix", index = 0, trackId?: string, forceTab = false) {
       const data = await dependencies.getData();
@@ -561,6 +592,11 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     },
     async command(cmd: PlayerCommand, value?: number) {
       const data = await dependencies.getData();
+      if (cmd === "volume") {
+        if (!isVolume(value)) throw new Error("音量は 0〜100 の範囲で指定してください。");
+        return updateAudio(data.settings, { volume: value, muted: data.settings.muted });
+      }
+      if (cmd === "mute") return updateAudio(data.settings, { volume: data.settings.volume, muted: !data.settings.muted });
       if (cmd === "select") {
         if (value === undefined || !Number.isInteger(value) || value < 0 || value >= data.player.queue.length) return;
         if (value !== data.player.queueIndex) await record(false);
@@ -597,6 +633,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         await dependencies.save({ library: data.library });
         return;
       }
+      if (cmd !== "toggle") return;
       if (!data.player.queue.length) return this.play(data.player.source === "friend" ? "mix" : data.player.source);
       if ((output === "overlay" || output === "embed" && embed.available) && completedGeneration !== generation) {
         const wasPlaying = hiddenOverlay ? wantsPlay : playback.playing;
@@ -617,6 +654,11 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       awaitingPlayback = wantsPlay;
       await sendCommand(wantsPlay ? "play" : "pause");
       await persistSession();
+    },
+    async adjustVolume(direction: 1 | -1) {
+      const { settings } = await dependencies.getData();
+      const volume = Math.max(0, Math.min(100, settings.volume + direction * VOLUME_STEP));
+      await updateAudio(settings, { volume, muted: settings.muted });
     },
     async handleYoutube(id: number, message: YoutubeMessage, sourcePort?: chrome.runtime.Port) {
       if (sourcePort && ports.get(id) !== sourcePort) return;

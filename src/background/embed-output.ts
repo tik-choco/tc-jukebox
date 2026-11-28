@@ -1,3 +1,5 @@
+import { DEFAULT_VOLUME } from "../shared/volume";
+
 /** Owns the visible panel connection and confirms teardown before tab playback. */
 export function createEmbedOutput() {
   let panel: chrome.runtime.Port | undefined;
@@ -17,11 +19,11 @@ export function createEmbedOutput() {
       await this.stop(generation);
       panel = port;
     },
-    load(generation: number, videoId: string, position: number, playing: boolean) {
-      post({ type: "embed-load", generation, videoId, position, playing });
+    load(generation: number, videoId: string, position: number, playing: boolean, volume = DEFAULT_VOLUME, muted = false) {
+      post({ type: "embed-load", generation, videoId, position, playing, volume, muted });
       loaded = true;
     },
-    command(generation: number, cmd: "play" | "pause" | "seek", value?: number, allowHidden = false) {
+    command(generation: number, cmd: "play" | "pause" | "seek" | "volume" | "mute", value?: number, allowHidden = false) {
       post({ type: "embed-command", generation, cmd, value, ...(allowHidden ? { allowHidden: true } : {}) });
     },
     stopped(port: chrome.runtime.Port, generation: number) {

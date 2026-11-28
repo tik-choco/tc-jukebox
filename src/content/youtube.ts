@@ -1,10 +1,12 @@
-import type { YoutubeState, YoutubeInbound } from "../shared/messages";
+import type { YoutubeCommand, YoutubeState, YoutubeInbound } from "../shared/messages";
+import { isVolume } from "../shared/volume";
 import { isYoutubeAd, shouldReportEnded } from "./playback";
 
 let port: chrome.runtime.Port | undefined;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let video: HTMLVideoElement | undefined;
 let wantsPlay = false;
+let audio: { volume: number; muted: boolean } | undefined;
 let resolutionObserver: MutationObserver | undefined;
 let resolutionTimer: ReturnType<typeof setTimeout> | undefined;
 let resolvedUrl = "";
@@ -36,11 +38,21 @@ function report() {
 }
 async function play() {
   if (!video) return;
+  applyAudio();
   const ad = adShowing();
   try { await video.play(); }
   catch (error) {
     if (!ad && !adShowing() && error instanceof DOMException && error.name === "NotAllowedError") send({ type: "yt-blocked" });
   }
+}
+function applyAudio() {
+  if (!video || !audio) return;
+  video.volume = audio.volume / 100;
+  video.muted = audio.muted;
+}
+function onPlay() {
+  applyAudio();
+  report();
 }
 function onEnded() {
   report();
@@ -52,7 +64,7 @@ function attachVideo() {
   const found = document.querySelector<HTMLVideoElement>("video") ?? undefined;
   if (found === video) return;
   if (video) {
-    video.removeEventListener("play", report);
+    video.removeEventListener("play", onPlay);
     video.removeEventListener("pause", report);
     video.removeEventListener("ended", onEnded);
     video.removeEventListener("loadedmetadata", onLoaded);
@@ -61,16 +73,18 @@ function attachVideo() {
   playingVideoId = "";
   if (!video) return;
   if (!adShowing() && video.readyState >= 1) playingVideoId = videoId();
-  video.addEventListener("play", report);
+  video.addEventListener("play", onPlay);
   video.addEventListener("pause", report);
   video.addEventListener("ended", onEnded);
   video.addEventListener("loadedmetadata", onLoaded);
+  applyAudio();
   if (wantsPlay) void play();
   report();
 }
 function onLoaded() {
   if (!adShowing()) playingVideoId = videoId();
   if (wantsPlay) void play();
+  else applyAudio();
   report();
 }
 function resolveSearch() {
@@ -101,9 +115,13 @@ function resolveSearch() {
 function connect() {
   try {
     port = chrome.runtime.connect({ name: "yt" });
-    port.onMessage.addListener((message: { type: string; cmd?: string; value?: number }) => {
+    port.onMessage.addListener((message: YoutubeCommand) => {
       if (message.type !== "yt-cmd") return;
       attachVideo();
+      if (message.cmd === "audio" && isVolume(message.volume) && typeof message.muted === "boolean") {
+        audio = { volume: message.volume, muted: message.muted };
+        applyAudio();
+      }
       if (message.cmd === "play") { wantsPlay = true; void play(); }
       if (message.cmd === "pause") { wantsPlay = false; video?.pause(); }
       if (message.cmd === "seek" && video && Number.isFinite(message.value)) video.currentTime = Math.max(0, Math.min(message.value!, Number.isFinite(video.duration) ? video.duration : message.value!));

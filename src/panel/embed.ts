@@ -1,5 +1,6 @@
 import { EMBED_ORIGIN, embedCommand, embedListening, embedUrl, parseEmbedMessage } from "../shared/yt-embed";
 import type { EmbedEvent, EmbedInfo } from "../shared/yt-embed";
+import { DEFAULT_VOLUME, isVolume } from "../shared/volume";
 
 export function createPanelEmbed(container: HTMLElement, report: (generation: number, event: EmbedEvent) => void) {
   let frame: HTMLIFrameElement | undefined;
@@ -16,9 +17,29 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
   let state: EmbedInfo = {};
   let handshake: ReturnType<typeof setInterval> | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
+  let volume = DEFAULT_VOLUME;
+  let muted = false;
+  let sentAudio: { volume: number; muted: boolean; expires: number } | undefined;
 
   function send(func: string, args: unknown[] = []) {
     frame?.contentWindow?.postMessage(embedCommand(func, args), EMBED_ORIGIN);
+  }
+  function applyAudio() {
+    if (!ready) return;
+    sentAudio = { volume, muted, expires: Date.now() + 500 };
+    send("setVolume", [volume]);
+    send(muted ? "mute" : "unMute");
+  }
+  function receiveAudio(info: EmbedInfo) {
+    if (!ready || (info.volume === undefined && info.muted === undefined)) return;
+    const echo = sentAudio && Date.now() < sentAudio.expires ? sentAudio : undefined;
+    const nextVolume = info.volume === undefined || (echo && Math.abs(info.volume - echo.volume) <= 1)
+      ? volume : info.volume;
+    const nextMuted = info.muted === undefined || info.muted === echo?.muted ? muted : info.muted;
+    if (volume === nextVolume && muted === nextMuted) return;
+    volume = nextVolume;
+    muted = nextMuted;
+    report(generation, { type: "volume", volume, muted });
   }
   function expectPlayback() {
     clearTimeout(watchdog);
@@ -59,11 +80,13 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
         pendingLoad = false;
       }
       if (seek > 0) send("seekTo", [seek, true]);
+      applyAudio();
       send(desiredPlay ? "playVideo" : "pauseVideo");
       return;
     }
     if (message.type === "info") {
       if (message.info.videoId) {
+        const previouslyConfirmed = confirmed;
         reportedVideoId = message.info.videoId;
         confirmed = reportedVideoId === videoId;
         if (!confirmed) {
@@ -71,6 +94,8 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
           state = {};
           return;
         }
+        // Loading can reset YouTube's audio settings after the load command.
+        if (!previouslyConfirmed) applyAudio();
         const pending = pendingEvents;
         pendingEvents = [];
         for (const entry of pending) {
@@ -82,6 +107,7 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
         }
       }
       if (!confirmed) return;
+      receiveAudio(message.info);
       state = { ...state, ...message.info };
     } else {
       if (!confirmed) return;
@@ -100,6 +126,7 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
     frame = undefined;
     frameGeneration = undefined;
     ready = false;
+    sentAudio = undefined;
     confirmed = false;
     reportedVideoId = "";
     pendingEvents = [];
@@ -107,7 +134,7 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
     state = {};
   }
   return {
-    load(nextGeneration: number, nextVideoId: string, position: number, playing = true) {
+    load(nextGeneration: number, nextVideoId: string, position: number, playing = true, nextVolume = volume, nextMuted = muted) {
       generation = nextGeneration;
       videoId = nextVideoId;
       seek = Math.max(0, position);
@@ -115,8 +142,13 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
       pendingEvents = [];
       state = {};
       desiredPlay = playing;
+      if (isVolume(nextVolume)) volume = nextVolume;
+      muted = nextMuted;
       if (frame) {
-        if (ready) send(playing ? "loadVideoById" : "cueVideoById", [{ videoId, startSeconds: seek }]);
+        if (ready) {
+          send(playing ? "loadVideoById" : "cueVideoById", [{ videoId, startSeconds: seek }]);
+          applyAudio();
+        }
         else pendingLoad = true;
       } else {
         stop();
@@ -139,7 +171,13 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
       }
       expectPlayback();
     },
-    command(cmd: "play" | "pause" | "seek", value?: number) {
+    command(cmd: "play" | "pause" | "seek" | "volume" | "mute", value?: number) {
+      if (cmd === "volume" || cmd === "mute") {
+        if (cmd === "volume") { if (!isVolume(value)) return; volume = value; }
+        else { if (value !== 0 && value !== 1) return; muted = value === 1; }
+        applyAudio();
+        return;
+      }
       if (cmd === "seek") {
         if (typeof value === "number" && Number.isFinite(value)) {
           seek = Math.max(0, value);
@@ -148,6 +186,7 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
         return;
       }
       desiredPlay = cmd === "play";
+      if (desiredPlay) applyAudio();
       send(desiredPlay ? "playVideo" : "pauseVideo");
       if (desiredPlay) expectPlayback();
       else clearTimeout(watchdog);

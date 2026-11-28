@@ -1,6 +1,9 @@
+import { isVolume } from "./volume";
+
 export const EMBED_ORIGIN = "https://www.youtube-nocookie.com";
 export type EmbedEvent =
   | { type: "state"; currentTime: number; duration: number; paused: boolean; ended: boolean; videoId: string }
+  | { type: "volume"; volume: number; muted: boolean }
   | { type: "blocked" }
   | { type: "error"; code: number };
 export interface EmbedInfo {
@@ -8,6 +11,8 @@ export interface EmbedInfo {
   duration?: number;
   playerState?: number;
   videoId?: string;
+  volume?: number;
+  muted?: boolean;
 }
 export type EmbedMessage =
   | { type: "ready" }
@@ -26,7 +31,7 @@ export function embedUrl(videoId: string, origin: string): string {
 }
 
 export function embedCommand(func: string, args: unknown[] = []): string {
-  const allowed = ["playVideo", "pauseVideo", "seekTo", "loadVideoById", "cueVideoById", "addEventListener"];
+  const allowed = ["playVideo", "pauseVideo", "seekTo", "loadVideoById", "cueVideoById", "addEventListener", "setVolume", "mute", "unMute"];
   if (!allowed.includes(func)) throw new Error("Unsupported embed command");
   return JSON.stringify({ event: "command", func, args, id: "tc-jukebox" });
 }
@@ -64,6 +69,8 @@ export function parseEmbedMessage(data: unknown, origin: string): EmbedMessage |
     if (typeof raw[key] === "number" && Number.isFinite(raw[key]) && raw[key] >= 0) info[key] = raw[key];
   }
   if (typeof raw.playerState === "number" && STATES.has(raw.playerState)) info.playerState = raw.playerState;
+  if (isVolume(raw.volume)) info.volume = raw.volume;
+  if (typeof raw.muted === "boolean") info.muted = raw.muted;
   const video = object(raw.videoData);
   if (typeof video?.video_id === "string" && VIDEO_ID.test(video.video_id)) info.videoId = video.video_id;
   if (Object.keys(info).length) return { type: "info", info };

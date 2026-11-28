@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayerController, type PlayerData, type PlayerDependencies } from "../src/background/player";
 import { createPanelEmbed } from "../src/panel/embed";
 import type { PanelOutbound } from "../src/shared/messages";
+import { defaultSettings } from "../src/shared/storage";
 import { EMBED_ORIGIN, type EmbedEvent } from "../src/shared/yt-embed";
 
 describe("再生先の切り替え", () => {
@@ -23,7 +24,7 @@ describe("再生先の切り替え", () => {
         track: { id: `yt:${youtubeId}`, title: youtubeId, artist: "ダミー", youtubeId, tags: [] },
         liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 0,
       })),
-      recommendations: [], settings: { shareByDefault: false, overlayEnabled: true, openPlayerInForeground: false, inPagePlayback: "off" },
+      recommendations: [], settings: { ...defaultSettings, shareByDefault: false, openPlayerInForeground: false },
       player: { queue: [], queueIndex: -1, source: "mix" },
     };
     vi.stubGlobal("chrome", {
@@ -59,6 +60,29 @@ describe("再生先の切り替え", () => {
     expect(messages.some(item => item.type === "embed-stop")).toBe(false);
     expect(data.library[0].skips).toBe(1);
   });
+  it("埋め込みの変更を保存して反射送信せず、曲と再生先の切り替えに引き継ぐ", async () => {
+    await controller.panelReady(panel);
+    await controller.play("library");
+    const originalGeneration = session.playerGeneration as number;
+    await controller.command("volume", 35);
+    expect(messages.at(-1)).toMatchObject({ type: "embed-command", cmd: "volume", value: 35 });
+    await controller.command("mute");
+    expect(messages.at(-1)).toMatchObject({ type: "embed-command", cmd: "mute", value: 1 });
+    const count = messages.length;
+    await event({ type: "volume", volume: 45, muted: false });
+    expect(messages).toHaveLength(count);
+    expect(await controller.view(options)).toMatchObject({ volume: 45, muted: false });
+    await controller.command("next");
+    expect(messages.at(-1)).toMatchObject({ type: "embed-load", videoId: "dummyVid002", volume: 45, muted: false });
+    await controller.handleEmbed(panel, originalGeneration, { type: "volume", volume: 100, muted: true });
+    await event({ type: "error", code: 150 });
+    const postMessage = vi.fn();
+    await controller.connectYoutube({ sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port);
+    expect(postMessage).toHaveBeenNthCalledWith(1, { type: "yt-cmd", cmd: "audio", volume: 45, muted: false });
+    expect(postMessage).toHaveBeenNthCalledWith(2, { type: "yt-cmd", cmd: "play" });
+    await controller.command("mute");
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "yt-cmd", cmd: "audio", volume: 45, muted: true });
+  });
   it("曲切り替え直後の旧動画エラーで新しい曲をタブへ移さない", async () => {
     const iframeSrc = vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(() => {});
     vi.stubGlobal("location", { origin: `chrome-extension://${"a".repeat(32)}` });
@@ -69,7 +93,7 @@ describe("再生先の切り替え", () => {
     });
     vi.spyOn(panel, "postMessage").mockImplementation((message: PanelOutbound) => {
       if (message.type === "embed-load") {
-        player.load(message.generation, message.videoId, message.position, message.playing);
+        player.load(message.generation, message.videoId, message.position, message.playing, message.volume, message.muted);
       } else if (message.type === "embed-stop") {
         player.stop();
         controller.panelStopped(panel, message.generation);

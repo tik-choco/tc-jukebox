@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayerController, type PlayerData } from "../src/background/player";
 import type { EmbedEvent } from "../src/shared/yt-embed";
+import { defaultSettings } from "../src/shared/storage";
 
 describe("ページ内の再生先", () => {
   let data: PlayerData;
@@ -43,7 +44,7 @@ describe("ページ内の再生先", () => {
     session = {}; messages = new Map(); acknowledge = true;
     data = { library: [{ track: { id: "yt:dummyVid001", title: "テスト", artist: "テスト", youtubeId: "dummyVid001", tags: [] },
       liked: true, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 0 }], recommendations: [],
-      settings: { shareByDefault: false, overlayEnabled: true, openPlayerInForeground: false, inPagePlayback: "on" },
+      settings: { ...defaultSettings, shareByDefault: false, openPlayerInForeground: false, inPagePlayback: "on" },
       player: { queue: [], queueIndex: -1, source: "mix" } };
     vi.stubGlobal("chrome", { runtime: { id: extensionId, getURL: (path: string) => `chrome-extension://${extensionId}/${path}` },
       storage: { session: { get: vi.fn(async () => session), set: vi.fn(async patch => Object.assign(session, patch)) } },
@@ -59,6 +60,9 @@ describe("ページ内の再生先", () => {
   });
   it("停止の応答後に他のタブへ位置を引き継ぐ", async () => {
     const { frame } = await start();
+    await player.command("volume", 25);
+    await player.command("mute");
+    expect(messages.get(frame)?.at(-1)).toMatchObject({ type: "embed-command", cmd: "mute", value: 1 });
     await player.overlayConnected(port(11));
     acknowledge = false;
     const transfer = player.overlaySelect(11);
@@ -68,7 +72,7 @@ describe("ページ内の再生先", () => {
     await transfer;
     const next = port(11, true);
     await player.overlayFrameReady(next);
-    expect(messages.get(next)?.[0]).toMatchObject({ type: "embed-load", position: 37, playing: true });
+    expect(messages.get(next)?.[0]).toMatchObject({ type: "embed-load", position: 37, playing: true, volume: 25, muted: true });
     expect(frame.disconnect).toHaveBeenCalledOnce();
     expect(await player.overlayFrameReady(frame)).toBe(false);
   });

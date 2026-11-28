@@ -41,7 +41,7 @@ describe("extension overlay frame connection", () => {
     }));
     expect(player.load).not.toHaveBeenCalled();
     receive({ type: "embed-load", generation: 1, videoId: "dummyVid001", position: 9, playing: true });
-    expect(player.load).toHaveBeenCalledWith(1, "dummyVid001", 9, true);
+    expect(player.load).toHaveBeenCalledWith(1, "dummyVid001", 9, true, undefined, undefined);
   });
   it("ignores stale commands and acknowledges stop after destroying the media", () => {
     receive({ type: "embed-load", generation: 2, videoId: "dummyVid001", position: 9 });
@@ -55,6 +55,14 @@ describe("extension overlay frame connection", () => {
     receive({ type: "embed-load", generation: 2, videoId: "dummyVid002", position: 0 });
     expect(player.load).toHaveBeenCalledTimes(1);
   });
+  it("forwards audio settings on frame handoff and explicit changes", () => {
+    receive({ type: "embed-load", generation: 2, videoId: "dummyVid001", position: 9, playing: false, volume: 40, muted: true });
+    expect(player.load).toHaveBeenCalledWith(2, "dummyVid001", 9, false, 40, true);
+    receive({ type: "embed-command", generation: 2, cmd: "volume", value: 65 });
+    receive({ type: "embed-command", generation: 2, cmd: "mute", value: 0 });
+    expect(player.command).toHaveBeenCalledWith("volume", 65);
+    expect(player.command).toHaveBeenCalledWith("mute", 0);
+  });
   it("unloads media synchronously on runtime disconnect", () => {
     disconnect();
     expect(player.stop).toHaveBeenCalled();
@@ -64,7 +72,7 @@ describe("extension overlay frame connection", () => {
   it("defers hidden playback until the background grants its fallback or the tab becomes visible", () => {
     hidden = true;
     receive({ type: "embed-load", generation: 1, videoId: "dummyVid001", position: 9, playing: true });
-    expect(player.load).toHaveBeenLastCalledWith(1, "dummyVid001", 9, false);
+    expect(player.load).toHaveBeenLastCalledWith(1, "dummyVid001", 9, false, undefined, undefined);
     receive({ type: "embed-command", generation: 1, cmd: "play" });
     expect(player.command).not.toHaveBeenCalled();
     receive({ type: "embed-command", generation: 1, cmd: "play", allowHidden: true });

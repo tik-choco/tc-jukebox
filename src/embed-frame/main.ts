@@ -41,7 +41,7 @@ export function connectOverlayFrame(container: HTMLElement, key: string) {
       if (!Number.isSafeInteger(message.generation) || message.generation < generation) return;
       generation = message.generation;
       pendingPlay = document.hidden && message.playing !== false;
-      try { embed.load(generation, message.videoId, message.position, pendingPlay ? false : message.playing); }
+      try { embed.load(generation, message.videoId, message.position, pendingPlay ? false : message.playing, message.volume, message.muted); }
       catch { send({ type: "panel-event", generation, event: { type: "error", code: 5 } }); }
     } else if (message.type === "embed-command" && message.generation === generation) {
       if (message.cmd === "play") {

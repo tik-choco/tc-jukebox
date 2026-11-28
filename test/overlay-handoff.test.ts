@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayerController, type PlayerData } from "../src/background/player";
+import { defaultSettings } from "../src/shared/storage";
 
 describe("visible overlay playback handoff", () => {
   const extensionId = "a".repeat(32);
@@ -45,7 +46,7 @@ describe("visible overlay playback handoff", () => {
     session = {}; messages = new Map(); acknowledge = true;
     data = { library: [{ track: { id: "yt:dummyVid001", title: "テスト", artist: "テスト", youtubeId: "dummyVid001", tags: [] },
       liked: true, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 0 }], recommendations: [],
-      settings: { shareByDefault: false, overlayEnabled: true, inPagePlayback: "on", openPlayerInForeground: false },
+      settings: { ...defaultSettings, shareByDefault: false, inPagePlayback: "on", openPlayerInForeground: false },
       player: { queue: [], queueIndex: -1, source: "mix" } };
     vi.stubGlobal("chrome", { runtime: { id: extensionId, getURL: (path: string) => `chrome-extension://${extensionId}/${path}` },
       storage: { session: { get: vi.fn(async () => session), set: vi.fn(async patch => Object.assign(session, patch)) } },
