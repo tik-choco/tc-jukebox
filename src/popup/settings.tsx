@@ -22,14 +22,14 @@ export function QuickSettings({ data, tabId, host, pending, send }: Props) {
       <Toggle label="このサイトで表示" checked={Boolean(host && !settings.overlayHiddenSites.includes(host))} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("site", value)} />
       {unavailable && <p class="hint" id="site-unavailable">このページではサイトを確認できないため、タブ・サイトの表示設定を変更できません。</p>}
       <Toggle label="ミニプレーヤーを表示" checked={settings.overlayEnabled} change={value => { void update({ overlayEnabled: value }); }} />
-      <label class="playback-setting">再生のしかた<select value={settings.playbackTarget} onChange={event => {
-        const playbackTarget = event.currentTarget.value === "panel" ? "panel" : "tab";
-        event.currentTarget.value = settings.playbackTarget;
-        void update({ playbackTarget });
-      }}>
-        <option value="tab">裏の YouTube タブ (ミニプレーヤーから操作)</option>
-        <option value="panel">サイドパネル</option>
-      </select></label>
+      <div class="playback-setting">
+        <span id="playback-target-label">再生のしかた</span>
+        <div class="segmented" role="group" aria-labelledby="playback-target-label">
+          <button type="button" aria-pressed={settings.playbackTarget === "tab"} aria-label="裏の YouTube タブ (ミニプレーヤーから操作)" onClick={() => { void update({ playbackTarget: "tab" }); }}>YouTube タブ</button>
+          <button type="button" aria-pressed={settings.playbackTarget === "panel"} onClick={() => { void update({ playbackTarget: "panel" }); }}>サイドパネル</button>
+        </div>
+        <p class="hint">YouTube タブは裏で再生し、ミニプレーヤーから操作できます。</p>
+      </div>
       <p class="hint">どちらの再生方法も、閲覧中のサイトを YouTube に伝えません。</p>
       <Toggle label="新しい曲を匿名で共有する" describedBy={data.state.consentPending || settings.consent?.global !== "share" ? "sharing-unavailable" : undefined} disabled={data.state.consentPending || settings.consent?.global !== "share"} checked={settings.shareByDefault} change={value => { void update({ shareByDefault: value }); }} />
       {(data.state.consentPending || settings.consent?.global !== "share") && <p id="sharing-unavailable" class="hint">匿名での共有を設定すると変更できます。</p>}

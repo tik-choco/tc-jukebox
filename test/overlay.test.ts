@@ -513,7 +513,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     node<HTMLButtonElement>(".page-row button:last-child").click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page", liked: false });
     receive({ type: "overlay-result", ok: true });
-    expect(node('[role="status"]').textContent).toBe("ライブラリを更新しました");
+    expect(node('.completion-snackbar[role="status"]').textContent).toBe("ライブラリを更新しました");
   });
 
   it("外部文字列をテキストとして表示し、画像失敗時は背景に戻る", async () => {

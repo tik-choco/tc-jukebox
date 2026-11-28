@@ -7,6 +7,7 @@ import { QuickSettings } from "./settings";
 import { SpotifySettings } from "../shared/spotify-settings";
 import { Volume } from "./volume";
 import { openPlaylistPicker } from "../shared/playlist-picker";
+import { SNACKBAR_MS } from "../shared/snackbar";
 import { playerTrackArtist } from "../shared/ai-songs";
 import "./style.css";
 
@@ -16,10 +17,17 @@ function App() {
   const [data, setData] = useState<State>();
   const [tab, setTab] = useState<chrome.tabs.Tab>();
   const [status, setStatus] = useState("");
+  const [completion, setCompletion] = useState<{ message: string }>();
   const [pending, setPending] = useState(false);
   const refresh = useRef<() => Promise<void>>(async () => undefined);
   const restoreFocus = useRef<HTMLElement>();
   const host = overlaySiteFromUrl(tab?.url);
+
+  useEffect(() => {
+    if (!completion) return;
+    const timer = setTimeout(() => setCompletion(undefined), SNACKBAR_MS);
+    return () => clearTimeout(timer);
+  }, [completion]);
 
   useEffect(() => {
     if (!pending && restoreFocus.current?.isConnected) {
@@ -62,11 +70,12 @@ function App() {
     if (document.activeElement instanceof HTMLElement) restoreFocus.current = document.activeElement;
     setPending(true);
     setStatus("");
+    setCompletion(undefined);
     try {
       const reply = await chrome.runtime.sendMessage(request);
       if (!reply?.ok) throw new Error(reply?.error ?? "応答がありませんでした。");
       await refresh.current();
-      if (success) setStatus(success);
+      if (success) setCompletion({ message: success });
       return true;
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "操作に失敗しました。");
@@ -89,7 +98,7 @@ function App() {
       {data.state.consentPending && <div class="setup-notice"><p class="hint">ネットワーク機能を使う前に利用方法を選んでください。</p><button disabled={pending} onClick={() => void send({ target: "background", type: "open-dashboard", welcome: true })}>はじめに</button></div>}
       {preview ? <section aria-label="近くの人の AI 曲の試聴">
         <p class="title">{preview.title}</p><p class="hint">近くの人の AI 曲 (試聴)</p>
-        <button class="primary" aria-describedby={preview.loading ? "preview-loading" : undefined} disabled={pending || preview.loading} onClick={() => command("toggle")}>{preview.loading ? "音声を取得しています…" : preview.playing ? "一時停止" : "再生"}</button>
+        <button class="filled" aria-describedby={preview.loading ? "preview-loading" : undefined} disabled={pending || preview.loading} onClick={() => command("toggle")}>{preview.loading ? "音声を取得しています…" : preview.playing ? "一時停止" : "再生"}</button>
         {preview.loading && <p id="preview-loading" role="status" class="hint">試聴の音声を取得しています…</p>}
       </section> : current ? <section aria-label="再生中の曲">
         <div class="track">
@@ -99,12 +108,15 @@ function App() {
         {data.state.playlistSource && data.state.sourceName && <p class="playlist-source">{data.state.sourceName}</p>}
         <div class="controls">
           <button disabled={pending} aria-label="前へ" onClick={() => command("prev")}>⏮</button>
-          <button class="primary" disabled={pending} onClick={() => command("toggle")}>{data.state.playing ? "一時停止" : "再生"}</button>
+          <button class="filled" disabled={pending} onClick={() => command("toggle")}>{data.state.playing ? "一時停止" : "再生"}</button>
           <button disabled={pending} aria-label="次へ" onClick={() => command("next")}>⏭</button>
           <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
         </div>
-        <button class="wide" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: setStatus }); }}>＋ プレイリストに追加</button>
-      </section> : <><button class="wide primary" aria-describedby={playbackUnavailable ? "playback-unavailable" : undefined} disabled={pending || data.state.consentPending || data.state.recommendationsEnabled === false} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>{playbackUnavailable && <p class="hint" id="playback-unavailable">{playbackUnavailable}</p>}</>}
+        <button class="wide tonal" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: (message, completed) => {
+          if (completed) setCompletion({ message });
+          else setStatus(message);
+        } }); }}>＋ プレイリストに追加</button>
+      </section> : <><button class="wide filled" aria-describedby={playbackUnavailable ? "playback-unavailable" : undefined} disabled={pending || data.state.consentPending || data.state.recommendationsEnabled === false} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>{playbackUnavailable && <p class="hint" id="playback-unavailable">{playbackUnavailable}</p>}</>}
       <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
         try {
           const reply = await chrome.runtime.sendMessage({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
@@ -114,7 +126,7 @@ function App() {
       }} />
       {data.state.needsGesture && <p class="hint">{data.state.output === "local" ? "▶ 再生を押してください。" : data.state.output === "embed" ? "サイドパネルの ▶ 再生を押してください。" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
       <div class="destinations">
-        {data.state.playerTabOpen && <button class="player-tab" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>プレーヤーのタブを開く</button>}
+        {data.state.playerTabOpen && <button class="player-tab text" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>プレーヤーのタブを開く</button>}
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>
       </div>
       <QuickSettings data={data} tabId={tab?.id} host={host} pending={pending} send={send} />
@@ -122,8 +134,10 @@ function App() {
       <a href="dashboard.html#settings-overlay" onClick={event => { event.preventDefault(); void send({ target: "background", type: "open-dashboard", settings: true }); }}>ダッシュボードの設定を開く</a>
     </> : <p role="status">読み込み中…</p>}
     <p role="status" aria-live="polite" class="status">{status || (pending ? "処理しています…" : "")}</p>
+    <div role="status" aria-live="polite" class="completion-snackbar snackbar">{completion && <span class="snackbar-message">{completion.message}</span>}</div>
     <p class="hint shortcuts">再生 Alt+Shift+P · 次へ Alt+Shift+. · 前へ Alt+Shift+, · 表示 Alt+Shift+M<br />chrome://extensions/shortcuts で変更できます。</p>
   </main>;
 }
 
 render(<App />, document.getElementById("app")!);
+

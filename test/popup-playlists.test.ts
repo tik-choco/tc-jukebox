@@ -20,5 +20,5 @@ it("adds the popup current track and renders its playlist source as text", async
   await popup.act(async () => { checkbox.click(); });
   await popup.flush();
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-add", id: "dummy-list", tracks: [track] });
-  expect(popup.container.querySelector('[role="status"]')?.textContent).toBe("プレイリストに追加しました。");
+  expect(popup.container.querySelector('.snackbar[role="status"]')?.textContent).toBe("プレイリストに追加しました。");
 });

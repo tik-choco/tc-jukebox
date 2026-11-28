@@ -84,7 +84,7 @@ it("reflects settings updated by the dashboard through local storage changes", a
   popup.data.settings.overlayHiddenSites = ["music.example.test"];
   await popup.storage();
   expect(popup.checkbox("聴いた曲を自動で取り込む").checked).toBe(false);
-  expect(popup.container.querySelector<HTMLSelectElement>("select")?.value).toBe("panel");
+  expect(popup.container.querySelector('.segmented button[aria-pressed="true"]')?.textContent).toBe("サイドパネル");
   expect(popup.checkbox("このサイトで表示").checked).toBe(false);
 });
 
@@ -118,16 +118,12 @@ it("keeps keyboard focus on a committed setting and exposes saving failures", as
 
 it("saves playback target immediately and exposes only the two private output choices", async () => {
   await popup.mount();
-  const select = popup.container.querySelector<HTMLSelectElement>("select")!;
-  expect(select.value).toBe("tab");
-  expect([...select.options].map(option => option.textContent)).toEqual(["裏の YouTube タブ (ミニプレーヤーから操作)", "サイドパネル"]);
-  await popup.act(async () => {
-    select.value = "panel";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  await popup.flush();
+  const buttons = [...popup.container.querySelectorAll<HTMLButtonElement>(".segmented button")];
+  expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+  expect(buttons.map(button => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["裏の YouTube タブ (ミニプレーヤーから操作)", "サイドパネル"]);
+  await popup.click("サイドパネル");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } });
-  expect(select.value).toBe("panel");
+  expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
   expect(popup.container.querySelector('[role="dialog"]')).toBeNull();
 });
 

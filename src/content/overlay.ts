@@ -6,15 +6,19 @@ import { parseSpotifyUrl } from "../shared/spotify-embed";
 import type { OverlayUi } from "../shared/storage";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import { openPlaylistPicker } from "../shared/playlist-picker";
+import { createSnackbar } from "../shared/snackbar";
 import { playlistPageTrackId } from "../shared/playlist-page";
 import { AI_SONG_LABEL, playerTrackArtist } from "../shared/ai-songs";
 
 const motion = {
-  easeOut: "cubic-bezier(0.22, 1, 0.36, 1)",
-  easeInOut: "cubic-bezier(0.65, 0, 0.35, 1)",
-  fast: 120,
-  duration: 220,
-  slow: 320,
+  easeOut: "cubic-bezier(0.05, 0.7, 0.1, 1)",
+  easeInOut: "cubic-bezier(0.2, 0, 0, 1)",
+  fast: 100,
+  fade: 150,
+  duration: 200,
+  slow: 300,
+  stagger: 50,
+  reduced: 50,
 };
 
 // カスタム要素名にすると、ページ側が先に同名の要素を登録して ElementInternals.shadowRoot から閉じた Shadow DOM に触れられるため、ふつうの div を使う。
@@ -28,88 +32,81 @@ const root = host.attachShadow({ mode: "closed" });
 const style = new CSSStyleSheet();
 style.replaceSync(fixedRem(`
   :host { all: initial; position: fixed; z-index: 2147483646; display: none; }
-  ${uiCss.replaceAll(":root, :host", ":where(.player, .close-menu, .close-toast, .playlist-picker)")}
-  :where(.player, .close-menu, .close-toast, .playlist-picker) { direction: ltr; --ease-out: ${motion.easeOut}; --ease-in-out: ${motion.easeInOut}; --dur-fast: ${motion.fast}ms; --dur: ${motion.duration}ms; --dur-slow: ${motion.slow}ms; }
+  ${uiCss.replaceAll(":root, :host", ":where(.player, .close-menu, .snackbar, .playlist-picker)")}
+  :where(.player, .close-menu, .snackbar, .playlist-picker) { direction: ltr; }
   * { box-sizing: border-box; }
   ${volumeControlStyles}
-  .player { width: min(318px, calc(100vw - 32px)); max-height: calc(100vh - 24px); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: 0 8px 32px var(--shadow); font: var(--font-body)/var(--line-height) var(--font-system); overflow: auto; }
-  button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: var(--radius-control); }
-  button { position: relative; min-width: var(--target-size); min-height: var(--target-size); transition: background var(--dur-fast) var(--ease-out); }
-  button:hover:not(:disabled) { background: var(--surface-hover); }
-  button:active:not(:disabled) { background: var(--surface-active); }
-  button.primary { background: var(--accent); color: var(--on-accent); }
-  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
-  button.primary:active:not(:disabled) { background: var(--accent-active); }
-  button:focus-visible, .progress:focus-visible, .pill:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
-  button:is(.primary, .toggle):focus-visible, .pill > button:first-child:focus-visible { outline-color: var(--on-accent); }
-  button:disabled { background: transparent; color: var(--text-secondary); cursor: default; }
+  .player { width: min(318px, calc(100vw - 32px)); max-height: calc(100vh - 24px); color: var(--glass-on-surface); --glass-surface: var(--color-surface-container-high); border: 1px solid var(--color-outline-variant); border-radius: var(--shape-large); font: var(--type-body-medium); overflow: auto; }
+  button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: var(--shape-full); }
+  button { position: relative; min-width: var(--target-size); min-height: var(--target-size); font: var(--type-label-large); }
+  button.filled { background: var(--color-primary); color: var(--color-on-primary); }
+  button:focus-visible, .progress:focus-visible, .pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -3px; }
+  button:is(.filled, .toggle):focus-visible, .pill > button:first-child:focus-visible { outline-color: var(--color-on-primary); }
+  :is(.player, .close-menu) button:disabled { color: var(--glass-on-surface-variant); cursor: default; }
+  :is(.player, .close-menu) button:not(.text):disabled { background: color-mix(in srgb, var(--color-on-surface) var(--state-disabled-container), transparent); }
   svg { width: 20px; height: 20px; flex-shrink: 0; }
-  .header { display: flex; align-items: center; gap: var(--space-controls); padding: 12px 12px 10px; font-size: var(--font-heading); font-weight: var(--weight-bold); cursor: grab; touch-action: none; user-select: none; }
-  .header > svg { color: var(--accent-text); }
+  .header { display: flex; align-items: center; gap: var(--space-controls); padding: 12px 12px 10px; font: var(--type-title-medium); cursor: grab; touch-action: none; user-select: none; }
+  .header > svg { color: var(--glass-on-action); }
   .header span { flex: 1; }
   .header button { font-size: 1.125rem; font-weight: 400; width: 28px; height: 28px; }
   .body { padding: 0 13px; }
   .track { display: flex; align-items: center; gap: .75rem; margin: 2px 0 14px; }
-  .art { position: relative; flex: 0 0 64px; height: 64px; border-radius: 15px; background: var(--accent-soft); overflow: hidden; }
+  .art { position: relative; flex: 0 0 64px; height: 64px; border-radius: var(--shape-small); background: var(--color-primary-container); overflow: hidden; }
   .art img { width: 100%; height: 100%; object-fit: cover; }
   .details { position: relative; min-width: 0; flex: 1; }
-  .title { position: relative; font-size: var(--font-title); font-weight: var(--weight-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .artist { color: var(--text-secondary); font-size: var(--font-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .likes { color: var(--text-secondary); font-size: var(--font-body); }
-  .heart { color: var(--accent-text); padding: 3px; }
-  .page-label { color: var(--accent-text); font-size: var(--font-caption); margin-bottom: 3px; }
-  .mix-source { color: var(--accent-text); font-size: var(--font-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .page-row { display: flex; align-items: center; gap: .75rem; margin-bottom: 10px; font-size: var(--font-caption); }
+  .title { position: relative; font: var(--type-title-medium); font-weight: var(--weight-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .artist { color: var(--glass-on-surface-variant); font: var(--type-body-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .likes { color: var(--glass-on-surface-variant); font: var(--type-body-medium); }
+  .heart { color: var(--glass-on-action); padding: 3px; }
+  .page-label { color: var(--glass-on-action); font: var(--type-body-small); margin-bottom: 3px; }
+  .mix-source { color: var(--glass-on-action); font: var(--type-body-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-row { display: flex; align-items: center; gap: .75rem; margin-bottom: 10px; font: var(--type-body-small); }
   .page-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .page-row button { flex-shrink: 0; padding: 4px; color: var(--accent-text); }
+  .page-row button { flex-shrink: 0; padding: 4px; color: var(--glass-on-action); }
   .progress { height: var(--target-size); width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
-  .rail { width: 100%; height: 3px; border-radius: 4px; background: var(--border); overflow: hidden; }
-  .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--accent-text); border-radius: inherit; transition: transform 1s linear; }
+  .rail { width: 100%; height: 4px; border-radius: var(--shape-full); background: var(--color-outline-variant); overflow: hidden; }
+  .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--glass-on-action); border-radius: inherit; transition: transform 1s linear; }
   .fill.seeking { transition: none; }
-  .controls { display: flex; gap: .75rem; justify-content: center; align-items: center; padding: 9px 0 21px; }
+  .controls { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: center; align-items: center; padding: 9px 0 21px; }
   .controls button { width: 34px; height: 34px; }
-  .controls .toggle { width: 34px; height: 34px; background: var(--accent); color: var(--on-accent); border-radius: 50%; }
-  .controls .toggle:hover:not(:disabled), .pill button:hover:not(:disabled) { background: var(--accent-hover); }
-  .controls .toggle:active:not(:disabled), .pill button:active:not(:disabled) { background: var(--accent-active); }
-  .controls .toggle:disabled, .pill button:disabled { background: var(--surface-raised); color: var(--text-secondary); }
-  .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .controls .toggle { --state-color: var(--color-on-primary); width: 40px; height: 40px; background: var(--color-primary); color: var(--color-on-primary); border-radius: 50%; }
+  .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid var(--color-outline-variant); display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .footer .peer-info { flex: 1; display: inline-flex; align-items: center; gap: 8px; }
   .footer .peer-info[hidden] { display: none; }
-  .footer .peer-info > svg { color: var(--success); }
+  .footer .peer-info > svg { color: var(--color-success); }
   .footer .peer-info span { flex: 1; }
   .footer > button:only-of-type { margin-left: auto; }
   .footer button { padding: 3px; }
-  .open-tab { font-size: var(--font-caption); color: var(--accent-text); display: flex; margin: 0 auto 10px; }
-  .notice { color: var(--text-secondary); font-size: var(--font-caption); margin: 0 0 12px; }
-  .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add { display: flex; width: 100%; color: var(--accent-text); border: 1px solid var(--border); margin: 8px 0 14px; padding: 9px; }
+  .open-tab { font: var(--type-body-small); color: var(--glass-on-action); display: flex; margin: 0 auto 10px; }
+  .notice { color: var(--glass-on-surface-variant); font: var(--type-body-small); margin: 0 0 12px; }
+  .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add { display: flex; width: 100%; color: var(--glass-on-action); border: 1px solid var(--color-outline-variant); margin: 8px 0 14px; padding: 9px; }
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
-  .pill button { width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--on-accent); flex-shrink: 0; }
+  .pill > button:first-child { --state-color: var(--color-on-primary); width: 32px; height: 32px; border-radius: 50%; background: var(--color-primary); color: var(--color-on-primary); flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
   .pill-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pill .pill-close { width: var(--target-size); height: var(--target-size); background: transparent; color: inherit; font-size: 1.125rem; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
-  .pill .pill-close:hover:not(:disabled) { background: var(--surface-hover); }
-  .pill .pill-close:active:not(:disabled) { background: var(--surface-active); }
+  .pill .pill-close { width: var(--target-size); height: var(--target-size); background: transparent; color: inherit; font-size: 1.125rem; opacity: 0; transition: opacity var(--duration-short-2) var(--ease-emphasized-decelerate); }
   .pill:hover .pill-close, .pill:focus-within .pill-close { opacity: 1; }
-  .close-menu, .close-toast { position: fixed; color: var(--text); background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: 0 8px 32px var(--shadow); font: var(--font-body)/var(--line-height) var(--font-system); }
+  .close-menu { position: fixed; color: var(--glass-on-surface); --glass-surface: var(--color-surface-container-high); border: 1px solid var(--color-outline-variant); border-radius: var(--shape-medium); font: var(--type-body-medium); }
   .close-menu { z-index: 2; width: min(250px, calc(100vw - 24px)); padding: 5px; }
   .close-menu button { display: flex; justify-content: flex-start; width: 100%; padding: 10px; text-align: left; }
-  .close-toast { right: 16px; bottom: 16px; max-width: calc(100vw - 32px); padding: 8px 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
-  .close-toast button { color: var(--accent-text); flex-shrink: 0; }
+  .close-toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); padding: 8px 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
+  .close-toast button { flex-shrink: 0; }
+  .close-toast .snackbar-message { min-width: 0; overflow-wrap: anywhere; }
+  :is(.close-menu, .close-toast):not([hidden]) ~ .completion-snackbar { display: none; }
   @media (any-hover: none), (pointer: coarse) { .pill .pill-close { opacity: 1; } }
-  .player.minimized { border-radius: 28px; }
+  .player.minimized { border-radius: var(--shape-full); }
   .minimized .header, .minimized .body, .minimized .footer { display: none; }
   .minimized .pill { display: flex; }
   .dragging .header, .dragging .pill { cursor: grabbing; }
+  .player.dragging { --glass-blur: 12px; }
   .crossfade-old { position: absolute; inset: 0; pointer-events: none; }
   .icon-old { position: absolute; }
   .drag-shield { position: absolute; width: 100vw; height: 100vh; z-index: 1; background: transparent; cursor: grabbing; touch-action: none; }
   @media (prefers-reduced-motion: reduce) {
     button { transition: none; }
-    button:active:not(:disabled) { transform: none; }
-    button::after { transition-duration: 60ms; }
     .fill { transition: none; }
   }
-  @media (pointer: coarse) { button, .progress { min-width: 44px; min-height: 44px; } .controls { flex-wrap: wrap; } .pill { flex-wrap: wrap; } }
+  @media (pointer: coarse) { button, .progress { min-width: 48px; min-height: 48px; } .controls { flex-wrap: wrap; } .pill { flex-wrap: wrap; } }
   [hidden] { display: none !important; }
 `));
 root.adoptedStyleSheets = [style];
@@ -147,8 +144,8 @@ function icon(name: keyof typeof paths): SVGSVGElement {
   return svg;
 }
 
-function button(label: string, action: () => void, name?: keyof typeof paths, className = ""): HTMLButtonElement {
-  const node = element("button", className);
+function button(label: string, action: () => void, name?: keyof typeof paths, className = "text"): HTMLButtonElement {
+  const node = element("button", `state-layer ${className}`);
   node.type = "button";
   node.title = label;
   node.setAttribute("aria-label", label);
@@ -169,7 +166,7 @@ let reconnectDelay = 500;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let dragging = false;
 let deferredLayout: DOMRect | undefined;
-let deferredResult = false;
+let deferredResult: { text: string; completed: boolean } | undefined;
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const animations = new Map<Element, Animation>();
 let localUiPending: OverlayUi | undefined;
@@ -192,7 +189,7 @@ function animateElement(node: HTMLElement | SVGElement, frames: Keyframe[], dura
   if (typeof node.animate !== "function") return;
   const reduced = motionPreference.matches;
   const animation = node.animate(reduced ? frames.map(frame => ({ opacity: frame.opacity ?? 1 })) : frames,
-    { duration: reduced ? Math.min(80, duration) : duration, delay: reduced ? 0 : delay, easing, fill: "backwards" });
+    { duration: reduced ? Math.min(motion.reduced, duration) : duration, delay: reduced ? 0 : delay, easing, fill: "backwards" });
   animations.set(node, animation);
   animation.onfinish = () => { if (animations.get(node) === animation) animations.delete(node); };
 }
@@ -236,7 +233,7 @@ function togglePlayback(): void {
   else requestPlayback();
 }
 
-const player = element("section", "player");
+const player = element("section", "player glass");
 player.hidden = true;
 player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
 const header = element("div", "header");
@@ -311,7 +308,7 @@ progress.addEventListener("keydown", event => {
 const controls = element("div", "controls");
 controls.setAttribute("role", "group");
 controls.setAttribute("aria-label", "TC Jukebox の再生操作");
-const toggle = button("再生", togglePlayback, "play", "toggle");
+const toggle = button("再生", togglePlayback, "play", "toggle filled");
 const previous = button("前へ", () => command("prev"), "prev");
 const next = button("次へ", () => command("next"), "next");
 controls.append(previous, toggle, next);
@@ -333,6 +330,7 @@ const openPlayerTab = button("プレーヤーのタブを開く", () => {
 }, undefined, "open-tab");
 const empty = button("ダッシュボードで曲を追加", () => send({ type: "open-dashboard" }), undefined, "empty");
 const result = element("p", "notice");
+const completion = createSnackbar();
 result.hidden = true;
 result.setAttribute("role", "status");
 const add = button("＋ この曲を追加", () => {
@@ -354,7 +352,7 @@ const pill = element("div", "pill");
 pill.tabIndex = 0;
 pill.setAttribute("role", "button");
 pill.setAttribute("aria-label", "ミニプレーヤーを展開");
-const pillToggle = button("再生", togglePlayback, "play");
+const pillToggle = button("再生", togglePlayback, "play", "filled");
 pillToggle.addEventListener("click", event => event.stopPropagation());
 const pillTitle = element("span", "pill-title");
 pillTitle.id = "minimized-track-title";
@@ -384,7 +382,7 @@ player.append(header, pill, body, footer);
 const dragShield = element("div", "drag-shield");
 dragShield.hidden = true;
 dragShield.setAttribute("aria-hidden", "true");
-const closeMenu = element("div", "close-menu");
+const closeMenu = element("div", "close-menu glass");
 closeMenu.id = "close-menu";
 closeMenu.hidden = true;
 closeMenu.setAttribute("role", "menu");
@@ -399,13 +397,14 @@ for (const trigger of [headerClose, pillClose]) {
   trigger.setAttribute("aria-controls", closeMenu.id);
   trigger.setAttribute("aria-expanded", "false");
 }
-const closeToast = element("div", "close-toast");
+const closeToast = element("div", "close-toast glass snackbar");
 closeToast.hidden = true;
 closeToast.setAttribute("role", "status");
-const toastText = element("span", "", "ミニプレーヤーを閉じました");
+closeToast.setAttribute("aria-live", "polite");
+const toastText = element("span", "snackbar-message", "ミニプレーヤーを閉じました");
 const undoButton = button("元に戻す", undoOverlayHide);
 closeToast.append(toastText, undoButton);
-root.append(player, dragShield, closeMenu, closeToast);
+root.append(player, dragShield, closeMenu, closeToast, completion.element);
 document.documentElement.append(host);
 
 function openCloseMenu(trigger: HTMLButtonElement): void {
@@ -547,7 +546,7 @@ function updateVisibility(visible: boolean): void {
   };
   const animation = animations.get(player);
   if (animation) animation.onfinish = () => { animations.delete(player); finish(); };
-  hideTimer = setTimeout(finish, motionPreference.matches ? 80 : motion.duration);
+  hideTimer = setTimeout(finish, motionPreference.matches ? motion.reduced : motion.duration);
 }
 
 function currentPosition(): number {
@@ -602,7 +601,7 @@ function setMinimized(minimized: boolean): void {
   positionHost(false, true, { x: right ? first.right - last.width : first.left, y: bottom ? first.bottom - last.height : first.top });
   flipPlayer(first, right, bottom);
   if (!minimized) {
-    for (const content of [header, body, footer]) animateElement(content, [{ opacity: 0 }, { opacity: 1 }], 160, 60);
+    for (const content of [header, body, footer]) animateElement(content, [{ opacity: 0 }, { opacity: 1 }], motion.fade, motion.stagger);
     header.querySelector<HTMLButtonElement>('[aria-label="最小化"]')?.focus({ preventScroll: true });
   } else pill.focus({ preventScroll: true });
   saveUi();
@@ -622,24 +621,30 @@ function animateHeart(node: HTMLElement): void {
   animateElement(node, [{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.25)", opacity: 1, offset: .45 }, { transform: "scale(1)", opacity: 1 }]);
 }
 
-function showResult(text: string): void {
+function paintResult(text: string, completed: boolean): void {
+  result.textContent = completed ? "" : text;
+  result.hidden = completed;
+  if (completed) completion.show(text);
+  else completion.dismiss();
+  animateElement(completed ? completion.element : result, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]);
+}
+
+function showResult(text: string, completed = false): void {
   if (gesture) {
     deferredLayout ??= player.getBoundingClientRect();
-    result.textContent = text;
-    deferredResult = true;
+    if (!completed) result.textContent = text;
+    deferredResult = { text, completed };
     return;
   }
   const first = player.getBoundingClientRect();
-  result.textContent = text;
-  result.hidden = false;
-  animateElement(result, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]);
+  paintResult(text, completed);
   positionHost(true, true);
   flipPlayer(first);
 }
 
 function fadeOld(node: HTMLElement | SVGElement): void {
   node.setAttribute("aria-hidden", "true");
-  animateElement(node, [{ opacity: 1 }, { opacity: 0 }], 160);
+  animateElement(node, [{ opacity: 1 }, { opacity: 0 }], motion.fade);
   const animation = animations.get(node);
   if (animation) animation.onfinish = () => { animations.delete(node); node.remove(); };
   else node.remove();
@@ -738,11 +743,11 @@ function render(): void {
       details.append(outgoing);
       fadeOld(outgoing);
     }
-    animateElement(image, [{ opacity: 0 }, { opacity: 1 }], 160);
+    animateElement(image, [{ opacity: 0 }, { opacity: 1 }], motion.fade);
     // The outgoing title overlays the incoming text while their opacity changes.
     const incoming = element("span", "", displayed?.title || "");
     title.replaceChildren(incoming);
-    animateElement(incoming, [{ opacity: 0 }, { opacity: 1 }], 160);
+    animateElement(incoming, [{ opacity: 0 }, { opacity: 1 }], motion.fade);
   }
   displayedTrack = trackKey;
   const label = state.playing ? "一時停止" : "再生";
@@ -868,9 +873,8 @@ function finishDrag(event?: PointerEvent): void {
   host.style.willChange = "";
   host.style.transform = "";
   if (deferredResult) {
-    deferredResult = false;
-    result.hidden = false;
-    animateElement(result, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]);
+    paintResult(deferredResult.text, deferredResult.completed);
+    deferredResult = undefined;
   }
   if ((moved || pendingLayout) && ui) {
     host.style.setProperty("left", `${ui.x}px`, "important");
@@ -967,7 +971,7 @@ function receive(message: OverlayOutbound): void {
     return;
   }
   if (message.type === "overlay-result") {
-    showResult(message.ok ? "ライブラリを更新しました" : message.error);
+    showResult(message.ok ? "ライブラリを更新しました" : message.error, message.ok);
     return;
   }
   if (message.type !== "state" || !message.state) return;
