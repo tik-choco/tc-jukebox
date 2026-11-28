@@ -190,9 +190,17 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 - 新しく作ったプレーヤータブでは、再生要求から 2.5 秒たっても `youtube.js` の再生報告がない場合に限り、最初の 1 回だけタブをアクティブにする。再生開始を確認したら、ミニプレーヤーの `sender.tab.id`、またはポップアップ操作時のアクティブタブに戻す。確認できない場合も元のタブへ戻し、`needsGesture` を表示する。
 - ミニプレーヤーとポップアップの「プレーヤーのタブを開く」は所有する YouTube タブを前面にする。タブの作成・更新・削除には既存の API を使い、`tabs` 権限は要求しない。
 - サイドパネルで YouTube 側の埋め込み不可エラーが発生したら、YouTube 視聴タブで再生する。`youtubeId` がない曲は、埋め込みの前に `shared/youtube-search.ts` で検索する。解決できない場合は視聴タブ方式の検索ページを開き、`youtube.ts` の `yt-resolved` を待つ。検索ページで 10 秒以内に解決しなければ次の曲へ進む。
-- 再生完了イベントで再生回数を加算し、次の曲へ進む。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
+- 視聴タブの `yt-ended`、埋め込みの終了、offscreen のローカル音声の終了を background で処理する。再生完了の記録後、スリープタイマーの停止を優先し、リピート設定に従って同じ曲・次の曲・キュー先頭への移動、または停止を選ぶ。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
 - おすすめ曲を最後まで再生したら、ライブラリに追加 (plays=1, liked=false, shared=settings.shareByDefault)。
 - 自動再生がブロックされ、一時的なタブ表示でも再生できなければ `needsGesture=true` とする。「▶ 再生」の案内とプレーヤータブを開く操作を表示する。
+
+### キューの編集と再生設定
+
+- キューの読み取り・挿入・削除・移動・消去を background が受け付ける。送信元と入力を検証し、現在の項目とインデックスの整合性を保つ。500 曲を上限とし、同じ曲の複数回の挿入を許す。GLOBAL の AI 試聴は独立した試聴経路で扱う。
+- 詳細なキューはサイドパネルとダッシュボードのキュー画面で使う。ミニプレーヤーは `PlayerView` の再生状態とキューの概要で操作を表示する。
+- リピートとシャッフルの設定は `chrome.storage.local` に保存する。シャッフル中のキューでは元の順序を保持し、同一曲が複数ある場合も項目ごとに順序を復元する。
+- スリープタイマーは background が管理し、`chrome.alarms` とセッションストレージで service worker の再起動をまたいで復元する。期限や曲の終了に達したら現在の再生先を一時停止する。[Chrome の Alarms API](https://developer.chrome.com/docs/extensions/reference/api/alarms)
+- ページ内ショートカットはダッシュボードとサイドパネルで使う。編集可能な要素にフォーカスしているときや `Alt`・`Ctrl`・`Meta` を伴うキー入力は処理対象外とする。
 
 ## Spotify (src/shared/spotify.ts)
 
@@ -300,7 +308,7 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 | `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `autoImport` の既定は `false`、`aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `settingsUpdatedAt` | バックアップ対象の設定が変更された時刻 |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
-| `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>` |
+| `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained?, queueOrder? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>`。`queueOrder` はシャッフル前の各項目の位置 |
 | `overlayUiDefault` | `{ x, y, minimized }`。最後に確定した位置・最小化。状態のないタブの初期値に使う。旧 `overlayUi` から移行する |
 | `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない |
 | `migrations.anonShareV2` | 全曲の shared と settings.shareByDefault を false に戻す適用済みフラグ。旧 anonShareV1 の自動共有を取り消す |

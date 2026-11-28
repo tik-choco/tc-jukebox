@@ -43,7 +43,7 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 | `storage` | ライブラリ・評価・プレイリスト・設定・同意の記録を端末内に保存するため。 |
 | `offscreen` | WebRTC による P2P 通信は service worker で使えないため、通信用の offscreen document を作るため。 |
 | `identity` | 任意の Spotify 連携で、OAuth（PKCE）のログイン画面を開くため（`chrome.identity.launchWebAuthFlow`）。 |
-| `alarms` | 曲の情報の補完や P2P の再接続などを、一定間隔で再開するため。 |
+| `alarms` | 曲の情報の補完や P2P の再接続などを一定間隔で再開し、スリープタイマーの期限に再生を一時停止するため。 |
 | `sidePanel` | サイドパネルに YouTube の公式埋め込みプレーヤーを表示して再生するため。 |
 | `declarativeNetRequestWithHostAccess` | 拡張機能が開くサイドパネルの YouTube 埋め込みにだけ Referer（本プロジェクトの URL）を付けるため。付けないと埋め込みがエラー 153 で再生できない。他のサイトの通信には触れない。 |
 | `activeTab` | ツールバーのメニューを開いたとき、そのタブのサイト名を取得して「このサイトでミニプレーヤーを表示」を切り替えるため。 |

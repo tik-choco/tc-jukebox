@@ -104,6 +104,40 @@ async function verifyDialog(sessionId, scheme) {
   await until(() => run(sessionId, `!document.querySelector('dialog[open]') && document.activeElement === ${opener}`), "Escape and focus restoration");
 }
 
+async function captureQueue(origin, scheme) {
+  const dashboard = await openPage(`${origin}/dashboard.html`, 1280, 900, scheme);
+  const { sessionId } = dashboard;
+  try {
+    const tracks = ["静かな午後", "夜の散歩", "朝の光"].map((title, index) => ({
+      id: `yt:dummyVid00${index + 1}`, youtubeId: `dummyVid00${index + 1}`, title,
+      artist: "ローカルの表示用アーティスト", tags: [],
+    }));
+    const reply = await run(sessionId, `(async () => {
+      const send = message => chrome.runtime.sendMessage({ target: 'background', ...message });
+      const existing = await send({ type: 'queue-state' });
+      return existing?.queue?.length ? existing : send({ type: 'queue-add', tracks: ${JSON.stringify(tracks)} });
+    })()`);
+    assert.equal(reply?.ok, true, reply?.error);
+    const trigger = `document.querySelector('.dashboard-player-bar button[aria-label="再生キューを開く"]')`;
+    const dialog = `document.querySelector('dialog[open][aria-label="再生キュー"]')`;
+    await until(() => run(sessionId, `!!${trigger} && !${trigger}.disabled`), "queue button");
+    await run(sessionId, `${trigger}.focus(); ${trigger}.click()`);
+    await until(() => run(sessionId, `!!${dialog}?.textContent.includes('夜の散歩')`), "populated playback queue");
+    const orderAt = index => `${dialog}.querySelectorAll('[data-action="select"]')[${index}]`;
+    await run(sessionId, `${dialog}.querySelector('[data-action="up"][data-index="2"]').click()`);
+    await until(() => run(sessionId, `${orderAt(1)}?.textContent.startsWith('朝の光')`), "moving a track up");
+    assert.equal(await run(sessionId, `${orderAt(0)}?.getAttribute('aria-current')`), "true");
+    await run(sessionId, `${dialog}.querySelector('[data-action="down"][data-index="1"]').click()`);
+    await until(() => run(sessionId, `${orderAt(1)}?.textContent.startsWith('夜の散歩')`), "restoring queue order");
+    await verifyGlass(sessionId, 'dialog[open][aria-label="再生キュー"]');
+    await capture(sessionId, "dashboard-queue", scheme, true);
+    await verifyWidth(sessionId, 320, "queue");
+    await capture(sessionId, "dashboard-queue-compact", scheme, true);
+  } finally {
+    await call("Target.closeTarget", { targetId: dashboard.targetId });
+  }
+}
+
 async function verifyAccessibility(sessionId, scheme) {
   await call("Emulation.setEmulatedMedia", { features: [
     { name: "prefers-color-scheme", value: scheme }, { name: "prefers-contrast", value: "more" },
@@ -206,6 +240,7 @@ try {
     await captureOverlayFixtures({ call, run, capture, screenSize, extension, scheme });
     await capturePlaybackFixtures({ call, run, capture, screenSize, extension, origin, output, scheme, popupData });
   }
+  for (const scheme of ["light", "dark"]) await captureQueue(origin, scheme);
   console.log("Responsive widths verified: dashboard 640px / 320px, popup and panel 320px");
   console.log("High contrast and 48px touch targets verified in all three extension surfaces");
   console.log("Brand variants, accessible headings and theme gradient colors verified");
@@ -213,6 +248,7 @@ try {
   console.log("Glass verified on sidebar, open dialog, menu and undo snackbar; real overlay captured on 3 local backgrounds and with reduced transparency");
   console.log("Playback lighting captured on all four surfaces with 3 generated local artworks in both themes; accessibility media and compact/preview player bar verified");
   console.log("Player state route, single-request artwork reuse, 48px touch playback controls, invalid/missing artwork suppression and 960/800/640/320px measured player-bar clearance verified");
+  console.log("Playback queue populated through background messaging and captured at 1280px and 320px in both themes");
   console.log(`Saved ${screenshotCount} screenshots to ${output}`);
 } finally {
   await call("Browser.close").catch(() => browser.kill());
