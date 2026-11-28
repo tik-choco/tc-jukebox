@@ -214,7 +214,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 background が更新を直列化し、更新時刻は前回より進める。削除では `items` からレコードを除き、`deleted[id]` に墓標時刻を記録する。墓標は 90 日で失効し、worker 起動時・更新時・既存の定期アラームで掃除する。期限切れの墓標を実際に掃除した時は、掃除時刻の 90 日前に 1 ミリ秒を足した値まで `prunedBefore` を進める。旧形式で境界が無い場合は 0 とする。復元は返却したスナップショットと墓標時刻が必要で、同じ ID を復元して `updatedAt` を墓標より進める。
 
-将来の mistvault 同期で使う `mergePlaylists(local, remote)` は、手元の `items` に無く、`updatedAt < local.prunedBefore` の受信項目を除外する。同じ ID では時刻が新しいものを採用し、同時刻なら墓標を優先する。同時刻の項目同士はキー順を正規化した JSON の辞書順で決める。結果は両方の境界の最大値を保持する。現在のプレイリスト機能はローカルで動作する。
+mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `items` に無く、`updatedAt < local.prunedBefore` の受信項目を除外する。同じ ID では時刻が新しいものを採用し、同時刻なら墓標を優先する。同時刻の項目同士はキー順を正規化した JSON の辞書順で決める。結果は両方の境界の最大値を保持する。
 
 | メッセージ (`target: "background"`) | ペイロード |
 |---|---|
@@ -232,6 +232,15 @@ background が更新を直列化し、更新時刻は前回より進める。削
 
 `playlist:<id>` は現在の再生先にスナップショットのキューを渡す。プレーヤーに再生元の名前を配信し、曲の編集はプレイリストとキューに同時に保存する。削除された再生中の曲は、変更前のキューで最初に残っている後続曲の直前に保持する。後続曲が全て消えた場合は末尾に保持する。シャッフル中の追加・削除は残った曲の再生順を保ち、明示的な並べ替えは新しい曲順を適用する。プレイリスト自体を削除した場合はキューと再生位置を保持し、名前の表示を解除する。
 
+## 暗号化バックアップと端末間同期
+
+- `@tik-choco/mistvault@0.3.0` のコントローラは offscreen document に置き、既定はオフ。background が `chrome.storage.local` のスナップショット取得、適用、変更通知をメッセージで処理する。ローカル変更の通知ポートと 60 秒ごとの復元確認は同期が有効な間だけ動作する。スナップショットの取得後にローカルで変わったレコードを background のリビジョン照合で保護する。
+- `tc-jukebox/v1` はライブラリ (評価、再生とスキップ回数、共有、フレンド非表示、追加日時、別名キーを含む)、プレイリスト、曲のスナップショット付きミックス、ミニプレーヤーの表示・開発者向け表示の設定に限定する。ミックスは参加メンバーの公開識別子を参照として持つ。受信 JSON は型、サイズ、曲、ID、時刻を検証してから適用する。
+- DID の秘密鍵、フレンドのペア鍵と招待の秘密値、AI キーや接続設定、Spotify のトークン、キャッシュ、ピア情報、表示名、音量、ミニプレーヤーの位置、保管庫のコードはバックアップ対象外。mistvault はコードとルーム設定を拡張機能オリジンの `localStorage` に保存する。コードの取り込みと表示はダッシュボードと offscreen 間の同一オリジンの `BroadcastChannel` で一時的に扱い、background、ログ、`chrome.storage` に渡さない。
+- ライブラリは `trackKeys` の主キーごとの `updatedAt` と `libraryDeleted` の削除時刻を比較する。`updatedAt` はスナップショットに含む項目の変更時に進める。90 日を超えた墓標と、20,000 件を超えた分の最も古い墓標を整理すると `libraryPrunedBefore` が進む。同期時は手元に無く、境界より古い曲の復活を防ぐ。プレイリストとミックスも `items`、`deleted`、`prunedBefore` を持つ。同時刻では墓標、同時刻のレコード同士では正規化した JSON の辞書順を優先する。同期する設定も更新時刻で比較する。
+- `createMistVaultTransport` はルームごとに mistseed の単一ノードの新しい共有ハンドルを受け取る。mistlib のノードストレージを使う `storageAdd` / `storageGet` が扱う本体は暗号化済み。mistl の「Storage → 分散保管庫」で設定画面に表示されたルームを登録する (`mistl escrow rooms add <room>`)。mistl の再起動と外部接続が必要。コードの所持者は保管庫を読み書きできるため、安全に保管する。 [mistl の分散保管庫の設定](https://github.com/tik-choco/mistl/blob/main/docs/escrow.md)
+- 添付ファイルは拡張機能オリジンの IndexedDB `tc-jukebox-parts` に置く。`f:` と SHA-256 の 16 進表記を連結した ID を使い、書き込み時に内容と照合する。`put` が返す ID と実サイズをアプリデータに参照として追加すると、`list` を通じて同期対象にできる。第 1 段階では参照は 0 件。
+
 ## AI タグ付けと動画タイトル補助
 
 - `background/ai-queue.ts` はメタ情報補完済み (`metaCheckedAt`) の曲を最大 10 曲ずつ、1 リクエストずつ処理する。タグが 3 個未満か、`lookupGenre` で引けるタグがない曲が対象。新規追加、定期補完、AI の設定、手動操作で処理を再開する。直近 1 時間に最大 60 リクエストとし、再試行も送信前に記録する。
@@ -246,13 +255,15 @@ background が更新を直列化し、更新時刻は前回より進める。削
 | キー | 型 |
 |---|---|
 | `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は音楽サイトからの手動追加・自動取り込み元 |
+| `libraryDeleted` | 主曲キーから削除時刻への対応。ライブラリの `updatedAt` と比較して復元時に使う |
+| `libraryPrunedBefore` | ライブラリの墓標整理後に古い曲の復活を防ぐ境界。旧データの既定値は `0` |
 | `peers` | `Record<string, PeerState>` (7 日で失効) |
 | `friendState` | 表示用のフレンド・招待・申請・解除・受信ライブラリ。秘密値とペア鍵は offscreen のオリジン `localStorage` に保存する |
-| `mixes` | ミックス ID、表示名、任意の説明、参加メンバー、再生順の曲キー、作成日時、AI 選曲の有無 |
-| `mixTracks` | ミックス ID ごとの指定曲数と、曲キーから保存時の再生用メタデータへの対応 |
+| `mixStore` | ミックス ID ごとの `items`、`deleted`、`prunedBefore`。項目は更新日時と再生用の曲のスナップショットを含む。旧 `mixes` / `mixTracks` から移行し、既存処理向けに互換形式も保持する |
 | `playlists` | UUID ごとのプレイリスト本体 `items`、削除時刻 `deleted`、墓標掃除の境界 `prunedBefore` |
 | `recommendations` | `Recommendation[]` |
 | `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
+| `settingsUpdatedAt` | バックアップ対象の設定が変更された時刻 |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
 | `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>` |
 | `overlayUiDefault` | `{ x, y, minimized }`。最後に確定した位置・最小化。状態のないタブの初期値に使う。旧 `overlayUi` から移行する |
