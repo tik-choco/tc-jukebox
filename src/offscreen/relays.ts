@@ -5,9 +5,15 @@ export const FALLBACK_RELAYS = [
   "wss://relay.primal.net",
 ];
 const MAX_RELAYS = 16;
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1"]);
+
+function isAllowedRelay(url: URL): boolean {
+  if (url.protocol === "wss:") return true;
+  return url.protocol === "ws:" && LOOPBACK_HOSTS.has(url.hostname);
+}
 
 /**
- * リレー URL の配列から有効な wss:// URL のみを抽出し、重複を除去して最大 16 件を返す。
+ * リレー URL の配列から有効な wss:// またはループバック (localhost / 127.0.0.1) の ws:// URL を抽出し、重複を除去して最大 16 件を返す。
  */
 export function filterRelays(list: unknown): string[] {
   if (!Array.isArray(list)) return [];
@@ -21,7 +27,7 @@ export function filterRelays(list: unknown): string[] {
     } catch {
       continue;
     }
-    if (url.protocol !== "wss:") continue;
+    if (!isAllowedRelay(url)) continue;
     // 末尾スラッシュの有無による差異を同一リレーとして扱う
     const key = url.href.replace(/\/+$/, "");
     if (seen.has(key)) continue;
@@ -33,7 +39,7 @@ export function filterRelays(list: unknown): string[] {
 }
 
 /**
- * リレー一覧を取得し、利用可能な wss:// リレー配列を返す。失敗時や空結果時は既定リストのコピーを返す。
+ * リレー一覧を取得し、利用可能なリレー URL (wss:// およびループバック ws://) の配列を返す。失敗時や空結果時は既定リストのコピーを返す。
  */
 export async function resolveRelays(
   fetchImpl: typeof fetch = fetch,

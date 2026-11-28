@@ -14,9 +14,13 @@ describe("filterRelays", () => {
     expect(filterRelays({ relays: ["wss://relay.example.com"] })).toEqual([]);
   });
 
-  it("ws:// や不正値・非文字列を除外し wss:// のみを残す", () => {
+  it("wss:// とループバック ws:// のみを残し、リモート ws://・[::1]・不正値・非文字列を除外する", () => {
     const input = [
       "ws://localhost:7447",
+      "ws://127.0.0.1:7777",
+      "ws://example.com",
+      "ws://localhost.example.com",
+      "ws://[::1]:7447",
       "http://example.com",
       "https://example.com",
       "not-a-url",
@@ -28,6 +32,8 @@ describe("filterRelays", () => {
       "wss://relay.primal.net/ws",
     ];
     expect(filterRelays(input)).toEqual([
+      "ws://localhost:7447",
+      "ws://127.0.0.1:7777",
       "wss://nostr.fediverse.jp",
       "wss://relay.primal.net/ws",
     ]);
@@ -57,16 +63,18 @@ describe("filterRelays", () => {
 });
 
 describe("resolveRelays", () => {
-  it("正常取得時は wss:// のみに絞って返す", async () => {
+  it("正常取得時は wss:// とループバック ws:// に絞って返す", async () => {
     const fakeFetch = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify([
         "ws://localhost:7447",
+        "ws://example.com:7447",
         "wss://nostr.fediverse.jp",
         "wss://relay.primal.net",
       ]), { status: 200 }),
     );
     const result = await resolveRelays(fakeFetch);
     expect(result).toEqual([
+      "ws://localhost:7447",
       "wss://nostr.fediverse.jp",
       "wss://relay.primal.net",
     ]);
@@ -106,7 +114,7 @@ describe("resolveRelays", () => {
 
   it("フィルタ後 0 件のときは FALLBACK_RELAYS のコピーを返す", async () => {
     const fakeFetch = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify(["ws://localhost:7447"]), { status: 200 }),
+      new Response(JSON.stringify(["ws://example.com:7447"]), { status: 200 }),
     );
     const result = await resolveRelays(fakeFetch);
     expect(result).toEqual(FALLBACK_RELAYS);

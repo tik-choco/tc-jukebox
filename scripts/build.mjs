@@ -59,7 +59,7 @@ async function finishBuild() {
 
 async function validateDist() {
   const manifest = JSON.parse(await readFile(resolve(dist, "manifest.json"), "utf8"));
-  const expectedCsp = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss:";
+  const expectedCsp = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss: ws://localhost:* ws://127.0.0.1:*";
   if (manifest.manifest_version !== 3 || manifest.background?.type !== "module" ||
       manifest.options_page !== "dashboard.html" || !manifest.action || "default_popup" in manifest.action ||
       manifest.content_security_policy?.extension_pages !== expectedCsp) {

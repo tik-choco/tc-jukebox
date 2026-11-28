@@ -26,7 +26,7 @@
 ```
 
 - MV3 の service worker では WebRTC が使えないため、MistNode は offscreen document に置く (拡張機能内で 1 つだけ)。
-- シグナリングの relays は `relays.json` を取得して `wss://` のみに絞って渡す (CSP のため `ws://` ローカルリレーは除外、取得失敗時は既定 3 件)。
+- シグナリングの relays は `relays.json` を取得して `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` に絞って渡す。CSP もこの範囲だけ許可 (取得失敗時は既定 3 件)。
 - dashboard.html (拡張機能アイコンのクリックで開く) でライブラリ・おすすめ・ピア・好みマップ・設定を扱う。
 
 ## 定数 (src/core/constants.ts)
