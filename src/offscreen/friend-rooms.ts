@@ -1,0 +1,100 @@
+import { friendInviteDisplayKey } from "../shared/friends";
+import { deriveInviteRoom, derivePairRoom } from "./friend-protocol";
+import { createFriendExchangeKey, importFriendPairKey } from "./friend-crypto";
+import { FriendAdmission } from "./friend-admission";
+import type { Room, RequestRetry } from "./friend-store";
+
+const JOIN_TIMEOUT = 60_000;
+const MAX_REJOIN_DELAY = 60_000;
+
+export abstract class FriendRooms extends FriendAdmission {
+  protected readonly authenticated = new Map<string, string>();
+  protected readonly awaiting = new Map<string, number>();
+  protected readonly exchanges = new Map<string, Awaited<ReturnType<typeof createFriendExchangeKey>>>();
+  protected readonly requestRetries = new Map<string, RequestRetry>();
+  protected readonly rejectedRequests = new Map<string, string>();
+
+  protected abstract announce(room: Room, to?: string): Promise<void>;
+
+  protected async syncRooms(): Promise<void> {
+    if (this.stopped) return;
+    const wanted = new Map<string, Pick<Room, "kind" | "did">>();
+    this.saved.invites = this.saved.invites.filter(invite => {
+      if (invite.exp > this.now()) return true;
+      this.storage.removeItem(friendInviteDisplayKey(invite.id));
+      return false;
+    });
+    for (const item of this.saved.outgoing) if (item.status === "pending" && item.invite.exp <= this.now()) item.status = "expired";
+    for (const invite of this.saved.invites) wanted.set(await deriveInviteRoom(invite.secret), { kind: "invite", did: invite.id });
+    for (const item of this.saved.outgoing) if (item.status === "pending") wanted.set(await deriveInviteRoom(item.invite.secret), { kind: "outgoing", did: item.invite.secret });
+    for (const friend of this.saved.friends) wanted.set(await derivePairRoom(this.identity.did, friend.did, friend.pairKey), { kind: "friend", did: friend.did });
+    if (this.stopped) return;
+    for (const [id, room] of this.rooms) if (!wanted.has(id)) { this.close(room); this.rooms.delete(id); }
+    this.pending = this.pending.filter(item => wanted.get(item.room)?.kind === "invite");
+    for (const [id, kind] of wanted) {
+      let room = this.rooms.get(id);
+      if (!room) {
+        let key: CryptoKey | undefined;
+        if (kind.kind === "friend") {
+          const friend = this.saved.friends.find(friend => friend.did === kind.did)!;
+          key = await importFriendPairKey(friend.pairKey);
+        }
+        if (this.stopped) return;
+        const entry: Room = { id, ...kind, key, ready: false, generation: 0, arrivals: [], senders: new Map(), unsubscribe: () => {}, joinedAt: 0, readyAt: 0, retryAt: 0, retries: 0 };
+        entry.unsubscribe = this.manager.subscribe(id, (type, from, payload) => this.receive(entry, type, from, payload));
+        room = entry;
+        this.rooms.set(id, room);
+      }
+      if (!room.lease && this.now() >= room.retryAt) this.join(room);
+    }
+  }
+
+  protected join(room: Room): void {
+    const generation = ++room.generation;
+    room.joinedAt = this.now();
+    try {
+      const lease = this.manager.acquire(room.id);
+      room.lease = lease;
+      void Promise.resolve(lease.ready).then(() => this.enqueue(async () => {
+        if (this.stopped || room.generation !== generation || this.rooms.get(room.id) !== room) return;
+        room.ready = true;
+        room.readyAt = this.now();
+        await this.announce(room);
+      }), () => this.enqueue(async () => { if (room.generation === generation) this.disconnect(room); })).catch(() => {});
+    } catch { this.disconnect(room); }
+  }
+
+  protected disconnect(room: Room): void {
+    room.ready = false;
+    room.generation++;
+    const lease = room.lease;
+    room.lease = undefined;
+    room.retryAt = this.now() + Math.min(MAX_REJOIN_DELAY, 1000 * 2 ** Math.min(room.retries, 6));
+    room.retries++;
+    for (const [key, did] of this.authenticated) if (key.startsWith(`${room.id}\n`)) { this.authenticated.delete(key); this.awaiting.delete(did); }
+    lease?.release();
+    if (!this.stopped) this.emit();
+  }
+
+  protected close(room: Room): void {
+    this.exchanges.delete(room.id);
+    clearTimeout(this.requestRetries.get(room.id)?.timer);
+    this.requestRetries.delete(room.id);
+    for (const key of this.rejectedRequests.keys()) if (key.startsWith(`${room.id}\n`)) this.rejectedRequests.delete(key);
+    try { this.disconnect(room); }
+    finally { room.unsubscribe(); }
+  }
+
+  protected async pulse(): Promise<void> {
+    const expired = this.saved.invites.some(invite => invite.exp <= this.now()) || this.saved.outgoing.some(item => item.status === "pending" && item.invite.exp <= this.now());
+    for (const room of this.rooms.values()) {
+      if (!room.lease) continue;
+      if ((!room.ready && this.now() - room.joinedAt >= JOIN_TIMEOUT) ||
+          (room.ready && this.node.isRoomJoined?.(room.id) === false)) this.disconnect(room);
+      else if (room.ready && this.now() - room.readyAt >= JOIN_TIMEOUT) room.retries = 0;
+    }
+    await this.syncRooms();
+    for (const room of this.rooms.values()) if (room.ready) await this.announce(room);
+    if (expired) this.persist();
+  }
+}
