@@ -55,7 +55,7 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 | ホスト | 理由 |
 |---|---|
 | `https://www.youtube.com/*` | 再生用の YouTube タブの操作、ミニプレーヤーの表示、曲に対応する動画の検索。 |
-| `https://www.youtube-nocookie.com/*` | サイドパネルの YouTube 埋め込みに Referer を付ける declarativeNetRequest のルールのため。 |
+| `https://www.youtube-nocookie.com/*` | サイドパネルの YouTube 埋め込みに Referer を付ける declarativeNetRequest のルールと、拡張機能内の埋め込み音声の端末内解析のため。 |
 | `https://api.spotify.com/*` | 任意の Spotify 連携で上位曲を取得するため。 |
 | `https://accounts.spotify.com/*` | 任意の Spotify 連携のトークン取得・更新のため。 |
 | `https://itunes.apple.com/*` | 追加した曲の正式な曲名・アートワーク・長さ・ジャンルを補うため（iTunes Search API）。 |
@@ -129,3 +129,7 @@ AI 曲の GLOBAL 公開は既定オフで、自作の 12 MiB 以下の曲ごと�
 - すべてのサイトへのアクセスは任意の権限で、利用者が選んだときだけ要求する。
 - 歌詞は別途同意した場合だけ有効になり、ブラウザーには LRCLIB への権限だけを要求する。
 - 中央サーバーは無い。P2P の相手は他の利用者のブラウザー。
+
+## content_scripts
+
+`visualizer.js` は `https://www.youtube-nocookie.com/embed/*` に `all_frames: true` で配置します。YouTube のトップフレームは既存の `youtube.js` で background の `yt-observe` が拡張機能の再生用タブと認めた場合だけ解析用の接続を開始します。埋め込みフレームは ancestorOrigins の最上位がこの拡張機能の origin の場合だけ接続します。画面の購読中だけ captureStream で音声を端末内解析し、数値配列を最大 30 fps で渡します。録音・保存・外部送信はしません。権限は既存の host_permissions を使用します。

@@ -46,6 +46,7 @@ const bundles = [
   { ...base, plugins: [rawCss], format: "iife", entryPoints: {
     overlay: "src/content/overlay.ts",
     youtube: "src/content/youtube.ts",
+    visualizer: "src/content/visualizer.ts",
     nowplaying: "src/content/nowplaying.ts",
   } },
 ];

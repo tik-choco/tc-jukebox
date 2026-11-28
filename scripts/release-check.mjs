@@ -78,6 +78,16 @@ export async function runReleaseChecks({ root = projectRoot, write = console.log
     }
   }
   const manifest = distManifest ?? sourceManifest;
+  const analysisScripts = manifest?.content_scripts?.filter(script => script.js?.includes("visualizer.js")) ?? [];
+  if (analysisScripts.length || sourceManifest?.content_scripts?.some(script => script.js?.includes("visualizer.js"))) {
+    const expected = ["https://www.youtube-nocookie.com/embed/*"];
+    const valid = analysisScripts.length === 1 && analysisScripts[0].all_frames === true
+      && JSON.stringify(analysisScripts[0].matches) === JSON.stringify(expected)
+      && listing?.includes("visualizer.js") && listing?.includes("ancestorOrigins")
+      && !(manifest.permissions ?? []).some(permission => ["tabs", "tabCapture"].includes(permission))
+      && JSON.stringify(sourceManifest?.content_scripts) === JSON.stringify(distManifest?.content_scripts);
+    check("ビジュアライザー content script", Boolean(valid), "配置範囲・説明・既存権限を照合");
+  }
   for (const group of ["permissions", "host_permissions", "optional_host_permissions"]) {
     write(`${group} = ${JSON.stringify(manifest?.[group] ?? [])}`);
     for (const permission of manifest?.[group] ?? []) {

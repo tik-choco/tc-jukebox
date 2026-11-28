@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { until } from "./ui-cdp.mjs";
 import { captureLyricsFixtures } from "./ui-lyrics-screenshots.mjs";
+import { captureVisualizerFixtures } from "./ui-visualizer-screenshots.mjs";
 
 const artworkUrl = "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg";
 const track = { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "静かな午後 — ローカルのアートワーク", artist: "表示テストのアーティスト", tags: [], artwork: artworkUrl };
@@ -164,6 +165,7 @@ export async function capturePlaybackFixtures({ call, run, capture, screenSize, 
           }
           await screenSize(sessionId, width, 900);
           await captureLyricsFixtures({ run, capture, screenSize, sessionId, scheme, surface: "dashboard" });
+          await captureVisualizerFixtures({ call, run, capture, screenSize, sessionId, scheme });
           await run(sessionId, "fixtureUpdate({ preview: { title: 'ローカルの AI 曲', playing: true, loading: false }, current: undefined })");
           await until(() => run(sessionId, "document.querySelector('.dashboard-player-bar')?.textContent.includes('試聴')"), "Preview label");
           await capture(sessionId, "dashboard-player-bar-preview", scheme, true);

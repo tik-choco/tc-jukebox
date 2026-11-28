@@ -41,6 +41,21 @@ async function changeManifest(root, file, change) {
 }
 
 describe("release checks", () => {
+  it("checks visualizer content script scope and store documentation", async () => {
+    const root = await fixture();
+    const content = [{ matches: ["https://www.youtube-nocookie.com/embed/*"],
+      js: ["visualizer.js"], all_frames: true }];
+    for (const file of ["public/manifest.json", "dist/manifest.json"]) {
+      await changeManifest(root, file, manifest => { manifest.content_scripts = content; });
+    }
+    const listing = resolve(root, "docs/STORE_LISTING.md");
+    await writeFile(listing, (await readFile(listing, "utf8")) + "visualizer.js checks ancestorOrigins\n");
+    expect((await run(root)).ok).toBe(true);
+    await changeManifest(root, "dist/manifest.json", manifest => { manifest.content_scripts[0].matches.push("https://*/*"); });
+    expect(failed(await run(root))).toContain("ビジュアライザー content script");
+    await changeManifest(root, "dist/manifest.json", manifest => { manifest.content_scripts = []; });
+    expect(failed(await run(root))).toContain("ビジュアライザー content script");
+  });
   it("accepts production fixtures and reports archive size and permissions", async () => {
     const root = await fixture();
     await writeFile(resolve(root, "dist/background.js"), 'const text = `Function(${1})`; const url = "https://example.invalid/data"; fetch(url); // eval("dummy")');

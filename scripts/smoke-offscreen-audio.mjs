@@ -139,6 +139,15 @@ try {
     contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [${JSON.stringify(`${origin}/offscreen.html`)}] })`))[0];
   const send = (session, message) => evaluate(session, `chrome.runtime.sendMessage(${JSON.stringify({ target: "background", ...message })})`);
   const popup = await openPage(`${origin}/popup.html`);
+  await evaluate(page, `(() => {
+    globalThis.visualizerFrames = [];
+    globalThis.visualizerUnavailable = 0;
+    globalThis.visualizerPort = chrome.runtime.connect({ name: 'visualizer' });
+    visualizerPort.onMessage.addListener(message => {
+      if (message.type === 'visualizer-frame') visualizerFrames.push({ time: performance.now(), values: message.values });
+      if (message.type === 'visualizer-unavailable') visualizerUnavailable++;
+    });
+  })()`);
   const response = await send(page, { type: "ai-song-play", id: songId });
   assert.equal(response?.ok, true, JSON.stringify(response));
   const initial = await until(getOffscreen, "offscreen creation");
@@ -154,6 +163,19 @@ try {
     return playback.playing && playback.position > first.position ? playback : undefined;
   }, "playback position to advance");
   console.log(`${product}: 440 Hz WAV playback ${first.position.toFixed(3)} s -> ${second.position.toFixed(3)} s (local)`);
+  const analysis = await until(() => evaluate(page, `(() => {
+    const frames = visualizerFrames;
+    if (frames.length < 3) return;
+    return { frames, unavailable: visualizerUnavailable };
+  })()`), "real captureStream audio analysis");
+  for (const frame of analysis.frames) {
+    assert.equal(frame.values.length, 164, "Analysis must contain the compact numeric frame");
+    assert.ok(frame.values.every(value => Number.isInteger(value) && value >= 0 && value <= 255));
+  }
+  assert.ok(analysis.frames.some(frame => frame.values[1] > 0 && frame.values.slice(36).some(value => Math.abs(value - 128) > 4)),
+    "The generated 440 Hz WAV must produce actual mid-band and waveform energy");
+  console.log(`Real captureStream analysis: ${analysis.frames.length} validated frames, mid-band + waveform energy; playback kept advancing.`);
+  await evaluate(page, "visualizerPort.disconnect()");
 
   const toggle = () => send(popup, { type: "player-command", cmd: "toggle" });
   assert.equal((await toggle())?.ok, true);
