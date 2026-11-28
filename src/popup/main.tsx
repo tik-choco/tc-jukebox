@@ -9,6 +9,7 @@ import { Volume } from "./volume";
 import { openPlaylistPicker } from "../shared/playlist-picker";
 import { SNACKBAR_MS } from "../shared/snackbar";
 import { playerTrackArtist } from "../shared/ai-songs";
+import { BrandLogo } from "../shared/brand";
 import "./style.css";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -93,7 +94,7 @@ function App() {
   const playbackUnavailable = data?.state.consentPending ? "はじめにでネットワーク機能を設定すると再生できます。"
     : data?.state.recommendationsEnabled === false ? "ダッシュボードの設定でおすすめを有効にすると再生できます。" : "";
   return <main>
-    <h1>TC Jukebox</h1>
+    <h1><BrandLogo /></h1>
     {data ? <>
       {data.state.consentPending && <div class="setup-notice"><p class="hint">ネットワーク機能を使う前に利用方法を選んでください。</p><button disabled={pending} onClick={() => void send({ target: "background", type: "open-dashboard", welcome: true })}>はじめに</button></div>}
       {preview ? <section aria-label="近くの人の AI 曲の試聴">

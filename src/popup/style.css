@@ -1,5 +1,6 @@
 @import "../shared/ui.css";
-:root { font-family: var(--font-system); font-size: 100%; color: var(--color-on-surface); background: var(--color-surface); }
+@import "../shared/brand.css";
+:root { font-family: var(--font-system); font-size: 100%; color: var(--color-on-surface); background: var(--color-background); }
 * { box-sizing: border-box; }
 body { width: 320px; max-width: 100vw; margin: 0; font: var(--type-body-medium); }
 main { padding: 1rem; }

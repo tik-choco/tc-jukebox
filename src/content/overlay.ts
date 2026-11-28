@@ -1,4 +1,6 @@
 import uiCss from "../shared/ui.css?raw";
+import brandCss from "../shared/brand.css?raw";
+import { createBrandLogo } from "../shared/brand";
 import { fixedRem } from "../shared/fixed-rem";
 import { sanitizeArtwork } from "../core/protocol";
 import type { OverlayInbound, OverlayOutbound, OverlayState, OverlayVisibilityRequest, OverlayVisibilityScope, PlayerView } from "../shared/messages";
@@ -33,6 +35,7 @@ const style = new CSSStyleSheet();
 style.replaceSync(fixedRem(`
   :host { all: initial; position: fixed; z-index: 2147483646; display: none; }
   ${uiCss.replaceAll(":root, :host", ":where(.player, .close-menu, .snackbar, .playlist-picker)")}
+  ${brandCss}
   :where(.player, .close-menu, .snackbar, .playlist-picker) { direction: ltr; }
   * { box-sizing: border-box; }
   ${volumeControlStyles}
@@ -44,10 +47,9 @@ style.replaceSync(fixedRem(`
   button:is(.filled, .toggle):focus-visible, .pill > button:first-child:focus-visible { outline-color: var(--color-on-primary); }
   :is(.player, .close-menu) button:disabled { color: var(--glass-on-surface-variant); cursor: default; }
   :is(.player, .close-menu) button:not(.text):disabled { background: color-mix(in srgb, var(--color-on-surface) var(--state-disabled-container), transparent); }
-  svg { width: 20px; height: 20px; flex-shrink: 0; }
+  svg:not(.brand-logo) { width: 20px; height: 20px; flex-shrink: 0; }
   .header { display: flex; align-items: center; gap: var(--space-controls); padding: 12px 12px 10px; font: var(--type-title-medium); cursor: grab; touch-action: none; user-select: none; }
-  .header > svg { color: var(--glass-on-action); }
-  .header span { flex: 1; }
+  .header h2 { flex: 1; min-inline-size: 0; margin: 0; font: inherit; }
   .header button { font-size: 1.125rem; font-weight: 400; width: 28px; height: 28px; }
   .body { padding: 0 13px; }
   .track { display: flex; align-items: center; gap: .75rem; margin: 2px 0 14px; }
@@ -69,7 +71,7 @@ style.replaceSync(fixedRem(`
   .fill.seeking { transition: none; }
   .controls { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: center; align-items: center; padding: 9px 0 21px; }
   .controls button { width: 34px; height: 34px; }
-  .controls .toggle { --state-color: var(--color-on-primary); width: 40px; height: 40px; background: var(--color-primary); color: var(--color-on-primary); border-radius: 50%; }
+  .controls .toggle { --state-color: var(--color-primary-state); width: 40px; height: 40px; background: var(--color-primary); color: var(--color-on-primary); border-radius: 50%; }
   .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid var(--color-outline-variant); display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .footer .peer-info { flex: 1; display: inline-flex; align-items: center; gap: 8px; }
   .footer .peer-info[hidden] { display: none; }
@@ -81,7 +83,7 @@ style.replaceSync(fixedRem(`
   .notice { color: var(--glass-on-surface-variant); font: var(--type-body-small); margin: 0 0 12px; }
   .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add { display: flex; width: 100%; color: var(--glass-on-action); border: 1px solid var(--color-outline-variant); margin: 8px 0 14px; padding: 9px; }
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
-  .pill > button:first-child { --state-color: var(--color-on-primary); width: 32px; height: 32px; border-radius: 50%; background: var(--color-primary); color: var(--color-on-primary); flex-shrink: 0; }
+  .pill > button:first-child { --state-color: var(--color-primary-state); width: 32px; height: 32px; border-radius: 50%; background: var(--color-primary); color: var(--color-on-primary); flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
   .pill-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pill .pill-close { width: var(--target-size); height: var(--target-size); background: transparent; color: inherit; font-size: 1.125rem; opacity: 0; transition: opacity var(--duration-short-2) var(--ease-emphasized-decelerate); }
@@ -119,7 +121,6 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", 
 }
 
 const paths = {
-  wave: "M3 10v4m4-7v10m4-13v16m4-12v8m4-6v4",
   play: "M9 6l9 6-9 6Z",
   pause: "M9 7v10m6-10v10",
   prev: "M6 6v12m12-12-9 6 9 6Z",
@@ -237,7 +238,9 @@ const player = element("section", "player glass");
 player.hidden = true;
 player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
 const header = element("div", "header");
-header.append(icon("wave"), element("span", "", "TC Jukebox"), button("−", () => setMinimized(true)));
+const heading = element("h2");
+heading.append(createBrandLogo("mark"));
+header.append(heading, button("−", () => setMinimized(true)));
 header.lastElementChild?.setAttribute("aria-label", "最小化");
 const headerClose = button("閉じる", () => openCloseMenu(headerClose), undefined, "close");
 headerClose.textContent = "×";

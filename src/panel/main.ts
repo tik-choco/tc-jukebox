@@ -5,6 +5,7 @@ import { createVolumeControl, volumeControlStyles } from "../shared/volume-contr
 import { openPlaylistPicker } from "../shared/playlist-picker";
 import { createSnackbar } from "../shared/snackbar";
 import { playerTrackArtist } from "../shared/ai-songs";
+import { createBrandLogo } from "../shared/brand";
 import { createPlaybackTarget } from "./playback-target";
 import "./style.css";
 
@@ -16,7 +17,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
 const app = document.getElementById("app")!;
 const volumeStyle = element("style", volumeControlStyles);
 app.append(volumeStyle);
-const heading = element("h1", "TC Jukebox");
+const heading = element("h1");
+heading.append(createBrandLogo());
 const consentNotice = element("p", "ネットワーク機能を使う前に、はじめにで設定してください。");
 consentNotice.hidden = true;
 const welcome = element("button", "はじめに");

@@ -1,4 +1,5 @@
 import { confirmDialog } from "../shared/confirm-dialog";
+import { BrandLogo } from "../shared/brand";
 import { useUndoDelete } from "./undo-delete";
 import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
@@ -174,7 +175,10 @@ function App() {
 
   return <div class="app-shell">
     <aside class="sidebar glass">
-      <a class="brand" href="dashboard.html" aria-label="TC Jukebox ホーム"><svg class="wave" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4" /></svg>TC Jukebox</a>
+      <a class="brand" href="dashboard.html" aria-label="TC Jukebox ホーム">
+        <BrandLogo variant="wordmark" />
+        <BrandLogo variant="mark" />
+      </a>
       <nav aria-label="メインメニュー">{["はじめに" as const, ...tabs].map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</button>)}</nav>
       <div class="sidebar-summary" aria-live="polite"><span class={`connection-dot ${data.network}`} aria-hidden="true" />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
     </aside>
