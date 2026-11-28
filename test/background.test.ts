@@ -222,6 +222,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([
+  ["chrome-extension://test/dashboard.html#settings", true],
+  ["chrome-extension://test/popup.html", true],
+  ["chrome-extension://test/dashboard.html.extra", false],
+  ["https://example.test/dashboard.html", false],
+] as const)("restricts playback state watchers to trusted document URLs (%s)", async (url, accepted) => {
+  const { chrome, dashboard } = await startBackground();
+  const port = {
+    name: "popup", sender: { id: "test", url },
+    onMessage: { addListener: vi.fn() }, onDisconnect: { addListener: vi.fn() }, postMessage: vi.fn(),
+  };
+  chrome.runtime.onConnect.emit(port);
+  expect(port.onMessage.addListener).toHaveBeenCalledTimes(accepted ? 1 : 0);
+  await dashboard({ type: "settings-update", settings: { displayName: "テストの名前" } });
+  if (accepted) await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({ type: "popup-state-changed" }));
+  else expect(port.postMessage).not.toHaveBeenCalled();
+});
+
+it("serves the dashboard's player state and applies existing transport and volume commands", async () => {
+  const second = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Second track" };
+  const { chrome } = await startBackground({
+    library: [libraryEntry, { ...libraryEntry, track: second }],
+    player: { queue: [youtubeTrack, second], queueIndex: 0, source: "library" },
+  });
+  const send = (request: WithoutTarget<PopupRequest>): Promise<any> => new Promise(resolve => chrome.runtime.onMessage.emit(
+    { target: "background", ...request }, { id: "test", url: `${chrome.runtime.getURL("dashboard.html")}#library` }, resolve,
+  ));
+  expect(await send({ type: "popup-state" })).toMatchObject({ ok: true, state: { current: { track: { id: youtubeTrack.id } } } });
+  expect(await send({ type: "player-command", cmd: "volume", value: 45 })).toEqual({ ok: true });
+  expect(await send({ type: "popup-state" })).toMatchObject({ ok: true, state: { volume: 45 } });
+  expect(await send({ type: "player-command", cmd: "mute" })).toEqual({ ok: true });
+  expect(await send({ type: "popup-state" })).toMatchObject({ ok: true, state: { muted: true } });
+  expect(await send({ type: "player-command", cmd: "next" })).toEqual({ ok: true });
+  expect(await send({ type: "popup-state" })).toMatchObject({ ok: true, state: { current: { track: { id: second.id } } } });
+  expect(await send({ type: "player-command", cmd: "prev" })).toEqual({ ok: true });
+  expect(await send({ type: "popup-state" })).toMatchObject({ ok: true, state: { current: { track: { id: youtubeTrack.id } } } });
+});
+
 it.each(["tab", "panel"] as const)("persists the panel's %s playback target through the settings listener", async playbackTarget => {
   const { chrome, data } = await startBackground({ settings: { ...defaultSettings, autoImport: true, playbackTarget: playbackTarget === "tab" ? "panel" : "tab" } });
   const previous = structuredClone(data.settings);

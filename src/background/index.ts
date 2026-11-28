@@ -1954,6 +1954,12 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     void playlistPickerMessage(message, sender).then(reply, error => reply(errorResult(error)));
     return true;
   }
+  if (page === dashboardUrl && (message.type === "popup-state" || message.type === "player-command")) {
+    void run(() => popupMessage(message as PopupRequest)).then(
+      result => reply(result ?? { ok: true }), error => reply(errorResult(error)),
+    );
+    return true;
+  }
   if (page === popupUrl) {
     const request = message as PopupRequest;
     if (request.type === "spotify-connect" || request.type === "spotify-import") {
@@ -2005,7 +2011,7 @@ chrome.runtime.onConnect.addListener((port) => {
     port.onDisconnect.addListener(() => vaultPorts.delete(port));
     return;
   }
-  if (port.name === "popup" && port.sender.url?.split(/[?#]/, 1)[0] === popupUrl) {
+  if (port.name === "popup" && [popupUrl, dashboardUrl].includes(port.sender.url?.split(/[?#]/, 1)[0] ?? "")) {
     connectPopup(port);
     return;
   }

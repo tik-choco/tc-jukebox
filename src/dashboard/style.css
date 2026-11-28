@@ -3,7 +3,7 @@
 
 :root { font-synthesis: none; }
 body { margin: 0; }
-input:not([type="checkbox"], [type="radio"]), select, textarea { width: 100%; min-width: 0; padding: 11px 12px; border: 1px solid var(--color-outline); border-radius: var(--shape-small); background: var(--color-surface); color: var(--color-on-surface); }
+input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea { width: 100%; min-width: 0; padding: 11px 12px; border: 1px solid var(--color-outline); border-radius: var(--shape-small); background: var(--color-surface); color: var(--color-on-surface); }
 :is(input, textarea)::placeholder { color: var(--color-on-surface-variant); }
 label { display: grid; gap: 8px; color: var(--color-on-surface-variant); font: var(--type-body-medium); }
 h1, h2, p { margin: 0; }
@@ -139,7 +139,7 @@ main { width: 100%; max-width: 1340px; padding: 2.5rem 3rem 5rem; }
 @media (max-width: 640px) { .playlist-tracks > li { flex-wrap: wrap; } .playlist-tracks .actions { width: 100%; } }
 @media (max-width: 640px) { .friend-invitation { padding: 18px; } .friend-paste-form { align-items: stretch; flex-direction: column; } }
 @media (max-width: 960px) { main { padding: 30px 24px 60px; } .app-shell { grid-template-columns: 180px minmax(0, 1fr); } .sidebar { padding-left: 10px; padding-right: 10px; } .add-form { grid-template-columns: 1fr; } }
-@media (max-width: 640px) { .app-shell { display: block; } .sidebar { height: auto; position: sticky; top: 0; padding: 20px 16px 10px; border-radius: 0 0 28px 28px; border-right: none; border-bottom: 1px solid var(--color-outline-variant); } nav { display: flex; overflow-x: auto; margin-top: 20px; gap: 4px; } .nav-item { white-space: nowrap; padding: 10px 12px; font: var(--type-body-small); } .sidebar-summary { display: none; } main { padding: 24px 16px 48px; } h1 { font: var(--type-headline-small); } .track-row { gap: 12px; padding: 16px; } .artwork { flex-basis: 48px; width: 48px; height: 48px; border-radius: var(--shape-small); } .section-toolbar { align-items: center; flex-wrap: wrap; } .settings-panel { padding: var(--space-controls); } .map-panel { padding-left: 12px; padding-right: 12px; } .peer-row { padding: 16px; gap: 12px; } }
+@media (max-width: 640px) { .app-shell { display: block; } .sidebar { height: auto; position: sticky; top: 0; padding: 20px 16px 10px; border-radius: 0 0 28px 28px; border-right: none; border-bottom: 1px solid var(--color-outline-variant); } nav { display: flex; overflow-x: auto; margin-top: 20px; gap: 4px; scrollbar-width: thin; scrollbar-color: var(--color-outline-variant) transparent; } .nav-item { white-space: nowrap; padding: 10px 12px; font: var(--type-body-small); } .sidebar-summary { display: none; } main { padding: 24px 16px 48px; } h1 { font: var(--type-headline-small); } .track-row { gap: 12px; padding: 16px; } .artwork { flex-basis: 48px; width: 48px; height: 48px; border-radius: var(--shape-small); } .section-toolbar { align-items: center; flex-wrap: wrap; } .settings-panel { padding: var(--space-controls); } .map-panel { padding-left: 12px; padding-right: 12px; } .peer-row { padding: 16px; gap: 12px; } }
 /* Composition controls share the existing dashboard panels and action spacing. */
 .ai-song-form, .ai-song-row form { display: grid; gap: var(--space-controls); }
 .ai-song-form { padding: var(--space-card); }
@@ -176,9 +176,34 @@ fieldset.vault-access { border: 0; padding: 0; }
 .status.snackbar:empty { display: none; }
 main:has(.playlist-undo) > .status.snackbar { display: none; }
 main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
-  inset-block-end: calc(max(1rem, env(safe-area-inset-bottom)) + max(3rem, var(--target-size) + .75rem) + .5rem);
+  inset-block-end: calc(var(--player-bar-clearance, max(1rem, env(safe-area-inset-bottom))) + max(3rem, var(--target-size) + .75rem) + .5rem);
 }
 .snackbar > button { flex-shrink: 0; }
 .sidebar-summary { color: var(--glass-on-surface-variant); }
 
 .playlist-menu label { color: var(--glass-on-surface-variant); }
+
+.app-shell:has(.dashboard-player-bar) { --player-bar-clearance: calc(var(--player-bar-height, 12rem) + max(1rem, env(safe-area-inset-bottom)) + .75rem); }
+.app-shell:has(.dashboard-player-bar) > main { padding-block-end: calc(var(--player-bar-clearance) + 1.5rem); }
+.dashboard-player-bar { position: fixed; inset: auto 1.5rem max(1rem, env(safe-area-inset-bottom)) 15rem; z-index: 3; display: flex; align-items: center; gap: var(--space-controls); padding: .75rem 1rem; border: 1px solid var(--glass-outline); border-radius: var(--shape-extra-large); min-width: 0; flex-wrap: wrap; }
+.player-bar-art { width: 3rem; height: 3rem; flex: 0 0 3rem; overflow: hidden; border-radius: var(--shape-medium); display: grid; place-items: center; background: var(--color-secondary-container); color: var(--color-on-secondary-container); }
+.player-bar-art img { width: 100%; height: 100%; object-fit: cover; }
+.player-bar-metadata { flex: 1 1 8rem; min-width: 0; }
+.player-bar-title, .player-bar-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-bar-title { font: var(--type-title-medium); }
+.player-bar-artist { font: var(--type-body-small); color: var(--glass-on-surface-variant); margin-block-start: .25rem; }
+.player-bar-transport { display: flex; flex-shrink: 0; align-items: center; gap: .5rem; }
+.player-bar-volume { flex-shrink: 0; }
+.player-bar-volume .volume-row { display: flex; }
+.player-bar-destination { display: grid; justify-items: start; gap: .25rem; font: var(--type-body-small); color: var(--glass-on-surface-variant); }
+.player-bar-status { flex-basis: 100%; font: var(--type-body-small); }
+.app-shell:has(.dashboard-player-bar) .snackbar { inset-block-end: var(--player-bar-clearance); }
+@media (max-width: 960px) { .dashboard-player-bar { inset-inline-start: 12rem; } }
+@media (max-width: 640px) {
+  .dashboard-player-bar { inset-inline: .75rem; gap: .75rem; padding: .625rem .75rem; flex-wrap: nowrap; }
+  .player-bar-art { width: 2.5rem; height: 2.5rem; flex-basis: 2.5rem; }
+  .player-bar-skip, .player-bar-artist, .player-bar-volume, .player-bar-destination { display: none; }
+  .player-bar-title { font: var(--type-body-medium); }
+  .player-bar-status { position: absolute; inset-inline: .75rem; bottom: 100%; padding: .5rem; background: var(--glass-surface); border-radius: var(--shape-small); }
+  .app-shell:has(.dashboard-player-bar) { --player-bar-clearance: calc(var(--player-bar-height, 5rem) + max(1rem, env(safe-area-inset-bottom)) + .75rem); }
+}

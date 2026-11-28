@@ -1,5 +1,6 @@
 import { confirmDialog } from "../shared/confirm-dialog";
 import { BrandLogo } from "../shared/brand";
+import { PlayerBar } from "./player-bar";
 import { useUndoDelete } from "./undo-delete";
 import { render } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
@@ -237,6 +238,7 @@ function App() {
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
       {tab === "設定" && <SettingsForm consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} />}
     </main>
+    <PlayerBar onSettings={() => setTab("設定")} />
   </div>;
 }
 

@@ -23,7 +23,9 @@ beforeEach(async () => {
   get.mockReset().mockResolvedValue({ settings: defaultSettings, consent: { version: 1, decidedAt: 1, global: "receive", autoImport: false, allSites: false } });
   sendMessage.mockReset().mockResolvedValue({ ok: true });
   portDisconnect.mockReset();
-  connect.mockReset().mockReturnValue({
+  connect.mockReset().mockImplementation(({ name }: { name: string }) => name === "popup" ? {
+    onMessage: { addListener: vi.fn() }, onDisconnect: { addListener: vi.fn() }, disconnect: vi.fn(),
+  } : {
     onMessage: { addListener: (listener: typeof receive) => { receive = listener; } },
     onDisconnect: { addListener: (listener: typeof disconnect) => { disconnect = listener; } }, disconnect: portDisconnect,
   });
@@ -50,7 +52,7 @@ it("drops a disconnected catalog and receives the new snapshot after reconnectin
     await act(async () => disconnect());
     expect(container.querySelector(".global-ai-song")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(connect).toHaveBeenCalledTimes(2);
+    expect(connect.mock.calls.filter(([options]) => options.name === "global-ai-catalog")).toHaveLength(2);
     await act(async () => receive({ type: "global-ai-catalog", songs: [offer] }));
     expect(container.querySelector(".global-ai-song h3")!.textContent).toBe(offer.title);
   } finally { vi.useRealTimers(); }

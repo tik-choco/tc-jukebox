@@ -27,7 +27,8 @@ beforeEach(async () => {
   data = { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, settings: defaultSettings, friendState, mixes: [], mixTracks: {} };
   sendMessage.mockReset().mockResolvedValue({ ok: true });
   vi.stubGlobal("chrome", {
-    runtime: { id: "dummy-extension", sendMessage },
+    runtime: { id: "dummy-extension", sendMessage: (message: { type: string }) => message.type === "popup-state"
+      ? Promise.resolve({ ok: true, state: {} }) : sendMessage(message) },
     identity: { getRedirectURL: () => "https://dummy.example.test/spotify" },
     storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
   });

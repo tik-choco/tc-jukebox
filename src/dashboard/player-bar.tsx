@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+import { sanitizeArtwork } from "../core/protocol";
+import { playerTrackArtist } from "../shared/ai-songs";
+import type { PlayerCommand, PopupRequest, PopupStateResult } from "../shared/messages";
+import { Volume } from "../popup/volume";
+
+type State = Extract<PopupStateResult, { ok: true }>;
+
+export function PlayerBar({ onSettings }: { onSettings: () => void }) {
+  const [data, setData] = useState<State>();
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const bar = useRef<HTMLElement>(null);
+  const visible = !!(data?.state?.current || data?.state?.preview);
+  const refresh = useRef<() => Promise<void>>(async () => undefined);
+  useEffect(() => {
+    const element = bar.current;
+    const shell = element?.closest<HTMLElement>(".app-shell");
+    if (!element || !shell) return;
+    const measure = () => {
+      const height = Math.ceil(element.getBoundingClientRect().height);
+      if (height > 0) shell.style.setProperty("--player-bar-height", `${height}px`);
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    observer?.observe(element);
+    return () => { observer?.disconnect(); shell.style.removeProperty("--player-bar-height"); };
+  }, [visible]);
+  useEffect(() => {
+    let active = true;
+    let latestLoad = 0;
+    let port: chrome.runtime.Port | undefined;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const request = ++latestLoad;
+      const reply: PopupStateResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "popup-state" });
+      if (!active || request !== latestLoad) return;
+      if (!reply?.ok) throw new Error(reply && !reply.ok ? reply.error : "再生状態を読み込めませんでした。");
+      setData(reply);
+    };
+    refresh.current = load;
+    const reload = () => { void load().catch(() => { if (active) setError("再生状態を更新できませんでした。"); }); };
+    const connect = () => {
+      if (!active || !chrome.runtime.connect) return;
+      try {
+        const connection = chrome.runtime.connect({ name: "popup" });
+        port = connection;
+        connection.onMessage.addListener(reload);
+        connection.onDisconnect?.addListener(() => {
+          if (!active || port !== connection) return;
+          port = undefined;
+          reconnect = setTimeout(() => { connect(); reload(); }, 1000);
+        });
+      } catch { reconnect = setTimeout(connect, 1000); }
+    };
+    const changed = (_changes: Record<string, chrome.storage.StorageChange>, area: string) => { if (area === "local") reload(); };
+    connect();
+    chrome.storage.onChanged.addListener(changed);
+    reload();
+    return () => {
+      active = false;
+      clearTimeout(reconnect);
+      chrome.storage.onChanged.removeListener(changed);
+      port?.disconnect();
+    };
+  }, []);
+
+  const send = async (request: PopupRequest) => {
+    setError("");
+    try {
+      const reply = await chrome.runtime.sendMessage(request);
+      if (!reply?.ok) throw new Error(reply?.error ?? "応答がありませんでした。");
+      await refresh.current();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "再生操作に失敗しました。"); }
+  };
+  const command = async (cmd: PlayerCommand, value?: number) => {
+    if (cmd === "seek" || cmd === "select") return;
+    if (cmd === "volume" || cmd === "mute") {
+      await send({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
+      return;
+    }
+    if (pending) return;
+    setPending(true);
+    try {
+      await send(cmd === "toggle" && !data?.state.playing && !data?.state.preview
+        ? { target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget }
+        : { target: "background", type: "player-command", cmd });
+    } finally { setPending(false); }
+  };
+  const state = data?.state;
+  if (!state || (!state.current && !state.preview)) return null;
+  const preview = state.preview;
+  const title = preview?.title ?? state.current!.track.title;
+  const artist = preview ? "近くの人の AI 曲 (試聴)" : playerTrackArtist(state.current!.track);
+  const artwork = !preview && sanitizeArtwork(state.current?.track.artwork);
+  const playing = preview?.playing ?? state.playing;
+  const output = state.output === "local" ? "ローカル音声" : state.output === "embed" ? "サイドパネル" : state.output === "tab" ? "YouTube タブ" : data.settings.playbackTarget === "panel" ? "サイドパネル" : "YouTube タブ";
+  return <section ref={bar} class="dashboard-player-bar glass" role="region" aria-label="再生中">
+    <div class="player-bar-art" aria-hidden="true">{artwork ? <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : "♪"}</div>
+    <div class="player-bar-metadata"><p class="player-bar-title" title={title}>{preview && <span>試聴 · </span>}{title}</p><p class="player-bar-artist" title={artist}>{artist}</p></div>
+    <div class="player-bar-transport" role="group" aria-label="再生操作">
+      <button type="button" class="playback-button tonal player-bar-skip" aria-label="前へ" disabled={pending || !!preview} onClick={() => void command("prev")}>⏮</button>
+      <button type="button" class="playback-button playback-button--primary filled" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preview?.loading ? "player-bar-status" : undefined} disabled={pending || preview?.loading} onClick={() => void command("toggle")}><span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span></button>
+      <button type="button" class="playback-button tonal player-bar-skip" aria-label="次へ" disabled={pending || !!preview} onClick={() => void command("next")}>⏭</button>
+    </div>
+    <div class="player-bar-volume"><Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} /></div>
+    <div class="player-bar-destination"><span>再生先　{output}</span>{state.playerTabOpen ? <button type="button" class="text" onClick={() => void send({ target: "background", type: "open-player-tab" })}>プレーヤーのタブを開く</button> : <button type="button" class="text" onClick={onSettings}>再生の設定を開く</button>}</div>
+    {preview?.loading && <p id="player-bar-status" class="player-bar-status" role="status">試聴の音声を取得しています…</p>}
+    {error && <p class="player-bar-status" role="alert">{error}</p>}
+  </section>;
+}
