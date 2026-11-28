@@ -115,7 +115,7 @@ export function AiSettingsPanel({ settings, taggingEnabled = true, status, pendi
       <button type="button" aria-describedby="ai-settings-availability" disabled={disabled} onClick={() => void loadModels()}>モデル一覧を取得</button>
       <label>モデル<select value={draft.model} disabled={disabled} onChange={event => set("model", event.currentTarget.value)}><option value="">モデルを選択</option>{selectableModels.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
     </>}
-    <div class="actions"><button type="button" class="primary" aria-describedby="ai-settings-availability" disabled={disabled} onClick={() => void save()}>AI の設定を保存</button><button type="button" aria-describedby="ai-settings-availability" disabled={disabled || !enabled || !settings || settings.mode === "none" || status?.running} onClick={() => void send({ type: "ai-tag-now" }, "タグ付けを開始しました。")}>今すぐタグ付け</button></div>
+    <div class="actions"><button type="button" class="filled" aria-describedby="ai-settings-availability" disabled={disabled} onClick={() => void save()}>AI の設定を保存</button><button type="button" aria-describedby="ai-settings-availability" disabled={disabled || !enabled || !settings || settings.mode === "none" || status?.running} onClick={() => void send({ type: "ai-tag-now" }, "タグ付けを開始しました。")}>今すぐタグ付け</button></div>
     <div role="status" aria-live="polite" class="description ai-status">
       <p>{settings?.mode === "room" ? `提供者 ${providers.length} 人${status?.roomStatus === "connecting" ? "・接続中…" : status?.roomStatus === "error" ? "・接続エラー" : ""}` : settings?.mode === "http" ? "API を使用" : "無効"}{status?.running ? "・タグ付け中…" : ""}</p>
       {status?.lastSuccessAt && <p>最後の成功 {new Date(status.lastSuccessAt).toLocaleString("ja-JP")}</p>}

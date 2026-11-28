@@ -77,7 +77,7 @@ it("shows a recoverable error when starting playback fails", async () => {
   await mount();
   sendMessage.mockResolvedValueOnce({ ok: false, error: "fixture playback failure" });
   await click("再生");
-  expect(container.querySelector('[role="status"]')?.textContent).toContain("fixture playback failure");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("fixture playback failure");
 });
 
 it("lists each hidden site with a re-show button", async () => {

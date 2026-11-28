@@ -97,6 +97,25 @@ it("reorders with Alt arrows and drag, removes a track and restores the authorit
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-restore", playlist: snapshot, deletedAt: 300 });
 });
 
+it("shows a failed playlist restore in a separate alert while undo remains available", async () => {
+  await mount(); await click("プレイリスト");
+  await act(async () => { container.querySelector<HTMLButtonElement>(".playlist-select")!.click(); });
+  sendMessage.mockResolvedValueOnce({ ok: true, playlist, deletedAt: 300 });
+  await click("プレイリストを削除");
+  sendMessage.mockResolvedValueOnce({ ok: false, error: "復元を保存できませんでした。" });
+  await click("元に戻す");
+
+  const alert = container.querySelector('[role="alert"]');
+  expect(alert?.textContent).toBe("復元を保存できませんでした。");
+  expect(alert?.closest(".snackbar")).toBeNull();
+  expect(container.querySelector(".playlist-undo.snackbar")?.textContent).toContain("元に戻す");
+  expect(button("元に戻す").disabled).toBe(false);
+
+  await click("元に戻す");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(container.querySelector(".status.snackbar")?.textContent).toBe("プレイリストを元に戻しました。");
+});
+
 it.each(["ライブラリ", "おすすめ", "フレンド", "ミックス"])("adds tracks from %s and creates with a snapshot", async tab => {
   await mount(); await click(tab); await click("＋ プレイリストに追加");
   const box = container.querySelector<HTMLInputElement>(".playlist-menu input[type=checkbox]")!;

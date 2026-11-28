@@ -34,15 +34,15 @@ export function PlaylistPicker({ track, playlists, library, pending, send }: {
       event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus();
     }
   }}>
-    <button type="button" ref={trigger} disabled={pending} aria-expanded={open} onClick={() => setOpen(value => !value)}>＋ プレイリストに追加</button>
-    {open && <div class="playlist-menu panel" role="group" aria-label="プレイリストに追加">
+    <button class="text" type="button" ref={trigger} disabled={pending} aria-expanded={open} onClick={() => setOpen(value => !value)}>＋ プレイリストに追加</button>
+    {open && <div class="playlist-menu glass" role="group" aria-label="プレイリストに追加">
       {Object.values(playlists.items).map(playlist => <label class="check" key={playlist.id}>
         <input type="checkbox" disabled={pending} checked={playlistContainsTrack(playlist.tracks, track, library)} onChange={event => {
           event.currentTarget.checked = playlistContainsTrack(playlist.tracks, track, library);
           void send({ type: "playlist-add", id: playlist.id, tracks: [playlistTrackSnapshot(track)] }, "プレイリストに追加しました。");
         }} />{playlist.name || "無題のプレイリスト"}
       </label>)}
-      {!creating && <button type="button" disabled={pending || Object.keys(playlists.items).length >= 200} onClick={() => setCreating(true)}>新しいプレイリスト</button>}
+      {!creating && <button class="tonal" type="button" disabled={pending || Object.keys(playlists.items).length >= 200} onClick={() => setCreating(true)}>新しいプレイリスト</button>}
       {creating && <form onSubmit={async event => {
         event.preventDefault();
         if (await send({ type: "playlist-create", name, tracks: [playlistTrackSnapshot(track)] }, "プレイリストを作成しました。")) {
@@ -50,9 +50,9 @@ export function PlaylistPicker({ track, playlists, library, pending, send }: {
         }
       }}>
         <label>プレイリスト名<input autoFocus maxLength={80} value={name} onInput={event => setName(event.currentTarget.value)} /></label>
-        <button disabled={pending} type="submit">作成して追加</button>
+        <button class="filled" disabled={pending} type="submit">作成して追加</button>
       </form>}
-      <button type="button" onClick={() => { setOpen(false); trigger.current?.focus(); }}>閉じる</button>
+      <button class="text" type="button" onClick={() => { setOpen(false); trigger.current?.focus(); }}>閉じる</button>
     </div>}
   </div>;
 }

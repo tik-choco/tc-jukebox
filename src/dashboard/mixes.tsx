@@ -26,7 +26,7 @@ export function MixesPanel({ mixes, tracks, friends, selfName, pending, consentP
     setMembers(previous => previous.filter(did => friends.friends.some(friend => friend.did === did)));
   }, [friends.friends]);
   return <div class="mixes-page">
-    <div class="section-toolbar"><span>{mixes.length} 件のフレンドミックス</span>{!creating && <button class="primary" disabled={pending} aria-describedby={consentPending ? "mix-availability" : undefined} onClick={() => setCreating(true)}>新しいミックス</button>}</div>
+    <div class="section-toolbar"><span>{mixes.length} 件のフレンドミックス</span>{!creating && <button class="filled" disabled={pending} aria-describedby={consentPending ? "mix-availability" : undefined} onClick={() => setCreating(true)}>新しいミックス</button>}</div>
     {consentPending && <p id="mix-availability" class="description">先に「はじめに」で利用方法を選んでください。</p>}
     {creating && <form class="panel mix-form" onSubmit={async event => {
       event.preventDefault();
@@ -43,7 +43,7 @@ export function MixesPanel({ mixes, tracks, friends, selfName, pending, consentP
       {!friends.friends.length && <p class="description">フレンドを登録すると、一緒にミックスを作れます。</p>}
       <label>曲数<select value={count} disabled={pending} onChange={event => setCount(Number(event.currentTarget.value) as MixCount)}>{MIX_COUNTS.map(value => <option key={value} value={value}>{value} 曲</option>)}</select></label>
       <p id="mix-create-help" class="description">フレンドを 1 人以上選んでください。AI が有効な場合は選曲に利用します。ミックスはこの端末に保存されます。</p>
-      <div class="actions"><button class="primary" type="submit" disabled={pending || !members.length} aria-describedby="mix-create-help">作成</button><button type="button" disabled={pending} onClick={() => setCreating(false)}>キャンセル</button></div>
+      <div class="actions"><button class="filled" type="submit" disabled={pending || !members.length} aria-describedby="mix-create-help">作成</button><button type="button" disabled={pending} onClick={() => setCreating(false)}>キャンセル</button></div>
     </form>}
     <div class="mix-list">{mixes.map(mix => <MixCard key={mix.id} mix={mix} tracks={tracks[mix.id]?.tracks ?? {}} friends={friends} selfName={selfName} pending={pending} send={send} playlistAction={playlistAction} deleteMix={deleteMix} />)}</div>
     {!mixes.length && <p class="empty panel">自分とフレンドの曲から、お互いの好みに合うミックスを作れます。</p>}
@@ -78,11 +78,11 @@ function MixCard({ mix, tracks, friends, selfName, pending, send, playlistAction
       if (name.trim() && await send({ type: "mix-rename", id: mix.id, name: name.trim() }, "ミックス名を変更しました。")) setRenaming(false);
     }}><label>ミックス名<input required maxLength={40} value={name} disabled={pending} onInput={event => setName(event.currentTarget.value)} /></label><button disabled={pending || !name.trim()}>保存</button><button type="button" disabled={pending} onClick={() => { setRenaming(false); setName(mix.name); }}>キャンセル</button></form>}
     <div class="actions">
-      <button class="primary" disabled={pending || !mix.trackKeys.length} aria-describedby={!mix.trackKeys.length ? playHelp : undefined} onClick={() => void send({ type: "play", source: `mix:${mix.id}` }, "ミックスの再生を開始しました。")}>このミックスを再生</button>
+      <button class="filled" disabled={pending || !mix.trackKeys.length} aria-describedby={!mix.trackKeys.length ? playHelp : undefined} onClick={() => void send({ type: "play", source: `mix:${mix.id}` }, "ミックスの再生を開始しました。")}>このミックスを再生</button>
       <button disabled={pending} onClick={() => void send({ type: "playlist-save-mix", mixId: mix.id }, "プレイリストとして保存しました。")}>プレイリストとして保存</button>
       <button disabled={pending} onClick={() => setRenaming(true)}>名前変更</button>
       <button disabled={pending || removed} aria-describedby={removed ? remakeHelp : undefined} onClick={() => void send({ type: "mix-remake", id: mix.id }, "ミックスを作り直しました。")}>作り直し</button>
-      <button class="danger subtle" disabled={pending} onClick={() => deleteMix(mix)}>削除</button>
+      <button class="danger text" disabled={pending} onClick={() => deleteMix(mix)}>削除</button>
     </div>
     {removed && <p id={remakeHelp} class="description">作り直しには全メンバーとのフレンド関係が必要です。</p>}
     {!mix.trackKeys.length && <p id={playHelp} class="description">候補曲があるとミックスを再生できます。</p>}

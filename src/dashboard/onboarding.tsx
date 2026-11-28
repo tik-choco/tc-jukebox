@@ -63,6 +63,6 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
     <a href="https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md" target="_blank" rel="noreferrer">プライバシーポリシー</a>
     {notice && <p role="status">{notice}</p>}
     {submitHelp && <p id={helpId} class="description">{submitHelp}</p>}
-    <button type="submit" class="primary" disabled={Boolean(submitHelp)} aria-describedby={submitHelp ? helpId : undefined}>{consent ? "同意の設定を保存" : "始める"}</button>
+    <button type="submit" class="filled" disabled={Boolean(submitHelp)} aria-describedby={submitHelp ? helpId : undefined}>{consent ? "同意の設定を保存" : "始める"}</button>
   </form>;
 }

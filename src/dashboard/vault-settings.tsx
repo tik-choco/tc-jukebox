@@ -80,7 +80,7 @@ export function VaultSettingsPanel() {
       <p class="description">現在のルーム <code>{view.room || view.autoRoom || "準備中"}</code></p>
       <p class="description">mistl の「Storage → 分散保管庫」に、表示されたルームを登録してください (<code>mistl escrow rooms add &lt;room&gt;</code>、登録後に mistl の再起動が必要)。</p></details>
       {!view.appEnabled && <p class="description" id="vault-app-disabled">保存と復元には TC Jukebox のデータ保存をオンにしてください。</p>}
-      <div class="actions"><button class="primary" disabled={busy || !view.appEnabled} aria-describedby={!view.appEnabled ? "vault-app-disabled" : "vault-status"} onClick={() => void run(() => proxy.saveNow())}>{view.status === "saving" ? "保存中…" : "今すぐ保存"}</button><button disabled={busy || !view.appEnabled} aria-describedby={!view.appEnabled ? "vault-app-disabled" : "vault-status"} onClick={() => void run(() => proxy.restoreNow())}>{view.status === "restoring" ? "復元・同期中…" : "今すぐ復元・同期"}</button></div>
+      <div class="actions"><button class="filled" disabled={busy || !view.appEnabled} aria-describedby={!view.appEnabled ? "vault-app-disabled" : "vault-status"} onClick={() => void run(() => proxy.saveNow())}>{view.status === "saving" ? "保存中…" : "今すぐ保存"}</button><button disabled={busy || !view.appEnabled} aria-describedby={!view.appEnabled ? "vault-app-disabled" : "vault-status"} onClick={() => void run(() => proxy.restoreNow())}>{view.status === "restoring" ? "復元・同期中…" : "今すぐ復元・同期"}</button></div>
       <p class="description">添付ファイル {view.parts.stored} 件保存済み・{view.parts.pending} 件待機・{view.parts.omitted} 件省略</p>
     </>}
     <details onToggle={event => { if (!event.currentTarget.open) clearSecrets(); }}><summary>保管庫コード</summary>

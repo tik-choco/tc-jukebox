@@ -58,8 +58,13 @@ function App() {
   const initialRead = useRef(true);
   const [overlayFocus, setOverlayFocus] = useState(overlayFocusFromHash);
   const [tab, setTab] = useState<Tab>(() => consumeWelcomeHash() ? "はじめに" : overlayFocus ? "設定" : "ライブラリ");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<{ text: string; error?: true }>();
   const [pending, setPending] = useState(0);
+  useEffect(() => {
+    if (!status?.text) return;
+    const timer = setTimeout(() => setStatus(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [status]);
   const [enriching, setEnriching] = useState<string>();
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
@@ -104,15 +109,15 @@ function App() {
   }, []);
   const friendSend = useCallback(async (message: Command): Promise<FriendReply | undefined> => {
     setPending(value => value + 1);
-    setStatus("");
+    setStatus(undefined);
     try {
       const reply: FriendReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error("応答がありませんでした。拡張機能を再読み込みしてください。");
       if (!reply.ok) throw new Error(reply.error);
-      setStatus("処理しました。");
+      setStatus({ text: "処理しました。" });
       return reply;
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "処理に失敗しました。");
+      setStatus({ text: error instanceof Error ? error.message : "処理に失敗しました。", error: true });
     } finally { setPending(value => value - 1); }
   }, [data.settings.playbackTarget]);
 
@@ -127,26 +132,26 @@ function App() {
       }
     };
     const changed = (_changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === "local") void load().catch(() => setStatus("データを読み込めませんでした。"));
+      if (area === "local") void load().catch(() => setStatus({ text: "データを読み込めませんでした。", error: true }));
     };
     chrome.storage.onChanged.addListener(changed);
-    void load().catch(() => setStatus("データを読み込めませんでした。拡張機能を再読み込みしてください。"));
+    void load().catch(() => setStatus({ text: "データを読み込めませんでした。拡張機能を再読み込みしてください。", error: true }));
     return () => { active = false; chrome.storage.onChanged.removeListener(changed); };
   }, []);
 
   const send = useCallback(async (message: Command, success = "保存しました。", result?: (reply: Pick<PlaylistMutationResult, "playlist" | "deletedAt">) => void) => {
     setPending(value => value + 1);
-    setStatus("");
+    setStatus(undefined);
     try {
       const reply: (DashboardResult | PlaylistMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error("応答がありませんでした。拡張機能を再読み込みしてください。");
       if (!reply.ok) throw new Error(reply.error);
-      setStatus(success);
+      setStatus({ text: success });
       if (message.type === "clear-data") setTab("はじめに");
       result?.({ playlist: "playlist" in reply ? reply.playlist : undefined, deletedAt: "deletedAt" in reply ? reply.deletedAt : undefined });
       return true;
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "処理に失敗しました。");
+      setStatus({ text: error instanceof Error ? error.message : "処理に失敗しました。", error: true });
       return false;
     } finally { setPending(value => value - 1); }
   }, [data.settings.playbackTarget]);
@@ -165,18 +170,20 @@ function App() {
   const update = (trackId: string, patch: LibraryPatch) => void send({ type: "library-update", trackId, patch });
   const addTrack = (track: Track, liked = false) => void send({ type: "library-add", track, liked }, "ライブラリに追加しました。");
   const playlistAction = (track: Track) => <PlaylistPicker track={track} library={data.library} playlists={data.playlists} pending={pending > 0} send={send} />;
+  const statusText = enriching ? "曲情報を補完中…" : pending ? "処理中…" : status?.error ? undefined : status?.text;
 
   return <div class="app-shell">
-    <aside class="sidebar">
+    <aside class="sidebar glass">
       <a class="brand" href="dashboard.html" aria-label="TC Jukebox ホーム"><svg class="wave" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4" /></svg>TC Jukebox</a>
       <nav aria-label="メインメニュー">{["はじめに" as const, ...tabs].map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</button>)}</nav>
       <div class="sidebar-summary" aria-live="polite"><span class={`connection-dot ${data.network}`} aria-hidden="true" />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
     </aside>
     <main>
-      <header class="page-header"><h1>{tab}</h1><button disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><span class="user-name">{data.settings.displayName}</span></header>
+      <header class="page-header"><h1>{tab}</h1><button class="tonal" disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><span class="user-name">{data.settings.displayName}</span></header>
       {consentPending && tab !== "はじめに" && <div class="notice panel"><p>共有・自動取り込み・AI を使う前に利用方法を選んでください。</p><button onClick={() => setTab("はじめに")}>利用方法を選ぶ</button></div>}
       {tab === "はじめに" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => { const saved = await send(request, success); if (saved) setTab("ライブラリ"); return saved; }} />}
-      <div role="status" aria-live="polite" class="status">{enriching ? "曲情報を補完中…" : pending ? "処理中…" : status}</div>
+      <div role="status" aria-live="polite" class={enriching || pending ? "status" : "status snackbar"}>{statusText && <span class="snackbar-message">{statusText}</span>}</div>
+      {status?.error && status.text && <div role="alert" class="status-error">{status.text}</div>}
 
       {deletion.notice}
       {tab === "ライブラリ" && <>
@@ -186,7 +193,7 @@ function App() {
         }}>
           <label>YouTube / Spotify の URL<input required type="url" value={url} onInput={event => setUrl(event.currentTarget.value)} placeholder="https://www.youtube.com/watch?v=…" /></label>
           <label>タグ<input value={tags} onInput={event => setTags(event.currentTarget.value)} placeholder="例　チル, ジャズ" /></label>
-          <button class="primary" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">曲を追加</button>
+          <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">曲を追加</button>
           <p id="library-add-metadata" class="description">手動で追加すると、曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送って曲情報を補完します。</p>
         </form>
         <div class="section-toolbar"><span>{visibleLibrary.length} 曲</span><button disabled={!mixAvailable} aria-describedby={mixAvailable ? undefined : "library-mix-help"} onClick={() => play("mix")}>ミックスを再生</button></div>
@@ -195,7 +202,7 @@ function App() {
         {consentPending && visibleLibrary.some(entry => !entry.track.localAudioId && entry.metadataPermission !== "manual") && <p id="metadata-help" class="description">手動で追加した曲以外を補完するには「はじめに」で利用方法を選んでください。</p>}
         <div class="track-list">{visibleLibrary.map(entry => <TrackRow key={entry.track.id} track={entry.track} source={entry.source}>
           {playlistAction(entry.track)}
-          <div class="actions"><button onClick={() => play("library", entry.track.id)}>再生</button><button class={entry.liked ? "selected" : ""} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}>♥ いいね</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>好みでない</button>{!entry.track.localAudioId && <button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? "匿名で共有中" : "匿名で共有"}</button>}{!entry.track.localAudioId && <button aria-describedby={consentPending && entry.metadataPermission !== "manual" ? "metadata-destinations metadata-help" : "metadata-destinations"} disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void enrich(entry.track.id)}>{enriching === entry.track.id ? "補完中…" : "情報を補完"}</button>}<button class="danger subtle" onClick={() => deletion.remove(`library:${entry.track.id}`, entry.track.title, () => send({ type: "library-remove", trackId: entry.track.id }, "曲を削除しました。"))}>削除</button></div>
+          <div class="actions"><button class="tonal" onClick={() => play("library", entry.track.id)}>再生</button><button class={entry.liked ? "selected" : ""} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}>♥ いいね</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>好みでない</button>{!entry.track.localAudioId && <button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? "匿名で共有中" : "匿名で共有"}</button>}{!entry.track.localAudioId && <button aria-describedby={consentPending && entry.metadataPermission !== "manual" ? "metadata-destinations metadata-help" : "metadata-destinations"} disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void enrich(entry.track.id)}>{enriching === entry.track.id ? "補完中…" : "情報を補完"}</button>}<button class="danger text" onClick={() => deletion.remove(`library:${entry.track.id}`, entry.track.title, () => send({ type: "library-remove", trackId: entry.track.id }, "曲を削除しました。"))}>削除</button></div>
           {!entry.track.localAudioId && <label class="friend-visibility toggle-row"><input type="checkbox" role="switch" checked={entry.friendHidden === true} onChange={event => update(entry.track.id, { friendHidden: event.currentTarget.checked })} />フレンドにも見せない</label>}
           <label class="tag-editor"><span>タグ</span><input key={entry.track.tags.join(",")} defaultValue={entry.track.tags.join(", ")} aria-label={`${entry.track.title} のタグ`} onBlur={event => { const next = parseTags(event.currentTarget.value); if (next.join(",") !== entry.track.tags.join(",")) update(entry.track.id, { tags: next }); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
         </TrackRow>)}</div>
@@ -203,7 +210,7 @@ function App() {
       </>}
 
       {tab === "おすすめ" && <>
-        <div class="section-toolbar"><span>{data.recommendations.length} 曲</span><button class="primary" disabled={Boolean(recommendationHelp)} aria-describedby={recommendationHelp ? "recommendation-help" : undefined} onClick={() => play("mix")}>おすすめミックスを再生</button></div>
+        <div class="section-toolbar"><span>{data.recommendations.length} 曲</span><button class="filled" disabled={Boolean(recommendationHelp)} aria-describedby={recommendationHelp ? "recommendation-help" : undefined} onClick={() => play("mix")}>おすすめミックスを再生</button></div>
         {recommendationHelp && <p id="recommendation-help" class="description">{recommendationHelp}</p>}
         <div class="track-list">{(globalEnabled ? data.recommendations : []).map(item => <TrackRow key={item.track.id} track={item.track}>
           {playlistAction(item.track)}
@@ -232,7 +239,7 @@ function App() {
 function parseTags(value: string) { return normalizeTags(value.split(/[,、\n]/)); }
 
 function TrackRow({ track, source, children }: { track: Track; source?: string; children: preact.ComponentChildren }) {
-  return <article class="panel track-row"><div class="artwork">{track.artwork ? <img src={track.artwork} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <span aria-hidden="true">♪</span>}</div><div class="track-content"><h2 title={track.title}>{track.title}</h2><p class="artist">{track.artist}</p>{track.localAudioId && <p class="track-source">AI で作った曲</p>}{source && <p class="track-source">{source} で再生</p>}{children}</div></article>;
+  return <article class="panel track-row state-layer"><div class="artwork">{track.artwork ? <img src={track.artwork} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <span aria-hidden="true">♪</span>}</div><div class="track-content"><h2 title={track.title}>{track.title}</h2><p class="artist">{track.artist}</p>{track.localAudioId && <p class="track-source">AI で作った曲</p>}{source && <p class="track-source">{source} で再生</p>}{children}</div></article>;
 }
 
 function Empty({ children }: { children: preact.ComponentChildren }) { return <p class="empty panel">{children}</p>; }
@@ -285,7 +292,7 @@ function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatu
         <option value="panel">サイドパネル</option>
       </select></label>
       <p class="description">どちらの再生方法も、閲覧中のサイトを YouTube に伝えません。</p>
-      <button class="primary" disabled={pending}>設定を保存</button>
+      <button class="filled" disabled={pending}>設定を保存</button>
       <details><summary>開発者向けの設定</summary><div class="summary-content">
         <p class="description">DID {did ? `${did.slice(0, 18)}…${did.slice(-8)}` : "未生成"}</p>
         {!did && <p class="description">DID の生成には Chrome または Edge 137 以降が必要です。</p>}
@@ -302,7 +309,7 @@ function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatu
       }}>
         <label>サイト名<input value={siteInput} onInput={event => setSiteInput(event.currentTarget.value)} placeholder="example.com" autoComplete="off" spellcheck={false} aria-describedby="overlay-site-input-help" /></label>
         <p id="overlay-site-input-help" class="description">{hidingHelp}</p>
-        <button class="primary" disabled={pending || !siteToHide || hiddenSites.includes(siteToHide)} aria-describedby="overlay-site-input-help">このサイトでは表示しない</button>
+        <button class="filled" disabled={pending || !siteToHide || hiddenSites.includes(siteToHide)} aria-describedby="overlay-site-input-help">このサイトでは表示しない</button>
       </form>
       {hiddenSites.length ? <ul class="overlay-hidden-sites">{hiddenSites.map((host, index) => {
         const nameId = `overlay-hidden-site-name-${index}`;
@@ -351,18 +358,18 @@ function TasteMap({ library, peers }: { library: LibraryEntry[]; peers: PeerStat
       for (let axis = 0; axis < 3; axis++) {
         const start: Vec3 = [0, 0, 0], end: Vec3 = [0, 0, 0]; start[axis] = -1.25; end[axis] = 1.25;
         const a = project(start), b = project(end);
-        ctx.strokeStyle = color("border-control"); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-        ctx.fillStyle = color("text-secondary"); ctx.fillText(AXIS_LABELS[axis], Math.min(width - 80, Math.max(8, b.x + 9)), Math.max(18, b.y));
+        ctx.strokeStyle = color("color-outline"); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        ctx.fillStyle = color("color-on-surface-variant"); ctx.fillText(AXIS_LABELS[axis], Math.min(width - 80, Math.max(8, b.x + 9)), Math.max(18, b.y));
       }
       const points = [
-        ...library.filter(entry => entry.liked).map(entry => ({ position: trackPosition(entry.track), color: "text-secondary", size: 3, label: "" })),
-        ...peers.map(peer => ({ position: peer.profile.position, color: peer.nearby ? "success" : "chart-peer", size: peer.nearby ? 6 : 4, label: peer.name })),
-        { position: me, color: "accent", size: 9, label: "自分" },
+        ...library.filter(entry => entry.liked).map(entry => ({ position: trackPosition(entry.track), color: "color-on-surface-variant", size: 3, label: "" })),
+        ...peers.map(peer => ({ position: peer.profile.position, color: peer.nearby ? "color-success" : "color-chart-peer", size: peer.nearby ? 6 : 4, label: peer.name })),
+        { position: me, color: "color-primary", size: 9, label: "自分" },
       ].map(point => ({ ...point, projected: project(point.position) })).sort((a, b) => a.projected.depth - b.projected.depth);
       for (const point of points) {
         ctx.fillStyle = color(point.color); ctx.beginPath(); ctx.arc(point.projected.x, point.projected.y, point.size, 0, Math.PI * 2); ctx.fill();
         if (point.label) {
-          ctx.fillStyle = color("text");
+          ctx.fillStyle = color("color-on-surface");
           ctx.fillText(point.label.slice(0, 24), point.projected.x + point.size + 5, point.projected.y + 4);
         }
       }
