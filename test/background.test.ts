@@ -6,7 +6,7 @@ import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { emptyFriendState } from "../src/shared/friends";
-import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, YoutubeInbound } from "../src/shared/messages";
+import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, YoutubeInbound } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
 import { defaultSettings } from "../src/shared/storage";
@@ -69,7 +69,7 @@ async function startBackground(
       getURL: (path: string) => `chrome-extension://test/${path}`,
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | NowPlayingListened | NowPlayingState | OffscreenEvent, chrome.runtime.MessageSender, (result: DashboardResult | NowPlayingResult) => void]>(),
+      onMessage: event<[DashboardRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | OpenPlayerPanel, chrome.runtime.MessageSender, (result: DashboardResult | NowPlayingResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event(),
     },
     storage: {
@@ -86,8 +86,10 @@ async function startBackground(
     },
     tabs: {
       get: vi.fn().mockResolvedValue({ url: "https://www.youtube.com/watch?v=dummyVid001" }),
+      create: vi.fn().mockResolvedValue({ id: 101 }),
       onRemoved: event<[number]>(), onUpdated: event<[number, { url?: string; status?: string }, { url?: string }?]>(),
     },
+    sidePanel: { open: vi.fn().mockResolvedValue(undefined) },
   };
   vi.stubGlobal("chrome", chrome);
   await import("../src/background/index");
@@ -166,6 +168,39 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("registers a side panel port without a tab or frame sender and stops on disconnect", async () => {
+  const session: Record<string, unknown> = {};
+  const { chrome, dashboard } = await startBackground({ library: [libraryEntry] }, {}, session);
+  const port = {
+    name: "player-panel", sender: { id: "test", url: chrome.runtime.getURL("player.html") },
+    onMessage: event<[PanelInbound]>(), onDisconnect: event(), postMessage: vi.fn<(message: PanelOutbound) => void>(),
+  };
+  chrome.runtime.onConnect.emit(port);
+  port.onMessage.emit({ type: "panel-ready" });
+  await expect(dashboard({ type: "play", source: "library" })).resolves.toEqual({ ok: true });
+  const load = port.postMessage.mock.calls.map(([message]) => message).find(message => message.type === "embed-load");
+  expect(load?.videoId).toBe("dummyVid001");
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+  port.onMessage.emit({ type: "panel-event", generation: load!.generation,
+    event: { type: "state", videoId: "dummyVid001", currentTime: 12, duration: 80, paused: false, ended: false } });
+  await vi.waitFor(() => expect(session.playback).toMatchObject({ position: 12, playing: true }));
+  port.onDisconnect.emit();
+  await vi.waitFor(() => expect(session.playback).toMatchObject({ position: 12, playing: false }));
+});
+
+it("calls sidePanel.open during the overlay click message and routes API failure to the dashboard", async () => {
+  const { chrome } = await startBackground();
+  const sender = { id: "test", frameId: 0, tab: { id: 4, windowId: 7 } as chrome.tabs.Tab, url: "https://example.org/" };
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ type: "open-player-panel" }, sender, reply);
+  expect(chrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 7 });
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
+  chrome.sidePanel.open.mockRejectedValueOnce(new Error("user gesture unavailable"));
+  chrome.runtime.onMessage.emit({ type: "open-player-panel" }, sender, reply);
+  await vi.waitFor(() => expect(chrome.tabs.create).toHaveBeenCalledWith({ url: chrome.runtime.getURL("dashboard.html#player-panel") }));
+  expect(reply).toHaveBeenCalledTimes(2);
 });
 
 const aiHttpSettings = { ...defaultSettings, ai: { ...defaultAiSettings, mode: "http" as const,

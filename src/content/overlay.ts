@@ -60,7 +60,7 @@ style.textContent = `
   .footer span { flex: 1; }
   .footer button { padding: 3px; }
   .notice { color: #b8b8c4; font-size: 12px; margin: 0 0 12px; }
-  .empty, .add { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
+  .empty, .add, .open-panel { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
   .pill button { width: 32px; height: 32px; border-radius: 50%; background: #b7a3ff; color: #201735; flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
@@ -271,6 +271,14 @@ controls.setAttribute("aria-label", "TC Jukebox の再生操作");
 const toggle = button("再生", () => command("toggle"), "play", "toggle");
 controls.append(button("前へ", () => command("prev"), "prev"), toggle, button("次へ", () => command("next"), "next"));
 const notice = element("p", "notice", "再生タブをクリックして開始してください");
+const openPanel = button("サイドパネルで再生", () => {
+  const failed = () => showResult("サイドパネルを開けませんでした。ダッシュボードから開いてください。");
+  try {
+    void chrome.runtime.sendMessage({ type: "open-player-panel" }).then(reply => {
+      if (!reply?.ok) failed();
+    }, failed);
+  } catch { failed(); }
+}, undefined, "open-panel");
 const empty = button("ダッシュボードで曲を追加", () => send({ type: "open-dashboard" }), undefined, "empty");
 const result = element("p", "notice");
 result.hidden = true;
@@ -279,7 +287,7 @@ const add = button("＋ この曲を追加", () => {
   showResult("追加しています…");
   send({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" });
 }, undefined, "add");
-body.append(pageRow, track, pageAdd, progress, controls, notice, empty, add, result);
+body.append(pageRow, track, pageAdd, progress, controls, notice, openPanel, empty, add, result);
 const footer = element("div", "footer");
 const peers = element("span");
 footer.append(icon("people"), peers, button("ダッシュボードを開く", () => send({ type: "open-dashboard" }), "queue"));
@@ -614,6 +622,7 @@ function render(): void {
   controls.hidden = !current;
   empty.hidden = !!current || preview;
   notice.hidden = !state.needsGesture || preview;
+  notice.textContent = state.output === "embed" ? "サイドパネルの ▶ 再生を押してください" : "再生タブをクリックして開始してください";
   const displayed = preview ? visiblePage : current?.track;
   const trackKey = JSON.stringify([displayed?.title, displayed?.artist, displayed?.artwork]);
   const trackChanged = displayedTrack !== trackKey;

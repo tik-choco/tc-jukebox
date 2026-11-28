@@ -4,9 +4,10 @@
   "name": "TC Jukebox",
   "version": "0.1.0",
   "description": "好みが近いピアと曲を共有し、YouTube で新しい曲を聴けるミニプレーヤー。",
-  "permissions": ["storage", "offscreen", "identity", "alarms"],
+  "permissions": ["storage", "offscreen", "identity", "alarms", "sidePanel", "declarativeNetRequestWithHostAccess"],
   "host_permissions": [
     "https://www.youtube.com/*",
+    "https://www.youtube-nocookie.com/*",
     "https://api.spotify.com/*",
     "https://accounts.spotify.com/*",
     "https://itunes.apple.com/*",
@@ -29,6 +30,7 @@
   },
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "options_page": "dashboard.html",
+  "side_panel": { "default_path": "player.html" },
   "content_scripts": [
     { "matches": ["<all_urls>"], "js": ["overlay.js"], "all_frames": false, "run_at": "document_idle" },
     { "matches": ["https://www.youtube.com/*"], "js": ["youtube.js"], "all_frames": false, "run_at": "document_idle" },

@@ -3,11 +3,12 @@ import type { OverlayUi, Settings } from "./storage";
 import type { AiMessage, AiStatus } from "./ai-config";
 import type { FriendOffscreenCommand, FriendState, FriendTrack } from "./friends";
 import type { MixCount } from "./mixes";
+import type { EmbedEvent } from "./yt-embed";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
 export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}`;
-export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek";
+export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select";
 export type OverlayVisibilityScope = "site" | "all";
 
 export type OverlayVisibilityRequest =
@@ -26,8 +27,24 @@ export interface PlayerView {
   onlinePeers: number;
   network: NetworkStatus;
   needsGesture: boolean;
+  output?: "embed" | "tab";
   overlayEnabled: boolean;
 }
+
+export type OpenPlayerPanel = { type: "open-player-panel" };
+
+export type PanelInbound =
+  | { type: "panel-ready" | "panel-hidden" }
+  | { type: "panel-stopped"; generation: number }
+  | { type: "panel-command"; cmd: PlayerCommand; value?: number }
+  | { type: "panel-event"; generation: number; event: EmbedEvent };
+
+export type PanelOutbound =
+  | { type: "state"; state: PlayerView; queue: Track[] }
+  | { type: "embed-load"; generation: number; videoId: string; position: number; playing?: boolean }
+  | { type: "embed-command"; generation: number; cmd: "play" | "pause" | "seek"; value?: number }
+  | { type: "embed-stop"; generation: number }
+  | ({ type: "panel-result" } & DashboardResult);
 
 export type OverlayInbound =
   | { type: "cmd"; cmd: PlayerCommand; value?: number }

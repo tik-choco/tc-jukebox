@@ -6,7 +6,7 @@ import { trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type {
   AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
-  FriendOffscreenRequest, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PublishMessage, YoutubeInbound, YoutubeState,
+  FriendOffscreenRequest, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PublishMessage, YoutubeInbound, YoutubeState,
 } from "../shared/messages";
 import type { FriendOffscreenCommand, FriendReply } from "../shared/friends";
 import { MAX_FRIEND_NAME } from "../shared/friends";
@@ -24,6 +24,7 @@ import { resolveYouTubeId } from "../shared/youtube-search";
 import { nowPlayingSource, toListenedTrack } from "./listened";
 import { expirePeers } from "./peers";
 import { createPlayerController } from "./player";
+import { ensureEmbedReferrer } from "./embed-referrer";
 import { startDevReload } from "./dev-reload";
 import { createAiQueue, requireAiHost } from "./ai-queue";
 import { friendShare, recommendationsWithFriends } from "./friends";
@@ -34,6 +35,7 @@ declare const __DEV__: boolean;
 typeof __DEV__ !== "undefined" && __DEV__ && startDevReload();
 
 const dashboardUrl = chrome.runtime.getURL("dashboard.html");
+const panelUrl = chrome.runtime.getURL("player.html");
 const offscreenUrl = chrome.runtime.getURL("offscreen.html");
 const peerExpiryAlarm = "peer-expiry";
 const metadataAlarm = "metadata-enrichment";
@@ -41,6 +43,7 @@ const metadataBatchSize = 3;
 const nowPlayingHistorySize = 200;
 const nowPlayingEventPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const overlays = new Set<chrome.runtime.Port>();
+const panels = new Set<chrome.runtime.Port>();
 const youtubePorts = new Map<number, chrome.runtime.Port>();
 const youtubeListening = new Map<number, {
   tracker: ListeningTracker; videoId?: string; position?: number;
@@ -114,6 +117,7 @@ const player = createPlayerController({
   save,
   changed: queueOverlayState,
   runSerialized: enqueue,
+  resolveVideo: track => resolveYouTubeId(track.artist, track.title),
 });
 
 const aiQueue = createAiQueue({
@@ -127,7 +131,7 @@ const aiQueue = createAiQueue({
 const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
 
 function queueOverlayState(): void {
-  if (stateQueued || !overlays.size) return;
+  if (stateQueued || (!overlays.size && !panels.size)) return;
   stateQueued = true;
   enqueue(async () => {
     stateQueued = false;
@@ -154,14 +158,17 @@ function overlaySenderSite(sender: chrome.runtime.MessageSender | undefined): st
   if (host && (sender.url === undefined || overlaySiteFromUrl(sender.url) === host)) return host;
 }
 
-async function sendOverlayState(ports: Iterable<chrome.runtime.Port> = overlays): Promise<void> {
+async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<void> {
   const state = await player.view({
     peers: local.peers,
     onlinePeerIds: new Set(local.onlinePeerIds),
     network: local.network,
     overlayEnabled: local.settings.overlayEnabled,
   });
-  for (const port of ports) {
+  if (!ports) {
+    for (const port of panels) postPanel(port, { type: "state", state, queue: local.player.queue });
+  }
+  for (const port of ports ?? overlays) {
     if (!overlays.has(port)) continue;
     const tabId = port.sender?.tab?.id;
     const playback = pagePlaybackForOverlay(port, tabId);
@@ -174,6 +181,40 @@ async function sendOverlayState(ports: Iterable<chrome.runtime.Port> = overlays)
     const siteHidden = host !== undefined && local.settings.overlayHiddenSites.includes(host);
     postOverlay(port, { type: "state", state, siteHidden, overlayUi: local.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
   }
+}
+
+function postPanel(port: chrome.runtime.Port, message: PanelOutbound): void {
+  try { port.postMessage(message); } catch { /* The disconnect listener releases playback. */ }
+}
+
+function connectPanel(port: chrome.runtime.Port): void {
+  panels.add(port);
+  port.onDisconnect.addListener(() => {
+    panels.delete(port);
+    player.panelDisconnected(port);
+    enqueue(() => player.panelHidden(port));
+  });
+  port.onMessage.addListener((message: PanelInbound) => {
+    if (!panels.has(port)) return;
+    if (message.type === "panel-stopped") {
+      player.panelStopped(port, message.generation);
+      return;
+    }
+    void run(async () => {
+      if (!panels.has(port)) return;
+      switch (message.type) {
+        case "panel-ready":
+          await ensureEmbedReferrer();
+          if (!panels.has(port)) return;
+          await player.panelReady(port);
+          queueOverlayState();
+          break;
+        case "panel-hidden": await player.panelHidden(port); break;
+        case "panel-event": await player.handleEmbed(port, message.generation, message.event); break;
+        case "panel-command": await player.command(message.cmd, message.value); break;
+      }
+    }).catch(error => postPanel(port, { type: "panel-result", ...errorResult(error) }));
+  });
 }
 
 async function setPagePlayback(tabId: number, page?: PagePlayback): Promise<void> {
@@ -1251,7 +1292,18 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
   });
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | NowPlayingListened | NowPlayingState, sender, reply: (result: DashboardResult | NowPlayingResult | AiModelsResult) => void) => {
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | NowPlayingListened | NowPlayingState | OpenPlayerPanel, sender, reply: (result: DashboardResult | NowPlayingResult | AiModelsResult) => void) => {
+  if (message?.type === "open-player-panel") {
+    if (!overlaySenderSite(sender)) return;
+    const windowId = sender.tab?.windowId;
+    // Invoke during delivery of the content script click, before awaiting anything.
+    const open = windowId !== undefined && chrome.sidePanel?.open
+      ? chrome.sidePanel.open({ windowId }) : Promise.reject();
+    void open.catch(() => run(() => openDashboard("#player-panel"))).then(
+      () => reply({ ok: true }), error => reply(errorResult(error)),
+    );
+    return true;
+  }
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1297,7 +1349,13 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
 });
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.sender?.id !== chrome.runtime.id || port.sender.frameId !== 0) return;
+  if (port.sender?.id !== chrome.runtime.id) return;
+  // Chrome's side panel connection has a document URL but no sender tab or frame ID.
+  if (port.name === "player-panel" && port.sender.url === panelUrl && !port.sender.tab) {
+    connectPanel(port);
+    return;
+  }
+  if (port.sender.frameId !== 0) return;
   const id = port.sender.tab?.id;
   if (id === undefined) return;
   if (port.name === "overlay") {

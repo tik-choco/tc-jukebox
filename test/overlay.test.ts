@@ -20,6 +20,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   let receive: (message: OverlayOutbound) => void;
   let disconnect: () => void;
   const postMessage = vi.fn();
+  const sendMessage = vi.fn();
   let windowListeners: [string, EventListenerOrEventListenerObject][];
   let documentListeners: [string, EventListenerOrEventListenerObject][];
   let reducedMotion: boolean;
@@ -31,6 +32,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     postMessage.mockReset();
+    sendMessage.mockReset().mockResolvedValue({ ok: true });
     location.href = "https://open.spotify.com/";
     windowListeners = [];
     documentListeners = [];
@@ -73,7 +75,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     }));
     vi.stubGlobal("cancelAnimationFrame", vi.fn((id: number) => frames.delete(id)));
     vi.stubGlobal("chrome", {
-      runtime: { id: "dummy-extension", connect: vi.fn(() => ({
+      runtime: { id: "dummy-extension", sendMessage, connect: vi.fn(() => ({
         postMessage,
         onMessage: { addListener: (listener: typeof receive) => { receive = listener; } },
         onDisconnect: { addListener: (listener: () => void) => { disconnect = listener; } },
@@ -99,6 +101,14 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     if (url) location.href = url;
     await import("../src/content/overlay");
   }
+
+  it("requests opening the side panel immediately from the content click", async () => {
+    await mount();
+    update({ current, output: "embed", needsGesture: true }, null);
+    node<HTMLButtonElement>(".open-panel").click();
+    expect(sendMessage).toHaveBeenCalledWith({ type: "open-player-panel" });
+    expect(node(".notice").textContent).toContain("サイドパネルの ▶ 再生");
+  });
 
   function update(state: Partial<PlayerView> = {}, pageState: OverlayState["page"] | null = page, extra: Partial<OverlayState> = {}): void {
     receive({ type: "state", state: { ...baseState, ...state }, siteHidden: false, page: pageState ?? undefined, ...extra });

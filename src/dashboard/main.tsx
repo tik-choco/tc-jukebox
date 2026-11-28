@@ -43,6 +43,29 @@ function App() {
   const [pending, setPending] = useState(0);
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
+  const windowId = useRef<number>();
+
+  useEffect(() => {
+    let active = true;
+    if (chrome.windows?.getCurrent) void chrome.windows.getCurrent().then(window => {
+      if (active) windowId.current = window.id;
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const openPlayerPanel = () => {
+    if (!chrome.sidePanel?.open || windowId.current === undefined) {
+      setStatus("サイドパネルを開けませんでした。ブラウザーを更新して、もう一度お試しください。");
+      return;
+    }
+    try {
+      void chrome.sidePanel.open({ windowId: windowId.current }).then(() => {
+        setStatus("サイドパネルで曲を選んで再生できます。");
+      }).catch(() => setStatus("サイドパネルを開けませんでした。もう一度ボタンを押してください。"));
+    } catch {
+      setStatus("サイドパネルを開けませんでした。もう一度ボタンを押してください。");
+    }
+  };
 
   useEffect(() => {
     const focusSettings = (host?: string) => {
@@ -99,7 +122,7 @@ function App() {
     } finally { setPending(value => value - 1); }
   }, []);
   const peers = Object.values(data.peers);
-  const play = (source: "library" | "recommendations" | "mix", trackId?: string) => void send({ type: "play", source, trackId }, "YouTube の再生タブを開きました。");
+  const play = (source: "library" | "recommendations" | "mix", trackId?: string) => void send({ type: "play", source, trackId }, "再生を開始しました。");
   const update = (trackId: string, patch: LibraryPatch) => void send({ type: "library-update", trackId, patch });
   const addTrack = (track: Track, liked = false) => void send({ type: "library-add", track, liked }, "ライブラリに追加しました。");
 
@@ -110,7 +133,7 @@ function App() {
       <div class="sidebar-summary"><span class={`connection-dot ${data.network}`} />{data.network === "online" ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
     </aside>
     <main>
-      <header class="page-header"><h1>{tab}</h1><span class="user-name">{data.settings.displayName}</span></header>
+      <header class="page-header"><h1>{tab}</h1><button onClick={openPlayerPanel}>サイドパネルで再生</button><span class="user-name">{data.settings.displayName}</span></header>
       <div role="status" aria-live="polite" class={status || pending ? "status visible" : "status"}>{pending ? "処理中…" : status}</div>
 
       {tab === "ライブラリ" && <>

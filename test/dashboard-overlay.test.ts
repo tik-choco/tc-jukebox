@@ -9,6 +9,7 @@ let act: typeof import("preact/test-utils")["act"];
 let render: typeof import("preact")["render"];
 let storageChanged: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 const sendMessage = vi.fn();
+const openPanel = vi.fn();
 
 beforeEach(async () => {
   vi.resetModules();
@@ -20,8 +21,11 @@ beforeEach(async () => {
   document.body.append(container);
   data = { settings: { ...defaultSettings, overlayHiddenSites: ["first.example.test", "second.example.test"] } };
   sendMessage.mockReset().mockResolvedValue({ ok: true, models: [] });
+  openPanel.mockReset().mockResolvedValue(undefined);
   vi.stubGlobal("chrome", {
     runtime: { id: "dummy-extension", sendMessage },
+    windows: { getCurrent: vi.fn(async () => ({ id: 12 })) },
+    sidePanel: { open: openPanel },
     identity: { getRedirectURL: () => "https://dummy-extension.example.test/spotify" },
     storage: {
       local: { get: async () => structuredClone(data) },
@@ -61,6 +65,21 @@ async function replaceSites(hosts: string[]): Promise<void> {
   data.settings = { ...data.settings!, overlayHiddenSites: hosts };
   await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
 }
+
+it("opens the side panel directly during the dashboard click without starting a second queue", async () => {
+  await mount();
+  button("サイドパネルで再生").click();
+  expect(openPanel).toHaveBeenCalledWith({ windowId: 12 });
+  expect(sendMessage.mock.calls.some(([message]) => message.type === "play")).toBe(false);
+  await act(async () => { await Promise.resolve(); });
+});
+
+it("shows a recoverable error when side panel opening is rejected", async () => {
+  openPanel.mockRejectedValue(new Error("gesture expired"));
+  await mount();
+  await click("サイドパネルで再生");
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("もう一度ボタンを押してください");
+});
 
 it("lists each hidden site with a re-show button", async () => {
   await mount();
