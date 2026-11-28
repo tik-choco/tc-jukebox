@@ -1,3 +1,4 @@
+import { ConsentPanel } from "../dashboard/onboarding";
 import type { PopupRequest, PopupSettings, PopupStateResult } from "../shared/messages";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -20,7 +21,7 @@ export function QuickSettings({ data, tabId, host, pending, send }: Props) {
       <Toggle label="このタブで表示" checked={!data.tabHidden} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("tab", value)} />
       <Toggle label="このサイトで表示" checked={Boolean(host && !settings.overlayHiddenSites.includes(host))} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("site", value)} />
       {unavailable && <p class="hint" id="site-unavailable">このページではサイトを確認できないため、タブ・サイトの表示設定を変更できません。</p>}
-      <Toggle label="すべてのサイトで表示" checked={settings.overlayEnabled} change={value => { void update({ overlayEnabled: value }); }} />
+      <Toggle label="ミニプレーヤーを表示" checked={settings.overlayEnabled} change={value => { void update({ overlayEnabled: value }); }} />
       <label class="playback-setting">再生のしかた<select value={settings.playbackTarget} onChange={event => {
         const playbackTarget = event.currentTarget.value === "panel" ? "panel" : "tab";
         event.currentTarget.value = settings.playbackTarget;
@@ -30,10 +31,10 @@ export function QuickSettings({ data, tabId, host, pending, send }: Props) {
         <option value="panel">サイドパネル</option>
       </select></label>
       <p class="hint">どちらの再生方法も、閲覧中のサイトを YouTube に伝えません。</p>
-      <Toggle label="聴いた曲を自動で取り込む" checked={settings.autoImport} change={value => { void update({ autoImport: value }); }} />
-      <Toggle label="新しい曲を匿名で共有する" checked={settings.shareByDefault} change={value => { void update({ shareByDefault: value }); }} />
-      {settings.aiConfigured && <Toggle label="AI タグ付け" checked={settings.aiTaggingEnabled} change={value => { void update({ aiTaggingEnabled: value }); }} />}
+      <Toggle label="新しい曲を匿名で共有する" disabled={data.state.consentPending || settings.consent?.global !== "share"} checked={settings.shareByDefault} change={value => { void update({ shareByDefault: value }); }} />
+      {settings.aiConfigured && <Toggle label="AI タグ付け" disabled={data.state.consentPending} checked={settings.aiTaggingEnabled} change={value => { void update({ aiTaggingEnabled: value }); }} />}
     </fieldset>
+    <ConsentPanel consent={settings.consent} pending={pending} compact send={request => send({ target: "background", ...request })} />
   </section>;
 }
 

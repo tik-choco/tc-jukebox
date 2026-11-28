@@ -57,7 +57,7 @@ it("saves each scoped and global toggle immediately and reflects committed value
     });
     expect(popup.checkbox(label).checked).toBe(false);
   }
-  for (const [label, key] of [["すべてのサイトで表示", "overlayEnabled"], ["聴いた曲を自動で取り込む", "autoImport"], ["新しい曲を匿名で共有する", "shareByDefault"], ["AI タグ付け", "aiTaggingEnabled"]]) {
+  for (const [label, key] of [["ミニプレーヤーを表示", "overlayEnabled"], ["新しい曲を匿名で共有する", "shareByDefault"], ["AI タグ付け", "aiTaggingEnabled"]]) {
     await popup.toggle(label);
     expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { [key]: false } });
     expect(popup.checkbox(label).checked).toBe(false);
@@ -67,6 +67,7 @@ it("saves each scoped and global toggle immediately and reflects committed value
 it("reflects settings updated by the dashboard through local storage changes", async () => {
   await popup.mount();
   popup.data.settings.autoImport = false;
+  popup.data.settings.consent = { ...popup.data.settings.consent!, autoImport: false };
   popup.data.settings.playbackTarget = "panel";
   popup.data.settings.overlayHiddenSites = ["music.example.test"];
   await popup.storage();
@@ -80,7 +81,7 @@ it("disables tab and site settings with a reason when the URL has no web site", 
   await popup.mount();
   expect(popup.checkbox("このタブで表示").disabled).toBe(true);
   expect(popup.checkbox("このサイトで表示").disabled).toBe(true);
-  expect(popup.checkbox("すべてのサイトで表示").disabled).toBe(false);
+  expect(popup.checkbox("ミニプレーヤーを表示").disabled).toBe(false);
   expect(popup.container.querySelector("#site-unavailable")?.textContent).toContain("サイトを確認できない");
 });
 
@@ -93,12 +94,12 @@ it("hides AI tagging until AI is configured", async () => {
 
 it("keeps keyboard focus on a committed setting and exposes saving failures", async () => {
   await popup.mount();
-  const setting = popup.checkbox("聴いた曲を自動で取り込む");
+  const setting = popup.checkbox("新しい曲を匿名で共有する");
   setting.focus();
-  await popup.toggle("聴いた曲を自動で取り込む");
+  await popup.toggle("新しい曲を匿名で共有する");
   expect(document.activeElement).toBe(setting);
   popup.sendMessage.mockImplementationOnce(async () => ({ ok: false, error: "fixture save failure" }));
-  await popup.toggle("聴いた曲を自動で取り込む");
+  await popup.toggle("新しい曲を匿名で共有する");
   expect(popup.container.querySelector('[role="status"]')?.textContent).toContain("fixture save failure");
   expect(setting.checked).toBe(false);
 });
@@ -116,4 +117,28 @@ it("saves playback target immediately and exposes only the two private output ch
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } });
   expect(select.value).toBe("panel");
   expect(popup.container.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("guides undecided users to onboarding and disables recommendation playback", async () => {
+  popup.data.state.consentPending = true;
+  popup.data.state.recommendationsEnabled = false;
+  popup.data.settings.consent = undefined;
+  await popup.mount();
+  const mix = [...popup.container.querySelectorAll("button")].find(button => button.textContent === "おすすめミックスを再生")!;
+  expect(mix.disabled).toBe(true);
+  await popup.click("はじめに");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", welcome: true });
+});
+
+it("changes GLOBAL from quick settings after confirming library sharing", async () => {
+  popup.data.settings.consent = { version: 1, decidedAt: 1, global: "receive", autoImport: false, allSites: false };
+  await popup.mount();
+  const radio = [...popup.container.querySelectorAll("label")].find(label => label.textContent === "匿名で共有")!.querySelector<HTMLInputElement>("input")!;
+  await popup.act(async () => { radio.click(); });
+  const save = [...popup.container.querySelectorAll("button")].find(button => button.textContent === "同意の設定を保存")!;
+  expect(save.disabled).toBe(true);
+  const selected = [...popup.container.querySelectorAll("label")].find(label => label.textContent?.startsWith("選んで共有"))!.querySelector<HTMLInputElement>("input")!;
+  await popup.act(async () => { selected.click(); });
+  await popup.click("同意の設定を保存");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "consent-update", global: "share", autoImport: false, allSites: false, shareLibrary: "selected" });
 });

@@ -11,7 +11,7 @@ export async function popupFixture() {
   const data: Extract<PopupStateResult, { ok: true }> = {
     ok: true, tabHidden: false,
     state: { playing: false, volume: 80, muted: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true },
-    settings: { overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "tab", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
+    settings: { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "tab", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
   };
   let update: () => void = () => undefined;
   let storageChanged: (changes: object, area: string) => void = () => undefined;
@@ -19,6 +19,7 @@ export async function popupFixture() {
     if (message.type === "popup-state") return structuredClone(data);
     if (message.type === "player-command" && message.cmd === "volume") data.state.volume = message.value;
     if (message.type === "player-command" && message.cmd === "mute") data.state.muted = !data.state.muted;
+    if (message.type === "consent-update") data.settings.consent = { version: 1, decidedAt: 2, global: message.global, autoImport: message.autoImport, allSites: message.allSites };
     if (message.type === "settings-update") Object.assign(data.settings, message.settings);
     if (message.type === "popup-overlay" && message.scope === "tab") data.tabHidden = !message.visible;
     if (message.type === "popup-overlay" && message.scope === "site") data.settings.overlayHiddenSites = message.visible ? [] : ["music.example.test"];
@@ -30,6 +31,7 @@ export async function popupFixture() {
   const disconnect = vi.fn();
   vi.stubGlobal("chrome", {
     runtime: { sendMessage, connect: vi.fn(() => ({ postMessage, disconnect, onMessage: { addListener: (listener: typeof update) => { update = listener; } } })) },
+    permissions: { request: vi.fn(async () => true) },
     tabs: { query }, sidePanel: { open },
     storage: { onChanged: { addListener: (listener: typeof storageChanged) => { storageChanged = listener; }, removeListener: vi.fn() } },
   });

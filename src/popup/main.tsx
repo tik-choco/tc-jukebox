@@ -41,7 +41,7 @@ function App() {
     refresh.current = load;
     const reload = () => { void load().catch(() => { if (active) setStatus("データを更新できませんでした。ポップアップを開き直してください。"); }); };
     const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === "local" && changes.settings) reload();
+      if (area === "local" && (changes.settings || changes.consent)) reload();
     };
     chrome.storage.onChanged.addListener(changed);
     void chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {
@@ -80,6 +80,7 @@ function App() {
   return <main>
     <h1>TC Jukebox</h1>
     {data ? <>
+      {data.state.consentPending && <p class="hint">ネットワーク機能を使う前に<button disabled={pending} onClick={() => void send({ target: "background", type: "open-dashboard", welcome: true })}>はじめに</button>で設定してください。</p>}
       {current ? <section aria-label="再生中の曲">
         <div class="track">
           <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}</div>
@@ -93,7 +94,7 @@ function App() {
           <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
         </div>
         <button class="wide" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: setStatus }); }}>＋ プレイリストに追加</button>
-      </section> : <button class="wide primary" disabled={pending} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>}
+      </section> : <button class="wide primary" disabled={pending || data.state.consentPending || data.state.recommendationsEnabled === false} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>}
       <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
         try {
           const reply = await chrome.runtime.sendMessage({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
