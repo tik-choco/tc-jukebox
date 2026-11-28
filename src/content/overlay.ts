@@ -209,6 +209,7 @@ function send(message: OverlayInbound): boolean {
 }
 
 function command(cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number): void {
+  if (state?.preview && !["toggle", "seek"].includes(cmd)) return;
   if (cmd === "seek") {
     seekUntil = performance.now() + 1200;
     fill.classList.add("seeking");
@@ -218,7 +219,7 @@ function command(cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: numb
 }
 
 function togglePlayback(): void {
-  if (state?.playing) command("toggle");
+  if (state?.playing || state?.preview) command("toggle");
   else requestPlayback();
 }
 
@@ -298,7 +299,9 @@ const controls = element("div", "controls");
 controls.setAttribute("role", "group");
 controls.setAttribute("aria-label", "TC Jukebox の再生操作");
 const toggle = button("再生", togglePlayback, "play", "toggle");
-controls.append(button("前へ", () => command("prev"), "prev"), toggle, button("次へ", () => command("next"), "next"));
+const previous = button("前へ", () => command("prev"), "prev");
+const next = button("次へ", () => command("next"), "next");
+controls.append(previous, toggle, next);
 const volumeControl = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { collapsible: true });
 controls.append(volumeControl.element);
 const notice = element("p", "notice");
@@ -646,17 +649,18 @@ function render(): void {
   if (!visible) return;
   consentNotice.hidden = !state.consentPending;
   const current = state.current;
+  const globalPreview = state.preview;
   const visiblePage = isPlayerTab ? undefined : page;
-  preview = !!visiblePage && !state.playing;
-  track.hidden = !current && !preview;
-  progress.hidden = !current || preview;
-  controls.hidden = !current;
-  empty.hidden = !!current || preview;
+  preview = !globalPreview && !!visiblePage && !state.playing;
+  track.hidden = !current && !preview && !globalPreview;
+  progress.hidden = (!current && !globalPreview) || preview;
+  controls.hidden = !current && !globalPreview;
+  empty.hidden = !!current || preview || !!globalPreview;
   notice.hidden = !state.needsGesture || preview;
   openPlayerTab.hidden = !state.playerTabOpen;
   notice.textContent = state.output === "local" ? "▶ 再生を押してください" : state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
     : "プレーヤーのタブを開いて ▶ 再生を押してください";
-  const displayed = preview ? visiblePage : current?.track;
+  const displayed = globalPreview ? { title: globalPreview.title, artist: "近くの人の AI 曲 (試聴)", artwork: undefined } : preview ? visiblePage : current?.track;
   const trackKey = JSON.stringify([displayed?.title, displayed?.artist, displayed?.artwork]);
   const trackChanged = displayedTrack !== trackKey;
   const oldTitle = title.textContent || "";
@@ -671,7 +675,7 @@ function render(): void {
   artist.textContent = displayed ? playerTrackArtist(displayed) : "";
   mixSource.textContent = state.sourceName ?? "";
   mixSource.title = mixSource.textContent;
-  mixSource.hidden = preview || !current || !state.sourceName;
+  mixSource.hidden = !!globalPreview || preview || !current || !state.sourceName;
   const siteLabel = visiblePage ? `${visiblePage.site} で${visiblePage.playing ? "再生中" : "一時停止中"}` : "";
   pageLabel.textContent = siteLabel;
   pageLabel.hidden = !preview;
@@ -679,7 +683,7 @@ function render(): void {
   pageSummary.textContent = visiblePage ? `${siteLabel}: ${visiblePage.title} — ${visiblePage.artist}` : "";
   pageSummary.title = pageSummary.textContent;
   pageAdd.hidden = !preview;
-  playlistAdd.hidden = preview ? !visiblePage?.trackId : !current;
+  playlistAdd.hidden = !!globalPreview || (preview ? !visiblePage?.trackId : !current);
   pagePlaylistAdd.hidden = !visiblePage?.trackId || preview;
   for (const addButton of [pageAdd, rowAdd]) {
     addButton.textContent = visiblePage?.inLibrary ? "追加済み" : "＋ 追加";
@@ -691,11 +695,15 @@ function render(): void {
   likes.textContent = `${current?.likedBy || 0}人のピアがいいね`;
   likes.hidden = preview || !current?.likedBy;
   const liked = preview ? visiblePage?.liked : current?.liked;
+  heart.hidden = !!globalPreview;
+  previous.disabled = !!globalPreview;
+  next.disabled = !!globalPreview;
+  toggle.disabled = globalPreview?.loading === true;
   heart.replaceChildren(preview ? document.createTextNode(liked ? "♥ いいね" : "♡ いいね") : icon("heart"));
   heart.setAttribute("aria-pressed", String(!!liked));
   heart.setAttribute("aria-label", liked ? "いいねを解除" : "いいね");
   heart.firstElementChild?.setAttribute("fill", liked ? "currentColor" : "none");
-  const artwork = sanitizeArtwork(displayed?.artwork);
+  const artwork = sanitizeArtwork(displayed && "artwork" in displayed ? displayed.artwork : undefined);
   image.hidden = !artwork || artwork === failedArtwork;
   if (artwork && image.getAttribute("src") !== artwork) {
     failedArtwork = undefined;
@@ -736,8 +744,8 @@ function render(): void {
     control.setAttribute("aria-label", label);
   }
   displayedPlaying = state.playing;
-  pillToggle.disabled = !current;
-  pillTitle.textContent = displayed && "localAudioId" in displayed && displayed.localAudioId
+  pillToggle.disabled = (!current && !globalPreview) || globalPreview?.loading === true;
+  pillTitle.textContent = globalPreview ? `${globalPreview.title} · 近くの人の AI 曲 (試聴)` : displayed && "localAudioId" in displayed && displayed.localAudioId
     ? `${displayed.title} · ${AI_SONG_LABEL}` : displayed?.title || "ダッシュボードで曲を追加";
   peerInfo.hidden = state.showDeveloperInfo !== true;
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";

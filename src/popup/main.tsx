@@ -73,17 +73,21 @@ function App() {
     } finally { setPending(false); }
   };
   const command = (cmd: "toggle" | "next" | "prev" | "like") => {
-    void send(cmd === "toggle" && !data?.state.playing
+    void send(cmd === "toggle" && !data?.state.playing && !data?.state.preview
       ? { target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }
       : { target: "background", type: "player-command", cmd });
   };
   const current = data?.state.current;
+  const preview = data?.state.preview;
   const artwork = sanitizeArtwork(current?.track.artwork);
   return <main>
     <h1>TC Jukebox</h1>
     {data ? <>
       {data.state.consentPending && <p class="hint">ネットワーク機能を使う前に<button disabled={pending} onClick={() => void send({ target: "background", type: "open-dashboard", welcome: true })}>はじめに</button>で設定してください。</p>}
-      {current ? <section aria-label="再生中の曲">
+      {preview ? <section aria-label="近くの人の AI 曲の試聴">
+        <p class="title">{preview.title}</p><p class="hint">近くの人の AI 曲 (試聴)</p>
+        <button class="primary" disabled={pending || preview.loading} onClick={() => command("toggle")}>{preview.loading ? "音声を取得しています…" : preview.playing ? "一時停止" : "再生"}</button>
+      </section> : current ? <section aria-label="再生中の曲">
         <div class="track">
           <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}</div>
           <div class="metadata"><p class="title">{current.track.title}</p><p class={current.track.localAudioId ? "hint" : "artist"}>{playerTrackArtist(current.track)}</p></div>

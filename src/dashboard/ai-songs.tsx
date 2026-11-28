@@ -6,13 +6,16 @@ import { aiSongTrack } from "../shared/ai-songs";
 import { aiSongPreferencePrompt } from "../shared/ai-song-prompt";
 import type { LocalData } from "../shared/storage";
 import { AiSongRow } from "./ai-songs-row";
+import type { GlobalAiOffer } from "../shared/global-ai";
+import { GlobalAiSongs } from "./global-ai-songs";
 
-type SongRequest = { type: string; id?: string; title?: string; prompt?: string; model?: string; visibility?: "private" | "friends" };
+type SongRequest = { type: string; id?: string; title?: string; prompt?: string; model?: string; visibility?: "private" | "friends"; globalShare?: boolean };
 type SongReply = { ok: boolean; error?: string; models?: string[]; structure?: unknown };
 const musicModel = (model: string) => /lyria|music|song/i.test(model) ? model : "";
 
-export function AiSongsPanel({ data, onSettings, playlistAction }: {
+export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAction }: {
   data: LocalData;
+  globalAiSongs?: GlobalAiOffer[];
   onSettings: () => void;
   playlistAction: (track: Track) => ComponentChildren;
 }) {
@@ -66,8 +69,8 @@ export function AiSongsPanel({ data, onSettings, playlistAction }: {
   return <section class="ai-songs-page">
     <div class="panel ai-song-form">
       <p>作曲のたびに接続先で料金がかかる場合があります</p>
-      <p>作った曲は自分だけが聴けます</p>
-      <p class="description">曲ごとに「フレンドに共有」を選べます。</p>
+      <p>作った曲は、共有を選ぶまで自分だけが聴けます</p>
+      <p class="description">曲ごとに「フレンドに共有」や「GLOBAL に公開 (匿名)」を選べます。</p>
       {!configured && <p>AI が未設定です。<button onClick={onSettings}>AI の設定を開く</button></p>}
       {configured && !allowed && <p>現在の接続先への AI 送信に同意してください。<button onClick={onSettings}>AI の設定を開く</button></p>}
       <label>作りたい曲のプロンプト<textarea maxLength={500} value={prompt} disabled={busy} onInput={event => setPrompt(event.currentTarget.value)} /></label>
@@ -79,7 +82,8 @@ export function AiSongsPanel({ data, onSettings, playlistAction }: {
       {structure !== undefined && <details open><summary>応答の構造</summary><pre class="ai-song-structure">{typeof structure === "string" ? structure : JSON.stringify(structure, null, 2)}</pre></details>}
     </div>
     <div class="section-toolbar"><span>{songs.length} 曲</span></div>
-    <div class="track-list">{songs.map(song => <AiSongRow key={song.id} song={song} backup={data.aiSongBackup?.[song.id]} pending={busy} sharingAllowed={allowed} send={send}>{playlistAction(aiSongTrack(song))}</AiSongRow>)}</div>
+    <div class="track-list">{songs.map(song => <AiSongRow key={song.id} song={song} backup={data.aiSongBackup?.[song.id]} pending={busy} sharingAllowed={allowed} globalSharingAllowed={data.consent?.global === "share"} send={send}>{playlistAction(aiSongTrack(song))}</AiSongRow>)}</div>
     {!songs.length && <p class="empty panel">作った曲と、フレンドから届いた AI 曲をここに保存します。</p>}
+    <GlobalAiSongs songs={data.consent?.global && data.consent.global !== "off" ? globalAiSongs : []} />
   </section>;
 }

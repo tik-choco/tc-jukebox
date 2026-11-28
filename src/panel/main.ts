@@ -87,7 +87,7 @@ const playlistAdd = element("button", "＋ プレイリストに追加");
 playlistAdd.type = "button";
 playlistAdd.disabled = true;
 playlistAdd.addEventListener("click", () => {
-  if (state?.current) void openPlaylistPicker(app, [state.current.track], { notify: message => { status.textContent = message; } });
+  if (state?.current && !state.preview) void openPlaylistPicker(app, [state.current.track], { notify: message => { status.textContent = message; } });
 });
 controls.append(playlistAdd);
 const volume = createVolumeControl(command);
@@ -129,26 +129,31 @@ function receive(message: PanelOutbound) {
     state = message.state;
     consentNotice.hidden = !state.consentPending;
     volume.update(state.volume, state.muted);
-    title.textContent = state.current?.track.title ?? "曲を選んで再生してください";
-    artist.textContent = state.current ? playerTrackArtist(state.current.track) : "";
+    const preview = state.preview;
+    title.textContent = preview?.title ?? state.current?.track.title ?? "曲を選んで再生してください";
+    artist.textContent = preview ? "近くの人の AI 曲 (試聴)" : state.current ? playerTrackArtist(state.current.track) : "";
     video.hidden = state.output === "local";
     sizeNotice.style.display = state.output === "local" ? "none" : "";
     if (state.output === "local") sizeNotice.hidden = true;
-    const playlistName = state.current && state.playlistSource ? state.sourceName : undefined;
+    const playlistName = !preview && state.current && state.playlistSource ? state.sourceName : undefined;
     source.textContent = playlistName ?? "";
     source.hidden = !playlistName;
-    playlistAdd.disabled = !state.current;
+    playlistAdd.disabled = !!preview || !state.current;
     toggle.textContent = state.playing ? "Ⅱ 一時停止" : "▶ 再生";
     like.textContent = state.current?.liked ? "♥ いいね済み" : "♡ いいね";
     like.setAttribute("aria-pressed", String(Boolean(state.current?.liked)));
     for (const control of [previous, toggle, next, like]) control.disabled = false;
+    for (const control of [previous, next, like]) control.disabled = !!preview;
+    toggle.disabled = preview?.loading === true;
     seek.max = String(state.duration);
     if (!seeking) seek.value = String(state.position);
-    seek.disabled = !state.current || state.duration <= 0;
+    seek.disabled = (!state.current && !preview) || preview?.loading === true || state.duration <= 0;
     time.textContent = `${clock(state.position)} / ${clock(state.duration)}`;
-    status.textContent = state.needsGesture
+    status.textContent = preview?.loading ? "試聴の音声を取得しています…" : state.needsGesture
       ? state.output === "tab" ? "YouTube タブの動画をクリックしてください。" : "▶ 再生を押してください。"
       : state.output === "tab" && state.current ? "再生先は YouTube タブです。" : "";
+    queueHeading.hidden = !!preview;
+    queue.hidden = !!preview;
     const signature = JSON.stringify([state.queueIndex, message.queue.map(track => [track.id, track.title, track.artist])]);
     if (signature === queueSignature) return;
     queueSignature = signature;

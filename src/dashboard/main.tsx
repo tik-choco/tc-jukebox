@@ -15,6 +15,7 @@ import { FriendsPanel } from "./friends";
 import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
 import { AiSongsPanel } from "./ai-songs";
+import type { GlobalAiOffer, GlobalAiCatalogView } from "../shared/global-ai";
 import { PlaylistPicker } from "./playlist-picker";
 import { emptyFriendState } from "../shared/friends";
 import type { FriendReply } from "../shared/friends";
@@ -50,6 +51,7 @@ function overlayFocusFromHash(): OverlayFocus | undefined {
 
 function App() {
   const [data, setData] = useState(defaults);
+  const [globalAiSongs, setGlobalAiSongs] = useState<GlobalAiOffer[]>([]);
   const initialRead = useRef(true);
   const [overlayFocus, setOverlayFocus] = useState(overlayFocusFromHash);
   const [tab, setTab] = useState<Tab>(() => consumeWelcomeHash() ? "はじめに" : overlayFocus ? "設定" : "ライブラリ");
@@ -57,6 +59,32 @@ function App() {
   const [pending, setPending] = useState(0);
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
+  useEffect(() => {
+    if (!chrome.runtime.connect) return;
+    let current: chrome.runtime.Port | undefined;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    function connect() {
+      let port: chrome.runtime.Port;
+      try { port = chrome.runtime.connect({ name: "global-ai-catalog" }); } catch { return; }
+      current = port;
+      port.onMessage.addListener((message: GlobalAiCatalogView) => {
+        if (current === port && message.type === "global-ai-catalog") setGlobalAiSongs(message.songs);
+      });
+      port.onDisconnect.addListener(() => {
+        if (current !== port) return;
+        current = undefined;
+        setGlobalAiSongs([]);
+        reconnect = setTimeout(connect, 1000);
+      });
+    }
+    connect();
+    return () => {
+      clearTimeout(reconnect);
+      const port = current;
+      current = undefined;
+      port?.disconnect();
+    };
+  }, []);
   useEffect(() => {
     const focusSettings = (host?: string) => {
       setOverlayFocus(previous => ({ host, request: (previous?.request ?? 0) + 1 }));
@@ -179,7 +207,7 @@ function App() {
       {tab === "フレンド" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}
       {tab === "ミックス" && <MixesPanel mixes={data.mixes ?? []} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={data.settings.displayName} pending={pending > 0 || consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "プレイリスト" && <PlaylistsPanel playlists={data.playlists} pending={pending > 0} send={send} />}
-      {tab === "AI で作曲" && <AiSongsPanel data={data} onSettings={() => setTab("設定")} playlistAction={playlistAction} />}
+      {tab === "AI で作曲" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => setTab("設定")} playlistAction={playlistAction} />}
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
       {tab === "設定" && <SettingsForm consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} />}
     </main>

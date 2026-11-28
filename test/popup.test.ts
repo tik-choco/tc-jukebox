@@ -13,6 +13,18 @@ it("queries the active tab without broad tabs access and subscribes to its state
   expect(popup.container.textContent).toContain("music.example.test");
 });
 
+it("labels ephemeral GLOBAL playback and limits actions to preview controls", async () => {
+  popup.data.state.preview = { title: "<img src=x>", playing: false, loading: false, position: 0, duration: 5 };
+  await popup.mount();
+  expect(popup.container.querySelector(".title")?.textContent).toBe("<img src=x>");
+  expect(popup.container.textContent).toContain("近くの人の AI 曲 (試聴)");
+  expect(popup.container.querySelector('section img')).toBeNull();
+  expect(popup.container.querySelector('[aria-label="いいね"]')).toBeNull();
+  expect(popup.container.textContent).not.toContain("プレイリストに追加");
+  await popup.click("再生");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd: "toggle" });
+});
+
 it("starts the recommended mix and opens reused dashboard routes", async () => {
   await popup.mount();
   await popup.click("おすすめミックスを再生");

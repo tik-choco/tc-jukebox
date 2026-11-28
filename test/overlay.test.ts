@@ -107,6 +107,22 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await import("../src/content/overlay");
   }
 
+  it("shows GLOBAL audio as preview text while preventing like and queue actions", async () => {
+    await mount();
+    update({ current: undefined, playing: false, duration: 5,
+      preview: { title: "<img src=x>", playing: false, loading: false, position: 0, duration: 5 } }, null);
+    expect(node(".title").textContent).toBe("<img src=x>");
+    expect(node(".title").querySelector("img")).toBeNull();
+    expect(node(".artist").textContent).toBe("近くの人の AI 曲 (試聴)");
+    expect(node<HTMLElement>(".heart").hidden).toBe(true);
+    expect(node<HTMLButtonElement>('.controls button[aria-label="前へ"]').disabled).toBe(true);
+    expect(node<HTMLButtonElement>('.controls button[aria-label="次へ"]').disabled).toBe(true);
+    expect(node<HTMLElement>(".playlist-add").hidden).toBe(true);
+    node<HTMLButtonElement>(".toggle").click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "toggle", value: undefined });
+    expect(node(".pill-title").textContent).toContain("近くの人の AI 曲 (試聴)");
+  });
+
   it("guides users to onboarding while keeping local playback controls available", async () => {
     await mount();
     update({ consentPending: true, current });
