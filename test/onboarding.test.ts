@@ -40,6 +40,19 @@ it("requires an explicit GLOBAL choice and starts with optional features off", a
   expect(send).toHaveBeenCalledWith({ type: "consent-update", global: "off", autoImport: false, allSites: false }, expect.any(String));
 });
 
+it("exposes each optional setting as a labeled switch with its checked state", async () => {
+  await mount();
+  const switches = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"][role="switch"]')];
+  expect(switches).toHaveLength(2);
+  for (const toggle of switches) {
+    expect(toggle.labels?.[0]?.textContent).toBeTruthy();
+    expect(toggle.checked).toBe(false);
+    await act(async () => { toggle.click(); });
+    expect(toggle.checked).toBe(true);
+  }
+  expect(container.querySelectorAll('input[type="radio"][role="switch"]')).toHaveLength(0);
+});
+
 it("requires the library sharing choice before enabling share", async () => {
   await mount();
   await choose("匿名で共有");

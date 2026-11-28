@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 import type { Consent, GlobalMode } from "../shared/consent";
 import type { DashboardRequest } from "../shared/messages";
 
@@ -12,6 +12,9 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
   const [shareLibrary, setShareLibrary] = useState<"all" | "selected" | "">("");
   const [notice, setNotice] = useState("");
   const [requesting, setRequesting] = useState(false);
+  const helpId = useId();
+  const autoImportId = useId();
+  const allSitesId = useId();
   useEffect(() => {
     setGlobal(consent?.global ?? "");
     setAutoImport(consent?.autoImport ?? false);
@@ -19,6 +22,7 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
     setShareLibrary("");
   }, [consent?.decidedAt, consent?.global, consent?.autoImport, consent?.allSites]);
   const needsLibraryChoice = global === "share" && consent?.global !== "share";
+  const submitHelp = requesting ? "サイトへのアクセス権限を確認中です。" : pending ? "処理の完了をお待ちください。" : !global ? "GLOBAL の利用方法を選んでください。" : needsLibraryChoice && !shareLibrary ? "ライブラリの共有方法を選んでください。" : "";
   const requestAllSites = async () => {
     setNotice("");
     setRequesting(true);
@@ -36,7 +40,7 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
     if (allSites && !consent?.allSites && !await requestAllSites()) return;
     await send({ type: "consent-update", global, autoImport, allSites, ...(needsLibraryChoice && shareLibrary ? { shareLibrary } : {}) }, "同意の設定を保存しました。");
   }}>
-    <h2>{consent ? "共有とプライバシー" : "はじめに"}</h2>
+    {!compact && <h2>{consent ? "共有とプライバシー" : "はじめに"}</h2>}
     {!consent && <p>ネットワーク機能を利用する前に、使いたい機能を選んでください。後から設定で変更できます。</p>}
     <fieldset disabled={pending || requesting}>
       <legend>GLOBAL の音楽おすすめ</legend>
@@ -51,13 +55,14 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
         <label class="check"><input type="radio" name={compact ? "quick-library-share" : "library-share"} checked={shareLibrary === "all"} onChange={() => setShareLibrary("all")} />すべて共有 (低評価の曲を除く)</label>
         <label class="check"><input type="radio" name={compact ? "quick-library-share" : "library-share"} checked={shareLibrary === "selected"} onChange={() => setShareLibrary("selected")} />選んで共有 (曲ごとの共有設定を使用)</label>
       </fieldset>}
-      <label class="check"><input type="checkbox" checked={autoImport} onChange={event => setAutoImport(event.currentTarget.checked)} />聴いた曲を自動で取り込む</label>
-      <p class="description">対象サイト (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画) で再生中の曲名・アーティスト・アルバム・再生状態だけを Media Session から読み、同じ曲を累計 30 秒聴いたら端末内のライブラリに追加します。ページの URL や内容は読まず、送りません。追加した曲の曲名とアーティストは補完のため iTunes / MusicBrainz / YouTube 検索に送られます。</p>
-      <label class="check"><input type="checkbox" checked={allSites} onChange={event => { setNotice(""); setAllSites(event.currentTarget.checked); }} />すべてのサイトにミニプレーヤーを表示</label>
-      <p class="description">オンで保存すると全サイトへのアクセス権限を要求し、ミニプレーヤーを表示します。表示に使う権限で、閲覧中のページを共有しません。</p>
+      <label class="toggle-row"><input type="checkbox" role="switch" aria-describedby={autoImportId} checked={autoImport} onChange={event => setAutoImport(event.currentTarget.checked)} />聴いた曲を自動で取り込む</label>
+      <p id={autoImportId} class="description">対象サイト (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画) で再生中の曲名・アーティスト・アルバム・再生状態だけを Media Session から読み、同じ曲を累計 30 秒聴いたら端末内のライブラリに追加します。ページの URL や内容は読まず、送りません。追加した曲の曲名とアーティストは補完のため iTunes / MusicBrainz / YouTube 検索に送られます。</p>
+      <label class="toggle-row"><input type="checkbox" role="switch" aria-describedby={allSitesId} checked={allSites} onChange={event => { setNotice(""); setAllSites(event.currentTarget.checked); }} />すべてのサイトにミニプレーヤーを表示</label>
+      <p id={allSitesId} class="description">オンで保存すると全サイトへのアクセス権限を要求し、ミニプレーヤーを表示します。表示に使う権限で、閲覧中のページを共有しません。</p>
     </fieldset>
     <a href="https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md" target="_blank" rel="noreferrer">プライバシーポリシー</a>
     {notice && <p role="status">{notice}</p>}
-    <button type="submit" class="primary" disabled={pending || requesting || !global || (needsLibraryChoice && !shareLibrary)}>{consent ? "同意の設定を保存" : "始める"}</button>
+    {submitHelp && <p id={helpId} class="description">{submitHelp}</p>}
+    <button type="submit" class="primary" disabled={Boolean(submitHelp)} aria-describedby={submitHelp ? helpId : undefined}>{consent ? "同意の設定を保存" : "始める"}</button>
   </form>;
 }
