@@ -199,3 +199,7 @@ Development Mode (試験モード) ではアプリに登録された利用者だ
 GLOBAL を「匿名で共有」にした場合、ルーム `tc-jukebox` に好みのベクトルと座標、共有リストの版番号と曲数、共有対象の曲のメタデータと評価を送ります。曲は YouTube ID または Spotify ID が解決してから共有されます。表示名、DID、peer proof、再生履歴、再生・追加日時、取り込み元は GLOBAL に送りません。接続 ID は offscreen document が開いている間の識別に使います。
 
 フレンド認証用の Ed25519 秘密鍵、招待用の秘密値、フレンドごとの鍵は拡張機能オリジンの `localStorage` に保存します。設定では公開 DID の先頭と末尾を表示します。DID の生成とフレンド機能には Web Crypto の Ed25519 対応 (Chrome／Edge 137 以降) が必要です。「データの消去」は chrome.storage.local / session、拡張機能オリジンの IndexedDB、localStorage を消去します。ライブラリ、ピア、フレンド、招待、ミックス、設定、Spotify の接続情報、DID の鍵、フレンドの鍵、保管庫の設定とコードも対象です。消去後は未同意に戻り「はじめに」を開きます。任意の Spotify 連携を有効にした場合は認可情報をこのブラウザーに保存し、上位曲の取得に Spotify Web API を使います。
+
+## 第三者ライセンス
+
+ロゴに使用した Mr Dafoe の字形の出典とライセンスは、[第三者表記](docs/THIRD_PARTY_NOTICES.md)を参照してください。
