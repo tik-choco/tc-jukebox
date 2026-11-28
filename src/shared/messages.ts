@@ -2,10 +2,11 @@ import type { SharedTrack, TasteProfile, Track } from "../core/types";
 import type { OverlayUi, Settings } from "./storage";
 import type { AiMessage, AiStatus } from "./ai-config";
 import type { FriendOffscreenCommand, FriendState, FriendTrack } from "./friends";
+import type { MixCount } from "./mixes";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
-export type PlaySource = "mix" | "library" | "recommendations";
+export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}`;
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek";
 export type OverlayVisibilityScope = "site" | "all";
 
@@ -20,6 +21,7 @@ export interface PlayerView {
   duration: number;
   queueIndex: number;
   queueLength: number;
+  sourceName?: string;
   nearbyPeers: number;
   onlinePeers: number;
   network: NetworkStatus;
@@ -170,8 +172,15 @@ export type FriendDashboardRequest =
   | { type: "friend-revoke-invite" | "friend-approve" | "friend-reject"; id: string }
   | { type: "friend-remove"; did: string };
 
+export type MixDashboardRequest =
+  | { type: "mix-create"; members: string[]; count: MixCount }
+  | { type: "mix-remake"; id: string }
+  | { type: "mix-delete"; id: string }
+  | { type: "mix-rename"; id: string; name: string };
+
 export type DashboardRequest = { target: "background" } & (
   | FriendDashboardRequest
+  | MixDashboardRequest
   | { type: "friend-play"; did: string; trackId: string }
   | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean }
   | { type: "library-update"; trackId: string; patch: LibraryPatch }

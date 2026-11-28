@@ -24,6 +24,13 @@ describe("再生の純粋関数", () => {
   it("ライブラリが空でもおすすめを再生できる", () => {
     expect(buildMixQueue([], [recommended("r")])).toHaveLength(1);
   });
+  it("保存ミックスの曲を保存順で読み、ライブラリやフレンドがなくても保持する", () => {
+    const first = track("first");
+    const second = { ...track("second"), youtubeId: undefined };
+    const saved = { mixes: [{ id: "dummy-mix", name: "ミックス", trackKeys: ["second", "missing", "first"] }], mixTracks: { "dummy-mix": { tracks: { first, second } } } };
+    expect(buildQueue("mix:dummy-mix", [], [], saved)).toEqual([second, first]);
+    expect(buildQueue("mix:removed", [], [], saved)).toEqual([]);
+  });
   it("80%ちょうどからスキップに数えず、不明な長さは加算しない", () => {
     expect(isSkip(79.99, 100)).toBe(true);
     expect(isSkip(80, 100)).toBe(false);
@@ -58,6 +65,22 @@ describe("再生タブと再生履歴", () => {
   function setup() {
     return createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); }, changed: vi.fn() });
   }
+  it("保存ミックスを再生元としてキューに入れ、未解決の曲を既存の検索で解決する", async () => {
+    const pending: Track = { id: "dummy-pending", title: "曲", artist: "歌手", tags: [] };
+    data.mixes = [{ id: "dummy-mix", name: "テストミックス", trackKeys: ["pending", "next"] }];
+    data.mixTracks = { "dummy-mix": { tracks: { pending, next: data.library[1].track } } };
+    data.library = [];
+    const controller = setup();
+    await controller.play("mix:dummy-mix");
+    expect(data.player).toMatchObject({ source: "mix:dummy-mix", queueIndex: 0, queue: [pending, data.mixTracks["dummy-mix"].tracks.next] });
+    expect(chrome.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining("tcjb=resolve") }));
+    expect((await controller.view({ peers: {}, onlinePeerIds: new Set(), network: "online" })).sourceName).toBe("テストミックス");
+    await controller.handleYoutube(7, { type: "yt-resolved", videoId: "dummyvideo1" });
+    expect(data.player.queue[0].youtubeId).toBe("dummyvideo1");
+    await controller.handleYoutube(7, { type: "yt-ended", videoId: "dummyvideo1" });
+    expect(data.player.queueIndex).toBe(1);
+    expect(data.player.source).toBe("mix:dummy-mix");
+  });
   const state = (videoId = "abcdefghijk", currentTime = 10): YoutubeState => ({ type: "yt-state", videoId, currentTime, duration: 100, paused: false, ended: false, meta: { title: "曲", channel: "歌手", keywords: [] } });
   it("所有タブ以外や古い動画の状態を無視する", async () => {
     const controller = setup();

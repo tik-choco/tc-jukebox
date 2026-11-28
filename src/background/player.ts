@@ -4,7 +4,8 @@ import type { PlaySource, PlayerCommand, PlayerView, YoutubeInbound, YoutubeStat
 import type { LocalData } from "../shared/storage";
 
 export type QueueSource = PlaySource;
-export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player"> & { settings: Pick<LocalData["settings"], "shareByDefault" | "openPlayerInForeground" | "overlayEnabled"> };
+type SavedMixData = { mixes?: readonly { id: string; name: string; trackKeys: readonly string[] }[]; mixTracks?: Record<string, { tracks: Record<string, Track> }> };
+export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player"> & SavedMixData & { settings: Pick<LocalData["settings"], "shareByDefault" | "openPlayerInForeground" | "overlayEnabled"> };
 export type YoutubeMessage = YoutubeInbound;
 export type { YoutubeState } from "../shared/messages";
 
@@ -27,7 +28,15 @@ export function buildMixQueue(library: readonly LibraryEntry[], recommendations:
   return result.filter((track, index) => result.findIndex(other => sameTrack(track, other)) === index);
 }
 
-export function buildQueue(source: QueueSource, library: readonly LibraryEntry[], recommendations: readonly Recommendation[]): Track[] {
+export function buildQueue(source: QueueSource, library: readonly LibraryEntry[], recommendations: readonly Recommendation[], saved: SavedMixData = {}): Track[] {
+  if (source.startsWith("mix:")) {
+    const id = source.slice(4);
+    const mix = saved.mixes?.find(item => item.id === id);
+    return (mix?.trackKeys ?? []).flatMap(key => {
+      const track = saved.mixTracks?.[id]?.tracks[key];
+      return track ? [track] : [];
+    });
+  }
   if (source === "mix") return buildMixQueue(library, recommendations);
   if (source === "library") return library.map(entry => entry.track);
   return recommendations.map(item => item.track);
@@ -46,6 +55,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
     ...playback,
     queueIndex: data.player.queueIndex,
     queueLength: data.player.queue.length,
+    sourceName: data.player.source.startsWith("mix:") ? data.mixes?.find(mix => mix.id === data.player.source.slice(4))?.name : undefined,
     nearbyPeers: Object.values(peers).filter(peer => peer.nearby && onlinePeerIds.has(peer.id)).length,
     onlinePeers: onlinePeerIds.size,
     network,
@@ -224,7 +234,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     },
     async play(source: QueueSource = "mix", index = 0, trackId?: string) {
       const data = await dependencies.getData();
-      const queue = buildQueue(source, data.library, data.recommendations);
+      const queue = buildQueue(source, data.library, data.recommendations, data);
       if (!queue.length) throw new Error("再生できる曲がありません。ライブラリに曲を追加してください。");
       const found = trackId ? queue.findIndex(track => track.id === trackId) : index;
       if (trackId && found < 0) throw new Error("再生する曲が見つかりません。");

@@ -27,6 +27,7 @@ import { createPlayerController } from "./player";
 import { startDevReload } from "./dev-reload";
 import { createAiQueue, requireAiHost } from "./ai-queue";
 import { friendShare, recommendationsWithFriends } from "./friends";
+import { createMixManager } from "./mixes";
 
 declare const __DEV__: boolean;
 
@@ -123,6 +124,7 @@ const aiQueue = createAiQueue({
     ...("tags" in result ? { tags: result.tags } : result.name),
   }, false, undefined, undefined, result),
 });
+const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
 
 function queueOverlayState(): void {
   if (stateQueued || !overlays.size) return;
@@ -1281,6 +1283,10 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
   const request = message as DashboardRequest;
   if (request.type === "ai-probe-mistl" || request.type === "ai-models") {
     void dashboardAiModels(request).then(reply, () => reply({ ok: false, error: "AI のモデル一覧を取得できませんでした。" }));
+    return true;
+  }
+  if (request.type === "mix-create" || request.type === "mix-remake" || request.type === "mix-rename" || request.type === "mix-delete") {
+    void mixes.handle(request).then(() => reply({ ok: true }), error => reply(errorResult(error)));
     return true;
   }
   const operation = request.type === "spotify-connect" || request.type === "spotify-import" ||

@@ -5,6 +5,7 @@ import { defaultAiSettings, parseAiSettings } from "./ai-config";
 import type { AiSettings, AiStatus, AiTagCache } from "./ai-config";
 import { emptyFriendState } from "./friends";
 import type { FriendState } from "./friends";
+import type { Mix, MixTrackSnapshots } from "./mixes";
 
 export interface Settings {
   displayName: string;
@@ -53,6 +54,8 @@ export interface LocalData {
   publishRevision?: { digest: string; rev: number };
   friendPublishRevision?: { digest: string; rev: number };
   friendState: FriendState;
+  mixes: Mix[];
+  mixTracks: MixTrackSnapshots;
   friendStatus?: FriendStatus;
   aiStatus?: AiStatus;
   aiRequestTimes?: number[];
@@ -127,6 +130,8 @@ export async function readLocal(): Promise<LocalData> {
     ...stored,
     peers,
     friendState: stored.friendState ?? emptyFriendState(),
+    mixes: stored.mixes ?? [],
+    mixTracks: stored.mixTracks ?? {},
     recommendations: hasLegacyNames || !stored.migrations?.anonShareV1
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
     settings: { ...defaultSettings, ...stored.settings, overlayHiddenSites: readOverlayHiddenSites(stored.settings?.overlayHiddenSites), ai },

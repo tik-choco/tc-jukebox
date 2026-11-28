@@ -175,6 +175,149 @@ function aiCompletion(content: string): Response {
   return Response.json({ choices: [{ message: { content } }] });
 }
 
+function mixFixture(friendCount = 2, tracksPerFriend = 12) {
+  const friendState = emptyFriendState();
+  for (let index = 0; index < friendCount; index++) {
+    const did = `did:example:dummy-friend-${index}`;
+    friendState.friends.push({ did, name: `テスト友人 ${index}`, addedAt: 1, online: false });
+    friendState.libraries[did] = { rev: 1, receivedAt: 1, tracks: Array.from({ length: tracksPerFriend }, (_, trackIndex) => {
+      const number = index * 100 + trackIndex;
+      const youtubeId = `dummy${String(number).padStart(6, "0")}`;
+      return { liked: true, plays: 3, track: { id: `yt:${youtubeId}`, youtubeId, title: `テスト曲 ${number}`, artist: `テスト歌手 ${number}`, tags: ["rock"] } };
+    }) };
+  }
+  return { friendState, members: ["self", ...friendState.friends.map(friend => friend.did)] };
+}
+
+it("stores multiple local mixes, retains snapshots after friend removal, and deletes only the selected mix", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { friendState, members } = mixFixture();
+  const { chrome, data, dashboard } = await startBackground({ friendState });
+  const sentBefore = chrome.runtime.sendMessage.mock.calls.length;
+  expect(await dashboard({ type: "mix-create", members, count: 20 })).toEqual({ ok: true });
+  expect(await dashboard({ type: "mix-create", members, count: 30 })).toEqual({ ok: true });
+  const [first, second] = data.mixes!;
+  expect(first).toMatchObject({ members, ai: false, trackKeys: expect.any(Array), createdAt: expect.any(Number) });
+  expect(first.trackKeys).toHaveLength(20);
+  expect(second.trackKeys).toHaveLength(24);
+  expect(data.mixTracks?.[second.id].count).toBe(30);
+  expect(await dashboard({ type: "mix-rename", id: second.id, name: "完成\u0000ミックス" })).toEqual({ ok: true });
+
+  const sender = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  const friend = friendState.friends[0];
+  const replaced = structuredClone(friendState);
+  replaced.libraries[friend.did].tracks.push({ ...replaced.libraries[friend.did].tracks[0], track: { ...youtubeTrack, title: "新しい曲" } });
+  chrome.runtime.onMessage.emit({ target: "background", type: "friend-state", state: replaced }, sender, () => {});
+  expect(await dashboard({ type: "mix-remake", id: second.id })).toEqual({ ok: true });
+  expect(data.mixes?.[1]).toMatchObject({ id: second.id, createdAt: second.createdAt, name: "完成ミックス" });
+  expect(data.mixes?.[1].trackKeys).toHaveLength(25);
+  const ordered = data.mixes![1].trackKeys.map(key => data.mixTracks![second.id].tracks[key]);
+
+  replaced.friends.shift();
+  delete replaced.libraries[friend.did];
+  chrome.runtime.onMessage.emit({ target: "background", type: "friend-state", state: replaced }, sender, () => {});
+  expect(await dashboard({ type: "mix-remake", id: second.id })).toMatchObject({ ok: false, error: expect.stringContaining("解除されたメンバー") });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(chrome.runtime.sendMessage.mock.calls.slice(sentBefore)).toHaveLength(0);
+  Object.assign(chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
+  expect(await dashboard({ type: "play", source: `mix:${second.id}` })).toEqual({ ok: true });
+  expect(data.player).toEqual({ source: `mix:${second.id}`, queue: ordered, queueIndex: 0 });
+  expect(await dashboard({ type: "mix-delete", id: second.id })).toEqual({ ok: true });
+  expect(data.mixes).toEqual([first]);
+  expect(Object.keys(data.mixTracks!)).toEqual([first.id]);
+});
+
+it("uses validated AI choices, fills a partial order, and shares only the permitted music fields", async () => {
+  const request = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(aiCompletion(JSON.stringify({ title: "\u0001" + "曲".repeat(50), description: "説明", order: [2] })))
+    .mockResolvedValueOnce(aiCompletion('{"title":"壊れた案","description":"","order":[1,1]}'));
+  vi.stubGlobal("fetch", request);
+  const { friendState, members } = mixFixture();
+  const { data, dashboard } = await startBackground({ settings: aiHttpSettings, friendState });
+  expect(await dashboard({ type: "mix-create", members, count: 20 })).toEqual({ ok: true });
+  const prompt: string = JSON.parse(request.mock.calls[0][1]?.body as string).messages[0].content;
+  expect(prompt).toContain("テスト友人 0");
+  expect(prompt).toContain("テスト曲");
+  expect(prompt).toContain("rock");
+  for (const did of members.slice(1)) expect(prompt).not.toContain(did);
+  expect(prompt).not.toContain("dummy000000");
+  expect(data.mixes?.[0]).toMatchObject({ ai: true, name: "曲".repeat(40), description: "説明" });
+  expect(new Set(data.mixes?.[0].trackKeys).size).toBe(20);
+  expect(await dashboard({ type: "mix-create", members, count: 20 })).toEqual({ ok: true });
+  expect(data.mixes?.[1]).toMatchObject({ ai: false, name: "フレンドミックス 1" });
+  expect(data.mixes?.[1].trackKeys).toHaveLength(20);
+  expect(data.aiRequestTimes).toHaveLength(2);
+});
+
+it("excludes friend-hidden music from the mix AI request and saved tracks", async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValue(aiCompletion('{"title":"テストミックス","description":"","order":[1]}'));
+  vi.stubGlobal("fetch", request);
+  const { friendState, members } = mixFixture(1, 2);
+  const visible = { ...libraryEntry, aiCheckedAt: 1 };
+  const hidden: LibraryEntry = {
+    ...visible, friendHidden: true, liked: true, plays: 100,
+    track: { id: "dummy-hidden", title: "Hidden Song", artist: "Hidden Artist", tags: ["hidden-tag"] },
+  };
+  const { data, dashboard } = await startBackground({ settings: aiHttpSettings, friendState, library: [visible, hidden] });
+
+  expect(await dashboard({ type: "mix-create", members, count: 20 })).toEqual({ ok: true });
+  expect(request).toHaveBeenCalledTimes(1);
+  const prompt: string = JSON.parse(request.mock.calls[0][1]?.body as string).messages[0].content;
+  const payload = JSON.parse(prompt.slice(prompt.indexOf('{"count"')));
+  expect(payload.members[0][1]).toEqual(["rock"]);
+  expect(payload.candidates).toHaveLength(3);
+  expect(payload.candidates).toContainEqual([expect.any(Number), "Track", "Artist", ["rock"], [0]]);
+  for (const text of [hidden.track.title, hidden.track.artist, ...hidden.track.tags]) expect(prompt).not.toContain(text);
+  const [mix] = data.mixes!;
+  expect(mix.trackKeys).toHaveLength(3);
+  expect(mix.trackKeys).toContain(visible.track.id);
+  expect(data.mixTracks![mix.id].tracks).not.toHaveProperty(hidden.track.id);
+});
+
+it("waits for the tagging request and shares its hourly rate limit", async () => {
+  const first = deferred<Response>();
+  const request = vi.fn<typeof fetch>().mockReturnValueOnce(first.promise);
+  vi.stubGlobal("fetch", request);
+  const { friendState, members } = mixFixture();
+  const { data, dashboard } = await startBackground({
+    settings: aiHttpSettings, friendState, library: [libraryEntry], aiRequestTimes: Array(59).fill(Date.now() - 100),
+  });
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  const creating = dashboard({ type: "mix-create", members, count: 20 });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(data.mixes).toBeUndefined();
+  first.resolve(aiCompletion('{"tracks":[{"i":0,"tags":["j-pop"]}]}'));
+  expect(await creating).toEqual({ ok: true });
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(data.aiRequestTimes).toHaveLength(60);
+  expect(data.mixes?.[0].ai).toBe(false);
+});
+
+it("uses the AI room for mixes and cannot restore a mix deleted during an AI remake", async () => {
+  const { friendState, members } = mixFixture();
+  const { chrome, data, dashboard } = await startBackground({ friendState,
+    settings: { ...defaultSettings, ai: { ...defaultAiSettings, mode: "room", roomId: "dummy-room" } },
+    aiStatus: { roomStatus: "online", providers: [{ peerId: "dummy-peer", models: ["dummy-model"] }] },
+  });
+  const remake = deferred<{ ok: true; content: string }>();
+  const content = '{"title":"ルームミックス","description":"","order":[1]}';
+  const roomRequest = vi.fn().mockResolvedValueOnce({ ok: true, content }).mockReturnValueOnce(remake.promise);
+  chrome.runtime.sendMessage.mockImplementation(message => message.type === "ai-request" ? roomRequest(message) : Promise.resolve({ ok: true }));
+  expect(await dashboard({ type: "mix-create", members, count: 20 })).toEqual({ ok: true });
+  expect(roomRequest).toHaveBeenCalledWith(expect.objectContaining({ roomId: "dummy-room", type: "ai-request" }));
+  const { id } = data.mixes![0];
+  expect(data.mixes![0]).toMatchObject({ ai: true, name: "ルームミックス" });
+  const pending = dashboard({ type: "mix-remake", id });
+  await vi.waitFor(() => expect(roomRequest).toHaveBeenCalledTimes(2));
+  expect(await dashboard({ type: "mix-delete", id })).toEqual({ ok: true });
+  remake.resolve({ ok: true, content });
+  expect(await pending).toMatchObject({ ok: false });
+  expect(data.mixes).toEqual([]);
+  expect(data.mixTracks).toEqual({});
+  expect(data.aiStatus?.running).toBe(false);
+});
+
 it("never sends an AI request with AI disabled, including on an enrichment alarm or manual action", async () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
