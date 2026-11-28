@@ -1,5 +1,27 @@
 # Chrome ウェブストアへのリリース
 
+## Spotify アプリの作成と設定
+
+Spotify 連携をログインボタンだけで使えるようにするには、公開者の tik-choco が Spotify アプリを用意し、その Client ID をビルド時に組み込みます。
+
+1. Spotify Developer Dashboard でアプリを作成し、使用する API に **Web API** を選択します。アプリの設定画面で Client ID を確認します。[Spotify アプリの公式手順](https://developer.spotify.com/documentation/web-api/concepts/apps)
+2. アプリの Redirect URIs に、開発版の `https://<開発版の拡張機能 ID>.chromiumapp.org/spotify` と、ストア公開用の `https://<ストアの拡張機能 ID>.chromiumapp.org/spotify` を登録します。開発版 ID は `scripts/dev-extension-key.txt` から計算され、`node scripts/build.mjs --dev` の表示と `dist-dev/dev-extension-id.txt` で確認できます。ストア版 ID は Chrome ウェブストアでアイテムを作成した後に確認し、公開前に登録します。URI は認可要求と完全一致させます。[Redirect URI の公式要件](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri)
+3. ローカルでは環境変数 `TCJB_SPOTIFY_CLIENT_ID` に Client ID を設定してから、本番版または開発版をビルドします。PowerShell では次のように設定できます。
+
+   ```powershell
+   $env:TCJB_SPOTIFY_CLIENT_ID = "0123456789abcdef0123456789abcdef" # 実際の Client ID に置換
+   npm.cmd run build
+   node scripts/build.mjs --dev
+   ```
+
+4. GitHub の Settings → Secrets and variables → Actions → Variables で、リポジトリ変数 `TCJB_SPOTIFY_CLIENT_ID` を設定します。CI と Chrome Web Store のワークフローが本番パッケージへ引き継ぎます。ログ上の値をマスクするため、同じリポジトリ内の再利用ワークフローへシークレット入力として渡します。追加の Secret 登録は不要です。
+5. Development Mode では、アプリの Settings → Users Management に利用者の名前と Spotify メールアドレスを登録します。未登録の利用者は認可を完了できても API が拒否される場合があります。アプリ所有者の Premium など、最新の利用条件も確認します。[Spotify の Quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
+6. 広く公開する場合は、Spotify の申請資格を確認して Extended Quota を申請し、承認を得ます。現在は組織向けの審査条件があります。承認まで、Spotify 連携は登録済みの利用者向けとして案内します。[Extended Quota の申請条件と手順](https://developer.spotify.com/documentation/web-api/concepts/quota-modes#extended-quota-mode)
+
+Client ID は公開識別子として拡張機能に含まれます。PKCE を使うため Client Secret は設定しません。未設定なら組み込みなしでビルドでき、不正な形式ならビルドが失敗します。ビルドログには組み込みの有無を表示します。
+
+利用者は、組み込みがある場合は「Spotify でログイン」から連携できます。「詳細設定 (自分の Spotify アプリを使う)」で指定した Client ID が優先され、切り替えると再ログインが必要です。
+
 ## 初回だけ行う作業
 
 1. Chrome ウェブストアのデベロッパーアカウントを登録し、Google アカウントの 2 段階認証を有効にする。

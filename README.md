@@ -34,7 +34,7 @@ just install brave # Brave 向け
 
 初回のみ、開いた拡張機能ページでデベロッパーモードを ON にし、「パッケージ化されていない拡張機能を読み込む」からコピー済みの **dist-dev の絶対パス** を貼り付けて読み込みます。クリップボードにコピーできない環境では、表示されたパスを使ってください。2 回目以降は `just install` で更新し、拡張機能が自動で再読み込みされます。`just watch` を実行している間は、変更のたびに開発版を再ビルドして反映します。
 
-開発版の名前は **TC Jukebox (Dev)** です。リポジトリに保存した開発用公開鍵で拡張機能 ID を固定します。任意の Spotify アカウント連携を使う場合は、表示される `https://<id>.chromiumapp.org/spotify` を Spotify アプリの Redirect URIs に登録してください。`just --list` でコマンド一覧、`just check` で型検査・テスト・本番ビルドを実行できます。
+開発版の名前は **TC Jukebox (Dev)** です。リポジトリに保存した開発用公開鍵で拡張機能 ID を固定します。Spotify 連携用のアプリを準備する公開者は、[Spotify アプリの作成と設定](docs/RELEASE.md#spotify-アプリの作成と設定)に従って Redirect URI と `TCJB_SPOTIFY_CLIENT_ID` を設定してください。`just --list` でコマンド一覧、`just check` で型検査・テスト・本番ビルドを実行できます。
 
 本番版をビルドする場合は PowerShell で次のコマンドを実行します。
 
@@ -159,14 +159,11 @@ Spotify、YouTube Music、Apple Music、SoundCloud、Amazon Music で曲情報�
 
 ## Spotify アカウント連携の設定 (任意)
 
-通常は不要です。Spotify の再生履歴の上位曲をまとめて取り込みたい場合だけ、「設定」の「詳細: Spotify アカウント連携 (任意)」を開いて設定してください。URL からの取り込みと「情報を補完」は接続なしで使えます。
+Spotify の再生履歴の上位曲をまとめて取り込むための任意機能です。公開者の Client ID が組み込まれた拡張機能では、設定画面またはポップアップの「Spotify でログイン」を押し、Spotify の認可画面を完了するだけで連携できます。利用者自身によるアプリ登録は不要です。Spotify の表示名を取得できる場合は、このブラウザーに保存してログイン状態に表示します。「上位 50 曲を取り込む」で上位曲をいいね曲として追加でき、「ログアウト」でこのブラウザーの接続情報を消去できます。
 
-1. Spotify Developer Dashboard で Web API 用アプリを作成し、Client ID を控えます。
-2. TC Jukebox の「設定」で「URI をコピー」を押し、コピーした URI を Spotify アプリの Redirect URIs にそのまま登録します。
-3. TC Jukebox に Spotify Client ID を入力して「保存して接続」を押し、Spotify の認可画面を完了します。
-4. 同じ折りたたみ内の「上位 50 曲を取り込む」で上位曲をいいね曲として追加できます。
+組み込みがない場合や自分の Spotify アプリを使う場合は、「詳細設定 (自分の Spotify アプリを使う)」で Client ID を指定します。表示された Redirect URI を自分のアプリへ登録してください。利用者が指定した Client ID が優先され、切り替えると再ログインが必要です。公開者向けの組み込み手順はリリース文書にあります。[Spotify アプリの作成と設定](docs/RELEASE.md#spotify-アプリの作成と設定)
 
-Development Mode の Premium・許可ユーザー・利用可能エンドポイントの条件は Spotify の案内を参照してください。 [Spotify の移行ガイド](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
+Development Mode (試験モード) ではアプリに登録された利用者だけが使えます。広く利用できるようにするには、公開者による Extended Quota の申請と承認が必要です。Premium・申請資格・利用可能エンドポイントなどの最新条件は Spotify の案内を確認してください。URL からの取り込みと「情報を補完」は接続なしで使えます。[Spotify の Quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes) · [Spotify の移行ガイド](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
 
 ## 対応範囲と制限
 
