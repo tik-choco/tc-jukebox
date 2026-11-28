@@ -125,3 +125,11 @@ it("returns an existing dashboard to the same settings route after navigation", 
   expect(row?.querySelector("span")?.textContent).toBe("first.example.test");
   expect(document.activeElement).toBe(row?.querySelector("button"));
 });
+it("shows a shortened public DID and labels the friend name and anonymous sharing setting", async () => {
+  data.did = "did:key:dummy-public-identity-for-dashboard-test";
+  await mount();
+  expect(container.textContent).toContain("フレンドに表示する名前");
+  expect(container.textContent).toContain("新しく追加する曲を匿名で共有する");
+  expect(container.textContent).toContain(`${data.did.slice(0, 18)}…${data.did.slice(-8)}`);
+  expect(container.textContent).not.toContain(data.did);
+});

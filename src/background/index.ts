@@ -1,4 +1,5 @@
 import { MAX_SHARED_TRACKS } from "../core/constants";
+import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
 import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
 import { recommend, trackKeys } from "../core/recommender";
@@ -14,7 +15,7 @@ import { ListeningTracker } from "../shared/listening";
 import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry, parseVideoTitleDetails } from "../shared/metadata";
 import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError } from "../shared/spotify";
 import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
-import { defaultSettings, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
+import { anonymousPeerName, anonymousShareMigration, defaultSettings, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
 import type { LocalData, Settings, SpotifyAuth } from "../shared/storage";
 import { fetchYouTubeTrack, parseYouTubeUrl, VIDEO_ID, youtubeThumbnail } from "../shared/youtube";
 import { resolveYouTubeId } from "../shared/youtube-search";
@@ -241,7 +242,10 @@ async function syncOffscreen(): Promise<void> {
 }
 
 async function publish(force = false): Promise<void> {
-  if (!local.nodeId) await save({ nodeId: crypto.randomUUID() });
+  if (!local.nodeId) {
+    local.nodeId = crypto.randomUUID();
+    await chrome.storage.session.set({ nodeId: local.nodeId });
+  }
   const tracks = local.library.filter(({ shared, track }) => shared && (track.youtubeId || track.spotifyId)).slice(0, MAX_SHARED_TRACKS)
     .map((entry) => ({ track: toWireTrack(entry.track), rating: entryRating(entry) }));
   const digestBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(tracks)));
@@ -253,7 +257,7 @@ async function publish(force = false): Promise<void> {
   }
   const message: PublishMessage = {
     target: "offscreen", type: "publish", nodeId: local.nodeId!,
-    name: local.settings.displayName, profile: tasteProfile(local.library), rev: revision.rev, tracks,
+    profile: tasteProfile(local.library), rev: revision.rev, tracks,
     ...(local.settings.ai.mode === "room" ? { aiRoomId: local.settings.ai.roomId } : {}),
   };
   const serialized = JSON.stringify(message);
@@ -264,7 +268,11 @@ async function publish(force = false): Promise<void> {
 
 async function initialize(): Promise<void> {
   local = await readLocal();
-  const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab }>("pagePlaybackByTab");
+  const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string }>(["pagePlaybackByTab", "nodeId"]);
+  local.nodeId = session.nodeId;
+  await chrome.storage.local.remove(["nodeId"]);
+  const migration = anonymousShareMigration(local);
+  if (migration) await save({ ...migration, peers: local.peers, recommendations: local.recommendations });
   pagePlaybackByTab = session.pagePlaybackByTab ?? {};
   if (local.aiStatus?.running) await save({ aiStatus: { ...local.aiStatus, running: false } });
   const alarm = await chrome.alarms.get(peerExpiryAlarm);
@@ -517,6 +525,10 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
     await publish(true);
     return;
   }
+  if (event.type === "offscreen-identity") {
+    if (typeof event.did === "string" && isEd25519DidKey(event.did) && event.did !== local.did) await save({ did: event.did });
+    return;
+  }
   if (event.type === "ai-providers") {
     if (local.settings.ai.mode !== "room" || event.roomId !== local.settings.ai.roomId) return;
     const previous = local.aiStatus;
@@ -543,13 +555,14 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
     if (!peer || !online.has(id) || peer.nearby === event.nearby) return;
     await save({ peers: { ...local.peers, [id]: { ...peer, nearby: event.nearby, lastSeen: Date.now() } } });
   } else if (event.type === "peer-hello") {
-    recalculate = !peer || !online.has(id) || peer.name !== event.name || peer.nearby !== nearby.has(id)
+    const name = anonymousPeerName(id);
+    recalculate = !peer || !online.has(id) || peer.name !== name || peer.nearby !== nearby.has(id)
       || JSON.stringify(peer.profile) !== JSON.stringify(event.profile);
     online.add(id);
     await save({
       peers: {
         ...local.peers,
-        [id]: { id, name: event.name, profile: event.profile, tracks: peer?.tracks ?? [], lastSeen: Date.now(), nearby: nearby.has(id) },
+        [id]: { id, name, profile: event.profile, tracks: peer?.tracks ?? [], lastSeen: Date.now(), nearby: nearby.has(id) },
       },
       onlinePeerIds: [...online],
     });
@@ -1003,6 +1016,7 @@ async function clearData(): Promise<void> {
   await player.reset();
   await chrome.storage.local.clear();
   local = await readLocal();
+  await save(anonymousShareMigration(local)!);
   await syncOffscreen();
 }
 

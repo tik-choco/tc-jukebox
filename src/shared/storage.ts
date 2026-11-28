@@ -1,4 +1,5 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
+import { recommend } from "../core/recommender";
 import type { NetworkStatus, PlaySource } from "./messages";
 import { defaultAiSettings, parseAiSettings } from "./ai-config";
 import type { AiSettings, AiStatus, AiTagCache } from "./ai-config";
@@ -42,6 +43,8 @@ export interface LocalData {
   player: PlayerState;
   overlayUi?: OverlayUi;
   nodeId?: string;
+  did?: string;
+  migrations?: { anonShareV1?: boolean };
   spotifyAuth?: SpotifyAuth;
   onlinePeerIds: string[];
   network: NetworkStatus;
@@ -53,7 +56,7 @@ export interface LocalData {
 
 export const defaultSettings: Settings = {
   displayName: "名無しのリスナー",
-  shareByDefault: false,
+  shareByDefault: true,
   overlayEnabled: true,
   overlayHiddenSites: [],
   openPlayerInForeground: true,
@@ -63,6 +66,17 @@ export const defaultSettings: Settings = {
 };
 
 export const defaultPlayer: PlayerState = { queue: [], queueIndex: -1, source: "mix" };
+
+export const anonymousPeerName = (id: string): string => `匿名のリスナー ${id.slice(0, 8)}`;
+
+export function anonymousShareMigration(data: LocalData): Partial<LocalData> | undefined {
+  if (data.migrations?.anonShareV1) return;
+  return {
+    library: data.library.map(entry => entry.disliked ? entry : { ...entry, shared: true }),
+    settings: { ...data.settings, shareByDefault: true },
+    migrations: { ...data.migrations, anonShareV1: true },
+  };
+}
 
 export const MAX_OVERLAY_HIDDEN_SITES = 200;
 
@@ -96,16 +110,19 @@ function readOverlayHiddenSites(value: unknown): string[] {
 
 export async function readLocal(): Promise<LocalData> {
   const stored = await chrome.storage.local.get<Partial<LocalData>>();
+  const peers = Object.fromEntries(Object.entries(stored.peers ?? {}).map(([id, peer]) => [id, { ...peer, name: anonymousPeerName(id) }]));
+  const hasLegacyNames = Object.entries(stored.peers ?? {}).some(([id, peer]) => peer.name !== peers[id].name);
   let ai = defaultAiSettings;
   try { if (stored.settings?.ai) ai = parseAiSettings(stored.settings.ai); } catch { /* Use the disabled default. */ }
   return {
     library: [],
-    peers: {},
-    recommendations: [],
     player: defaultPlayer,
     onlinePeerIds: [],
     network: "offline",
     ...stored,
+    peers,
+    recommendations: hasLegacyNames || !stored.migrations?.anonShareV1
+      ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
     settings: { ...defaultSettings, ...stored.settings, overlayHiddenSites: readOverlayHiddenSites(stored.settings?.overlayHiddenSites), ai },
     overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},
   };

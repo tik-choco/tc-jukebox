@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PEER_TTL_MS } from "../src/core/constants";
+import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import { tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
-import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, YoutubeInbound } from "../src/shared/messages";
+import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, YoutubeInbound } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
 import { defaultSettings } from "../src/shared/storage";
@@ -52,25 +53,28 @@ function deferred<T>() {
 async function startBackground(
   initial: Partial<LocalData> = {}, alarms: Record<string, number> = {}, session: Record<string, unknown> = {},
 ) {
-  const data = structuredClone({ nodeId: "self", ...initial });
+  const data = structuredClone({ migrations: { anonShareV1: true }, ...initial });
+  session.nodeId ??= "self";
   const chrome = {
     alarms: {
       get: vi.fn(async (name: string) => alarms[name] ? { periodInMinutes: alarms[name] } : undefined),
       create: vi.fn(), onAlarm: event<[{ name: string }]>(),
     },
     action: { onClicked: event() },
+    offscreen: { closeDocument: vi.fn().mockResolvedValue(undefined) },
     permissions: { contains: vi.fn().mockResolvedValue(true) },
     runtime: {
       id: "test",
       getURL: (path: string) => `chrome-extension://test/${path}`,
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | NowPlayingListened | NowPlayingState, chrome.runtime.MessageSender, (result: DashboardResult | NowPlayingResult) => void]>(),
+      onMessage: event<[DashboardRequest | NowPlayingListened | NowPlayingState | OffscreenEvent, chrome.runtime.MessageSender, (result: DashboardResult | NowPlayingResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event(),
     },
     storage: {
       local: {
         get: async () => structuredClone(data),
+        clear: vi.fn(async () => { for (const key of Object.keys(data) as (keyof LocalData)[]) delete data[key]; }),
         set: vi.fn(async (patch: Partial<LocalData>) => { Object.assign(data, structuredClone(patch)); }),
         remove: async (keys: (keyof LocalData)[]) => { for (const key of keys) delete data[key]; },
       },
@@ -883,7 +887,7 @@ it("recovers a saved play when the session write failed before the worker restar
   expect(await restarted.listen(event)).toEqual({ accepted: true });
   expect(restarted.data.library?.[0].plays).toBe(1);
   expect(restarted.data.pendingNowPlayingEventId).toBeUndefined();
-  expect(session).toEqual({ nowPlayingEventIds: [event.eventId] });
+  expect(session).toEqual({ nodeId: "self", nowPlayingEventIds: [event.eventId] });
 });
 
 it("keeps the latest 200 acknowledged play IDs in session storage", async () => {
@@ -1149,4 +1153,69 @@ it.each([
   const { tabs } = dashboardMocks(chrome);
   chrome.action.onClicked.emit(tab);
   await vi.waitFor(() => expect(tabs.create).toHaveBeenCalledWith({ url: `chrome-extension://test/dashboard.html${hash}` }));
+});
+it("migrates the indistinguishable legacy false default to sharing on once and retains later opt-outs", async () => {
+  const disliked = { ...libraryEntry, disliked: true, track: { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002" } };
+  const first = await startBackground({ migrations: undefined, settings: { ...defaultSettings, shareByDefault: false }, library: [libraryEntry, disliked] });
+  expect(first.data.migrations).toEqual({ anonShareV1: true });
+  expect(first.data.library?.map(entry => entry.shared)).toEqual([true, false]);
+  expect(first.data.settings?.shareByDefault).toBe(true);
+  expect(await first.dashboard({ type: "settings-update", settings: { shareByDefault: false } })).toEqual({ ok: true });
+  expect(await first.dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { shared: false } })).toEqual({ ok: true });
+  vi.clearAllTimers();
+  vi.resetModules();
+  const second = await startBackground(first.data);
+  expect(second.data.library?.map(entry => entry.shared)).toEqual([false, false]);
+  expect(second.data.settings?.shareByDefault).toBe(false);
+  expect(second.chrome.storage.local.set.mock.calls.filter(([patch]) => patch.migrations)).toHaveLength(0);
+});
+
+it("anonymizes cached and incoming peer names and cached recommendation reasons", async () => {
+  const oldPeer = { id: "dummy-peer", name: "Old Display Name", profile: tasteProfile([libraryEntry]), tracks: [{ track: youtubeTrack, rating: 1 }], lastSeen: Date.now(), nearby: true };
+  const { chrome, data } = await startBackground({ migrations: undefined, peers: { [oldPeer.id]: oldPeer }, recommendations: [{ track: youtubeTrack, score: 1, likedBy: 1, reasons: ["Old Display Name"] }] });
+  expect(data.peers?.[oldPeer.id].name).toBe("匿名のリスナー dummy-pe");
+  expect(JSON.stringify(data.recommendations)).not.toContain("Old Display Name");
+  chrome.runtime.onMessage.emit({ target: "background", type: "peer-hello", id: "another-peer", name: "Ignored Name", profile: oldPeer.profile, rev: 1, count: 1 } as OffscreenEvent,
+    { id: "test", url: chrome.runtime.getURL("offscreen.html") }, () => {});
+  await vi.waitFor(() => expect(data.peers?.["another-peer"]?.name).toBe("匿名のリスナー another-"));
+  expect(JSON.stringify(data.peers)).not.toContain("Ignored Name");
+});
+
+it("stores only a validated public DID from the offscreen identity event", async () => {
+  const identity = await createDidIdentity();
+  const { chrome, data } = await startBackground();
+  const sender = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  chrome.runtime.onMessage.emit({ target: "background", type: "offscreen-identity", did: "invalid" }, sender, () => {});
+  chrome.runtime.onMessage.emit({ target: "background", type: "offscreen-identity", did: {} } as OffscreenEvent, sender, () => {});
+  await vi.advanceTimersByTimeAsync(1);
+  expect(data.did).toBeUndefined();
+  chrome.storage.local.set.mockClear();
+  chrome.runtime.onMessage.emit({ target: "background", type: "offscreen-identity", ...identity }, sender, () => {});
+  await vi.waitFor(() => expect(data.did).toBe(identity.did));
+  expect(chrome.storage.local.set).toHaveBeenCalledWith({ did: identity.did });
+  expect(chrome.storage.local.set.mock.calls.find(([patch]) => patch.did)?.[0]).toEqual({ did: identity.did });
+});
+
+it("removes a legacy persistent routing ID and publishes with a session token and no display name", async () => {
+  const session = { nodeId: "session-dummy" };
+  const { chrome, data } = await startBackground({ nodeId: "legacy-dummy" }, {}, session);
+  expect(data.nodeId).toBeUndefined();
+  const publish = chrome.runtime.sendMessage.mock.calls.map(([message]) => message).find(message => message.type === "publish");
+  expect(publish.nodeId).toBe("session-dummy");
+  expect(publish).not.toHaveProperty("name");
+  expect(publish).not.toHaveProperty("did");
+});
+it("marks a cleared library migrated before a new sharing opt-out and worker restart", async () => {
+  const first = await startBackground({ library: [libraryEntry] });
+  expect(await first.dashboard({ type: "clear-data" })).toEqual({ ok: true });
+  expect(first.data.migrations).toEqual({ anonShareV1: true });
+  expect(first.data.library).toEqual([]);
+  expect(await first.dashboard({ type: "library-add", track: youtubeTrack })).toEqual({ ok: true });
+  expect(first.data.library?.[0].shared).toBe(true);
+  expect(await first.dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { shared: false } })).toEqual({ ok: true });
+  vi.clearAllTimers();
+  vi.resetModules();
+  const restarted = await startBackground(first.data);
+  expect(restarted.data.library?.[0].shared).toBe(false);
+  expect(restarted.chrome.storage.local.set.mock.calls.filter(([patch]) => patch.migrations)).toHaveLength(0);
 });
