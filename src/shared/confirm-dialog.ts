@@ -4,6 +4,7 @@ export interface ConfirmOptions {
   sections?: { title: string; items: string[] }[];
   confirmLabel: string;
   danger?: boolean;
+  onConfirm?: () => Promise<boolean>;
 }
 
 /** Uses text nodes for all content, including provider names and user prompts. */
@@ -59,7 +60,12 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
       resolve(accepted);
     };
     cancel.addEventListener("click", () => finish(false));
-    confirm.addEventListener("click", () => finish(true));
+    confirm.addEventListener("click", () => {
+      if (!options.onConfirm) return finish(true);
+      confirm.disabled = true;
+      try { void options.onConfirm().then(finish, () => finish(false)); }
+      catch { finish(false); }
+    });
     dialog.addEventListener("cancel", event => { event.preventDefault(); finish(false); });
     dialog.addEventListener("close", () => finish(false));
     dialog.showModal();

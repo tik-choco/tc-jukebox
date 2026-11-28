@@ -1,0 +1,12 @@
+.lyrics-view { min-width: 0; }
+.lyrics-content { position: relative; max-height: 26rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.lyrics-content .lyric-line { display: block; width: 100%; min-height: var(--target-size); padding: .75rem; text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-on-surface-variant); border-color: transparent; border-radius: var(--shape-medium); }
+.lyrics-content .lyric-line[aria-current="true"] { background: var(--color-secondary-container); color: var(--color-on-secondary-container); font-weight: var(--weight-bold); }
+.lyrics-plain { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lyrics-attribution { margin-block: .75rem 0; font: var(--type-label-small); color: var(--color-on-surface-variant); }
+.lyrics-resume { margin-block-end: .5rem; }
+.lyrics-enable[hidden], .lyrics-resume[hidden], .lyrics-attribution[hidden] { display: none; }
+.panel-lyrics { padding: .75rem; margin-block: .75rem; border-radius: var(--shape-large); }
+.panel-lyrics summary { cursor: pointer; min-height: var(--target-size); align-content: center; font: var(--type-title-medium); }
+@media (max-width: 420px) { .lyrics-content { max-height: 20rem; } }
+@media (prefers-reduced-motion: reduce) { .lyrics-content { scroll-behavior: auto; } }

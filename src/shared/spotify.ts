@@ -149,7 +149,7 @@ interface SpotifyTrack {
   id: string;
   name: string;
   artists: { name: string }[];
-  album: { images?: { url: string }[] };
+  album: { name?: string; images?: { url: string }[] };
   duration_ms: number;
 }
 
@@ -163,13 +163,17 @@ function duration(item: SpotifyTrack): number | undefined {
 
 export async function importTopTracks(token: string): Promise<Track[]> {
   const { items } = await get<{ items: SpotifyTrack[] }>("/me/top/tracks?limit=50", token);
-  return items.filter((item) => SPOTIFY_ID.test(item.id) && item.name.trim()).map((item) => ({
-    id: `sp:${item.id}`,
-    spotifyId: item.id,
-    title: item.name,
-    artist: item.artists.map((artist) => artist.name).join(", "),
-    artwork: artwork(item),
-    durationSec: duration(item),
-    tags: [],
-  }));
+  return items.filter((item) => SPOTIFY_ID.test(item.id) && item.name.trim()).map((item) => {
+    const album = typeof item.album.name === "string" ? item.album.name.trim().slice(0, 200) : "";
+    return {
+      id: `sp:${item.id}`,
+      spotifyId: item.id,
+      title: item.name,
+      artist: item.artists.map((artist) => artist.name).join(", "),
+      ...(album ? { album } : {}),
+      artwork: artwork(item),
+      durationSec: duration(item),
+      tags: [],
+    };
+  });
 }

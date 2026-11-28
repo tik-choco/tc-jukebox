@@ -48,6 +48,7 @@ export function parseVideoTitleDetails(title: string, channel: string): {
 export interface ItunesMatch {
   title: string;
   artist: string;
+  album?: string;
   artwork?: string;
   durationSec?: number;
   genre?: string;
@@ -89,9 +90,11 @@ export async function lookupItunes(artist: string, title: string, fetchImpl: Fet
     && (candidateTitle.includes(normalizedTitle) || normalizedTitle.includes(candidateTitle)));
   if (!related) return;
   const duration = candidate.trackTimeMillis;
+  const album = typeof candidate.collectionName === "string" ? candidate.collectionName.trim().slice(0, 200) : "";
   return {
     title: (candidate.trackName as string).trim().slice(0, 200),
     artist: (candidate.artistName as string).trim().slice(0, 120),
+    ...(album ? { album } : {}),
     artwork: typeof candidate.artworkUrl100 === "string" ? sanitizeArtwork(candidate.artworkUrl100.replace("100x100bb", "600x600bb")) : undefined,
     durationSec: typeof duration === "number" && duration > 0 && duration < 36000000 ? Math.round(duration / 1000) : undefined,
     genre: typeof candidate.primaryGenreName === "string" ? candidate.primaryGenreName : undefined,
@@ -230,6 +233,7 @@ export async function enrichKeyless(track: Track, deps: MetadataDeps = defaultDe
   const result = {
     ...track,
     ...(match ? { title: match.title, artist: match.artist, artwork: match.artwork ?? track.artwork, durationSec: match.durationSec ?? track.durationSec } : {}),
+    ...(match?.album && !track.album ? { album: match.album } : {}),
     tags: normalizeTags([...track.tags, ...(match?.genre ? [match.genre] : []), ...metadata.tags]),
   };
   if (failure) {

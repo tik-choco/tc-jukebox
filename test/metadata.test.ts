@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Track } from "../src/core/types";
+import { toWireTrack } from "../src/core/protocol";
+import { portableTrack } from "../src/shared/vault-library";
 import { createMetadataDeps, createRateQueue, enrichKeyless, lookupArtistTags, lookupItunes, META_CACHE_TTL, metadataCacheKey, MetadataError, parseVideoTitle, pruneMetaCache } from "../src/shared/metadata";
 import type { MetaCache } from "../src/shared/metadata";
 import { extractYouTubeVideoId, resolveYouTubeId } from "../src/shared/youtube-search";
@@ -64,6 +66,15 @@ describe("public metadata", () => {
     const fetchImpl = vi.fn(async (url: string | URL | Request) => new Response(JSON.stringify(String(url).includes("itunes.apple.com")
       ? { results: [{ ...song, trackName: "Unrelated" }] } : { artists: [{ tags: [{ name: "Rock", count: 1 }] }] })));
     expect(await enrichKeyless(track, createMetadataDeps({ fetchImpl }))).toEqual({ ...track, tags: ["rock"] });
+  });
+  it("uses trusted album metadata for local playback without adding it to peer or vault payloads", async () => {
+    const track: Track = { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "Song", artist: "Artist", tags: [] };
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => new Response(JSON.stringify(String(url).includes("itunes.apple.com")
+      ? { results: [{ ...song, collectionName: "  Demo album  " }] } : { artists: [] })));
+    const result = await enrichKeyless(track, createMetadataDeps({ fetchImpl }));
+    expect(result.album).toBe("Demo album");
+    expect(toWireTrack(result)).not.toHaveProperty("album");
+    expect(portableTrack(result)).not.toHaveProperty("album");
   });
   it("preserves canonical Spotify titles after YouTube resolution", async () => {
     const track: Track = { id: "yt:dummyVid001", youtubeId: "dummyVid001", spotifyId: "0123456789012345678901", title: "Song - Part Two", artist: "Artist", artwork: "https://i.ytimg.com/old.jpg", tags: [] };
