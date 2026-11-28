@@ -67,6 +67,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
     onlinePeers: onlinePeerIds.size,
     network,
     overlayEnabled: data.settings.overlayEnabled,
+    showDeveloperInfo: data.settings.showDeveloperInfo === true,
   };
 }
 

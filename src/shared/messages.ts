@@ -32,6 +32,8 @@ export interface PlayerView {
   output?: "embed" | "overlay" | "tab";
   panelOpen?: boolean;
   overlayEnabled: boolean;
+  /** 開発者向けの情報 (近くのピアの数など) を出すか。 */
+  showDeveloperInfo?: boolean;
 }
 
 export type OpenPlayerPanel = { type: "open-player-panel"; play?: boolean };

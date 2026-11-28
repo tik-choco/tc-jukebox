@@ -131,7 +131,7 @@ function App() {
     <aside class="sidebar">
       <a class="brand" href="dashboard.html" aria-label="TC Jukebox ホーム"><span class="wave" aria-hidden="true">▂▅▇▃▆</span> TC Jukebox</a>
       <nav aria-label="メインメニュー">{tabs.map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</button>)}</nav>
-      <div class="sidebar-summary"><span class={`connection-dot ${data.network}`} />{data.network === "online" ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
+      <div class="sidebar-summary"><span class={`connection-dot ${data.network}`} />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
     </aside>
     <main>
       <header class="page-header"><h1>{tab}</h1><button onClick={openPlayerPanel}>サイドパネルで再生</button><span class="user-name">{data.settings.displayName}</span></header>
@@ -195,7 +195,7 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
   useEffect(() => setDraft(previous => ({ ...previous, displayName: settings.displayName })), [settings.displayName]);
   useEffect(() => setDraft(previous => ({ ...previous, spotifyClientId: settings.spotifyClientId })), [settings.spotifyClientId]);
   useEffect(() => setDraft(previous => ({ ...previous, openPlayerInForeground: settings.openPlayerInForeground })), [settings.openPlayerInForeground]);
-  useEffect(() => setDraft(previous => ({ ...previous, shareByDefault: settings.shareByDefault, autoImport: settings.autoImport, overlayEnabled: settings.overlayEnabled })), [settings.shareByDefault, settings.autoImport, settings.overlayEnabled]);
+  useEffect(() => setDraft(previous => ({ ...previous, shareByDefault: settings.shareByDefault, autoImport: settings.autoImport, overlayEnabled: settings.overlayEnabled, showDeveloperInfo: settings.showDeveloperInfo })), [settings.shareByDefault, settings.autoImport, settings.overlayEnabled, settings.showDeveloperInfo]);
   useEffect(() => setDraft(previous => ({ ...previous, inPagePlayback: settings.inPagePlayback })), [settings.inPagePlayback]);
   const hiddenSites = settings.overlayHiddenSites;
   const siteToHide = normalizeOverlaySite(siteInput.trim());
@@ -210,7 +210,7 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
   }, [overlayFocus, focusSite]);
   const redirect = chrome.identity.getRedirectURL("spotify");
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setDraft(previous => ({ ...previous, [key]: value }));
-  const setQuickSetting = async (key: "shareByDefault" | "autoImport" | "overlayEnabled", value: boolean) => {
+  const setQuickSetting = async (key: "shareByDefault" | "autoImport" | "overlayEnabled" | "showDeveloperInfo", value: boolean) => {
     if (await send({ type: "settings-update", settings: { [key]: value } })) set(key, value);
   };
   const setInPagePlayback = async (enabled: boolean) => {
@@ -242,7 +242,9 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
       }} />ページ内再生を有効にする</label>
       <p class="description">{inPagePlaybackExplanation}</p>
       <div ref={consentHost} />
-      <label class="check"><input type="checkbox" checked={draft.openPlayerInForeground} onChange={event => set("openPlayerInForeground", event.currentTarget.checked)} />再生タブを前面で開く</label><button class="primary" disabled={pending}>設定を保存</button>
+      <label class="check"><input type="checkbox" checked={draft.openPlayerInForeground} onChange={event => set("openPlayerInForeground", event.currentTarget.checked)} />再生タブを前面で開く</label>
+      <label class="check"><input id="show-developer-info" type="checkbox" checked={draft.showDeveloperInfo === true} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.showDeveloperInfo === true; void setQuickSetting("showDeveloperInfo", value); }} />開発者向けの情報を表示する (近くのピアの数など)</label>
+      <button class="primary" disabled={pending}>設定を保存</button>
     </form>
     <section class="panel settings-panel" aria-labelledby="overlay-hidden-sites-heading">
       <h2 id="overlay-hidden-sites-heading">表示しないサイト</h2>

@@ -48,6 +48,8 @@ Chrome の `chrome://extensions`、Edge の `edge://extensions`、Brave の `bra
 
 再生中のタブやそのミニプレーヤーを閉じると、再生が停止して位置を保存します。サイドパネルを閉じたときも同様です。ミニプレーヤーの「×」で、このタブだけ、このサイトの全タブ、またはすべてのサイトで非表示にできます。最小化中はピルにカーソルを重ねるかフォーカスすると「×」が現れ、タッチ環境では常に表示されます。直後の 4 秒間は「元に戻す」で非表示を取り消せます。
 
+「近くのピア」の人数は利用者には不要なため、既定ではミニプレーヤーにもダッシュボードにも表示しません。開発や接続の確認に使う場合は、ダッシュボードの設定で「開発者向けの情報を表示する」をオンにしてください。
+
 ### 埋め込み再生と権限
 
 YouTube の埋め込みプレーヤーは公式の動画と操作部を表示し、表示領域を 200 × 200 CSS ピクセル以上に保ちます。サイドパネルは `sidePanel` 権限で開きます。`declarativeNetRequestWithHostAccess` と `www.youtube-nocookie.com` のホスト権限は、拡張機能自身が開始する YouTube 埋め込みフレームのリクエストに、発行元を示すリポジトリ URL を `Referer` として設定するために使います。対象は `www.youtube-nocookie.com` と `www.youtube.com` の `/embed/` です。[YouTube の埋め込みプレーヤー要件](https://developers.google.com/youtube/terms/required-minimum-functionality)

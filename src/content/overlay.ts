@@ -77,8 +77,11 @@ style.replaceSync(`
   .controls button { width: 34px; height: 34px; }
   .controls .toggle { width: 44px; height: 44px; background: #b7a3ff; color: #201735; border-radius: 50%; }
   .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid #3a3a44; display: flex; align-items: center; gap: 8px; font-weight: 600; }
-  .footer > svg { color: #a7dcc6; }
-  .footer span { flex: 1; }
+  .footer .peer-info { flex: 1; display: inline-flex; align-items: center; gap: 8px; }
+  .footer .peer-info[hidden] { display: none; }
+  .footer .peer-info > svg { color: #a7dcc6; }
+  .footer .peer-info span { flex: 1; }
+  .footer > button:only-of-type { margin-left: auto; }
   .footer button { padding: 3px; }
   .notice { color: #b8b8c4; font-size: 12px; margin: 0 0 12px; }
   .empty, .add, .open-panel, .play-here, .enable-in-page, .video-panel { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
@@ -351,7 +354,10 @@ const add = button("＋ この曲を追加", () => {
 body.append(pageRow, track, pageAdd, progress, controls, notice, playHere, enableInPage, openPanel, empty, add, result);
 const footer = element("div", "footer");
 const peers = element("span");
-footer.append(icon("people"), peers, button("ダッシュボードを開く", () => send({ type: "open-dashboard" }), "queue"));
+// 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
+const peerInfo = element("span", "peer-info");
+peerInfo.append(icon("people"), peers);
+footer.append(peerInfo, button("ダッシュボードを開く", () => send({ type: "open-dashboard" }), "queue"));
 const pill = element("div", "pill");
 pill.tabIndex = 0;
 pill.setAttribute("role", "button");
@@ -817,6 +823,7 @@ function render(): void {
   displayedPlaying = state.playing;
   pillToggle.disabled = !current;
   pillTitle.textContent = displayed?.title || "ダッシュボードで曲を追加";
+  peerInfo.hidden = state.showDeveloperInfo !== true;
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";
   const spotify = parseSpotifyUrl(location.href);
   add.hidden = isPlayerTab || (!isWatchPage() && !spotify);

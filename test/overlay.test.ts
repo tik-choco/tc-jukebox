@@ -107,6 +107,17 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await import("../src/content/overlay");
   }
 
+  it("hides the nearby peer count by default and shows it only with developer info enabled", async () => {
+    await mount();
+    update({ network: "online", nearbyPeers: 3 });
+    expect(node<HTMLElement>(".footer .peer-info").hidden).toBe(true);
+    update({ network: "online", nearbyPeers: 3, showDeveloperInfo: true });
+    expect(node<HTMLElement>(".footer .peer-info").hidden).toBe(false);
+    expect(node<HTMLElement>(".footer .peer-info").textContent).toContain("近くのピア：3人");
+    update({ network: "online", nearbyPeers: 3, showDeveloperInfo: false });
+    expect(node<HTMLElement>(".footer .peer-info").hidden).toBe(true);
+  });
+
   it("shares volume between expanded and minimized controls without expanding the pill", async () => {
     await mount();
     update({ current, volume: 45, muted: true }, null);

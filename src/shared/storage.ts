@@ -19,6 +19,8 @@ export interface Settings {
   muted: boolean;
   autoImport: boolean;
   aiTaggingEnabled: boolean;
+  /** 近くのピアの数など、開発者向けの情報をミニプレーヤーとダッシュボードに出す (既定 false)。 */
+  showDeveloperInfo: boolean;
   spotifyClientId: string;
   ai: AiSettings;
 }
@@ -80,6 +82,7 @@ export const defaultSettings: Settings = {
   muted: false,
   autoImport: true,
   aiTaggingEnabled: true,
+  showDeveloperInfo: false,
   spotifyClientId: "",
   ai: defaultAiSettings,
 };

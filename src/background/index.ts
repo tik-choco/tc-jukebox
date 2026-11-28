@@ -1157,7 +1157,7 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
   const settings = { ...local.settings };
   if (typeof patch.displayName === "string") settings.displayName = patch.displayName.trim().slice(0, 40) || defaultSettings.displayName;
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
-  for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground", "autoImport", "aiTaggingEnabled"] as const) {
+  for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground", "autoImport", "aiTaggingEnabled", "showDeveloperInfo"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
   if (patch.inPagePlayback === "off" || patch.inPagePlayback === "on") settings.inPagePlayback = patch.inPagePlayback;
