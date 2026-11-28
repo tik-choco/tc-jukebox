@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { connect, evaluate, until } from "./ui-cdp.mjs";
+import { captureOverlayFixtures } from "./ui-glass-screenshots.mjs";
 
 const [chromePath, extensionPath = "dist-dev"] = process.argv.slice(2);
 if (!chromePath) throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev]");
@@ -22,6 +23,7 @@ const exited = once(browser, "exit");
 void exited.catch(() => {});
 const call = connect(browser);
 const run = (sessionId, expression) => evaluate(call, sessionId, expression);
+let screenshotCount = 0;
 const screenSize = (sessionId, width, height = 900) => call("Emulation.setDeviceMetricsOverride", {
   width, height, deviceScaleFactor: 1, mobile: false,
 }, sessionId);
@@ -43,16 +45,19 @@ async function openPage(url, width, height, scheme) {
   return { sessionId, targetId };
 }
 
-async function capture(sessionId, name, scheme) {
+async function capture(sessionId, name, scheme, viewportOnly = false) {
   await run(sessionId, "document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))");
   assert.equal(await run(sessionId, "getComputedStyle(document.documentElement).colorScheme"), scheme, `${name} did not apply ${scheme}`);
-  const { cssContentSize } = await call("Page.getLayoutMetrics", {}, sessionId);
-  const { data } = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: true,
-    clip: { x: 0, y: 0, width: Math.ceil(cssContentSize.width), height: Math.ceil(cssContentSize.height), scale: 1 },
+  const { cssContentSize, cssVisualViewport } = await call("Page.getLayoutMetrics", {}, sessionId);
+  const width = Math.ceil(viewportOnly ? cssVisualViewport.clientWidth : cssContentSize.width);
+  const height = Math.ceil(viewportOnly ? cssVisualViewport.clientHeight : cssContentSize.height);
+  const { data } = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: !viewportOnly,
+    ...(viewportOnly ? {} : { clip: { x: 0, y: 0, width, height, scale: 1 } }),
   }, sessionId);
   const path = join(output, `${name}-${scheme}.png`);
   await writeFile(path, Buffer.from(data, "base64"));
-  console.log(`${path} (${Math.ceil(cssContentSize.width)} × ${Math.ceil(cssContentSize.height)})`);
+  screenshotCount++;
+  console.log(`${path} (${width} × ${height})`);
 }
 
 async function verifyWidth(sessionId, width, name) {
@@ -61,11 +66,19 @@ async function verifyWidth(sessionId, width, name) {
   assert.ok(actual <= width, `${name} overflows at ${width}px: ${actual}px`);
 }
 
-async function verifyDialog(sessionId) {
+async function verifyGlass(sessionId, selector) {
+  const filter = await run(sessionId, `getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backdropFilter`);
+  assert.match(filter, /blur\(/, `${selector} must use its glass material`);
+}
+
+async function verifyDialog(sessionId, scheme) {
   const opener = "document.querySelector('.danger-zone button')";
   await run(sessionId, `${opener}.focus(); ${opener}.click();`);
   assert.equal(await run(sessionId, "document.activeElement?.textContent"), "キャンセル");
   assert.equal(await run(sessionId, "document.querySelector('dialog[open] button.danger')?.textContent"), "すべて消去する");
+  await verifyGlass(sessionId, "dialog[open]");
+  assert.equal(await run(sessionId, "getComputedStyle(document.querySelector('.sidebar')).backdropFilter"), "none", "Sidebar must be opaque under a modal");
+  await capture(sessionId, "dashboard-dialog", scheme, true);
   const escape = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
   await call("Input.dispatchKeyEvent", { ...escape, type: "rawKeyDown" }, sessionId);
   await call("Input.dispatchKeyEvent", { ...escape, type: "keyUp" }, sessionId);
@@ -79,15 +92,19 @@ async function verifyAccessibility(sessionId, scheme) {
   assert.equal(await run(sessionId, `(() => {
     const style = getComputedStyle(document.documentElement);
     const color = name => style.getPropertyValue(name).trim();
-    return color("--border") === color("--text") && color("--text-secondary") === color("--text");
+    return color("--color-outline-variant") === color("--color-on-surface") && color("--color-on-surface-variant") === color("--color-on-surface");
   })()`), true, "High-contrast colors were not applied");
+  assert.equal(await run(sessionId, `(() => {
+    const sidebar = document.querySelector(".sidebar");
+    return !sidebar || getComputedStyle(sidebar).backdropFilter === "none";
+  })()`), true, "High contrast must remove backdrop filtering");
   await call("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 }, sessionId);
   assert.equal(await run(sessionId, "matchMedia('(pointer: coarse)').matches"), true);
   const undersized = await run(sessionId, `[...document.querySelectorAll('button')].filter(button => {
     const rect = button.getBoundingClientRect();
-    return button.getClientRects().length && (rect.width < 44 || rect.height < 44);
+    return button.getClientRects().length && (rect.width < 48 || rect.height < 48);
   }).map(button => button.textContent)`);
-  assert.deepEqual(undersized, [], "Touch buttons must be at least 44px in both dimensions");
+  assert.deepEqual(undersized, [], "Touch buttons must be at least 48px in both dimensions");
 }
 
 try {
@@ -100,11 +117,17 @@ try {
     target: "background", type: "consent-update", global: "off", autoImport: false, allSites: false
   })`);
   assert.equal(seeded?.ok, true, "Could not configure the disposable profile for offline use");
+  await run(seed.sessionId, `chrome.storage.local.set({ library: [{
+    track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "静かな午後", artist: "ローカルの表示用アーティスト", tags: [] },
+    liked: true, disliked: false, plays: 0, skips: 0, addedAt: Date.now(), shared: false, metadataPermission: "manual", metaCheckedAt: Date.now()
+  }] })`);
   await call("Target.closeTarget", { targetId: seed.targetId });
   console.log(`${product}; offline extension ${id}`);
   const pages = [
+    ["welcome", "はじめに"],
     ["library", "ライブラリ"], ["recommendations", "おすすめ"], ["friends", "フレンド"],
-    ["playlists", "プレイリスト"], ["settings", "設定"],
+    ["mixes", "ミックス"], ["playlists", "プレイリスト"], ["ai-composition", "AI で作曲"],
+    ["peers", "ピア"], ["taste-map", "好みマップ"], ["settings", "設定"],
   ];
   for (const scheme of ["light", "dark"]) {
     const dashboard = await openPage(`${origin}/dashboard.html`, 1280, 900, scheme);
@@ -112,10 +135,25 @@ try {
       await run(dashboard.sessionId, `Array.from(document.querySelectorAll('nav button')).find(button => button.textContent === ${JSON.stringify(label)})?.click()`);
       await until(() => run(dashboard.sessionId, `document.querySelector('h1')?.textContent === ${JSON.stringify(label)}`), label);
       await capture(dashboard.sessionId, `dashboard-${name}`, scheme);
+      if (name === "library") {
+        await verifyGlass(dashboard.sessionId, ".sidebar");
+        await capture(dashboard.sessionId, "dashboard-sidebar", scheme);
+        await run(dashboard.sessionId, "document.querySelector('.playlist-picker > button').click()");
+        await until(() => run(dashboard.sessionId, "!!document.querySelector('.playlist-menu')"), "playlist menu");
+        await verifyGlass(dashboard.sessionId, ".playlist-menu");
+        await capture(dashboard.sessionId, "dashboard-menu", scheme);
+        await run(dashboard.sessionId, "[...document.querySelectorAll('.playlist-menu button')].find(button => button.textContent === '閉じる').click()");
+        await run(dashboard.sessionId, "[...document.querySelectorAll('.track-row button')].find(button => button.textContent === '削除').click()");
+        await until(() => run(dashboard.sessionId, "!!document.querySelector('.playlist-undo')"), "undo snackbar");
+        await verifyGlass(dashboard.sessionId, ".playlist-undo");
+        await capture(dashboard.sessionId, "dashboard-snackbar", scheme);
+        await run(dashboard.sessionId, "[...document.querySelectorAll('.playlist-undo button')].find(button => button.textContent === '元に戻す').click()");
+      }
       await verifyWidth(dashboard.sessionId, 640, name);
       await verifyWidth(dashboard.sessionId, 320, name);
       if (name === "settings") {
-        await verifyDialog(dashboard.sessionId);
+        await screenSize(dashboard.sessionId, 1280);
+        await verifyDialog(dashboard.sessionId, scheme);
         await verifyAccessibility(dashboard.sessionId, scheme);
       }
       await screenSize(dashboard.sessionId, 1280);
@@ -131,11 +169,13 @@ try {
       await verifyAccessibility(page.sessionId, scheme);
       await call("Target.closeTarget", { targetId: page.targetId });
     }
+    await captureOverlayFixtures({ call, run, capture, screenSize, extension, scheme });
   }
   console.log("Responsive widths verified: dashboard 640px / 320px, popup and panel 320px");
-  console.log("High contrast and 44px touch targets verified in all three extension surfaces");
+  console.log("High contrast and 48px touch targets verified in all three extension surfaces");
   console.log("Confirmation verified: danger style, initial focus, Escape, restored focus");
-  console.log(`Saved 14 screenshots to ${output}`);
+  console.log("Glass verified on sidebar, open dialog, menu and undo snackbar; real overlay captured on 3 local backgrounds and with reduced transparency");
+  console.log(`Saved ${screenshotCount} screenshots to ${output}`);
 } finally {
   await call("Browser.close").catch(() => browser.kill());
   await exited.catch(() => {});
