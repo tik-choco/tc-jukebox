@@ -107,6 +107,32 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await import("../src/content/overlay");
   }
 
+  it("keeps expanded and minimized play buttons labelled and pressed with playback", async () => {
+    await mount();
+    update({ current, playing: true }, null);
+    for (const button of root.querySelectorAll(".playback-button--primary")) {
+      expect(button.classList.contains("filled")).toBe(true);
+      expect(button.getAttribute("aria-label")).toBe("一時停止");
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+    }
+    update({ current, playing: false }, null);
+    for (const button of root.querySelectorAll(".playback-button--primary")) {
+      expect(button.getAttribute("aria-label")).toBe("再生");
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+    }
+    expect(root.querySelectorAll(".controls .tonal.playback-button")).toHaveLength(2);
+  });
+
+  it("lights only the displayed library cover and clears it for a fallback page", async () => {
+    await mount();
+    const artwork = "https://i.ytimg.com/vi/dummyVid001/default.jpg";
+    update({ current: { ...current!, track: { ...current!.track, artwork } }, playing: true }, null);
+    expect(root.querySelector(".artwork-lighting img")?.getAttribute("src")).toBe(artwork);
+    update({ current: undefined, playing: false }, { ...page, artwork });
+    expect(root.querySelector(".artwork-lighting img")).toBeNull();
+    expect(root.querySelector(".art img")?.getAttribute("src")).toBe(artwork);
+  });
+
   it("shows GLOBAL audio as preview text while preventing like and queue actions", async () => {
     await mount();
     update({ current: undefined, playing: false, duration: 5,

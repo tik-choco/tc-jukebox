@@ -19,6 +19,9 @@ it("labels ephemeral GLOBAL playback and limits actions to preview controls", as
   expect(popup.container.querySelector(".title")?.textContent).toBe("<img src=x>");
   expect(popup.container.textContent).toContain("近くの人の AI 曲 (試聴)");
   expect(popup.container.querySelector('section img')).toBeNull();
+  const toggle = popup.container.querySelector('.playback-button--primary');
+  expect(toggle?.getAttribute("aria-label")).toBe("再生");
+  expect(toggle?.getAttribute("aria-pressed")).toBe("false");
   expect(popup.container.querySelector('[aria-label="いいね"]')).toBeNull();
   expect(popup.container.textContent).not.toContain("プレイリストに追加");
   await popup.click("再生");
@@ -35,6 +38,21 @@ it("starts the recommended mix and opens reused dashboard routes", async () => {
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", settings: true });
 });
 
+it("uses the visible verified cover for lighting and removes it when entering preview", async () => {
+  const artwork = "https://i.ytimg.com/vi/dummyVid001/default.jpg";
+  popup.data.state.current = { track: { id: "yt:dummyVid001", title: "曲", artist: "歌手", artwork, tags: [] }, liked: false, likedBy: 0 };
+  await popup.mount();
+  expect(popup.container.querySelector(".artwork-lighting img")?.getAttribute("src")).toBe(artwork);
+  expect(popup.container.querySelector(".art img")?.getAttribute("src")).toBe(artwork);
+  popup.data.state.preview = { title: "試聴の曲", playing: false, loading: false, position: 0, duration: 5 };
+  await popup.notify();
+  expect(popup.container.querySelector(".artwork-lighting img")).toBeNull();
+  popup.data.state.preview = undefined;
+  popup.data.state.current.track.artwork = "https://untrusted.example.test/cover.png";
+  await popup.notify();
+  expect(popup.container.querySelector(".artwork-lighting img, .art img")).toBeNull();
+});
+
 it("opens the existing player tab from the popup", async () => {
   popup.data.state.playerTabOpen = true;
   await popup.mount();
@@ -48,6 +66,7 @@ it("shows track metadata as text and routes all playback buttons", async () => {
   await popup.mount();
   expect(popup.container.querySelector(".title")?.textContent).toBe("<img src=x>");
   expect(popup.container.querySelector(".metadata img, .metadata script, .art img")).toBeNull();
+  expect(popup.container.querySelector('.playback-button--primary')?.getAttribute("aria-pressed")).toBe("false");
   for (const [label, cmd] of [["前へ", "prev"], ["再生", "toggle"], ["次へ", "next"], ["いいね", "like"]]) {
     await popup.click(label);
     expect(popup.sendMessage).toHaveBeenCalledWith(cmd === "toggle" ? { target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 } : { target: "background", type: "player-command", cmd });
@@ -55,7 +74,8 @@ it("shows track metadata as text and routes all playback buttons", async () => {
   popup.data.state.playing = true;
   popup.data.state.current.liked = true;
   await popup.notify();
-  expect(popup.container.textContent).toContain("一時停止");
+  expect(popup.container.querySelector('.playback-button--primary')?.getAttribute("aria-label")).toBe("一時停止");
+  expect(popup.container.querySelector('.playback-button--primary')?.getAttribute("aria-pressed")).toBe("true");
   expect(popup.container.querySelector('[aria-label="いいね"]')?.getAttribute("aria-pressed")).toBe("true");
 });
 

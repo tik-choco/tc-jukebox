@@ -7,6 +7,8 @@ import { createSnackbar } from "../shared/snackbar";
 import { playerTrackArtist } from "../shared/ai-songs";
 import { createBrandLogo } from "../shared/brand";
 import { createPlaybackTarget } from "./playback-target";
+import { sanitizeArtwork } from "../core/protocol";
+import { createArtworkLighting } from "../shared/artwork-lighting";
 import "./style.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -33,6 +35,10 @@ sizeNotice.setAttribute("role", "status");
 sizeNotice.hidden = true;
 const details = element("div");
 details.className = "details";
+const nowPlaying = element("section");
+nowPlaying.className = "now-playing glass";
+nowPlaying.setAttribute("aria-label", "再生中");
+const updateLighting = createArtworkLighting(nowPlaying);
 const title = element("h2", "曲を選んで再生してください");
 const artist = element("p");
 const source = element("p");
@@ -59,7 +65,8 @@ const queue = element("ol");
 queue.className = "queue";
 const playbackTarget = createPlaybackTarget(message => { status.textContent = message; });
 const completion = createSnackbar();
-details.append(heading, consentNotice, title, artist, source, controls, seek, time, status, playbackTarget, queueHeading, queue);
+nowPlaying.append(title, artist, source, controls, seek, time, status);
+details.append(heading, consentNotice, nowPlaying, playbackTarget, queueHeading, queue);
 app.append(video, sizeNotice, details, completion.element);
 let state: PlayerView | undefined;
 let queueSignature = "";
@@ -89,9 +96,13 @@ function button(text: string, cmd: PlayerCommand) {
   return node;
 }
 const previous = button("前へ", "prev");
-const toggle = button("▶ 再生", "toggle");
-toggle.className = "filled";
+previous.className = "tonal playback-button";
+const toggle = button("▶", "toggle");
+toggle.className = "filled playback-button playback-button--primary";
+toggle.setAttribute("aria-label", "再生");
+toggle.setAttribute("aria-pressed", "false");
 const next = button("次へ", "next");
+next.className = "tonal playback-button";
 const like = button("♡ いいね", "like");
 const playlistAdd = element("button", "＋ プレイリストに追加");
 playlistAdd.type = "button";
@@ -108,7 +119,7 @@ const noTrackHelp = "曲を選ぶとプレイリストへの追加と再生位�
 const unavailable = element("p", noTrackHelp);
 unavailable.id = "player-unavailable";
 unavailable.className = "description";
-details.insertBefore(unavailable, seek);
+nowPlaying.insertBefore(unavailable, seek);
 for (const control of [previous, toggle, next, like, seek, playlistAdd]) control.setAttribute("aria-describedby", "player-unavailable player-status");
 const volume = createVolumeControl(command);
 controls.append(volume.element);
@@ -151,6 +162,7 @@ function receive(message: PanelOutbound) {
     consentNotice.hidden = !state.consentPending;
     volume.update(state.volume, state.muted);
     const preview = state.preview;
+    updateLighting(preview ? undefined : sanitizeArtwork(state.current?.track.artwork));
     title.textContent = preview?.title ?? state.current?.track.title ?? "曲を選んで再生してください";
     artist.textContent = preview ? "近くの人の AI 曲 (試聴)" : state.current ? playerTrackArtist(state.current.track) : "";
     video.hidden = state.output === "local";
@@ -160,7 +172,10 @@ function receive(message: PanelOutbound) {
     source.textContent = playlistName ?? "";
     source.hidden = !playlistName;
     playlistAdd.disabled = !!preview || !state.current;
-    toggle.textContent = state.playing ? "Ⅱ 一時停止" : "▶ 再生";
+    toggle.textContent = state.playing ? "Ⅱ" : "▶";
+    toggle.title = state.playing ? "一時停止" : "再生";
+    toggle.setAttribute("aria-label", toggle.title);
+    toggle.setAttribute("aria-pressed", String(state.playing));
     like.textContent = state.current?.liked ? "♥ いいね済み" : "♡ いいね";
     like.setAttribute("aria-pressed", String(Boolean(state.current?.liked)));
     for (const control of [previous, toggle, next, like]) control.disabled = false;

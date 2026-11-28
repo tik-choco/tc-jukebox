@@ -11,6 +11,7 @@ import { openPlaylistPicker } from "../shared/playlist-picker";
 import { createSnackbar } from "../shared/snackbar";
 import { playlistPageTrackId } from "../shared/playlist-page";
 import { AI_SONG_LABEL, playerTrackArtist } from "../shared/ai-songs";
+import { createArtworkLighting } from "../shared/artwork-lighting";
 
 const motion = {
   easeOut: "cubic-bezier(0.05, 0.7, 0.1, 1)",
@@ -66,12 +67,11 @@ style.replaceSync(fixedRem(`
   .page-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .page-row button { flex-shrink: 0; padding: 4px; color: var(--glass-on-action); }
   .progress { height: var(--target-size); width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
-  .rail { width: 100%; height: 4px; border-radius: var(--shape-full); background: var(--color-outline-variant); overflow: hidden; }
+  .rail { width: 100%; height: 4px; border-radius: var(--shape-full); background: var(--glass-progress-rail); overflow: hidden; }
   .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--glass-on-action); border-radius: inherit; transition: transform 1s linear; }
   .fill.seeking { transition: none; }
   .controls { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: center; align-items: center; padding: 9px 0 21px; }
-  .controls button { width: 34px; height: 34px; }
-  .controls .toggle { --state-color: var(--color-primary-state); width: 40px; height: 40px; background: var(--color-primary); color: var(--color-on-primary); border-radius: 50%; }
+  .controls button:not(.playback-button) { width: 34px; height: 34px; }
   .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid var(--color-outline-variant); display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .footer .peer-info { flex: 1; display: inline-flex; align-items: center; gap: 8px; }
   .footer .peer-info[hidden] { display: none; }
@@ -83,7 +83,7 @@ style.replaceSync(fixedRem(`
   .notice { color: var(--glass-on-surface-variant); font: var(--type-body-small); margin: 0 0 12px; }
   .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add { display: flex; width: 100%; color: var(--glass-on-action); border: 1px solid var(--color-outline-variant); margin: 8px 0 14px; padding: 9px; }
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
-  .pill > button:first-child { --state-color: var(--color-primary-state); width: 32px; height: 32px; border-radius: 50%; background: var(--color-primary); color: var(--color-on-primary); flex-shrink: 0; }
+  .pill > button:first-child { flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
   .pill-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pill .pill-close { width: var(--target-size); height: var(--target-size); background: transparent; color: inherit; font-size: 1.125rem; opacity: 0; transition: opacity var(--duration-short-2) var(--ease-emphasized-decelerate); }
@@ -235,6 +235,7 @@ function togglePlayback(): void {
 }
 
 const player = element("section", "player glass");
+const updateLighting = createArtworkLighting(player);
 player.hidden = true;
 player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
 const header = element("div", "header");
@@ -251,7 +252,7 @@ const art = element("div", "art");
 const image = element("img");
 image.alt = "";
 image.referrerPolicy = "no-referrer";
-image.addEventListener("error", () => { failedArtwork = image.getAttribute("src") ?? undefined; image.hidden = true; });
+image.addEventListener("error", () => { failedArtwork = image.getAttribute("src") ?? undefined; image.hidden = true; updateLighting(undefined); });
 art.append(image);
 const details = element("div", "details");
 const pageLabel = element("div", "page-label");
@@ -311,9 +312,9 @@ progress.addEventListener("keydown", event => {
 const controls = element("div", "controls");
 controls.setAttribute("role", "group");
 controls.setAttribute("aria-label", "TC Jukebox の再生操作");
-const toggle = button("再生", togglePlayback, "play", "toggle filled");
-const previous = button("前へ", () => command("prev"), "prev");
-const next = button("次へ", () => command("next"), "next");
+const toggle = button("再生", togglePlayback, "play", "toggle filled playback-button playback-button--primary");
+const previous = button("前へ", () => command("prev"), "prev", "tonal playback-button");
+const next = button("次へ", () => command("next"), "next", "tonal playback-button");
 controls.append(previous, toggle, next);
 const volumeControl = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { collapsible: true });
 controls.append(volumeControl.element);
@@ -355,7 +356,7 @@ const pill = element("div", "pill");
 pill.tabIndex = 0;
 pill.setAttribute("role", "button");
 pill.setAttribute("aria-label", "ミニプレーヤーを展開");
-const pillToggle = button("再生", togglePlayback, "play", "filled");
+const pillToggle = button("再生", togglePlayback, "play", "filled playback-button playback-button--primary");
 pillToggle.addEventListener("click", event => event.stopPropagation());
 const pillTitle = element("span", "pill-title");
 pillTitle.id = "minimized-track-title";
@@ -672,7 +673,7 @@ function render(): void {
   const musicSite = ["www.youtube.com", "open.spotify.com", "music.youtube.com", "music.apple.com", "soundcloud.com", "music.amazon.co.jp", "music.amazon.com"].includes(location.hostname);
   const visible = (musicSite || state.allSitesEnabled !== false) && state.overlayEnabled && !siteHidden && !tabHidden && pendingVisibility?.type !== "overlay-hide";
   updateVisibility(visible);
-  if (!visible) return;
+  if (!visible) { updateLighting(undefined); return; }
   consentNotice.hidden = !state.consentPending;
   const current = state.current;
   const globalPreview = state.preview;
@@ -736,6 +737,7 @@ function render(): void {
     image.src = artwork;
     image.hidden = false;
   }
+  updateLighting(!preview && current && !image.hidden ? artwork : undefined);
   if (trackChanged && displayedTrack) {
     for (const previous of root.querySelectorAll(".crossfade-old")) { animations.get(previous)?.cancel(); animations.delete(previous); previous.remove(); }
     if (oldImage) { oldImage.classList.add("crossfade-old"); art.append(oldImage); fadeOld(oldImage); }
@@ -768,6 +770,7 @@ function render(): void {
     }
     control.title = label;
     control.setAttribute("aria-label", label);
+    control.setAttribute("aria-pressed", String(state.playing));
   }
   displayedPlaying = state.playing;
   pillToggle.disabled = (!current && !globalPreview) || globalPreview?.loading === true;

@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { sanitizeArtwork } from "../core/protocol";
 import type { PopupRequest, PopupStateResult } from "../shared/messages";
 import { overlaySiteFromUrl } from "../shared/storage";
@@ -10,6 +10,7 @@ import { openPlaylistPicker } from "../shared/playlist-picker";
 import { SNACKBAR_MS } from "../shared/snackbar";
 import { playerTrackArtist } from "../shared/ai-songs";
 import { BrandLogo } from "../shared/brand";
+import { createArtworkLighting } from "../shared/artwork-lighting";
 import "./style.css";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -22,6 +23,8 @@ function App() {
   const [pending, setPending] = useState(false);
   const refresh = useRef<() => Promise<void>>(async () => undefined);
   const restoreFocus = useRef<HTMLElement>();
+  const nowPlaying = useRef<HTMLElement>(null);
+  const lighting = useRef<{ host: HTMLElement; update: ReturnType<typeof createArtworkLighting> }>();
   const host = overlaySiteFromUrl(tab?.url);
 
   useEffect(() => {
@@ -91,26 +94,32 @@ function App() {
   const current = data?.state.current;
   const preview = data?.state.preview;
   const artwork = sanitizeArtwork(current?.track.artwork);
+  useLayoutEffect(() => {
+    const host = nowPlaying.current;
+    if (!host) { lighting.current?.update(undefined); lighting.current = undefined; return; }
+    if (lighting.current?.host !== host) lighting.current = { host, update: createArtworkLighting(host) };
+    lighting.current.update(preview ? undefined : artwork);
+  }, [artwork, !!current, !!preview]);
   const playbackUnavailable = data?.state.consentPending ? "はじめにでネットワーク機能を設定すると再生できます。"
     : data?.state.recommendationsEnabled === false ? "ダッシュボードの設定でおすすめを有効にすると再生できます。" : "";
   return <main>
     <h1><BrandLogo /></h1>
     {data ? <>
       {data.state.consentPending && <div class="setup-notice"><p class="hint">ネットワーク機能を使う前に利用方法を選んでください。</p><button disabled={pending} onClick={() => void send({ target: "background", type: "open-dashboard", welcome: true })}>はじめに</button></div>}
-      {preview ? <section aria-label="近くの人の AI 曲の試聴">
+      {preview ? <section key="preview" aria-label="近くの人の AI 曲の試聴">
         <p class="title">{preview.title}</p><p class="hint">近くの人の AI 曲 (試聴)</p>
-        <button class="filled" aria-describedby={preview.loading ? "preview-loading" : undefined} disabled={pending || preview.loading} onClick={() => command("toggle")}>{preview.loading ? "音声を取得しています…" : preview.playing ? "一時停止" : "再生"}</button>
+        <button class="filled playback-button playback-button--primary" aria-label={preview.playing ? "一時停止" : "再生"} aria-pressed={preview.playing} title={preview.playing ? "一時停止" : "再生"} aria-describedby={preview.loading ? "preview-loading" : undefined} disabled={pending || preview.loading} onClick={() => command("toggle")}>{preview.playing ? "Ⅱ" : "▶"}</button>
         {preview.loading && <p id="preview-loading" role="status" class="hint">試聴の音声を取得しています…</p>}
-      </section> : current ? <section aria-label="再生中の曲">
+      </section> : current ? <section key="current" ref={nowPlaying} class="now-playing glass" aria-label="再生中の曲">
         <div class="track">
-          <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}</div>
+          <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; lighting.current?.update(undefined); }} />}</div>
           <div class="metadata"><p class="title">{current.track.title}</p><p class={current.track.localAudioId ? "hint" : "artist"}>{playerTrackArtist(current.track)}</p></div>
         </div>
         {data.state.playlistSource && data.state.sourceName && <p class="playlist-source">{data.state.sourceName}</p>}
         <div class="controls">
-          <button disabled={pending} aria-label="前へ" onClick={() => command("prev")}>⏮</button>
-          <button class="filled" disabled={pending} onClick={() => command("toggle")}>{data.state.playing ? "一時停止" : "再生"}</button>
-          <button disabled={pending} aria-label="次へ" onClick={() => command("next")}>⏭</button>
+          <button class="tonal playback-button" disabled={pending} aria-label="前へ" onClick={() => command("prev")}>⏮</button>
+          <button class="filled playback-button playback-button--primary" disabled={pending} aria-label={data.state.playing ? "一時停止" : "再生"} aria-pressed={data.state.playing} title={data.state.playing ? "一時停止" : "再生"} onClick={() => command("toggle")}>{data.state.playing ? "Ⅱ" : "▶"}</button>
+          <button class="tonal playback-button" disabled={pending} aria-label="次へ" onClick={() => command("next")}>⏭</button>
           <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
         </div>
         <button class="wide tonal" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: (message, completed) => {

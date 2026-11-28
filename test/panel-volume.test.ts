@@ -53,3 +53,26 @@ it("updates controls on every shared state message even when the queue is unchan
   expect(speaker().getAttribute("aria-pressed")).toBe("false");
 });
 
+it("exposes circular primary playback with the current action and playing state", () => {
+  const toggle = document.querySelector<HTMLButtonElement>(".playback-button--primary")!;
+  expect(toggle.classList.contains("filled")).toBe(true);
+  expect(toggle.getAttribute("aria-label")).toBe("再生");
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  toggle.click();
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "panel-command", cmd: "toggle", value: undefined });
+  receive({ type: "state", state: { ...state, playing: true }, queue: [] });
+  expect(toggle.getAttribute("aria-label")).toBe("一時停止");
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelectorAll(".tonal.playback-button")).toHaveLength(2);
+});
+
+it("clears ambient artwork when the track disappears or the URL fails validation", () => {
+  const track = { id: "yt:dummyVid001", title: "曲", artist: "歌手", tags: [], artwork: "https://i.ytimg.com/vi/dummyVid001/default.jpg" };
+  receive({ type: "state", state: { ...state, current: { track, liked: false, likedBy: 0 } }, queue: [] });
+  expect(document.querySelector(".artwork-lighting img")?.getAttribute("src")).toBe(track.artwork);
+  receive({ type: "state", state: { ...state }, queue: [] });
+  expect(document.querySelector(".artwork-lighting img")).toBeNull();
+  receive({ type: "state", state: { ...state, current: { track: { ...track, artwork: "javascript:alert(1)" }, liked: false, likedBy: 0 } }, queue: [] });
+  expect(document.querySelector(".artwork-lighting img")).toBeNull();
+});
+
