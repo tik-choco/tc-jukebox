@@ -28,7 +28,7 @@
 - MV3 の service worker では WebRTC が使えないため、WASM の初期化と mistseed の単一ノードは offscreen document に置く。Web Locks で多重起動を防ぎ、GLOBAL と AI の参加と購読はそれぞれ `acquireRoom` と `subscribeRoom` で管理する。
 - シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間をそのまま使う (招待用の値は誰でも知っている公開値で、資格情報ではない。具体的な値は mistseed の定義に従う)。モードは明示的に `nostr` とし、`relays.json` の `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` だけを渡す。CSP の WebSocket 許可範囲も同じで、取得失敗時は既定の 3 件を使う。
 - 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
-- dashboard.html (拡張機能アイコンのクリックで開く) でライブラリ・おすすめ・フレンド・ピア・好みマップ・設定を扱う。
+- dashboard.html (拡張機能アイコンのクリックで開く) でライブラリ・おすすめ・フレンド・ミックス・ピア・好みマップ・設定を扱う。
 
 ## 定数 (src/core/constants.ts)
 
@@ -181,6 +181,13 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 検索結果を `metaCache` に保存する。キーは正規化済みの `ta:<artist>|<title>`、TTL は 30 日、上限は 500 件の LRU。曲名・アーティスト名は iTunes Search API と YouTube 検索へ、アーティスト名は MusicBrainz へ送る。再生時間の計測と取り込み元の記録はローカルで行う。
 
+## フレンドミックス
+
+- `background/mixes.ts` は自分のライブラリと選ばれたフレンドの受信キャッシュを使う。`shared/mix-selection.ts` は低評価を除き、`trackKeys` や既存の別名キーがつながる曲を統合する。候補ごとに持ち主といいねしたメンバーを持ち、いいね・再生数・重なりで優先順位を付けて最大 200 曲を残す。
+- 端末内の選曲は `tasteProfile` と曲ベクトルの cosine にいいね加点を足し、累計満足度が低いメンバーを優先する。共有曲は持ち主の一人に割り当て直せるため、同じ曲を二重に数えずに持ち込み曲数を調整する。選曲後は `trackPosition` の 3 次元座標の最近傍をたどり、曲の内訳が許す限り同じアーティストの連続を避ける。
+- AI 有効時はタグ付けと同じ直列キュー、送信枠、タイムアウトで選曲案を取得する。送信内容は候補番号と曲名・アーティスト・タグ・持ち主の表示名、メンバーごとの上位タグ。応答の番号が範囲外、重複、指定数超過、または JSON が不正な場合は端末内で選曲する。有効な短い順序は保持し、残りを端末内で選ぶ。AI の名前・説明には制御文字除去と 40・120 文字の上限を適用する。
+- `mix:<id>` は保存順の曲スナップショットをプレーヤーに読み込む。YouTube ID が未解決の曲は既存の再生時検索を使う。フレンド解除後も保存順と曲を保持し、解除されたメンバーが一覧に表示される。作成・変更・削除はローカル保存に適用する。
+
 ## AI タグ付けと動画タイトル補助
 
 - `background/ai-queue.ts` はメタ情報補完済み (`metaCheckedAt`) の曲を最大 10 曲ずつ、1 リクエストずつ処理する。タグが 3 個未満か、`lookupGenre` で引けるタグがない曲が対象。新規追加、定期補完、AI の設定、手動操作で処理を再開する。直近 1 時間に最大 60 リクエストとし、再試行も送信前に記録する。
@@ -197,6 +204,8 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 | `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は音楽サイトからの手動追加・自動取り込み元 |
 | `peers` | `Record<string, PeerState>` (7 日で失効) |
 | `friendState` | 表示用のフレンド・招待・申請・解除・受信ライブラリ。秘密値とペア鍵は offscreen のオリジン `localStorage` に保存する |
+| `mixes` | ミックス ID、表示名、任意の説明、参加メンバー、再生順の曲キー、作成日時、AI 選曲の有無 |
+| `mixTracks` | ミックス ID ごとの指定曲数と、曲キーから保存時の再生用メタデータへの対応 |
 | `recommendations` | `Recommendation[]` |
 | `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, openPlayerInForeground, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` の既定は `true`。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
