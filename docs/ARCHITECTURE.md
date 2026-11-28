@@ -159,26 +159,26 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 - `action.default_popup` は `popup.html`。幅約 320px の Preact UI に現在の曲、再生操作、ダッシュボードとサイドパネルへの入口、クイック設定を置く。ポップアップを持つ action では `action.onClicked` が発火しないため、メニュー内の操作から遷移する。[Chrome の Action API](https://developer.chrome.com/docs/extensions/reference/api/action)
 - ポップアップは `activeTab` 権限で `chrome.tabs.query({ active: true, currentWindow: true })` の URL を取得し、HTTP(S) のホスト名を表示する。取得できないページではタブ・サイトに対応する表示設定を無効化して理由を示す。権限はアイコンの操作による一時的なアクセスに使う。マニフェストの権限は `activeTab` を追加し、`tabs` を含めない。[Chrome の activeTab 権限](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)
 - `popup-state` は現在の再生・設定・対象タブの状態を取得し、`popup-overlay` はタブ・サイトの表示を変更する。サイト単位の変更では、ポップアップに表示したホスト名と現在のホスト名の一致を background が確認する。`player-command` は既存の再生コマンドを呼び出し、`play` はおすすめミックスを開始する。`open-dashboard` は既存の再利用処理を使う。background は拡張機能のポップアップからの要求を検証する。
-- 共有設定は dashboard と同じ `settings-update` で保存し、ストレージの変更通知で両方の画面に反映する。AI タグ付けのスイッチは `settings.aiTaggingEnabled` を使い、AI の接続設定を保持する。ページ内再生の有効化は共通の説明と確認ダイアログを使い、確認ボタンの `Event.isTrusted` を検証する。サイドパネルはポップアップ内のクリックから `chrome.sidePanel.open` を直接呼ぶ。
+- 共有設定は dashboard と同じ `settings-update` で保存し、ストレージの変更通知で両方の画面に反映する。AI タグ付けのスイッチは `settings.aiTaggingEnabled` を使い、AI の接続設定を保持する。再生方法は `settings.playbackTarget` で選択する。サイドパネルはユーザーのクリックから `chrome.sidePanel.open` を呼ぶ。
 - 外部の曲名・アーティスト・サイト名はテキストとして描画する。ボタンとトグルはキーボード操作とフォーカス表示に対応し、動きは `prefers-reduced-motion` に従う。
 - `chrome.commands.onCommand` は `playback-toggle`、`playback-next`、`playback-prev` を既存のプレーヤーへ送り、`toggle-overlay` でアクティブなタブの非表示を切り替える。既定は順に `Alt+Shift+P`、`Alt+Shift+.`、`Alt+Shift+,`、`Alt+Shift+M` (`Alt+Shift+N` は Chrome の分割表示と重なるため避けた)。`chrome://extensions/shortcuts` で変更でき、メディアキーの利用とグローバル適用による他アプリとの競合は README で案内する。[Chrome の Commands API](https://developer.chrome.com/docs/extensions/reference/api/commands)
 
 ## 再生 (background/player.ts)
 
 - キューの種類: `mix` (既定。ライブラリのいいね曲 2 曲ごとにおすすめ 1 曲を挟む)、`library`、`recommendations`。
-- `player.ts` がキューと `PlayerView` を管理する。再生先はサイドパネルの `embed`、選択中のタブのミニプレーヤー `overlay`、YouTube 視聴タブの `tab` のいずれかで、開いているサイドパネルを優先する。`inPagePlayback` は既定 `off` で、ミニプレーヤーの再生ボタンはサイドパネルを開き、開けなければ視聴タブで再生する。ミニプレーヤーとダッシュボードの確認ダイアログで同意すると `on` を保存する。`off` に戻すとページ内再生を停止して位置を保持する。他のタブのミニプレーヤーは同じ再生状態を操作する。
-- `overlay-output.ts` は選択中のタブと iframe の接続を管理する。同じタブでページ移動・再読み込みすると、新しいコンテンツスクリプトと iframe の接続を待って再生を引き継ぐ。タブやミニプレーヤーを閉じると停止し、位置は `chrome.storage.session` に残る。キューは `chrome.storage.local` に保存する。
+- `player.ts` がキューと `PlayerView` を管理する。再生先はサイドパネルの `embed` と YouTube 視聴タブの `tab`。`settings.playbackTarget` は `"tab" | "panel"` で既定は `"tab"`。ミニプレーヤー、ポップアップ、ダッシュボードで同じ設定を使い、開いているサイドパネルを優先する。ミニプレーヤーは再生と音量などを操作するリモコンとして動く。
+- YouTube プレーヤータブは `active: false`、`pinned: true` で 1 つだけ作り、次の曲は同じタブ内で移動する。閉じると停止し、次の再生で作り直す。位置と再生先は `chrome.storage.session`、キューは `chrome.storage.local` に保存する。
 - 音量とミュートは `chrome.storage.local` の `settings.volume` と `settings.muted` に保存する。初期値は 80 と false。ミニプレーヤー、サイドパネル、ポップアップは `PlayerView` で同じ値を受け取り、`volume` と `mute` を送る。音量コマンドは 0〜100 の有限値を受け付ける。ショートカットは同じ設定を 5 刻みで更新する。
 - 埋め込み出力のロード時に音量とミュートを渡し、プレーヤーの準備完了と曲の切り替え時に `setVolume` と `mute` または `unMute` を送る。埋め込みの `infoDelivery` は送信直後と曲の切り替え中を除いて取り込み、現在の出力と世代を照合して保存する。埋め込みから受け取った変更は操作画面に配信する。視聴タブでは所有する Port に設定を送り、`youtube.ts` が接続時と再生開始時に `video.volume` と `video.muted` を適用する。
 - `player.html` は `player-panel` ポートで background と接続する。`panel/embed.ts` は `shared/yt-embed.ts` と `postMessage` を使い、公式 iframe に再生コマンドを送り、イベントを受信する。iframe のオリジンとウィンドウを検証し、曲が替わっても同じ iframe に `loadVideoById` を送る。拡張機能のスクリプトはビルドに同梱する。
 - 埋め込みプレーヤーは表示領域を 200 × 200 CSS ピクセル以上に保ち、YouTube の公式コントロールを表示する。`sidePanel` 権限でパネルを開く。`declarativeNetRequestWithHostAccess` と `www.youtube-nocookie.com` のホスト権限で、拡張機能 ID を `initiatorDomains` に指定した動的ルールを登録する。`www.youtube-nocookie.com` と `www.youtube.com` の HTTPS `/embed/` への `sub_frame` にだけ、アプリの公開リポジトリ URL を `Referer` として設定する。 [YouTube の埋め込みプレーヤー要件](https://developers.google.com/youtube/terms/required-minimum-functionality)
-- ページ内の閉じた Shadow DOM には `embed-frame.html` を置く。マニフェストは `<all_urls>` にセッションごとの動的 URL でこのページを公開する。外側の iframe の `referrerpolicy="no-referrer"` を維持し、YouTube iframe は拡張ページから生成する。拡張機能は閲覧ページの URL や内容を送信しないが、Chromium の `location.ancestorOrigins` から閲覧サイトのオリジンが YouTube に伝わる場合がある。サイドパネルの iframe は閲覧ページの子孫に置かれないため、閲覧サイトのオリジンは伝わらない。プレーヤーの操作には拡張機能の Port を使い、拡張 ID、タブ、サブフレーム、URL と接続キーを照合する。[Chromium の `Location::ancestorOrigins`](https://chromium.googlesource.com/chromium/src/+/fb0f9e392b20395b45fe3aa7bcaaae3bdb8faf5d/third_party/blink/renderer/core/frame/location.cc)
-- ミニプレーヤーは接続時と `visibilitychange` 時に `document.visibilityState` を background に報告する。再生中のタブが非表示になったら一時停止と位置保存を行い、同じウィンドウで表示を報告した対象タブへ引き継ぐ。1.5 秒以内に対象タブが現れない場合は元のタブで再生を続ける。引き継ぎは旧フレームの停止確認後に行い、新しいフレームで自動再生がブロックされると「▶ 続きから再生」を表示する。
-- 展開時は幅 240 ピクセル以上、高さ 200 ピクセルの動画欄に YouTube の動画を表示する。最小化時は同じ iframe を 200 × 200 ピクセルで表示する。「一時停止して最小化」では動画をたたむ。ドラッグ中は iframe のポインターイベントを無効化する。
-- CSP で拡張ページを読み込めない場合は、Port の準備完了通知を待ち、届かなければサイドパネルへの案内を表示する。YouTube 側の埋め込み不可エラーでは、従来の視聴タブで再生する。`youtubeId` がない曲は、埋め込みの前に `shared/youtube-search.ts` で検索する。解決できない場合は視聴タブ方式の検索ページを開き、`youtube.ts` の `yt-resolved` を待つ。検索ページで 10 秒以内に解決しなければ次の曲へ進む。
+- 裏の YouTube タブは閲覧ページから独立して開き、サイドパネルの iframe も閲覧ページの子孫に置かれない。どちらも閲覧中サイトのオリジンを YouTube に伝えない。ミニプレーヤーからは拡張機能の Port と runtime メッセージで background に操作を送る。
+- 新しく作ったプレーヤータブでは、再生要求から 2.5 秒たっても `youtube.js` の再生報告がない場合に限り、最初の 1 回だけタブをアクティブにする。再生開始を確認したら、ミニプレーヤーの `sender.tab.id`、またはポップアップ操作時のアクティブタブに戻す。確認できない場合も元のタブへ戻し、`needsGesture` を表示する。
+- ミニプレーヤーとポップアップの「プレーヤーのタブを開く」は所有する YouTube タブを前面にする。タブの作成・更新・削除には既存の API を使い、`tabs` 権限は要求しない。
+- サイドパネルで YouTube 側の埋め込み不可エラーが発生したら、YouTube 視聴タブで再生する。`youtubeId` がない曲は、埋め込みの前に `shared/youtube-search.ts` で検索する。解決できない場合は視聴タブ方式の検索ページを開き、`youtube.ts` の `yt-resolved` を待つ。検索ページで 10 秒以内に解決しなければ次の曲へ進む。
 - 再生完了イベントで再生回数を加算し、次の曲へ進む。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
 - おすすめ曲を最後まで再生したら、ライブラリに追加 (plays=1, liked=false, shared=settings.shareByDefault)。
-- 自動再生がブロックされたら `needsGesture=true` とする。サイドパネルに「▶ 再生」、ミニプレーヤーに「▶ 続きから再生」を表示する。視聴タブではタブを前面化する。
+- 自動再生がブロックされ、一時的なタブ表示でも再生できなければ `needsGesture=true` とする。「▶ 再生」の案内とプレーヤータブを開く操作を表示する。
 
 ## Spotify (src/shared/spotify.ts)
 
@@ -252,7 +252,7 @@ background が更新を直列化し、更新時刻は前回より進める。削
 | `mixTracks` | ミックス ID ごとの指定曲数と、曲キーから保存時の再生用メタデータへの対応 |
 | `playlists` | UUID ごとのプレイリスト本体 `items`、削除時刻 `deleted`、墓標掃除の境界 `prunedBefore` |
 | `recommendations` | `Recommendation[]` |
-| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, inPagePlayback, openPlayerInForeground, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `aiTaggingEnabled` の既定は `true`、`inPagePlayback` の既定は `off`。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
+| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
 | `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>` |
 | `overlayUiDefault` | `{ x, y, minimized }`。最後に確定した位置・最小化。状態のないタブの初期値に使う。旧 `overlayUi` から移行する |
