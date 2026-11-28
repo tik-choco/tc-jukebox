@@ -22,38 +22,14 @@ permissions:
 
 jobs:
   cws:
-    runs-on: ubuntu-latest
-    environment: chrome-web-store
-    concurrency:
-      group: chrome-web-store
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node scripts/package.mjs
-      - run: node scripts/release-check.mjs
-      - name: Run Chrome Web Store operation
-        env:
-          CWS_ACTION: ${{ inputs.action }}
-          CWS_CONFIRM: ${{ inputs.confirm }}
-          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
-          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
-          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
-          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
-          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
-        run: |
-          case "$CWS_ACTION" in
-            status) node scripts/cws.mjs status ;;
-            upload|publish)
-              if [[ "$CWS_CONFIRM" == true ]]; then
-                node scripts/cws.mjs "$CWS_ACTION" --confirm
-              else
-                node scripts/cws.mjs "$CWS_ACTION"
-              fi
-              ;;
-            *) echo "Unknown Chrome Web Store operation" >&2; exit 1 ;;
-          esac
+    uses: ./.github/workflows/release-run.yml
+    with:
+      action: ${{ inputs.action }}
+      confirm: ${{ inputs.confirm }}
+    secrets:
+      TCJB_SPOTIFY_CLIENT_ID: ${{ vars.TCJB_SPOTIFY_CLIENT_ID }}
+      CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+      CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+      CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+      CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+      CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
