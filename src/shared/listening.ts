@@ -39,6 +39,11 @@ export class ListeningTracker {
   }
 }
 
+/** Media Session has no genre field. Only treat YouTube metadata with a music cue as a track. */
+export function isYouTubeMusicMetadata(artist: string, album?: string): boolean {
+  return Boolean(album || /\s-\sTopic$/i.test(artist));
+}
+
 export function extractSpotifyTrackId(hrefs: Iterable<string>): string | undefined {
   for (const href of hrefs) {
     const uri = /^spotify:track:([A-Za-z0-9]{22})$/.exec(href);

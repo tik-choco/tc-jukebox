@@ -10,6 +10,9 @@ import type { Mix, MixStore, MixTrackSnapshots } from "./mixes";
 import { emptyPlaylists } from "./playlists";
 import type { PlaylistStore } from "./playlists";
 import { DEFAULT_VOLUME, isVolume } from "./volume";
+import { currentConsent } from "./consent";
+import type { Consent } from "./consent";
+import type { AiConsent } from "./ai-consent";
 
 export interface Settings {
   displayName: string;
@@ -47,8 +50,10 @@ export interface SpotifyAuth {
   expiresAt: number;
 }
 
+export type LocalLibraryEntry = LibraryEntry & { metadataPermission?: "manual" | "auto" | "explicit" };
+
 export interface LocalData {
-  library: LibraryEntry[];
+  library: LocalLibraryEntry[];
   libraryDeleted?: Record<string, number>;
   libraryPrunedBefore?: number;
   settingsUpdatedAt?: number;
@@ -63,7 +68,9 @@ export interface LocalData {
   overlayUi?: OverlayUi;
   nodeId?: string;
   did?: string;
-  migrations?: { anonShareV1?: boolean };
+  migrations?: { anonShareV1?: boolean; anonShareV2?: boolean };
+  consent?: Consent;
+  aiConsent?: AiConsent;
   spotifyAuth?: SpotifyAuth;
   onlinePeerIds: string[];
   network: NetworkStatus;
@@ -82,13 +89,13 @@ export interface LocalData {
 
 export const defaultSettings: Settings = {
   displayName: "名無しのリスナー",
-  shareByDefault: true,
+  shareByDefault: false,
   overlayEnabled: true,
   overlayHiddenSites: [],
   playbackTarget: "tab",
   volume: DEFAULT_VOLUME,
   muted: false,
-  autoImport: true,
+  autoImport: false,
   aiTaggingEnabled: true,
   showDeveloperInfo: false,
   spotifyClientId: "",
@@ -100,11 +107,11 @@ export const defaultPlayer: PlayerState = { queue: [], queueIndex: -1, source: "
 export const anonymousPeerName = (id: string): string => `匿名のリスナー ${id.slice(0, 8)}`;
 
 export function anonymousShareMigration(data: LocalData): Partial<LocalData> | undefined {
-  if (data.migrations?.anonShareV1) return;
+  if (data.migrations?.anonShareV2) return;
   return {
-    library: data.library.map(entry => entry.disliked ? entry : { ...entry, shared: true }),
-    settings: { ...data.settings, shareByDefault: true },
-    migrations: { ...data.migrations, anonShareV1: true },
+    library: data.library.map(entry => entry.shared ? { ...entry, shared: false } : entry),
+    settings: { ...data.settings, shareByDefault: false },
+    migrations: { ...data.migrations, anonShareV2: true },
   };
 }
 
@@ -140,6 +147,8 @@ function readOverlayHiddenSites(value: unknown): string[] {
 
 export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false } = {}): Promise<LocalData> {
   const { overlayUi, ...stored } = await chrome.storage.local.get<Partial<LocalData>>();
+  const consent = currentConsent(stored.consent);
+  const globalEnabled = consent !== undefined && consent.global !== "off";
   const overlayUiDefault = stored.overlayUiDefault ?? overlayUi;
   const mixStore = stored.mixStore ?? migrateMixStore(stored.mixes, stored.mixTracks);
   const playlists = stored.playlists
@@ -161,6 +170,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     playbackTarget: savedSettings.playbackTarget === "panel" ? "panel" : "tab",
     volume: isVolume(savedSettings.volume) ? savedSettings.volume : DEFAULT_VOLUME,
     muted: savedSettings.muted === true,
+    autoImport: consent?.autoImport ?? false,
     aiTaggingEnabled: savedSettings.aiTaggingEnabled !== false,
     ai,
   };
@@ -170,18 +180,19 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   return {
     library: [],
     player: defaultPlayer,
-    onlinePeerIds: [],
-    network: "offline",
     ...stored,
     overlayUiDefault,
-    peers,
+    consent,
+    peers: globalEnabled ? peers : {},
+    onlinePeerIds: globalEnabled ? stored.onlinePeerIds ?? [] : [],
+    network: globalEnabled ? stored.network ?? "offline" : "offline",
     friendState: stored.friendState ?? emptyFriendState(),
     mixStore,
     ...mixStoreViews(mixStore),
     libraryDeleted: stored.libraryDeleted ?? {},
     libraryPrunedBefore: stored.libraryPrunedBefore ?? 0,
     playlists,
-    recommendations: hasLegacyNames || !stored.migrations?.anonShareV1
+    recommendations: !globalEnabled ? [] : hasLegacyNames
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
     settings,
     overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},

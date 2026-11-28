@@ -5,6 +5,7 @@ import type { FriendOffscreenCommand, FriendState, FriendTrack } from "./friends
 import type { MixCount } from "./mixes";
 import type { Playlist } from "./playlists";
 import type { EmbedEvent } from "./yt-embed";
+import type { Consent, ConsentUpdate, GlobalMode } from "./consent";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
@@ -36,6 +37,9 @@ export interface PlayerView {
   playerTabOpen?: boolean;
   panelOpen?: boolean;
   overlayEnabled: boolean;
+  consentPending?: boolean;
+  recommendationsEnabled?: boolean;
+  allSitesEnabled?: boolean;
   /** 開発者向けの情報 (近くのピアの数など) を出すか。 */
   showDeveloperInfo?: boolean;
 }
@@ -58,7 +62,7 @@ export type PanelOutbound =
 
 export type OverlayInbound =
   | { type: "cmd"; cmd: PlayerCommand; value?: number }
-  | { type: "open-dashboard" }
+  | { type: "open-dashboard"; welcome?: boolean }
   | { type: "add-current" }
   | { type: "add-page"; liked?: boolean }
   | { type: "add-page-url" }
@@ -88,17 +92,18 @@ export interface OverlayState {
 
 export type DashboardResult = { ok: true } | { ok: false; error: string };
 export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "playbackTarget" |
-  "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean };
+  "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean; consent?: Consent };
 export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean } |
   Extract<DashboardResult, { ok: false }>;
 export type PopupRequest = { target: "background" } & (
   | PlaybackRequest
   | { type: "popup-state"; tabId?: number }
   | ({ type: "popup-overlay"; tabId: number; visible: boolean } & ({ scope: "tab" } | { scope: "site"; host: string }))
-  | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured">> }
+  | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured" | "consent">> }
+  | ConsentUpdate
   | { type: "player-command"; cmd: Exclude<PlayerCommand, "seek" | "select">; value?: number }
   | ({ type: "play"; source: "mix" } & PlaybackRequestContext)
-  | { type: "open-dashboard"; settings?: boolean }
+  | { type: "open-dashboard"; settings?: boolean; welcome?: boolean }
 );
 export type AiModelsResult = { ok: true; models: string[] } | Extract<DashboardResult, { ok: false }>;
 export type OverlayVisibilityResult = {
@@ -126,7 +131,8 @@ export interface YoutubeState {
   /** YouTube tab confirms playback has begun, even when paused was already false. */
   playing?: boolean;
   ad?: boolean;
-  meta: VideoMetadata;
+  /** Older content scripts and recorded fixtures can include metadata. */
+  meta?: VideoMetadata;
 }
 
 export type YoutubeInbound =
@@ -156,15 +162,16 @@ export interface NowPlayingResult {
   accepted: boolean;
 }
 
-export type YoutubeCommand = { type: "yt-cmd" } & (
+export type YoutubeCommand = { type: "yt-observe"; active: boolean } | ({ type: "yt-cmd" } & (
   | { cmd: "play" | "pause" | "seek"; value?: number }
   | { cmd: "audio"; volume: number; muted: boolean }
-);
+));
 
 export interface PublishMessage {
   target: "offscreen";
   type: "publish";
   nodeId: string;
+  global?: GlobalMode;
   profile: TasteProfile;
   rev: number;
   tracks: SharedTrack[];
@@ -174,10 +181,17 @@ export interface PublishMessage {
 export interface AiRoomRequest {
   target: "offscreen";
   type: "ai-request";
+  requestId: string;
   nodeId: string;
   roomId: string;
   messages: AiMessage[];
   model?: string;
+}
+
+export interface AiRoomCancel {
+  target: "offscreen";
+  type: "ai-cancel";
+  requestId: string;
 }
 
 export type AiRoomReply = { ok: true; content: string } | Extract<DashboardResult, { ok: false }>;
@@ -254,10 +268,11 @@ export type DashboardRequest = { target: "background" } & (
   | { type: "library-remove"; trackId: string }
   | { type: "enrich"; trackId: string }
   | ({ type: "play"; source: PlaySource; index?: number; trackId?: string; shuffle?: boolean } & PlaybackRequestContext)
-  | { type: "settings-update"; settings: Partial<Settings> }
+  | { type: "settings-update"; settings: Partial<Settings>; confirmAi?: true }
+  | ConsentUpdate
   | { type: "overlay-hide" | "overlay-unhide"; scope: "site"; host: string }
-  | { type: "ai-probe-mistl" }
-  | { type: "ai-models"; baseUrl: string; apiKey?: string }
+  | { type: "ai-probe-mistl"; consent?: true }
+  | { type: "ai-models"; baseUrl: string; apiKey?: string; consent?: true }
   | { type: "ai-tag-now" }
   | { type: "spotify-connect" }
   | { type: "spotify-disconnect" }
