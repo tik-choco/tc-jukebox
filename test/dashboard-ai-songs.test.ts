@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { answerDialog } from "./confirm-fixture";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createElement, render } from "preact";
 import { act } from "preact/test-utils";
@@ -14,6 +15,7 @@ import { emptyPlaylists } from "../src/shared/playlists";
 let container: HTMLDivElement;
 const sendMessage = vi.fn();
 const onSettings = vi.fn();
+let stored: Partial<LocalData> = {};
 const id = `ai:${"a".repeat(64)}`;
 const song: AiSong = { id, title: "作った曲", prompt: "穏やかな曲", model: "dummy-music", mime: "audio/wav", bytes: 12,
   partId: `f:${"a".repeat(64)}`, createdAt: 1, updatedAt: 2, visibility: "private" };
@@ -28,13 +30,12 @@ function data(enabled = true): LocalData {
 beforeEach(() => {
   container = document.createElement("div"); document.body.append(container);
   sendMessage.mockReset().mockResolvedValue({ ok: true }); onSettings.mockReset();
-  vi.stubGlobal("chrome", { runtime: { sendMessage } });
-  vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
+  vi.stubGlobal("chrome", { runtime: { sendMessage }, storage: { local: { get: vi.fn(async () => structuredClone(stored)), set: vi.fn(async () => {}) } } });
 });
 afterEach(() => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-async function mount(value = data()) { await act(async () => render(createElement(AiSongsPanel, { data: value, onSettings, playlistAction: () => "プレイリストに追加" }), container)); }
+async function mount(value = data()) { stored = value; await act(async () => render(createElement(AiSongsPanel, { data: value, onSettings, playlistAction: () => "プレイリストに追加" }), container)); }
 function button(text: string) { return [...container.querySelectorAll("button")].find(item => item.textContent === text)!; }
-async function click(text: string) { await act(async () => { button(text).click(); }); }
+async function click(text: string, accepted = true) { await act(async () => { button(text).click(); }); if (document.querySelector("dialog")) await answerDialog(accepted); }
 async function prompt(value: string) { await act(async () => {
   const textarea = container.querySelector("textarea")!; textarea.value = value; textarea.dispatchEvent(new Event("input", { bubbles: true }));
 }); }
@@ -61,8 +62,9 @@ it("confirms the exact submitted prompt, shows progress, and allows cancelling",
   await mount(); await prompt("夜に聴く穏やかな曲");
   let finish: (value: unknown) => void = () => {};
   sendMessage.mockImplementation(request => request.type === "ai-song-compose" ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ ok: true }));
-  await click("作曲する");
-  expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("夜に聴く穏やかな曲"));
+  await act(async () => { button("作曲する").click(); });
+  expect(document.querySelector("dialog")?.textContent).toContain("夜に聴く穏やかな曲");
+  await answerDialog(true);
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "ai-song-compose", prompt: "夜に聴く穏やかな曲", model: "dummy-music" });
   expect(container.textContent).toContain("作曲中");
   await click("キャンセル"); expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "ai-song-cancel" });
@@ -70,8 +72,20 @@ it("confirms the exact submitted prompt, shows progress, and allows cancelling",
   expect(container.textContent).not.toContain("遅れて届いたキャンセル結果");
 });
 
+it("does not send when the connection changes while the confirmation is open", async () => {
+  await mount(); await prompt("夜に聴く穏やかな曲");
+  await act(async () => { button("作曲する").click(); });
+  stored = { ...stored, settings: { ...stored.settings!, ai: { ...stored.settings!.ai, baseUrl: "https://changed.example.test/v1" } } };
+  await answerDialog(true);
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("確認中に接続先が変わったため送信しませんでした");
+  await act(async () => { button("作曲モデルを取得").click(); });
+  await answerDialog(true);
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
 it("does not compose when confirmation is cancelled", async () => {
-  await mount(); await prompt("曲"); vi.mocked(window.confirm).mockReturnValue(false); await click("作曲する"); expect(sendMessage).not.toHaveBeenCalled();
+  await mount(); await prompt("曲"); await click("作曲する", false); expect(sendMessage).not.toHaveBeenCalled();
 });
 
 it("shows sanitized response structure and model candidates", async () => {
@@ -97,4 +111,19 @@ it("shows backup state and sends per-song playback, rename, library, sharing and
 it("marks received songs with the friend name and excludes re-sharing controls", async () => {
   const value = data(); value.aiSongs = { items: { [id]: { ...song, source: { did: "dummy", name: "友人", id } } }, deleted: {} };
   await mount(value); expect(container.textContent).toContain("フレンドの AI 曲 (友人さん)"); expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+});
+
+it("keeps AI audio when its irreversible deletion is cancelled", async () => {
+  await mount();
+  await act(async () => { button("削除").click(); });
+  expect(document.querySelector("dialog")?.textContent).toContain("音声も削除");
+  expect(sendMessage).not.toHaveBeenCalled();
+  await answerDialog(false);
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("contacts no provider when composition model retrieval is cancelled", async () => {
+  await mount();
+  await click("作曲モデルを取得", false);
+  expect(sendMessage).not.toHaveBeenCalled();
 });

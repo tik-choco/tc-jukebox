@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { answerDialog } from "./confirm-fixture";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createElement, render } from "preact";
 import { act } from "preact/test-utils";
@@ -27,7 +28,6 @@ beforeEach(() => {
   container = document.createElement("div"); document.body.append(container);
   sendMessage.mockReset().mockResolvedValue({ ok: true });
   vi.stubGlobal("chrome", { runtime: { sendMessage } });
-  vi.stubGlobal("confirm", vi.fn().mockReturnValue(true));
 });
 afterEach(() => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function mount(value = data()) {
@@ -38,16 +38,16 @@ function button(label: string) { return [...container.querySelectorAll("button")
 
 it("defaults GLOBAL off and sends opt-in only after all disclosure text is accepted", async () => {
   await mount(); expect(globalBox().checked).toBe(false); expect(globalBox().disabled).toBe(false);
-  vi.mocked(window.confirm).mockReturnValue(false);
   await act(async () => globalBox().click());
   expect(sendMessage).not.toHaveBeenCalled(); expect(globalBox().checked).toBe(false);
-  const disclosure = vi.mocked(window.confirm).mock.calls[0][0]!;
+  const disclosure = document.querySelector("dialog")!.textContent!;
+  await answerDialog(false);
   expect(disclosure).toContain("曲名と音声が、匿名の不特定の相手に送られます");
   expect(disclosure).toContain("プロンプトやモデル名は送りません");
   expect(disclosure).toContain("公開をやめても回収はできません");
   expect(disclosure).toContain("あなたの GLOBAL 上の参加を見分けられる可能性");
-  vi.mocked(window.confirm).mockReturnValue(true);
   await act(async () => globalBox().click());
+  await answerDialog(true);
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "ai-song-global-share", id: song.id, globalShare: true });
 });
 
@@ -60,7 +60,7 @@ it("requires share consent and enforces the size cap, while allowing revocation"
   await mount(data("off", { ...song, globalShare: true }));
   expect(globalBox().disabled).toBe(false); expect(globalBox().checked).toBe(true);
   await act(async () => globalBox().click());
-  expect(window.confirm).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog")).toBeNull();
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "ai-song-global-share", id: song.id, globalShare: false });
 });
 

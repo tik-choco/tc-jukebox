@@ -52,7 +52,7 @@ export function AiSettingsPanel({ settings, taggingEnabled = true, status, pendi
     setNotice("");
     try {
       const candidate = normalizeAiBaseUrl(draft.baseUrl);
-      if (!candidate || !confirmAiModels(candidate)) return;
+      if (!candidate || !await confirmAiModels(candidate)) return;
       const baseUrl = await authorize();
       const reply: unknown = await chrome.runtime.sendMessage({ target: "background", type: "ai-models", baseUrl, apiKey: draft.apiKey, consent: true });
       const found = modelList(reply);
@@ -70,7 +70,7 @@ export function AiSettingsPanel({ settings, taggingEnabled = true, status, pendi
     try {
       const ai = { ...draft };
       const needsConsent = ai.mode !== "none" && aiConsent?.target !== aiTarget(ai);
-      if (needsConsent && !confirmAiUse(ai)) return;
+      if (needsConsent && !await confirmAiUse(ai)) return;
       if (ai.mode === "http") {
         ai.baseUrl = await authorize();
         if (!ai.model.trim()) throw new Error("モデル一覧からモデルを選んでください。");
@@ -86,9 +86,9 @@ export function AiSettingsPanel({ settings, taggingEnabled = true, status, pendi
   const selectableModels = draft.model && !models.includes(draft.model) ? [draft.model, ...models] : models;
   return <section class="panel settings-panel ai-settings">
     <h2>AI (任意)</h2>
-    {consentPending && <p class="description">「はじめに」で利用方法を選択してから AI を設定してください。</p>}
+    <p id="ai-settings-availability" class="description">{consentPending ? "「はじめに」で利用方法を選択すると設定できます。" : pending || busy ? "処理中です。完了するまでお待ちください。" : "タグ付けには、AI の接続設定と AI タグ付けの有効化が必要です。"}</p>
     <p class="description">曲名・アーティスト名・既存タグが、選んだ AI (ルームの提供者または指定 API) に送られます。AI を使わずにすべての基本機能を利用できます。</p>
-    {settings && settings.mode !== "none" && <label class="check"><input type="checkbox" checked={enabled} disabled={disabled} onChange={event => {
+    {settings && settings.mode !== "none" && <label class="toggle-row"><input type="checkbox" role="switch" checked={enabled} disabled={disabled} onChange={event => {
       const value = event.currentTarget.checked;
       event.currentTarget.checked = enabled;
       void send({ type: "settings-update", settings: { aiTaggingEnabled: value } }).then(saved => { if (saved) setEnabled(value); });
@@ -112,10 +112,10 @@ export function AiSettingsPanel({ settings, taggingEnabled = true, status, pendi
         set("apiKey", "");
         if (settings?.apiKey) void send({ type: "settings-update", settings: { ai: { ...settings, apiKey: "" } } }, "API キーを削除しました。");
       }}>削除</button></div>
-      <button type="button" disabled={disabled} onClick={() => void loadModels()}>モデル一覧を取得</button>
+      <button type="button" aria-describedby="ai-settings-availability" disabled={disabled} onClick={() => void loadModels()}>モデル一覧を取得</button>
       <label>モデル<select value={draft.model} disabled={disabled} onChange={event => set("model", event.currentTarget.value)}><option value="">モデルを選択</option>{selectableModels.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
     </>}
-    <div class="actions"><button type="button" class="primary" disabled={disabled} onClick={() => void save()}>AI の設定を保存</button><button type="button" disabled={disabled || !enabled || !settings || settings.mode === "none" || status?.running} onClick={() => void send({ type: "ai-tag-now" }, "タグ付けを開始しました。")}>今すぐタグ付け</button></div>
+    <div class="actions"><button type="button" class="primary" aria-describedby="ai-settings-availability" disabled={disabled} onClick={() => void save()}>AI の設定を保存</button><button type="button" aria-describedby="ai-settings-availability" disabled={disabled || !enabled || !settings || settings.mode === "none" || status?.running} onClick={() => void send({ type: "ai-tag-now" }, "タグ付けを開始しました。")}>今すぐタグ付け</button></div>
     <div role="status" aria-live="polite" class="description ai-status">
       <p>{settings?.mode === "room" ? `提供者 ${providers.length} 人${status?.roomStatus === "connecting" ? "・接続中…" : status?.roomStatus === "error" ? "・接続エラー" : ""}` : settings?.mode === "http" ? "API を使用" : "無効"}{status?.running ? "・タグ付け中…" : ""}</p>
       {status?.lastSuccessAt && <p>最後の成功 {new Date(status.lastSuccessAt).toLocaleString("ja-JP")}</p>}

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { answerDialog } from "./confirm-fixture";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,7 +16,6 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   send.mockClear();
-  window.confirm = vi.fn().mockReturnValue(true);
   sendMessage = vi.fn().mockResolvedValue({ ok: true, models: ["dummy-model"] });
   request = vi.fn().mockResolvedValue(true);
   vi.stubGlobal("chrome", { runtime: { sendMessage }, permissions: { request } });
@@ -32,11 +32,12 @@ function button(text: string) {
   if (!found) throw new Error(`Button missing ${text}`);
   return found;
 }
-async function click(text: string) {
+async function click(text: string, accepted = true) {
   await act(async () => {
     button(text).click();
     await new Promise(resolve => setTimeout(resolve, 0));
   });
+  if (document.querySelector("dialog")) await answerDialog(accepted);
 }
 
 it("does not contact an AI endpoint when settings open", async () => {
@@ -86,12 +87,22 @@ it("needs no additional origin permission for loopback HTTP", async () => {
   expect(request).not.toHaveBeenCalled();
 });
 
+it("contacts no endpoint and requests no origin when model retrieval is cancelled", async () => {
+  await act(async () => {
+    render(h(AiSettingsPanel, { settings: { ...defaultAiSettings, mode: "http", baseUrl: "https://dummy.example/v1" }, status: undefined, pending: false, consentPending: false, send }), container);
+  });
+  await click("モデル一覧を取得", false);
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+});
+
 it("saves the tagging switch independently of connection details and follows popup changes", async () => {
   const settings = { ...defaultAiSettings, mode: "room" as const, roomId: "dummy-room" };
   await act(async () => { render(h(AiSettingsPanel, { settings, taggingEnabled: true, status: undefined, pending: false, consentPending: false, send }), container); });
   const toggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   await act(async () => { toggle.click(); });
   expect(send).toHaveBeenCalledWith({ type: "settings-update", settings: { aiTaggingEnabled: false } });
+  expect(toggle.getAttribute("role")).toBe("switch");
   expect(toggle.checked).toBe(false);
   expect(button("今すぐタグ付け").disabled).toBe(true);
   await act(async () => { render(h(AiSettingsPanel, { settings, taggingEnabled: false, status: undefined, pending: false, consentPending: false, send }), container); });
@@ -106,20 +117,19 @@ it("asks before activating a target and asks again for a changed model", async (
     render(h(AiSettingsPanel, { settings, aiConsent, consentPending: false, status: undefined, pending: false, send }), container);
   });
   await show();
-  vi.mocked(window.confirm).mockReturnValueOnce(false);
-  await click("AI の設定を保存");
+  await click("AI の設定を保存", false);
   expect(send).not.toHaveBeenCalled();
   await click("AI の設定を保存");
-  expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("dummy-room"));
+  expect(document.querySelector("dialog")).toBeNull();
   expect(send).toHaveBeenLastCalledWith({ type: "settings-update", settings: { ai: settings }, confirmAi: true }, expect.any(String));
   await show({ at: 1, target: aiTarget(settings) });
-  vi.mocked(window.confirm).mockClear();
   await click("AI の設定を保存");
-  expect(window.confirm).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog")).toBeNull();
   const model = [...container.querySelectorAll("input")].find(input => input.maxLength === 200)!;
   await act(async () => { model.value = "dummy-other"; model.dispatchEvent(new Event("input", { bubbles: true })); });
-  await click("AI の設定を保存");
-  expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("dummy-other"));
+  await act(async () => { button("AI の設定を保存").click(); });
+  expect(document.querySelector("dialog")?.textContent).toContain("dummy-other");
+  await answerDialog(false);
 });
 
 it("lets the user reveal and immediately delete a stored API key", async () => {

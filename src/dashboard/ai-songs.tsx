@@ -1,10 +1,12 @@
+import { confirmDialog } from "../shared/confirm-dialog";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Track } from "../core/types";
-import { hasAiConsent } from "../shared/ai-consent";
+import { confirmAiModels, hasAiConsent } from "../shared/ai-consent";
 import { aiSongTrack } from "../shared/ai-songs";
 import { aiSongPreferencePrompt } from "../shared/ai-song-prompt";
-import type { LocalData } from "../shared/storage";
+import { readLocal, type LocalData } from "../shared/storage";
+import type { AiSettings } from "../shared/ai-config";
 import { AiSongRow } from "./ai-songs-row";
 import type { GlobalAiOffer } from "../shared/global-ai";
 import { GlobalAiSongs } from "./global-ai-songs";
@@ -23,6 +25,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
   const [model, setModel] = useState(musicModel(data.settings.ai.model));
   const [models, setModels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loadingModels, setLoadingModels] = useState(false);
   const [message, setMessage] = useState("");
   const [structure, setStructure] = useState<unknown>();
   const generation = useRef(0);
@@ -41,17 +44,35 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       if (reply.models) {
         setModels(reply.models);
         setMessage(reply.models.length ? `${reply.models.length} 件の候補を取得しました。` : "候補がありません。モデル名を入力できます。");
-      }
+      } else if (request.type === "ai-song-delete") setMessage("曲と音声を削除しました。");
+      else if (request.type === "ai-song-rename") setMessage("曲名を変更しました。");
+      else if (request.type === "ai-song-add-library") setMessage("ライブラリに追加しました。");
+      else if (request.type === "ai-song-global-share") setMessage(request.globalShare ? "GLOBAL に公開しました。" : "GLOBAL の公開を停止しました。");
+      else if (request.type === "ai-song-visibility") setMessage(request.visibility === "friends" ? "フレンドへの共有を有効にしました。" : "フレンドへの共有を停止しました。");
       return true;
     } catch (error) {
       if (expectedGeneration === undefined || expectedGeneration === generation.current) setMessage(error instanceof Error ? error.message : "処理に失敗しました。");
       return false;
     }
   };
+  // Another dashboard may change the connection while a dialog is open, so the approved destination is checked again before sending.
+  const destinationKey = (ai: AiSettings) => ai.mode === "room" ? `room:${ai.roomId}` : ai.mode === "http" ? `http:${ai.baseUrl}` : "none";
+  const stillApproved = async (approved: string): Promise<boolean> => {
+    const latest = await readLocal().catch(() => undefined);
+    if (latest && destinationKey(latest.settings.ai) === approved) return true;
+    setMessage("確認中に接続先が変わったため送信しませんでした。もう一度お試しください。");
+    return false;
+  };
   const compose = async () => {
     if (!allowed || busy || !prompt.trim() || !model.trim()) return;
+    const approvedKey = destinationKey(data.settings.ai);
     const destination = data.settings.ai.mode === "room" ? `AI Network ルーム ${data.settings.ai.roomId}` : data.settings.ai.baseUrl;
-    if (!window.confirm(`作曲しますか。料金がかかる場合があります。\n送り先 ${destination}\nモデル ${model.trim()}\n送るプロンプト\n${prompt.trim()}`)) return;
+    if (!await confirmDialog({ title: "作曲しますか", description: "料金がかかる場合があります。", confirmLabel: "送信して作曲する", sections: [
+      { title: "送り先", items: [destination, `モデル ${model.trim()}`] },
+      { title: "送る内容", items: [prompt.trim()] },
+      { title: "目的", items: ["作曲のためにプロンプトを送ります。"] },
+    ] })) return;
+    if (!await stillApproved(approvedKey)) return;
     const current = ++generation.current;
     setBusy(true);
     const ok = await send({ type: "ai-song-compose", prompt: prompt.trim(), model: model.trim() }, current);
@@ -65,6 +86,20 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       ++generation.current; setBusy(false); setMessage("作曲をキャンセルしました。");
     }
   };
+  const loadModels = async () => {
+    const ai = data.settings.ai;
+    const approvedKey = destinationKey(ai);
+    const approved = ai.mode === "http" ? await confirmAiModels(ai.baseUrl) : await confirmDialog({
+      title: "作曲モデルを取得しますか", confirmLabel: "取得する", sections: [
+        { title: "送り先", items: [`AI Network ルーム ${ai.roomId}`] },
+        { title: "目的", items: ["作曲に使えるモデル一覧を取得します。"] },
+      ],
+    });
+    if (!approved || !await stillApproved(approvedKey)) return;
+    setLoadingModels(true);
+    try { await send({ type: "ai-song-models" }); }
+    finally { setLoadingModels(false); }
+  };
   const songs = Object.values(data.aiSongs?.items ?? {}).sort((a, b) => b.createdAt - a.createdAt);
   return <section class="ai-songs-page">
     <div class="panel ai-song-form">
@@ -77,8 +112,9 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       <div class="actions"><button disabled={busy} onClick={() => setPrompt(aiSongPreferencePrompt(data.library))}>自分の好みから作る</button><span class="description">{prompt.length} / 500</span></div>
       <label>作曲モデル<input list="ai-song-models" maxLength={200} value={model} disabled={busy} onInput={event => setModel(event.currentTarget.value)} placeholder="モデル名を入力、または候補から選択" /></label>
       <datalist id="ai-song-models">{models.map(item => <option key={item} value={item} />)}</datalist>
-      <div class="actions"><button disabled={!allowed || busy} onClick={() => void send({ type: "ai-song-models" })}>作曲モデルを取得</button><button class="primary" disabled={!allowed || busy || !prompt.trim() || !model.trim()} onClick={() => void compose()}>作曲する</button>{busy && <button onClick={() => void cancel()}>キャンセル</button>}</div>
-      <p role="status" aria-live="polite">{busy ? "作曲中… 最大 5 分ほどお待ちください。" : message}</p>
+      <p id="ai-compose-help" class="description">{!allowed ? "作曲には現在の AI 接続先への送信に同意してください。" : !prompt.trim() || !model.trim() ? "プロンプトと作曲モデルを入力すると作曲できます。" : "作曲する前に、送るプロンプトを確認できます。"}</p>
+      <div class="actions"><button aria-describedby="ai-compose-help" disabled={!allowed || busy || loadingModels} onClick={() => void loadModels()}>{loadingModels ? "モデルを取得中…" : "作曲モデルを取得"}</button><button class="primary" aria-describedby="ai-compose-help" disabled={!allowed || busy || loadingModels || !prompt.trim() || !model.trim()} onClick={() => void compose()}>{busy ? "作曲中…" : "作曲する"}</button>{busy && <button onClick={() => void cancel()}>キャンセル</button>}</div>
+      <p role="status" aria-live="polite">{busy ? "作曲中… 最大 5 分ほどお待ちください。" : loadingModels ? "作曲モデルを取得しています。" : message}</p>
       {structure !== undefined && <details open><summary>応答の構造</summary><pre class="ai-song-structure">{typeof structure === "string" ? structure : JSON.stringify(structure, null, 2)}</pre></details>}
     </div>
     <div class="section-toolbar"><span>{songs.length} 曲</span></div>
