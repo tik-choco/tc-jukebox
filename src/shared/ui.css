@@ -52,10 +52,13 @@
   --glass-on-surface: var(--color-on-surface);
   --glass-on-surface-variant: #503663;
   --glass-on-action: #85105f;
+  --glass-progress-rail: #c4a8d4;
   --glass-on-error: #8d1b1b;
   --glass-opacity: 80%;
   --glass-highlight: rgb(255 255 255 / 72%);
   --glass-shadow: rgb(35 17 56 / 16%);
+  --artwork-light-opacity: 46%;
+  --artwork-scrim-opacity: 70%;
 
   --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Segoe UI", "Meiryo", sans-serif;
   --font-caption: .6875rem;
@@ -151,6 +154,7 @@
     --glass-on-surface: #f8f0ff;
     --glass-on-surface-variant: #e8d9f5;
     --glass-on-action: #ffcff3;
+    --glass-progress-rail: #77609a;
     --glass-on-error: #ffdedb;
     --glass-highlight: rgb(0 245 255 / 12%);
     --glass-shadow: rgb(18 6 36 / 40%);
@@ -240,6 +244,23 @@
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+.playback-button {
+  --playback-button-size: max(2.25rem, var(--target-size));
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--playback-button-size);
+  block-size: var(--playback-button-size);
+  padding: 0;
+  border-radius: 50%;
+  line-height: 1;
+}
+.playback-button--primary { --playback-button-size: max(2.75rem, calc(var(--target-size) + .375rem)); }
+.playback-button:where(.tonal:enabled) {
+  background: var(--color-secondary-container);
+  color: var(--color-on-secondary-container);
 }
 
 .toggle-row {
@@ -339,6 +360,43 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
 :where(.glass, .snackbar) :where(button.danger:not(.filled):enabled) { color: var(--glass-on-error); }
 :where(.glass, .snackbar) :where(button:disabled) { color: var(--glass-on-surface-variant); }
 
+.artwork-lit { position: relative; isolation: isolate; }
+.artwork-lighting { display: none; }
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (not (prefers-contrast: more)) {
+    .artwork-lighting:not([hidden]) {
+      display: block;
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      overflow: clip;
+      border-radius: inherit;
+      pointer-events: none;
+    }
+    .artwork-lighting-images, .artwork-lighting-image, .artwork-lighting::after {
+      position: absolute;
+      inset: 0;
+    }
+    /* Applying opacity to both covers together keeps the light bounded during crossfades. */
+    .artwork-lighting-images { opacity: var(--artwork-light-opacity); }
+    .artwork-lighting-image {
+      inline-size: 100%;
+      block-size: 100%;
+      object-fit: cover;
+      transform: scale(1.3);
+      filter: blur(40px) saturate(140%);
+      opacity: 0;
+      transition: opacity var(--duration-short-4) var(--ease-standard);
+    }
+    .artwork-lighting-current { opacity: 1; }
+    @starting-style { .artwork-lighting-current { opacity: 0; } }
+    .artwork-lighting::after {
+      content: "";
+      background: color-mix(in srgb, var(--glass-surface, var(--color-surface-container-high)) var(--artwork-scrim-opacity), transparent);
+    }
+  }
+}
+
 .snackbar {
   position: fixed;
   z-index: 5;
@@ -396,8 +454,9 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
 .playlist-picker-surface p:empty { margin: 0; }
 
 @media (forced-colors: active) {
-  :root, :host { --color-focus: Highlight; --glass-on-surface: CanvasText; --glass-on-surface-variant: CanvasText; --glass-on-action: ButtonText; --glass-on-error: ButtonText; }
+  :root, :host { --color-focus: Highlight; --glass-on-surface: CanvasText; --glass-on-surface-variant: CanvasText; --glass-on-action: ButtonText; --glass-on-error: ButtonText; --glass-progress-rail: GrayText; }
   :where(.glass, .snackbar) { background: Canvas !important; color: CanvasText; border-color: CanvasText; backdrop-filter: none; box-shadow: none; --color-focus: Highlight; }
+  .artwork-lighting:not([hidden]) { display: none; }
   button:is(.filled, .tonal, .selected, .nav-item.active, [aria-current="page"], [aria-current="true"], [aria-pressed="true"], [aria-selected="true"]):enabled { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
   input[role="switch"]::before { border-color: ButtonText; background: Canvas; }
   input[role="switch"]::after { background: ButtonText; }

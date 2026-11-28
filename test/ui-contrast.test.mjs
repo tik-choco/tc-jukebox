@@ -100,6 +100,28 @@ it.each(schemes)("%sの Liquid Glass は背後の色と操作状態を含めて 
   }
 });
 
+it.each(schemes)("%sの環境光は最も明るい・暗い画像とスクリムを重ねても 4.5:1 以上", (_, theme) => {
+  const surface = rgb(theme, "color-surface-container-high");
+  const opacity = name => Number.parseFloat(theme[name]) / 100;
+  const inks = ["glass-on-surface", "glass-on-surface-variant", "glass-on-action", "glass-on-error"];
+  for (const backing of backingColors) {
+    const glass = composite(surface, backing, opacity("glass-opacity"));
+    for (const image of backingColors) {
+      // Both crossfading images are composited inside one opacity group.
+      const light = composite(image, glass, opacity("artwork-light-opacity"));
+      const scrim = composite(surface, light, opacity("artwork-scrim-opacity"));
+      const disabled = composite(rgb(theme, "color-on-surface"), scrim, opacity("state-disabled-container"));
+      expect(contrast(rgb(theme, "glass-on-surface-variant"), disabled), `disabled label, backdrop ${backing}, cover ${image}`).toBeGreaterThanOrEqual(4.5);
+      for (const name of inks) {
+        const ink = rgb(theme, name);
+        for (const state of [0, ...interactionOpacities(theme)]) {
+          expect(contrast(ink, composite(ink, scrim, state)), `${name}, backdrop ${backing}, cover ${image}, state ${state}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  }
+});
+
 // Text roles cover the brand fills on every solid surface.
 it.each(schemes)("%sのブランド文字は 4.5:1・細線は 3:1 以上", (_, theme) => {
   for (const surface of surfaces) {
@@ -110,5 +132,11 @@ it.each(schemes)("%sのブランド文字は 4.5:1・細線は 3:1 以上", (_, 
     for (const role of ["outline", "outline-variant", "focus"]) {
       expect(contrast(rgb(theme, "color-" + role), background), role + " on " + surface).toBeGreaterThanOrEqual(3);
     }
+  }
+});
+
+it("keeps the mini-player progress fill distinguishable from its rail (3:1 for non-text)", () => {
+  for (const [name, theme] of schemes) {
+    expect(contrast(rgb(theme, "glass-on-action"), rgb(theme, "glass-progress-rail")), name).toBeGreaterThanOrEqual(3);
   }
 });

@@ -56,6 +56,7 @@ it.skipIf(!existsSync(chrome))("uses system selection colors across screen style
           ['', 'aria-selected', 'true'], ['text', 'aria-pressed', 'true'],
           ['friend-select', 'aria-pressed', 'true'], ['', 'aria-pressed', 'true', 'segmented'],
           ['', 'aria-current', 'true', 'queue'], ['volume-mute', 'aria-pressed', 'true', 'volume-control'],
+          ['filled playback-button playback-button--primary', 'aria-pressed', 'true', 'controls'],
           ['filled toggle', '', 'overlay controls', 'controls'], ['filled', '', 'overlay pill', 'pill'],
           ['heart', 'aria-pressed', 'true', 'page-row'],
         ];
@@ -97,6 +98,63 @@ it.skipIf(!existsSync(chrome))("uses system selection colors across screen style
         })()`);
         expect(result, `${screen} ${scheme}`).toEqual([]);
       }
+    }
+
+    await run(`(() => {
+      document.body.replaceChildren();
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(shared)};
+      const player = document.createElement('section');
+      player.className = 'glass artwork-lit';
+      const light = document.createElement('div');
+      light.className = 'artwork-lighting';
+      const image = document.createElement('img');
+      image.className = 'artwork-lighting-image artwork-lighting-current';
+      light.append(image);
+      const play = document.createElement('button');
+      play.id = 'playback-fixture';
+      play.className = 'filled playback-button playback-button--primary';
+      play.setAttribute('aria-pressed', 'true');
+      const next = document.createElement('button');
+      next.className = 'tonal playback-button';
+      player.append(light, play, next);
+      document.body.append(style, player);
+    })()`);
+    const media = features => call("Emulation.setEmulatedMedia", { features }, sessionId);
+    const lightingDisplay = () => run("getComputedStyle(document.querySelector('.artwork-lighting')).display");
+    await media([]);
+    expect(await lightingDisplay()).toBe("block");
+    for (const [name, value] of [["prefers-reduced-transparency", "reduce"], ["prefers-contrast", "more"], ["forced-colors", "active"]]) {
+      await media([{ name, value }]);
+      expect(await run(`matchMedia('(${name}: ${value})').matches`)).toBe(true);
+      expect(await lightingDisplay()).toBe("none");
+    }
+    await media([{ name: "prefers-reduced-motion", value: "reduce" }]);
+    expect(await lightingDisplay()).toBe("block");
+    expect(await run("getComputedStyle(document.querySelector('.artwork-lighting-image')).transitionDuration")).toBe("0s");
+    await media([]);
+    expect(await run("getComputedStyle(document.querySelector('.artwork-lighting-image')).transitionDuration")).toBe("0.2s");
+
+    await call("DOM.enable", {}, sessionId);
+    await call("CSS.enable", {}, sessionId);
+    const { root: { nodeId: documentId } } = await call("DOM.getDocument", {}, sessionId);
+    const { nodeId } = await call("DOM.querySelector", { nodeId: documentId, selector: "#playback-fixture" }, sessionId);
+    for (const [pseudo, opacity] of [["hover", "8%"], ["active", "12%"]]) {
+      await call("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [pseudo] }, sessionId);
+      expect(await run("getComputedStyle(document.querySelector('#playback-fixture')).getPropertyValue('--state-opacity')")).toBe(opacity);
+    }
+    for (const coarse of [false, true]) {
+      await call("Emulation.setTouchEmulationEnabled", { enabled: coarse }, sessionId);
+      const controls = await run(`Array.from(document.querySelectorAll('.playback-button'), button => {
+        const { width, height } = button.getBoundingClientRect();
+        return [width, height, getComputedStyle(button).borderTopLeftRadius];
+      })`);
+      const [[playWidth, playHeight, playRadius], [nextWidth, nextHeight]] = controls;
+      expect(nextWidth, `coarse=${coarse}`).toBeGreaterThanOrEqual(coarse ? 48 : 28);
+      expect(nextHeight).toBe(nextWidth);
+      expect(playWidth).toBeGreaterThan(nextWidth);
+      expect(playHeight).toBe(playWidth);
+      expect(playRadius).toBe("50%");
     }
   } finally {
     await call("Browser.close").catch(() => browser.kill());
