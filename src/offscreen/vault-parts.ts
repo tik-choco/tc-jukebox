@@ -1,4 +1,5 @@
 import { DEFAULT_MAX_PART_BYTES, type VaultParts } from "@tik-choco/mistvault";
+import { MAX_AI_SONG_BYTES } from "../shared/ai-songs";
 
 const DATABASE = "tc-jukebox-parts";
 const STORE = "parts";
@@ -20,7 +21,7 @@ function checkId(id: string): void {
 }
 
 function copyPart(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  if (bytes.byteLength > DEFAULT_MAX_PART_BYTES) throw new Error("Vault part is too large");
+  if (bytes.byteLength > MAX_AI_SONG_BYTES) throw new Error("Vault part is too large");
   return new Uint8Array(bytes);
 }
 
@@ -57,7 +58,7 @@ async function useStore<T>(
   }
 }
 
-/** Only parts referenced by the snapshot are synchronized. Stage 1 has no references. */
+/** Only parts referenced by the snapshot are synchronized. */
 export function createVaultParts<S = unknown>(
   list: (state: S) => VaultPartReference[] = () => [], factory?: IDBFactory, isCurrent = () => true,
 ): VaultPartStore<S> {

@@ -9,6 +9,7 @@ import { sealFriendPayload } from "./friend-crypto";
 import { FriendEvents } from "./friend-events";
 import { INTERVAL } from "./friend-store";
 import type { Room } from "./friend-store";
+import { SongSharing, type SongSharingHooks } from "./ai-song-sharing";
 
 /** Private keys and invite capabilities stay in the offscreen origin storage. */
 export class FriendNetwork extends FriendEvents {
@@ -23,6 +24,22 @@ export class FriendNetwork extends FriendEvents {
   }
 
   start(): Promise<void> { return this.enqueue(() => this.initialize()); }
+
+  setSongSharing(hooks: SongSharingHooks): void {
+    this.songSharing?.disconnect();
+    this.songSharing = new SongSharing(hooks, async (did, message) => {
+      for (const room of this.rooms.values()) if (room.kind === "friend" && room.did === did && room.ready) await this.sendAuthenticated(room, message);
+    }, did => !this.stopped && [...this.authenticated.values()].includes(did) && this.saved.friends.some(friend => friend.did === did),
+    did => this.saved.friends.find(friend => friend.did === did)?.name ?? "フレンド");
+  }
+
+  async shareSong(id: string): Promise<void> {
+    await this.songSharing?.share(id, [...new Set(this.authenticated.values())]);
+  }
+
+  async revokeSong(id: string): Promise<void> {
+    await this.songSharing?.revoke(id, this.saved.friends.map(friend => friend.did));
+  }
 
   snapshot(): FriendState {
     return {
@@ -63,6 +80,7 @@ export class FriendNetwork extends FriendEvents {
   }
 
   stop(): void {
+    this.songSharing?.disconnect();
     this.stopped = true;
     clearInterval(this.timer);
     for (const retry of this.requestRetries.values()) clearTimeout(retry.timer);
@@ -84,6 +102,7 @@ export class FriendNetwork extends FriendEvents {
   }
 
   protected async remove(did: string, sendBye: boolean): Promise<void> {
+    this.songSharing?.disconnect(did);
     const friend = this.saved.friends.find(item => item.did === did);
     if (!friend) return;
     const room = this.rooms.get(await derivePairRoom(this.identity.did, did, friend.pairKey));

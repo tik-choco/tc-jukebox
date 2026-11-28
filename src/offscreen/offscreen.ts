@@ -5,19 +5,28 @@ import type { NodeTransport } from "./host";
 import { AOI_RANGE } from "../core/constants";
 import type { AiRoomCancel, AiRoomRequest, FriendOffscreenRequest, OffscreenEvent, PublishMessage } from "../shared/messages";
 import { FriendNetwork } from "./friend-network";
+import { configureSongSharing } from "./ai-song-friends";
 import { friendInviteInputKey } from "../shared/friends";
 import type { FriendCommand, FriendTrack } from "../shared/friends";
 import { OffscreenHost, deadline, retryDelay, sharedRooms } from "./host";
 import { resolveRelays } from "./relays";
 import { createVaultRuntime } from "./vault-runtime";
 import { hasAiConsent } from "../shared/ai-consent";
-import { readLocal } from "../shared/storage";
+import { readAiSongAiContext, readAiSongSharingContext } from "./ai-song-context";
 import { createPrivateStorage } from "./private-storage";
+import { createLocalAudio } from "./local-audio";
+import type { LocalAudioRequest } from "../shared/local-audio";
+import { createAiSongRpc } from "./ai-song-rpc";
+import { getAiSong } from "./ai-song-store";
+import type { AiSongOffscreenRequest } from "../shared/ai-song-messages";
+
+const localAudio = createLocalAudio(event => { void chrome.runtime.sendMessage(event).catch(() => {}); });
 
 const privateStorage = createPrivateStorage(localStorage);
 
 let resolveVaultNode: () => void;
 const vaultNodeReady = new Promise<void>(resolve => { resolveVaultNode = resolve; });
+const aiSongRpc = createAiSongRpc(privateStorage.isCurrent, () => deadline(vaultNodeReady, 30_000));
 let vault: ReturnType<typeof createVaultRuntime> | undefined;
 
 const notify = (event: OffscreenEvent): void => {
@@ -81,6 +90,7 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
       if (generation === friendGeneration && attempt === friendAttempt) notify({ target: "background", type: "friend-state", state });
     });
     friends = network;
+    configureSongSharing(network, () => !closing && generation === friendGeneration && attempt === friendAttempt, privateStorage.storage);
     await deadline(network.start(), 30_000);
     if (closing || generation !== friendGeneration || attempt !== friendAttempt) { network.stop(); return; }
     if (friendPublication) network.publish(friendPublication.rev, friendPublication.tracks);
@@ -137,8 +147,10 @@ function launchStart(message: PublishMessage): void {
 }
 
 async function clearPrivateData(): Promise<void> {
+  localAudio.stop();
   closing = true;
   privateStorage.invalidate();
+  aiSongRpc.cancel();
   for (const controller of aiRequests.values()) controller.abort();
   clearTimeout(retry);
   if (vault && vault.controller.getView().mode !== "off") vault.controller.disable();
@@ -207,10 +219,30 @@ async function start(message: PublishMessage): Promise<void> {
   });
 }
 
-chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | AiSongOffscreenRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
   // Only the service worker may enable transport or send payloads on this channel.
   if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
+  if (message.type === "local-audio") {
+    void localAudio.command(message).then(() => sendResponse({ ok: true }),
+      () => sendResponse({ ok: false, error: "ローカル音声を読み込めませんでした。" }));
+    return true;
+  }
+  if (message.type === "ai-song-share" || message.type === "ai-song-revoke") {
+    void deadline(friendReady, 3000).then(async network => {
+      if (closing) throw new Error("共有操作を終了しました。");
+      if (message.type === "ai-song-share") {
+        if (!(await readAiSongSharingContext()).enabled) throw new Error("AI への送信に同意してください。");
+        await network.shareSong(message.id);
+      } else if ((await getAiSong(message.id))?.visibility !== "friends") await network.revokeSong(message.id);
+      return { ok: true };
+    }).then(sendResponse, () => sendResponse({ ok: false, error: "フレンドへの AI 曲の共有操作を完了できませんでした。" }));
+    return true;
+  }
+  if (message.type === "ai-song-compose" || message.type === "ai-song-models" || message.type === "ai-song-cancel") {
+    void aiSongRpc.handle(message).then(sendResponse);
+    return true;
+  }
   if (message.type === "friend-command" || message.type === "friend-publish" || message.type === "friend-clear") {
     if (message.type === "friend-clear") {
       void clearPrivateData().then(() => sendResponse({ ok: true }),
@@ -256,7 +288,7 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
     }
     const controller = new AbortController();
     aiRequests.set(message.requestId, controller);
-    void readLocal().then(data => {
+    void readAiSongAiContext().then(data => {
       controller.signal.throwIfAborted();
       if (closing || !host || !hasAiConsent(data) || data.settings.ai.mode !== "room"
         || data.settings.ai.roomId !== message.roomId || data.settings.ai.model !== (message.model ?? "")) {
@@ -279,5 +311,5 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
   else if (!starting) launchStart(message);
   sendResponse({ ok: true });
 });
-window.addEventListener("pagehide", () => { closing = true; vault?.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
+window.addEventListener("pagehide", () => { closing = true; localAudio.stop(); aiSongRpc.cancel(); vault?.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
 notify({ target: "background", type: "offscreen-ready" });

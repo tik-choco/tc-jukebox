@@ -7,6 +7,7 @@ import { pollOffscreenVault } from "./vault-poll";
 import { subscribeVaultChanges } from "./vault-changes";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import { createPrivateStorage } from "./private-storage";
+import { subscribeAiSongBackup } from "./ai-song-backup";
 
 const COMMANDS = new Set(["getView", "enable", "disable", "setAppEnabled", "configure", "saveNow", "restoreNow"]);
 type Reply = (response: { ok: boolean; value?: unknown; error?: string }) => void;
@@ -14,11 +15,13 @@ type Reply = (response: { ok: boolean; value?: unknown; error?: string }) => voi
 /** The secret is returned only to a direct, explicit dashboard request. */
 export function createVaultRuntime(ensureReady: () => Promise<void>,
   persistence = createPrivateStorage(localStorage)) {
-  const { adapter, changed } = createVaultAdapter(persistence.isCurrent);
+  const { adapter, changed, latestSnapshot } = createVaultAdapter(persistence.isCurrent);
   const controller = createVault({ adapter, storage: persistence.storage, transport: () => createVaultTransport(ensureReady) });
   const stopSecrets = serveVaultSecrets(controller);
   const stopPolling = pollOffscreenVault(controller);
   const stopChanges = subscribeVaultChanges(controller, changed);
+  const stopSongBackup = subscribeAiSongBackup(controller, persistence.storage, () => latestSnapshot?.(),
+    id => adapter.parts?.has(id) ?? Promise.resolve(false));
   const unsubscribe = controller.subscribe(view => {
     void chrome.runtime.sendMessage({ target: "dashboard", type: "vault-view", view }).catch(() => {});
   });
@@ -55,6 +58,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
       stopSecrets();
       stopPolling();
       stopChanges();
+      stopSongBackup();
       unsubscribe();
       controller.dispose();
     },

@@ -70,7 +70,7 @@ it("消去開始時に DID・フレンド・保管庫の保持済み保存ハン
       const captured = args[4] as Storage;
       lateWrites.push(() => captured.setItem("dummy-invite", "dummy-secret"));
     }
-    start = startFriends; clear = clear; stop = vi.fn(); publish = vi.fn();
+    start = startFriends; clear = clear; stop = vi.fn(); publish = vi.fn(); setSongSharing = vi.fn();
   } }));
   vi.doMock("../src/offscreen/vault-runtime", () => ({ createVaultRuntime:
     (_ready: unknown, persistence: ReturnType<typeof createPrivateStorage>) => {

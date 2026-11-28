@@ -420,6 +420,7 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
   const friendStart = vi.fn(async () => {});
   const networks: { start: typeof friendStart; stop: ReturnType<typeof vi.fn>; clear: ReturnType<typeof vi.fn>; publish: ReturnType<typeof vi.fn>; command: ReturnType<typeof vi.fn> }[] = [];
   vi.doMock("../src/offscreen/friend-network", () => ({ FriendNetwork: class {
+    setSongSharing = vi.fn();
     start = friendStart;
     stop = vi.fn();
     clear = vi.fn(async () => {});

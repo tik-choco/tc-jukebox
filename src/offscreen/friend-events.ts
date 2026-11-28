@@ -21,6 +21,8 @@ export abstract class FriendEvents extends FriendInvites {
       return;
     }
     if (type === EVENT_PEER_DISCONNECTED) {
+      const did = this.authenticated.get(`${id}\n${from}`);
+      if (did) this.songSharing?.disconnect(did);
       if (this.authenticated.delete(`${id}\n${from}`)) this.emit();
       return;
     }
@@ -33,7 +35,7 @@ export abstract class FriendEvents extends FriendInvites {
       const opened = await openFriendPayload(room.key, id, from, message);
       if (!this.isCurrent(received)) return;
       message = opened && decodeFriendMessage(opened) || undefined;
-      if (!message || !["friend-hello", "lib-req", "lib", "rev", "friend-bye"].includes(message.t)) return;
+      if (!message || !["friend-hello", "lib-req", "lib", "rev", "friend-bye", "ai-song-offer", "ai-song-fetch", "ai-song-chunk", "ai-song-revoke", "ai-song-ack"].includes(message.t)) return;
     }
     if (room.kind === "invite") {
       if (message.t !== "friend-req") return;
@@ -107,10 +109,15 @@ export abstract class FriendEvents extends FriendInvites {
       if (fresh) await this.announce(room, from);
       this.requestLibrary(room, from, did, message.rev);
       if (fresh) this.emit();
+      if (fresh) void this.songSharing?.sync(did).catch(() => {});
       return;
     }
     const did = this.authenticated.get(`${id}\n${from}`);
     if (!did || did !== room.did) return;
+    if (message.t === "ai-song-offer" || message.t === "ai-song-fetch" || message.t === "ai-song-chunk" || message.t === "ai-song-revoke" || message.t === "ai-song-ack") {
+      void this.songSharing?.receive(did, message).catch(() => {});
+      return;
+    }
     if (message.t === "lib-req") {
       const last = this.replies.get(did);
       if (last !== undefined && this.now() - last < INTERVAL) return;

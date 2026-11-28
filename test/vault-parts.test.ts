@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createVaultParts, type VaultPartReference } from "../src/offscreen/vault-parts";
+import { MAX_AI_SONG_BYTES } from "../src/shared/ai-songs";
+import { aiSongTrack } from "../src/shared/ai-songs";
+import { storeAiSong } from "../src/offscreen/ai-song-store";
+import { listAiSongParts } from "../src/offscreen/vault-adapter";
+import { createVaultSnapshot, mergeVaultData, parseVaultData, protectVaultChanges } from "../src/shared/vault-data";
+import { vaultEntry, vaultLocal } from "./vault-fixtures";
 
 function mockIndexedDb() {
   const data = new Map<string, Uint8Array>();
@@ -81,12 +87,35 @@ describe("vault parts IndexedDB", () => {
     expect(await parts.has(abcId)).toBe(false);
     await expect(parts.write("f:invalid", abc)).rejects.toThrow("Invalid vault part ID");
     await expect(parts.write(abcId, new Uint8Array([0]))).rejects.toThrow("does not match");
-    await expect(parts.put(new Uint8Array(parts.maxBytes + 1))).rejects.toThrow("too large");
+    await expect(parts.put(new Uint8Array(MAX_AI_SONG_BYTES + 1))).rejects.toThrow("too large");
     db.abortWrite();
     await expect(parts.write(abcId, abc)).rejects.toThrow("Mock quota exceeded");
     expect(await parts.has(abcId)).toBe(false);
     await parts.write(abcId, abc);
     await parts.write(abcId, abc);
     expect(await parts.read(abcId)).toEqual(abc);
+  });
+
+  it("stores generated audio by hash and lists only the live attachments from the vault snapshot", async () => {
+    const db = mockIndexedDb();
+    const parts = createVaultParts(undefined, db.factory);
+    const bytes = new Uint8Array([82, 73, 70, 70, 0, 0, 0, 0, 87, 65, 86, 69]);
+    const song = await storeAiSong(bytes, { title: "試験曲", prompt: "短い音楽", model: "mock-music" }, () => true, parts);
+    expect(song).toMatchObject({ title: "試験曲", prompt: "短い音楽", model: "mock-music", bytes: 12, mime: "audio/wav", visibility: "private" });
+    expect(song.id).toBe(`ai:${song.partId.slice(2)}`);
+    expect(await parts.read(song.partId)).toEqual(bytes);
+    const data = vaultLocal();
+    const track = aiSongTrack(song);
+    data.library = [{ ...vaultEntry(), track, shared: true }];
+    data.playlists.items.demo = { id: "demo", name: "試験リスト", tracks: [track], createdAt: 1, updatedAt: 1 };
+    data.aiSongs = { items: { [song.id]: song }, deleted: {} };
+    const snapshot = parseVaultData(createVaultSnapshot(data));
+    expect(snapshot.library[0]).toMatchObject({ track, shared: false });
+    expect(snapshot.playlists.items.demo.tracks).toEqual([track]);
+    expect(listAiSongParts(snapshot)).toEqual([{ id: song.partId, size: bytes.length }]);
+    const deleted = { ...snapshot, aiSongs: { items: {}, deleted: { [song.id]: song.updatedAt } } };
+    expect(listAiSongParts(mergeVaultData(snapshot, deleted))).toEqual([]);
+    const renamed = { ...snapshot, aiSongs: { items: { [song.id]: { ...song, title: "更新", updatedAt: song.updatedAt + 1 } }, deleted: {} } };
+    expect(protectVaultChanges(snapshot, renamed, deleted).aiSongs).toEqual(renamed.aiSongs);
   });
 });

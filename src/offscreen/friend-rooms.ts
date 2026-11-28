@@ -65,6 +65,7 @@ export abstract class FriendRooms extends FriendAdmission {
   }
 
   protected disconnect(room: Room): void {
+    if (room.did) this.songSharing?.disconnect(room.did);
     room.ready = false;
     room.generation++;
     const lease = room.lease;

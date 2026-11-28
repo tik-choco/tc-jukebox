@@ -3,10 +3,15 @@ import { mergeVaultData, parseVaultData } from "../shared/vault-data";
 import type { VaultData } from "../shared/vault-data";
 import { createVaultParts } from "./vault-parts";
 
+export function listAiSongParts(state: VaultData) {
+  return Object.values(state.aiSongs?.items ?? {}).map(({ partId, bytes }) => ({ id: partId, size: bytes }));
+}
+
 /** Application records stay in the service worker's serialized storage queue. */
-export function createVaultAdapter(isCurrent = () => true): { adapter: VaultAdapter<VaultData>; changed(): void } {
+export function createVaultAdapter(isCurrent = () => true) {
   const listeners = new Set<() => void>();
   let revision: string | undefined;
+  let snapshot: VaultData | undefined;
   const adapter: VaultAdapter<VaultData> = {
     app: "tc-jukebox",
     schema: "tc-jukebox/v1",
@@ -15,6 +20,7 @@ export function createVaultAdapter(isCurrent = () => true): { adapter: VaultAdap
       if (!response?.ok || typeof response.revision !== "string") throw new Error("バックアップ対象を取得できませんでした");
       const state = parseVaultData(response.state);
       revision = response.revision;
+      snapshot = state;
       return state;
     },
     parse: parseVaultData,
@@ -29,7 +35,7 @@ export function createVaultAdapter(isCurrent = () => true): { adapter: VaultAdap
       listeners.add(onChange);
       return () => { listeners.delete(onChange); };
     },
-    parts: createVaultParts(undefined, undefined, isCurrent),
+    parts: createVaultParts(listAiSongParts, undefined, isCurrent),
   };
-  return { adapter, changed: () => { for (const listener of listeners) listener(); } };
+  return { adapter, latestSnapshot: () => snapshot, changed: () => { for (const listener of listeners) listener(); } };
 }

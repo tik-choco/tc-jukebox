@@ -7,6 +7,7 @@ import { MAX_FRIEND_NAME, MAX_FRIEND_TRACKS } from "../shared/friends";
 import type { FriendTrack } from "../shared/friends";
 import { MAX_FRIEND_PLAINTEXT_BYTES } from "./friend-crypto";
 import type { FriendKeyOffer, FriendSealed } from "./friend-crypto";
+import { parseSongMessage, type SongMessage } from "./ai-song-wire";
 
 export const FRIEND_CONTEXT = "tc-jukebox/friend/v1";
 export const INVITE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
@@ -18,6 +19,7 @@ const encoder = new TextEncoder();
 
 export interface FriendInvite { v: 1; did: string; name: string; secret: string; exp: number; sig: string }
 export type FriendMessage =
+  | SongMessage
   | { t: "friend-req"; v: 1; name: string; proof: PeerDidProof; mac: string; keyOffer?: FriendKeyOffer }
   | ({ t: "friend-approved"; v: 1; keyOffer: FriendKeyOffer } & FriendSealed)
   | ({ t: "friend-sealed"; v: 1 } & FriendSealed)
@@ -234,7 +236,7 @@ export function decodeFriendMessage(payload: unknown): FriendMessage | undefined
         if (tracks.some((track) => !track)) return undefined;
         return { t: m.t, v: 1, rev: m.rev, tracks: tracks as FriendTrack[] };
       }
-      default: return undefined;
+      default: return parseSongMessage(m);
     }
   } catch { return undefined; }
 }

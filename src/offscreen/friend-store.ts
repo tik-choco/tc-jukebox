@@ -5,6 +5,7 @@ import type { FriendState } from "../shared/friends";
 import { friendInviteDisplayKey, MAX_FRIENDS } from "../shared/friends";
 import { encodeInvite, parseInvite, validSecret, decodeFriendMessage } from "./friend-protocol";
 import type { FriendInvite, FriendMessage } from "./friend-protocol";
+import type { SongSharing } from "./ai-song-sharing";
 
 export const INTERVAL = 30_000;
 const STORE_KEY = "tc-jukebox:friends:v1";
@@ -31,6 +32,7 @@ export interface SavedState {
 }
 
 export abstract class FriendStore {
+  protected songSharing?: SongSharing;
   protected saved: SavedState = { friends: [], invites: [], outgoing: [], libraries: {}, removed: [] };
   protected pending: Pending[] = [];
   protected timer?: ReturnType<typeof setInterval>;

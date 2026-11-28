@@ -12,11 +12,61 @@ import { createFriendExchangeKey, deriveFriendApprovalKey, importFriendPairKey, 
 import type { FriendSealed } from "../src/offscreen/friend-crypto";
 
 import { waitFor } from "./friend-test-clock";
+import { songHash } from "../src/offscreen/ai-song-cipher";
+import type { SongSharingHooks } from "../src/offscreen/ai-song-sharing";
 
 const running: FriendNetwork[] = [];
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { running.splice(0).forEach(network => network.stop()); vi.restoreAllMocks(); vi.useRealTimers(); });
 const song = { track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "曲", artist: "歌手", tags: ["rock"] }, liked: true, plays: 4 };
+
+it("shares and revokes AI audio through authenticated encrypted pair messages", async () => {
+  const { endpoints: [a, b], bus } = await setup();
+  const audio = new Uint8Array([73, 68, 51, 0]);
+  const sha256 = await songHash(audio), id = `ai:${sha256}`;
+  const received = vi.fn(async () => {}), revoked = vi.fn(async () => {});
+  let visibility = "friends";
+  const hooks: SongSharingHooks = {
+    ids: async () => [id], enabled: async () => true,
+    get: async () => ({ id, title: "テストの曲", mime: "audio/mpeg", bytes: audio.length, partId: `f:${sha256}`, visibility }),
+    read: async () => audio, receive: async () => {}, revoke: async () => {},
+    store: async () => { throw new Error("dummy storage unavailable"); }, retrieve: async () => null,
+  };
+  a.network.setSongSharing(hooks);
+  b.network.setSongSharing({ ...hooks, ids: async () => [], get: async () => undefined, receive: received, revoke: revoked });
+  await a.network.shareSong(id);
+  expect(received).not.toHaveBeenCalled();
+  await connect(a, b, (await invite(a)).link);
+  await waitFor(() => expect(received).toHaveBeenCalledTimes(1));
+  expect(received).toHaveBeenCalledWith(a.identity.did, "招待者", expect.objectContaining({ id }), audio, expect.any(Function), false);
+  expect(bus.sent.some(item => item.message.t === "ai-song-offer" || item.message.t === "ai-song-chunk")).toBe(false);
+  visibility = "private";
+  await a.network.revokeSong(id);
+  await waitFor(() => expect(revoked).toHaveBeenCalledWith(a.identity.did, id));
+});
+
+it("processes an encrypted revoke while CID retrieval is pending", async () => {
+  const { endpoints: [a, b] } = await setup();
+  const audio = new Uint8Array([73, 68, 51, 0]), sha256 = await songHash(audio), id = `ai:${sha256}`;
+  let visibility = "friends", finishRetrieve!: (bytes: Uint8Array | null) => void;
+  const retrievePending = new Promise<Uint8Array | null>(resolve => { finishRetrieve = resolve; });
+  const receive = vi.fn(async () => {}), revoke = vi.fn(async () => {}), retrieve = vi.fn(async () => retrievePending);
+  const hooks: SongSharingHooks = {
+    ids: async () => [id], enabled: async () => true,
+    get: async () => ({ id, title: "曲", mime: "audio/mpeg", bytes: audio.length, partId: `f:${sha256}`, visibility }),
+    read: async () => audio, receive: async () => {}, revoke: async () => {},
+    store: async () => "dummy-cid", retrieve: async () => null,
+  };
+  a.network.setSongSharing(hooks);
+  b.network.setSongSharing({ ...hooks, ids: async () => [], get: async () => undefined, retrieve, receive, revoke });
+  await connect(a, b, (await invite(a)).link);
+  await waitFor(() => expect(retrieve).toHaveBeenCalledOnce());
+  visibility = "private";
+  await a.network.revokeSong(id);
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith(a.identity.did, id));
+  expect(receive).not.toHaveBeenCalled();
+  finishRetrieve(null);
+});
 
 class FakeRooms {
   readonly members = new Map<string, Set<Endpoint>>();
