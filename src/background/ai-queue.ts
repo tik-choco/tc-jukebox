@@ -12,6 +12,7 @@ import { metadataRetry } from "../shared/metadata";
 import type { MetadataDeps } from "../shared/metadata";
 import type { LocalData } from "../shared/storage";
 import { verifyAiName } from "./ai-name";
+import { isAiSongTrack } from "../shared/ai-songs";
 
 const nameLookupError = "iTunes で曲名を確認できませんでした。";
 
@@ -150,7 +151,7 @@ export function createAiQueue(deps: QueueDeps) {
   async function processNames(signal: AbortSignal, isCurrent: () => boolean): Promise<void> {
     const entries = await deps.run(async () => {
       const now = Date.now();
-      return isCurrent() ? data().library.filter((entry) => dueNameLookup(entry, now)) : [];
+      return isCurrent() ? data().library.filter((entry) => !isAiSongTrack(entry.track) && dueNameLookup(entry, now)) : [];
     });
     for (const entry of entries) {
       const planned = await deps.run(async () => {

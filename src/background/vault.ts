@@ -56,7 +56,7 @@ export function createVaultBridge({ getData, save }: VaultBridgeDeps) {
         library: preserveLocalLibraryFields(data.library, merged.library), libraryDeleted: merged.libraryDeleted,
         libraryPrunedBefore: merged.libraryPrunedBefore,
         playlists: merged.playlists, mixStore: merged.mixes, ...mixStoreViews(merged.mixes),
-        settings: { ...data.settings, ...merged.settings }, settingsUpdatedAt: merged.settingsUpdatedAt,
+        settings: { ...data.settings, ...merged.settings }, settingsUpdatedAt: merged.settingsUpdatedAt, aiSongs: merged.aiSongs,
       });
     }
     snapshots.delete(request.revision);

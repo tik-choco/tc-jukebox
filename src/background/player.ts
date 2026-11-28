@@ -8,6 +8,7 @@ import type { EmbedEvent } from "../shared/yt-embed";
 import { createEmbedOutput } from "./embed-output";
 import { createTabStart, type PlaybackOrigin } from "./tab-start";
 import { playlistSourceId, selectQueueIndex, shufflePlaylist } from "./playlist-playback";
+import type { LocalAudioEvent, LocalAudioRequest } from "../shared/local-audio";
 
 export type QueueSource = PlaySource;
 type SavedQueueData = {
@@ -21,6 +22,7 @@ export type YoutubeMessage = YoutubeInbound;
 export type { YoutubeState } from "../shared/messages";
 
 function sameTrack(a: Track, b: Track): boolean {
+  if (a.localAudioId || b.localAudioId) return !!a.localAudioId && a.localAudioId === b.localAudioId;
   const keys = new Set(trackKeys(a));
   return trackKeys(b).some(key => keys.has(key));
 }
@@ -93,6 +95,7 @@ export interface PlayerDependencies {
   save(patch: Partial<Pick<PlayerData, "library" | "player" | "settings">>): Promise<void>;
   changed(): void;
   runSerialized?(task: () => Promise<void>): void;
+  ensureOffscreen?(): Promise<void>;
   resolveVideo?(track: Track): Promise<string | undefined>;
 }
 
@@ -111,7 +114,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   let resolveDeadline = 0;
   let pendingSeek: number | undefined;
   const embed = createEmbedOutput();
-  let output: "embed" | "tab" = "tab";
+  let output: "embed" | "tab" | "local" = "tab";
   let embedFailedVideo: string | undefined;
   let firstTabPlay = false;
   let tabOrigin: PlaybackOrigin | undefined;
@@ -149,7 +152,23 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     try { port.postMessage(message); }
     catch { ports.delete(tabId); }
   }
+  async function localCommand(message: LocalAudioRequest) {
+    let result = await chrome.runtime.sendMessage(message).catch(() => undefined);
+    if (result?.ok !== true && message.cmd !== "load" && message.cmd !== "stop") {
+      await dependencies.ensureOffscreen?.();
+      const data = await dependencies.getData();
+      const track = data.player.queue[data.player.queueIndex];
+      if (track?.localAudioId) {
+        result = await chrome.runtime.sendMessage({ target: "offscreen", type: "local-audio", generation,
+          cmd: "load", id: track.localAudioId, position: playback.position, playing: wantsPlay,
+          volume: data.settings.volume, muted: data.settings.muted } satisfies LocalAudioRequest);
+        if (result?.ok === true) result = await chrome.runtime.sendMessage(message);
+      }
+    }
+    if (result?.ok !== true) throw new Error("ローカル音声を再生できませんでした。");
+  }
   async function sendCommand(cmd: "play" | "pause" | "seek", value?: number) {
+    if (output === "local") { await localCommand({ target: "offscreen", type: "local-audio", generation, cmd, value }); return; }
     if (output === "embed") { if (embed.available) embed.command(generation, cmd, value); return; }
     postTab({ type: "yt-cmd", cmd, value });
   }
@@ -163,6 +182,11 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     await dependencies.save({ settings: { ...previous, volume: next.volume, muted: next.muted } });
     if (fromEmbed) return;
     if (output === "tab") { applyTabAudio(next); return; }
+    if (output === "local") {
+      if (volumeChanged) await localCommand({ target: "offscreen", type: "local-audio", generation, cmd: "volume", value: next.volume });
+      if (muteChanged) await localCommand({ target: "offscreen", type: "local-audio", generation, cmd: "mute", value: Number(next.muted) });
+      return;
+    }
     if (!embed.available) return;
     if (volumeChanged) embed.command(generation, "volume", next.volume);
     if (muteChanged) embed.command(generation, "mute", Number(next.muted));
@@ -214,13 +238,31 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     resolveDeadline = 0;
     const data = await dependencies.getData();
     let track = data.player.queue[data.player.queueIndex];
-    if (track && !track.youtubeId && embed.available && !options.forceTab) track = await resolveTrack(track, data);
+    if (track && !track.localAudioId && !track.youtubeId && embed.available && !options.forceTab) track = await resolveTrack(track, data);
     if (token !== generation) return;
     playbackVideoId = track?.youtubeId;
     playback = { playing: false, position: options.position ?? 0, duration: track?.durationSec ?? 0, needsGesture: false };
     wantsPlay = Boolean(track) && options.playing !== false;
     awaitingPlayback = wantsPlay;
+    if (output === "local") await localCommand({ target: "offscreen", type: "local-audio", generation: token, cmd: "stop" }).catch(() => {});
     if (!track) { await persistSession(); return; }
+    if (track.localAudioId) {
+      await embed.stop(token);
+      await stopTab();
+      await dependencies.ensureOffscreen?.();
+      output = "local";
+      try {
+        await localCommand({ target: "offscreen", type: "local-audio", generation: token, cmd: "load", id: track.localAudioId,
+          position: playback.position, playing: wantsPlay, volume: data.settings.volume, muted: data.settings.muted });
+      } catch (error) {
+        wantsPlay = false;
+        awaitingPlayback = false;
+        await persistSession();
+        throw error;
+      }
+      await persistSession();
+      return;
+    }
     if (embed.available && track.youtubeId && track.youtubeId !== embedFailedVideo && !options.forceTab) {
       await stopTab();
       output = "embed";
@@ -277,7 +319,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       else if (isSkip(playback.position, playback.duration)) existing.skips++;
       else return;
     } else if (completed) {
-      data.library.push({ track, liked: false, disliked: false, shared: data.settings.shareByDefault, plays: 1, skips: 0, addedAt: Date.now(), lastPlayedAt: Date.now() });
+      data.library.push({ track, liked: false, disliked: false, shared: !track.localAudioId && data.settings.shareByDefault, plays: 1, skips: 0, addedAt: Date.now(), lastPlayedAt: Date.now() });
     } else return;
     await dependencies.save({ library: data.library });
   }
@@ -342,6 +384,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       if (embed.owns(port)) return;
       await embed.attach(port, generation);
       embedFailedVideo = undefined;
+      if (output === "local") { await persistSession(); return; }
       if (deferPlayback) return;
       const data = await dependencies.getData();
       if (data.player.queue[data.player.queueIndex]) {
@@ -353,6 +396,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     },
     async panelHidden(port: chrome.runtime.Port) {
       if (!embed.detach(port)) return;
+      if (output === "local") return;
       if (output === "tab") await stopTab();
       if (completedGeneration === generation) completedGeneration = generation + 1;
       ++generation;
@@ -364,6 +408,28 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       playback.needsGesture = false;
       wantsPlay = false;
       awaitingPlayback = false;
+      await persistSession();
+    },
+    async handleLocal(message: LocalAudioEvent) {
+      if (output !== "local" || message.generation !== generation) return;
+      const data = await dependencies.getData();
+      if (data.player.queue[data.player.queueIndex]?.localAudioId !== message.id) return;
+      if (message.event !== "state") {
+        playback.playing = false;
+        playback.needsGesture = message.event === "blocked";
+        wantsPlay = false;
+        awaitingPlayback = false;
+        return persistSession();
+      }
+      playback = { playing: message.playing, position: Number.isFinite(message.position) ? Math.max(0, message.position) : 0,
+        duration: Number.isFinite(message.duration) ? Math.max(0, message.duration) : 0, needsGesture: false };
+      wantsPlay = message.playing;
+      awaitingPlayback = false;
+      if (message.ended && completedGeneration !== generation) {
+        await record(true);
+        completedGeneration = generation;
+        return next(false);
+      }
       await persistSession();
     },
     async handleEmbed(port: chrome.runtime.Port, token: number, event: EmbedEvent) {
@@ -436,6 +502,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         tabOrigin = { id: currentTabId(savedOrigin.id), windowId: savedOrigin.windowId };
       }
       firstTabPlay = session.playerFirstTabPlay === true;
+      if (session.playerOutput === "local") output = "local";
       if (session.playerOutput === "embed") {
         output = "embed";
         // A restored worker waits for the visible panel to reconnect before sending media commands.
@@ -455,6 +522,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         scheduleResolveTimeout();
       }
       await tabStart.initialize(tabId, currentTabId);
+      if (output === "local") await navigate({ position: playback.position, playing: session.playerWantsPlay === true }).catch(() => {});
     },
     async connectYoutube(port: chrome.runtime.Port) {
       const id = port.sender?.tab?.id;
@@ -512,6 +580,24 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await dependencies.save({ player: { queue: [track], queueIndex: 0, source: "friend" } });
       await navigate({ origin });
     },
+    async playLocalTrack(track: Track) {
+      if (!track.localAudioId || !/^ai:[a-f0-9]{64}$/.test(track.localAudioId) || track.id !== track.localAudioId) {
+        throw new Error("ローカル曲の識別子が不正です。");
+      }
+      await dependencies.save({ player: { queue: [track], queueIndex: 0, source: "library" } });
+      await navigate();
+    },
+    async removeLocalTrack(id: string) {
+      const data = await dependencies.getData();
+      const current = data.player.queue[data.player.queueIndex];
+      const before = data.player.queue.slice(0, data.player.queueIndex).filter(track => track.localAudioId === id).length;
+      const queue = data.player.queue.filter(track => track.localAudioId !== id);
+      if (queue.length === data.player.queue.length) return;
+      const remainingIndex = data.player.queueIndex - before;
+      const queueIndex = remainingIndex >= 0 && remainingIndex < queue.length ? remainingIndex : -1;
+      await dependencies.save({ player: { ...data.player, queue, queueIndex } });
+      if (current?.localAudioId === id) await navigate({ playing: playback.playing || wantsPlay }).catch(() => {});
+    },
     async command(cmd: PlayerCommand, value?: number, origin?: PlaybackOrigin) {
       if (origin) tabOrigin = origin;
       const data = await dependencies.getData();
@@ -535,7 +621,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       if (cmd === "seek") {
         if (typeof value === "number" && Number.isFinite(value)) {
           const position = Math.max(0, playback.duration > 0 ? Math.min(value, playback.duration) : value);
-          if (output === "embed" && embed.available) {
+          if (output === "local" || output === "embed" && embed.available) {
             playback.position = position;
             await sendCommand("seek", position);
             await persistSession();
@@ -552,13 +638,13 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         if (!track) return;
         const entry = data.library.find(item => sameTrack(item.track, track));
         if (entry) { entry.liked = !entry.liked; if (entry.liked) entry.disliked = false; }
-        else data.library.push({ track, liked: true, disliked: false, plays: 0, skips: 0, shared: data.settings.shareByDefault, addedAt: Date.now() });
+        else data.library.push({ track, liked: true, disliked: false, plays: 0, skips: 0, shared: !track.localAudioId && data.settings.shareByDefault, addedAt: Date.now() });
         await dependencies.save({ library: data.library });
         return;
       }
       if (cmd !== "toggle") return;
       if (!data.player.queue.length || data.player.queueIndex < 0) return this.play(data.player.source === "friend" ? "mix" : data.player.source);
-      if (output === "embed" && embed.available && completedGeneration !== generation) {
+      if ((output === "local" || output === "embed" && embed.available) && completedGeneration !== generation) {
         wantsPlay = !playback.playing;
         awaitingPlayback = wantsPlay;
         await sendCommand(wantsPlay ? "play" : "pause");
@@ -658,6 +744,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       pendingSeek = undefined;
       await sendCommand("pause");
       await embed.stop(generation);
+      if (output === "local") await localCommand({ target: "offscreen", type: "local-audio", generation, cmd: "stop" }).catch(() => {});
       await stopTab();
       tabOrigin = undefined;
       resolvingTrackId = undefined;

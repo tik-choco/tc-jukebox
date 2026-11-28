@@ -2,6 +2,7 @@ import { sanitizeArtwork, sanitizeTrack } from "../core/protocol";
 import type { LibraryEntry, Track } from "../core/types";
 import { MAX_PLAYLIST_TRACKS, playlistTrackIdentity } from "../shared/playlists";
 import { toListenedTrack } from "./listened";
+import { AI_SONG_ID } from "../shared/ai-songs";
 
 export function playlistText(value: unknown, maximum: number): string {
   if (typeof value !== "string" || value.length > maximum) throw new Error(`文字列は ${maximum} 文字以内で指定してください。`);
@@ -19,13 +20,19 @@ export function validatePlaylistTrack(value: unknown): Track {
   }
   const tags = raw.tags.map(tag => playlistText(tag, 80));
   const track: Track = { id, title, artist, tags };
+  if (raw.localAudioId !== undefined) {
+    if (raw.localAudioId !== id || !AI_SONG_ID.test(id) || raw.youtubeId !== undefined || raw.spotifyId !== undefined) {
+      throw new Error("AI 曲の識別子が不正です。");
+    }
+    track.localAudioId = id;
+  }
   for (const field of ["youtubeId", "spotifyId"] as const) {
     if (raw[field] === undefined) continue;
     const pattern = field === "youtubeId" ? /^[A-Za-z0-9_-]{11}$/ : /^[A-Za-z0-9]{22}$/;
     if (typeof raw[field] !== "string" || !pattern.test(raw[field])) throw new Error("曲の識別子が不正です。");
     track[field] = raw[field];
   }
-  const canonical = track.youtubeId || track.spotifyId ? sanitizeTrack(track) : toListenedTrack(track);
+  const canonical = track.localAudioId ? track : track.youtubeId || track.spotifyId ? sanitizeTrack(track) : toListenedTrack(track);
   if (canonical?.id !== id) throw new Error("曲の識別子が不正です。");
   if (raw.artwork !== undefined) {
     if (typeof raw.artwork !== "string" || raw.artwork.length > 2048) throw new Error("画像 URL が不正です。");

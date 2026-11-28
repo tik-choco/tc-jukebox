@@ -7,6 +7,7 @@ import type { MixMember } from "../shared/mix-selection";
 import { hasRemovedMixMembers, MIX_COUNTS } from "../shared/mixes";
 import type { Mix } from "../shared/mixes";
 import type { LocalData } from "../shared/storage";
+import { publicMusicLibrary } from "../shared/ai-songs";
 
 interface MixDeps {
   run<T>(task: () => Promise<T>): Promise<T>;
@@ -17,7 +18,7 @@ interface MixDeps {
 }
 
 function getMembers(data: LocalData, requested: string[]): MixMember[] {
-  const members: MixMember[] = [{ id: "self", name: data.settings.displayName, library: data.library }];
+  const members: MixMember[] = [{ id: "self", name: data.settings.displayName, library: publicMusicLibrary(data.library) }];
   if (!Array.isArray(requested) || requested.length < 2 || !requested.includes("self") || new Set(requested).size !== requested.length) {
     throw new Error("自分とフレンドを 1 人以上選んでください。");
   }
