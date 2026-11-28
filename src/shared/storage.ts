@@ -6,6 +6,8 @@ import type { AiSettings, AiStatus, AiTagCache } from "./ai-config";
 import { emptyFriendState } from "./friends";
 import type { FriendState } from "./friends";
 import type { Mix, MixTrackSnapshots } from "./mixes";
+import { emptyPlaylists } from "./playlists";
+import type { PlaylistStore } from "./playlists";
 import { DEFAULT_VOLUME, isVolume } from "./volume";
 
 export interface Settings {
@@ -29,6 +31,8 @@ export interface PlayerState {
   queue: Track[];
   queueIndex: number;
   source: PlaySource | "friend";
+  playlistShuffled?: true;
+  playlistRetained?: true;
 }
 
 export interface OverlayUi {
@@ -65,6 +69,7 @@ export interface LocalData {
   friendState: FriendState;
   mixes: Mix[];
   mixTracks: MixTrackSnapshots;
+  playlists: PlaylistStore;
   friendStatus?: FriendStatus;
   aiStatus?: AiStatus;
   aiRequestTimes?: number[];
@@ -133,6 +138,9 @@ function readOverlayHiddenSites(value: unknown): string[] {
 export async function readLocal({ migrateOverlayUi = false } = {}): Promise<LocalData> {
   const { overlayUi, ...stored } = await chrome.storage.local.get<Partial<LocalData>>();
   const overlayUiDefault = stored.overlayUiDefault ?? overlayUi;
+  const playlists = stored.playlists
+    ? { ...stored.playlists, prunedBefore: stored.playlists.prunedBefore ?? 0 }
+    : emptyPlaylists();
   if (migrateOverlayUi && overlayUi !== undefined) {
     if (stored.overlayUiDefault === undefined) await chrome.storage.local.set({ overlayUiDefault });
     await chrome.storage.local.remove(["overlayUi"]);
@@ -152,6 +160,7 @@ export async function readLocal({ migrateOverlayUi = false } = {}): Promise<Loca
     friendState: stored.friendState ?? emptyFriendState(),
     mixes: stored.mixes ?? [],
     mixTracks: stored.mixTracks ?? {},
+    playlists,
     recommendations: hasLegacyNames || !stored.migrations?.anonShareV1
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
     settings: {
