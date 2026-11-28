@@ -92,12 +92,14 @@ export interface OverlayState {
 
 export type DashboardResult = { ok: true } | { ok: false; error: string };
 export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "playbackTarget" |
-  "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean; consent?: Consent };
-export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean } |
+  "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean; consent?: Consent; spotifyClientId?: string };
+export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean;
+  spotify?: { connected: boolean; displayName?: string; clientId: string; error?: string } } |
   Extract<DashboardResult, { ok: false }>;
 export type PopupRequest = { target: "background" } & (
   | PlaybackRequest
   | { type: "popup-state"; tabId?: number }
+  | { type: "spotify-connect" | "spotify-disconnect" | "spotify-import" }
   | ({ type: "popup-overlay"; tabId: number; visible: boolean } & ({ scope: "tab" } | { scope: "site"; host: string }))
   | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured" | "consent">> }
   | ConsentUpdate

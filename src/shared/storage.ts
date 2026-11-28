@@ -13,6 +13,7 @@ import { DEFAULT_VOLUME, isVolume } from "./volume";
 import { currentConsent } from "./consent";
 import type { Consent } from "./consent";
 import type { AiConsent } from "./ai-consent";
+import { resolveSpotifyClientId } from "./spotify-config";
 
 export interface Settings {
   displayName: string;
@@ -45,6 +46,8 @@ export interface OverlayUi {
 }
 
 export interface SpotifyAuth {
+  clientId?: string;
+  displayName?: string;
   accessToken: string;
   refreshToken: string;
   expiresAt: number;
@@ -177,10 +180,14 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   if (migratePlaybackTarget && (Object.hasOwn(legacySettings, "inPagePlayback") || Object.hasOwn(legacySettings, "openPlayerInForeground"))) {
     await chrome.storage.local.set({ settings });
   }
+  const authClientId = stored.spotifyAuth?.clientId ?? settings.spotifyClientId.trim();
+  const spotifyAuth = stored.spotifyAuth && authClientId && authClientId === resolveSpotifyClientId(settings.spotifyClientId)
+    ? { ...stored.spotifyAuth, clientId: authClientId } : undefined;
   return {
     library: [],
     player: defaultPlayer,
     ...stored,
+    spotifyAuth,
     overlayUiDefault,
     consent,
     peers: globalEnabled ? peers : {},

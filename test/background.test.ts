@@ -11,7 +11,7 @@ import { LIBRARY_TOMBSTONE_TTL } from "../src/shared/library-tombstones";
 import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
 import type { PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
-import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
+import { connectSpotify, importTopTracks, refreshSpotify, SPOTIFY_TRIAL_ERROR } from "../src/shared/spotify";
 import { defaultSettings, readLocal } from "../src/shared/storage";
 import type { LocalData, LocalLibraryEntry, SpotifyAuth } from "../src/shared/storage";
 import { PLAYLIST_TOMBSTONE_TTL } from "../src/shared/playlists";
@@ -21,7 +21,7 @@ import { resolveYouTubeId } from "../src/shared/youtube-search";
 
 vi.mock("../src/shared/spotify", async (load) => ({
   ...await load<typeof import("../src/shared/spotify")>(),
-  importTopTracks: vi.fn(), refreshSpotify: vi.fn(),
+  connectSpotify: vi.fn(), importTopTracks: vi.fn(), refreshSpotify: vi.fn(),
 }));
 vi.mock("../src/shared/metadata", async (load) => ({
   ...await load<typeof import("../src/shared/metadata")>(),
@@ -895,6 +895,77 @@ it("shares a Spotify refresh and does not restore authorization after disconnect
   expect(refreshSpotify).toHaveBeenCalledOnce();
   expect(importTopTracks).not.toHaveBeenCalled();
   expect(data.spotifyAuth).toBeUndefined();
+});
+
+const dummySpotifyClient = "0123456789abcdef0123456789abcdef";
+const dummySpotifyCustom = "fedcba9876543210fedcba9876543210";
+
+it("logs in with the built-in app from the popup and exposes safe account status", async () => {
+  vi.stubGlobal("__SPOTIFY_CLIENT_ID__", dummySpotifyClient);
+  vi.mocked(connectSpotify).mockResolvedValue({ ...auth, displayName: "Dummy Listener" });
+  const { popup, data } = await startBackground();
+  expect(await popup({ type: "spotify-connect" })).toEqual({ ok: true });
+  expect(connectSpotify).toHaveBeenCalledWith(dummySpotifyClient);
+  expect(data.spotifyAuth?.clientId).toBe(dummySpotifyClient);
+  const result = await popup({ type: "popup-state" });
+  expect(result).toMatchObject({ spotify: { connected: true, displayName: "Dummy Listener", clientId: "" } });
+  expect(JSON.stringify(result)).not.toContain("accessToken");
+  expect(JSON.stringify(result)).not.toContain("refreshToken");
+  expect(await popup({ type: "spotify-disconnect" })).toEqual({ ok: true });
+  expect(data.spotifyAuth).toBeUndefined();
+});
+
+it("uses a saved custom Spotify app before the built-in app and clears auth when switching", async () => {
+  vi.stubGlobal("__SPOTIFY_CLIENT_ID__", dummySpotifyClient);
+  vi.mocked(connectSpotify).mockResolvedValue({ ...auth });
+  const { dashboard, popup, data } = await startBackground({ settings: { ...defaultSettings, spotifyClientId: dummySpotifyCustom } });
+  expect(await dashboard({ type: "spotify-connect" })).toEqual({ ok: true });
+  expect(connectSpotify).toHaveBeenCalledWith(dummySpotifyCustom);
+  expect(data.spotifyAuth?.clientId).toBe(dummySpotifyCustom);
+  expect(await popup({ type: "settings-update", settings: { spotifyClientId: "" } })).toEqual({ ok: true });
+  expect(data.spotifyAuth).toBeUndefined();
+  expect(await popup({ type: "spotify-connect" })).toEqual({ ok: true });
+  expect(connectSpotify).toHaveBeenLastCalledWith(dummySpotifyClient);
+});
+
+it("discards authorization from a different app on startup", async () => {
+  vi.stubGlobal("__SPOTIFY_CLIENT_ID__", dummySpotifyClient);
+  const { data, popup } = await startBackground({ spotifyAuth: { ...auth, clientId: dummySpotifyCustom } });
+  expect(data.spotifyAuth).toBeUndefined();
+  expect(await popup({ type: "popup-state" })).toMatchObject({ spotify: { connected: false } });
+});
+
+it("keeps Spotify login failure available when the popup is reopened and clears it on logout", async () => {
+  vi.mocked(connectSpotify).mockRejectedValue(new Error(SPOTIFY_TRIAL_ERROR));
+  const { popup, chrome } = await startBackground();
+  expect(await popup({ type: "spotify-connect" })).toEqual({ ok: false, error: SPOTIFY_TRIAL_ERROR });
+  expect(chrome.storage.session.set).toHaveBeenCalledWith({ spotifyError: SPOTIFY_TRIAL_ERROR });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ spotify: { error: SPOTIFY_TRIAL_ERROR } });
+  expect(await popup({ type: "spotify-disconnect" })).toEqual({ ok: true });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ spotify: { error: undefined } });
+});
+
+it("does not restore Spotify login completed after switching apps", async () => {
+  vi.stubGlobal("__SPOTIFY_CLIENT_ID__", dummySpotifyClient);
+  const response = deferred<SpotifyAuth>();
+  vi.mocked(connectSpotify).mockReturnValue(response.promise);
+  const { popup, data } = await startBackground();
+  const login = popup({ type: "spotify-connect" });
+  await vi.waitFor(() => expect(connectSpotify).toHaveBeenCalled());
+  await popup({ type: "settings-update", settings: { spotifyClientId: dummySpotifyCustom } });
+  response.resolve({ ...auth });
+  expect((await login).ok).toBe(false);
+  expect(data.spotifyAuth).toBeUndefined();
+  expect(await popup({ type: "popup-state" })).toMatchObject({ spotify: { error: undefined } });
+});
+
+it("normalizes raw Spotify login failures before persisting or returning popup feedback", async () => {
+  vi.mocked(connectSpotify).mockRejectedValue(new Error("dummy-secret-provider-body"));
+  const { popup, chrome } = await startBackground();
+  const result = await popup({ type: "spotify-connect" });
+  expect(result).toEqual({ ok: false, error: "Spotify の接続を完了できませんでした。時間をおいて再度お試しください。" });
+  expect(JSON.stringify(chrome.storage.session.set.mock.calls)).not.toContain("dummy-secret-provider-body");
+  expect(await popup({ type: "popup-state" })).toMatchObject({ spotify: { error: "Spotify の接続を完了できませんでした。時間をおいて再度お試しください。" } });
 });
 
 it("adds dashboard and overlay oEmbed results alongside writes made while fetching", async () => {

@@ -20,7 +20,8 @@ import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { listAiModels } from "../shared/ai-http";
 import { isYouTubeMusicMetadata } from "../shared/listening";
 import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry } from "../shared/metadata";
-import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError } from "../shared/spotify";
+import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError } from "../shared/spotify";
+import { resolveSpotifyClientId } from "../shared/spotify-config";
 import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
 import { anonymousPeerName, anonymousShareMigration, defaultSettings, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
 import type { LocalData, LocalLibraryEntry, Settings, SpotifyAuth } from "../shared/storage";
@@ -87,6 +88,7 @@ let recommendationTimer: ReturnType<typeof setTimeout> | undefined;
 let lastPublish: string | undefined;
 let lastFriendPublish: number | undefined;
 let spotifyConnecting = false;
+let spotifyError: string | undefined;
 let spotifyGeneration = 0;
 let spotifyRefresh: { auth: SpotifyAuth; promise: Promise<SpotifyAuth> } | undefined;
 let dataGeneration = 0;
@@ -485,6 +487,9 @@ async function publishFriends(force = false): Promise<void> {
 
 async function initialize(): Promise<void> {
   local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true });
+  await writeLocal({ spotifyAuth: local.spotifyAuth });
+  const spotifySession = await chrome.storage.session.get<{ spotifyError?: string }>(["spotifyError"]);
+  spotifyError = typeof spotifySession.spotifyError === "string" ? spotifyLoginError(new Error(spotifySession.spotifyError)) : undefined;
   await writeLocal({ mixStore: local.mixStore });
   await expireTombstones();
   await overlayTabs.load();
@@ -1213,8 +1218,9 @@ async function refreshSpotifyAuth(clientId: string, generation: number, auth: Sp
   if (spotifyRefresh?.auth === auth) return spotifyRefresh.promise;
   const promise = refreshSpotify(clientId, auth.refreshToken).then((next) => run(async () => {
     verifySpotifyGeneration(generation);
-    await save({ spotifyAuth: next });
-    return next;
+    const updated = { ...next, clientId, displayName: auth.displayName };
+    await save({ spotifyAuth: updated });
+    return updated;
   }));
   spotifyRefresh = { auth, promise };
   try { return await promise; }
@@ -1223,7 +1229,7 @@ async function refreshSpotifyAuth(clientId: string, generation: number, auth: Sp
 
 async function spotifyCall<T>(call: (token: string) => Promise<T>): Promise<{ result: T; generation: number }> {
   const { clientId, generation, auth } = await run(async () => ({
-    clientId: local.settings.spotifyClientId, generation: spotifyGeneration, auth: local.spotifyAuth,
+    clientId: resolveSpotifyClientId(local.settings.spotifyClientId), generation: spotifyGeneration, auth: local.spotifyAuth,
   }));
   if (!auth || !clientId) throw new Error("設定から Spotify に接続してください。");
   const current = auth.expiresAt <= Date.now() + 30_000 ? await refreshSpotifyAuth(clientId, generation, auth) : auth;
@@ -1238,18 +1244,32 @@ async function spotifyCall<T>(call: (token: string) => Promise<T>): Promise<{ re
 async function spotifyConnect(): Promise<void> {
   if (spotifyConnecting) throw new Error("Spotify に接続中です。");
   spotifyConnecting = true;
+  let connectingGeneration: number | undefined;
   try {
-    const { clientId, generation } = await run(async () => ({
-      clientId: local.settings.spotifyClientId, generation: spotifyGeneration,
-    }));
+    const { clientId, generation } = await run(async () => {
+      spotifyError = undefined;
+      await chrome.storage.session.remove(["spotifyError"]);
+      notifyPopupState();
+      connectingGeneration = spotifyGeneration;
+      return { clientId: resolveSpotifyClientId(local.settings.spotifyClientId), generation: spotifyGeneration };
+    });
     const auth = await connectSpotify(clientId);
     await run(async () => {
-      if (clientId !== local.settings.spotifyClientId || generation !== spotifyGeneration) {
+      if (clientId !== resolveSpotifyClientId(local.settings.spotifyClientId) || generation !== spotifyGeneration) {
         throw new Error("Spotify の設定が変更されました。再度接続してください。");
       }
-      await save({ spotifyAuth: auth });
+      await save({ spotifyAuth: { ...auth, clientId } });
       spotifyGeneration++;
     });
+  } catch (error) {
+    const message = spotifyLoginError(error);
+    await run(async () => {
+      if (connectingGeneration !== spotifyGeneration) return;
+      spotifyError = message;
+      await chrome.storage.session.set({ spotifyError });
+      notifyPopupState();
+    });
+    throw new Error(message);
   } finally { spotifyConnecting = false; }
 }
 
@@ -1286,8 +1306,10 @@ async function updateSettings(patch: Partial<Settings>, confirmAi: boolean = fal
     updates.aiStatus = sameRoom ? { ...local.aiStatus, providers: local.aiStatus?.providers ?? [], running: false, error: undefined }
       : { providers: [], ...(settings.ai.mode === "room" ? { roomStatus: "connecting" } : {}) };
   }
-  if (settings.spotifyClientId !== local.settings.spotifyClientId) {
+  if (resolveSpotifyClientId(settings.spotifyClientId) !== resolveSpotifyClientId(local.settings.spotifyClientId)) {
     spotifyGeneration++;
+    spotifyError = undefined;
+    await chrome.storage.session.remove(["spotifyError"]);
     updates.spotifyAuth = undefined;
   }
   if (taggingChanged && !settings.aiTaggingEnabled) aiQueue.stopTagging();
@@ -1358,6 +1380,7 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
 
 async function clearData(): Promise<void> {
   spotifyGeneration++;
+  spotifyError = undefined;
   dataGeneration++;
   aiQueue.cancel();
   aiDiscovery.abort();
@@ -1542,6 +1565,8 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       break;
     case "spotify-disconnect":
       spotifyGeneration++;
+      spotifyError = undefined;
+      await chrome.storage.session.remove(["spotifyError"]);
       await save({ spotifyAuth: undefined });
       break;
     case "clear-data":
@@ -1594,6 +1619,8 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
       return {
         ok: true,
         state: await playerView(),
+        spotify: { connected: Boolean(local.spotifyAuth), displayName: local.spotifyAuth?.displayName,
+          clientId: local.settings.spotifyClientId, error: spotifyError },
         tabHidden: isTabId(message.tabId) && overlayTabs.get(message.tabId).hidden,
         settings: { overlayEnabled, overlayHiddenSites, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled,
           consent: local.consent, aiConfigured: ai.mode !== "none" && hasAiConsent(local) },
@@ -1614,8 +1641,8 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
     }
     case "settings-update": {
       if (!message.settings || typeof message.settings !== "object") break;
-      const { overlayEnabled, playbackTarget, shareByDefault, aiTaggingEnabled } = message.settings;
-      return updateSettings({ overlayEnabled, playbackTarget, shareByDefault, aiTaggingEnabled });
+      const { overlayEnabled, playbackTarget, shareByDefault, aiTaggingEnabled, spotifyClientId } = message.settings;
+      return updateSettings({ overlayEnabled, playbackTarget, shareByDefault, aiTaggingEnabled, spotifyClientId });
     }
     case "consent-update":
       return updateConsent(message);
@@ -1784,6 +1811,18 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
   }
   if (page === popupUrl) {
     const request = message as PopupRequest;
+    if (request.type === "spotify-connect" || request.type === "spotify-import") {
+      void dashboardNetworkMessage({ target: "background", type: request.type }).then(
+        () => reply({ ok: true }), error => reply(errorResult(error)),
+      );
+      return true;
+    }
+    if (request.type === "spotify-disconnect") {
+      void run(() => dashboardMessage({ target: "background", type: "spotify-disconnect" })).then(
+        () => reply({ ok: true }), error => reply(errorResult(error)),
+      );
+      return true;
+    }
     const operation = request.type === "play"
       ? runPlayback(request, sender, origin => popupMessage(request, origin))
       : run(() => popupMessage(request));
