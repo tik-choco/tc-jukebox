@@ -1,3 +1,13 @@
+.playback-modes, .sleep-control { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-controls); margin-block: .5rem; }
+.sleep-control { font: var(--type-body-small); }
+.sleep-control label { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+.sleep-control select { max-inline-size: 100%; }
+.queue-editor .queue { padding: 0; list-style: none; }
+.queue-editor .queue li { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; margin-block: .5rem; }
+.queue-editor .queue button { width: auto; padding: .5rem; }
+.queue-editor .queue button[data-action="select"] { flex: 1 1 10rem; text-align: start; overflow-wrap: anywhere; }
+.player-shortcuts dl { display: grid; grid-template-columns: auto 1fr; gap: .75rem; }
+.player-shortcuts dd { margin: 0; }
 :root, :host {
   color-scheme: light;
   --color-background: #fff7fc;

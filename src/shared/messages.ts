@@ -7,11 +7,20 @@ import type { Playlist } from "./playlists";
 import type { EmbedEvent } from "./yt-embed";
 import type { Consent, ConsentUpdate, GlobalMode } from "./consent";
 import type { GlobalAiCatalogView, GlobalAiPreviewView, GlobalAiSong } from "./global-ai";
+import type { SleepTimerRequest, SleepTimerView } from "./sleep-timer";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
 export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}` | `playlist:${string}`;
-export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select" | "volume" | "mute";
+export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select" | "volume" | "mute" | "repeat" | "shuffle";
+export type RepeatMode = "off" | "all" | "one";
+export type QueueRequest =
+  | { type: "queue-add"; tracks: Track[]; next?: boolean }
+  | { type: "queue-remove"; index: number }
+  | { type: "queue-move"; from: number; to: number }
+  | { type: "queue-clear" }
+  | { type: "queue-state" };
+export type QueueResult = { ok: true; queue: Track[]; queueIndex: number } | Extract<DashboardResult, { ok: false }>;
 export type OverlayVisibilityScope = "tab" | "site" | "all";
 
 export type OverlayVisibilityRequest =
@@ -19,6 +28,7 @@ export type OverlayVisibilityRequest =
   | { type: "overlay-unhide"; scope: OverlayVisibilityScope; host?: string; undoToken?: string };
 
 export interface PlayerView {
+  sleepTimer?: SleepTimerView;
   current?: { track: Track; liked: boolean; likedBy: number };
   preview?: GlobalAiPreviewView;
   playing: boolean;
@@ -28,6 +38,8 @@ export interface PlayerView {
   muted: boolean;
   queueIndex: number;
   queueLength: number;
+  repeat?: RepeatMode;
+  shuffled?: boolean;
   sourceName?: string;
   playlistSource?: true;
   nearbyPeers: number;
@@ -50,6 +62,7 @@ export type PlaybackRequestContext = { playbackTarget?: Settings["playbackTarget
 export type PlaybackRequest = ({ type: "start-playback" } & PlaybackRequestContext) | { type: "open-player-tab" };
 
 export type PanelInbound =
+  | SleepTimerRequest
   | { type: "panel-ready" | "panel-hidden" }
   | { type: "panel-stopped"; generation: number }
   | { type: "panel-command"; cmd: PlayerCommand; value?: number }
@@ -99,13 +112,14 @@ export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSet
   spotify?: { connected: boolean; displayName?: string; clientId: string; error?: string } } |
   Extract<DashboardResult, { ok: false }>;
 export type PopupRequest = { target: "background" } & (
+  | SleepTimerRequest
   | PlaybackRequest
   | { type: "popup-state"; tabId?: number }
   | { type: "spotify-connect" | "spotify-disconnect" | "spotify-import" }
   | ({ type: "popup-overlay"; tabId: number; visible: boolean } & ({ scope: "tab" } | { scope: "site"; host: string }))
   | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured" | "consent">> }
   | ConsentUpdate
-  | { type: "player-command"; cmd: Exclude<PlayerCommand, "seek" | "select">; value?: number }
+  | { type: "player-command"; cmd: PlayerCommand; value?: number }
   | ({ type: "play"; source: "mix" } & PlaybackRequestContext)
   | { type: "open-dashboard"; settings?: boolean; welcome?: boolean }
 );
@@ -264,6 +278,8 @@ export type PlaylistListResult = { ok: true; playlists: { id: string; name: stri
   | Extract<DashboardResult, { ok: false }>;
 
 export type DashboardRequest = { target: "background" } & (
+  | SleepTimerRequest
+  | QueueRequest
   | PlaybackRequest
   | FriendDashboardRequest
   | MixDashboardRequest

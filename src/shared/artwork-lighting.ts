@@ -22,11 +22,15 @@ export function createArtworkLighting(host: HTMLElement) {
     current = pending = fading = undefined;
   }
 
-  return (value: string | null | undefined) => {
+  // The lighting is hidden in these modes, so the image is not fetched at all.
+  const suppression = host.ownerDocument.defaultView?.matchMedia?.(
+    "(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)");
+
+  const update = (value: string | null | undefined) => {
     const url = sanitizeArtwork(value);
     if (url === artwork) return;
     artwork = url;
-    if (!url) {
+    if (!url || suppression?.matches) {
       clear();
       return;
     }
@@ -66,4 +70,10 @@ export function createArtworkLighting(host: HTMLElement) {
     images.append(image);
     image.src = url;
   };
+  suppression?.addEventListener?.("change", () => {
+    const saved = artwork;
+    artwork = undefined;
+    update(saved);
+  });
+  return update;
 }

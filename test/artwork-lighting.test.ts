@@ -72,3 +72,23 @@ describe("アートワークの環境光", () => {
     expect(images()).toEqual([]);
   });
 });
+
+describe("アクセシビリティ設定での取得の抑止", () => {
+  it("透明度の低減・高コントラスト・強制カラーのときは画像を取得せず、解除されたら読み込む", () => {
+    let listener: (() => void) | undefined;
+    const query = { matches: true, addEventListener: (_: string, fn: () => void) => { listener = fn; } };
+    const original = window.matchMedia;
+    window.matchMedia = (() => query) as unknown as typeof window.matchMedia;
+    try {
+      const host = document.createElement("section");
+      const setArtwork = createArtworkLighting(host);
+      setArtwork(cover);
+      expect(host.querySelectorAll("img")).toHaveLength(0);
+      query.matches = false;
+      listener?.();
+      expect(host.querySelector("img")?.getAttribute("src")).toBe(cover);
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+});

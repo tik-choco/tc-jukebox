@@ -25,6 +25,8 @@ export interface Settings {
   playbackTarget: "panel" | "tab";
   volume: number;
   muted: boolean;
+  repeat?: "off" | "all" | "one";
+  shuffled?: boolean;
   autoImport: boolean;
   aiTaggingEnabled: boolean;
   /** 近くのピアの数など、開発者向けの情報をミニプレーヤーとダッシュボードに出す (既定 false)。 */
@@ -39,6 +41,7 @@ export interface PlayerState {
   source: PlaySource | "friend";
   playlistShuffled?: true;
   playlistRetained?: true;
+  queueOrder?: number[];
 }
 
 export interface OverlayUi {
@@ -102,6 +105,8 @@ export const defaultSettings: Settings = {
   playbackTarget: "tab",
   volume: DEFAULT_VOLUME,
   muted: false,
+  repeat: "off",
+  shuffled: false,
   autoImport: false,
   aiTaggingEnabled: true,
   showDeveloperInfo: false,
@@ -177,6 +182,8 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     playbackTarget: savedSettings.playbackTarget === "panel" ? "panel" : "tab",
     volume: isVolume(savedSettings.volume) ? savedSettings.volume : DEFAULT_VOLUME,
     muted: savedSettings.muted === true,
+    repeat: savedSettings.repeat === "all" || savedSettings.repeat === "one" ? savedSettings.repeat : "off",
+    shuffled: savedSettings.shuffled === true,
     autoImport: consent?.autoImport ?? false,
     aiTaggingEnabled: savedSettings.aiTaggingEnabled !== false,
     ai,
