@@ -201,6 +201,7 @@ it("shows cached offline playlists with liked tracks first and provides add and 
 it("lets each local track be hidden from friends independently of anonymous sharing", async () => {
   data.library = [{ track, liked: true, disliked: false, shared: true, plays: 0, skips: 0, addedAt: 1 }];
   await mount();
+  await click("ライブラリ");
   const checkbox = container.querySelector<HTMLInputElement>(".friend-visibility input")!;
   await act(async () => { checkbox.click(); });
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "library-update", trackId: track.id, patch: { friendHidden: true } });
@@ -209,6 +210,7 @@ it("lets each local track be hidden from friends independently of anonymous shar
 it("keeps library data intact while undo is available and restores the row across navigation", async () => {
   data.library = [{ track, liked: true, disliked: false, shared: true, plays: 4, skips: 2, addedAt: 1 }];
   await mount();
+  await click("ライブラリ");
   vi.useFakeTimers();
   await click("削除");
   expect(container.querySelector(".track-row")).toBeNull();
@@ -225,6 +227,7 @@ it("keeps library data intact while undo is available and restores the row acros
 it("commits library deletion only when the undo window expires", async () => {
   data.library = [{ track, liked: true, disliked: false, shared: true, plays: 4, skips: 2, addedAt: 1 }];
   await mount();
+  await click("ライブラリ");
   vi.useFakeTimers();
   await click("削除");
   expect(button("元に戻す")).toBeDefined();

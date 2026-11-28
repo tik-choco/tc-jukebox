@@ -164,7 +164,7 @@ it("marks aliased snapshots as already present and reports background duplicate 
   data.library![0].aliasKeys = ["yt:dummyOld001"];
   data.playlists!.items[playlist.id].tracks = [{ ...first, id: "yt:dummyOld001", youtubeId: "dummyOld001", title: "以前の曲名" }];
   sendMessage.mockResolvedValue({ ok: false, error: "すでに入っています" });
-  await mount(); await click("＋ プレイリストに追加");
+  await mount(); await click("ライブラリ"); await click("＋ プレイリストに追加");
   const box = container.querySelector<HTMLInputElement>(".playlist-menu input[type=checkbox]")!;
   expect(box.checked).toBe(true);
   await act(async () => { box.click(); });

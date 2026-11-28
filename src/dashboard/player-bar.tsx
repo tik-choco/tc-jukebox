@@ -7,10 +7,11 @@ import { installPlayerKeyboard } from "../shared/player-keyboard";
 import type { PlayerView } from "../shared/messages";
 import { PlayerExtras } from "../shared/player-extras";
 import { openDashboardQueue } from "./queue-dialog";
+import type { Track } from "../core/types";
 
 type State = Extract<PopupStateResult, { ok: true }>;
 
-export function PlayerBar({ onSettings }: { onSettings: () => void }) {
+export function PlayerBar({ onSettings, onSimilar }: { onSettings: () => void; onSimilar?: (track: Track) => void }) {
   const [data, setData] = useState<State>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -98,9 +99,10 @@ export function PlayerBar({ onSettings }: { onSettings: () => void }) {
   keyboardCommand.current = (cmd, value) => { void command(cmd, value); };
   if (!state || (!state.current && !state.preview)) return null;
   const preview = state.preview;
-  const title = preview?.title ?? state.current!.track.title;
-  const artist = preview ? "近くの人の AI 曲 (試聴)" : playerTrackArtist(state.current!.track);
-  const artwork = !preview && sanitizeArtwork(state.current?.track.artwork);
+  const currentTrack = state.current?.track;
+  const title = preview?.title ?? currentTrack?.title;
+  const artist = preview ? "近くの人の AI 曲 (試聴)" : currentTrack && playerTrackArtist(currentTrack);
+  const artwork = !preview && sanitizeArtwork(currentTrack?.artwork);
   const playing = preview?.playing ?? state.playing;
   const output = state.output === "local" ? "ローカル音声" : state.output === "embed" ? "サイドパネル" : state.output === "tab" ? "YouTube タブ" : data.settings.playbackTarget === "panel" ? "サイドパネル" : "YouTube タブ";
   return <section ref={bar} class="dashboard-player-bar glass" role="region" aria-label="再生中">
@@ -114,6 +116,7 @@ export function PlayerBar({ onSettings }: { onSettings: () => void }) {
     <div class="player-bar-volume"><Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} /></div>
     {preview?.loading && <p id="player-bar-status" class="player-bar-status" role="status">試聴の音声を取得しています…</p>}
     <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
+    {onSimilar && !preview && currentTrack && <button class="text player-bar-similar" type="button" aria-label="再生中の曲に似た曲" onClick={() => onSimilar(currentTrack)}>似た曲</button>}
     <button class="text player-bar-queue" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー ({state.queueLength})</button>
     <div class="player-bar-destination"><span>再生先　{output}</span>{state.playerTabOpen ? <button type="button" class="text" onClick={() => void send({ target: "background", type: "open-player-tab" })}>プレーヤーのタブを開く</button> : <button type="button" class="text" onClick={onSettings}>再生の設定を開く</button>}</div>
     {error && <p class="player-bar-status" role="alert">{error}</p>}

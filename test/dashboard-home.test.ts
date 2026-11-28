@@ -1,0 +1,107 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AiSong } from "../src/shared/ai-songs";
+import type { LocalData } from "../src/shared/storage";
+import { emptyPlaylists } from "../src/shared/playlists";
+import { homeShelves } from "../src/dashboard/home-shelves";
+import { song } from "./playlist-fixtures";
+
+const ownId = `ai:${"a".repeat(64)}`;
+const friendId = `ai:${"b".repeat(64)}`;
+const ownSong: AiSong = { id: ownId, partId: `f:${ownId.slice(3)}`, title: "作った曲", prompt: "", model: "dummy",
+  bytes: 2, mime: "audio/wav", createdAt: 21, updatedAt: 21, visibility: "private" };
+const received: AiSong = { ...ownSong, id: friendId, partId: `f:${friendId.slice(3)}`, title: "受け取った曲", createdAt: 25, updatedAt: 25,
+  source: { did: `did:key:z${"A".repeat(24)}`, name: "ダミー", id: friendId } };
+const library = Array.from({ length: 12 }, (_, index) => ({ track: song(index + 1),
+  addedAt: index + 1, plays: 12 - index, liked: index % 2 === 0, disliked: false, skips: 0, shared: false }));
+const catalog = {
+  library, mixes: [{ id: "dummy-mix", name: "先月のミックス", createdAt: 7, members: ["self"], ai: false, trackKeys: [song().id] }],
+  mixTracks: { "dummy-mix": { count: 20 as const, tracks: { [song().id]: song() } } },
+  playlists: { ...emptyPlaylists(), items: { "dummy-standard": { id: "dummy-standard", name: "新しいリスト", createdAt: 18, updatedAt: 18, tracks: [song(2)] } } },
+  smartPlaylistsV1: { prunedBefore: 0, deleted: {}, items: { "dummy-smart": { id: "dummy-smart", name: "条件リスト", createdAt: 25, updatedAt: 25,
+    visibility: "private" as const, definition: { mode: "and" as const, sort: "plays-desc" as const, rules: [{ field: "liked" as const, value: true }], limit: 1 } } } },
+  aiSongs: { items: { [ownId]: ownSong, [friendId]: received }, deleted: {} },
+};
+
+it("chooses and orders tracks, collections and composed songs for each shelf", () => {
+  const shelves = new Map(homeShelves(catalog).map(shelf => [shelf.id, shelf.cards]));
+  expect(shelves.get("recent")?.map(card => card.title)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3].map(i => `曲 ${i}`));
+  expect(shelves.get("frequent")?.map(card => card.title)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => `曲 ${i}`));
+  expect(shelves.get("liked")?.map(card => card.title)).toEqual([11, 9, 7, 5, 3, 1].map(i => `曲 ${i}`));
+  expect(shelves.get("collections")?.map(card => card.title)).toEqual(["条件リスト", "新しいリスト", "先月のミックス"]);
+  expect(shelves.get("collections")?.map(card => card.tracks.map(track => track.id))).toEqual([[song().id], [song(2).id], [song().id]]);
+  expect(shelves.get("ai")?.map(card => card.id)).toEqual([ownId]);
+});
+
+it("omits empty shelves and unplayed entries from the most-played shelf", () => {
+  const minimal = { mixes: [], mixTracks: {}, library: [], playlists: emptyPlaylists() };
+  expect(homeShelves(minimal)).toEqual([]);
+  expect(homeShelves({ ...minimal, library: [{ ...library[0], plays: 0, liked: false }] }).map(shelf => shelf.id)).toEqual(["recent"]);
+});
+
+let act: typeof import("preact/test-utils")["act"];
+let render: typeof import("preact")["render"];
+let container: HTMLDivElement;
+let data: Partial<LocalData>;
+const send = vi.fn();
+beforeEach(async () => {
+  vi.resetModules();
+  ({ act } = await import("preact/test-utils"));
+  ({ render } = await import("preact"));
+  history.replaceState(null, "", "/dashboard.html");
+  container = document.createElement("div");
+  container.id = "app";
+  document.body.append(container);
+  send.mockReset().mockImplementation(async request => request.type === "popup-state"
+    ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "tab" } }
+    : { ok: true });
+  vi.stubGlobal("chrome", {
+    runtime: { sendMessage: send },
+    storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
+  });
+});
+afterEach(() => {
+  act(() => render(null, container));
+  container.remove();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+async function mount() {
+  await act(async () => { await import("../src/dashboard/main"); });
+  await act(async () => {});
+}
+
+it("opens onboarding on a fresh install and Home after consent is saved", async () => {
+  data = {};
+  await mount();
+  expect(container.querySelector("h1")?.textContent).toBe("はじめに");
+  await act(async () => { container.querySelector<HTMLInputElement>('input[value="off"]')!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('.consent-panel button[type="submit"]')!.click(); });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ target: "background", type: "consent-update", global: "off" }));
+  await vi.waitFor(() => expect(container.querySelector("h1")?.textContent).toBe("ホーム"));
+});
+
+it("opens Home after consent and routes track, AI and collection actions through the existing player", async () => {
+  data = { ...catalog, consent: { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false } };
+  await mount();
+  expect(container.querySelector("h1")?.textContent).toBe("ホーム");
+  const click = (selector: string) => act(async () => { container.querySelector<HTMLButtonElement>(selector)!.click(); });
+  await click('[aria-label="曲 12 を再生"]');
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "library", trackId: song(12).id, playbackTarget: "tab" });
+  await click('[aria-label="作った曲 を再生"]');
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "ai-song-play", id: ownId });
+  await click('[aria-label="条件リスト を再生"]');
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "smart-playlist:dummy-smart", playbackTarget: "tab" });
+  await click('[aria-label="新しいリスト のキュー操作"] button:first-child');
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "queue-add", next: true, tracks: [song(2)] });
+  await click('[aria-label="先月のミックス のキュー操作"] button:last-child');
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "queue-add", tracks: [song()] });
+  await click('[aria-label="再生中の曲に似た曲"]');
+  expect(container.querySelector("dialog.similar-tracks")?.textContent).toContain("曲 1 に似た曲");
+  await click("dialog.similar-tracks .section-toolbar button");
+  await act(async () => { [...container.querySelectorAll<HTMLButtonElement>("nav button")].find(button => button.textContent === "ライブラリ")!.click(); });
+  const librarySimilar = [...container.querySelectorAll<HTMLButtonElement>(".track-row button")].find(button => button.textContent === "似た曲")!;
+  await act(async () => { librarySimilar.click(); });
+  expect(container.querySelector("dialog.similar-tracks")?.textContent).toContain("曲 12 に似た曲");
+});
