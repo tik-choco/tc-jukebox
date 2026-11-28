@@ -40,10 +40,26 @@ it("defaults off and requires explicit consent and optional permission", async (
   expect(f.permissions.contains).toHaveBeenCalledWith({ origins: [LYRICS_ORIGIN] });
 });
 
+it("requires renewed consent before fetching with an old enabled record", async () => {
+  const f = fixture();
+  f.data.lyricsConsent = { version: 1, decidedAt: 99, enabled: false };
+  expect(await f.service.state()).toEqual({ enabled: false });
+  f.data.lyricsConsent = { version: 1, decidedAt: 99, enabled: true };
+  expect(await f.service.state()).toEqual({ enabled: false, needsReconfirmation: true });
+  expect(await f.service.get(view)).toEqual({ status: "disabled" });
+  expect(f.fetchImpl).not.toHaveBeenCalled();
+  expect(await f.service.consent({ target: "background", type: "lyrics-consent", enabled: true })).toMatchObject({ ok: false });
+  expect(await f.enable()).toEqual({ ok: true });
+  expect(f.data.lyricsConsent).toEqual({ version: 2, decidedAt: 100, enabled: true });
+  expect(await f.service.state()).toEqual({ enabled: true });
+  expect(await f.service.get(view)).toMatchObject({ status: "ready" });
+  expect(f.fetchImpl).toHaveBeenCalledOnce();
+});
+
 it("sends only four song metadata fields with the client header and uses local cache", async () => {
   const f = fixture();
   await f.enable();
-  expect(f.data.lyricsConsent).toEqual({ version: 1, decidedAt: 100, enabled: true });
+  expect(f.data.lyricsConsent).toEqual({ version: 2, decidedAt: 100, enabled: true });
   expect(await f.service.get(view)).toMatchObject({ status: "ready" });
   await f.service.get(view);
   expect(f.fetchImpl).toHaveBeenCalledOnce();

@@ -1,4 +1,4 @@
-import { currentLyricIndex, parseLrc } from "./lrc";
+import { currentLyricIndex, MAX_LYRIC_CHARACTERS, MAX_LYRIC_LINES, parseLrc } from "./lrc";
 import type { LyricLine } from "./lrc";
 
 export function createLyricsView(onSeek: (time: number) => void) {
@@ -62,7 +62,8 @@ export function createLyricsView(onSeek: (time: number) => void) {
       if (!lines.length) {
         const plain = document.createElement("p");
         plain.className = "lyrics-plain";
-        plain.textContent = data?.plainLyrics || message;
+        plain.textContent = (data?.plainLyrics || message).slice(0, MAX_LYRIC_CHARACTERS)
+          .split("\n", MAX_LYRIC_LINES).join("\n");
         content.append(plain);
       }
     },

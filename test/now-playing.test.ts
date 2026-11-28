@@ -2,6 +2,7 @@
 import { createElement, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { LyricsState } from "../src/shared/lyrics-types";
 import type { PlayerView } from "../src/shared/messages";
 import { NowPlaying } from "../src/dashboard/now-playing";
 import { PlayerBar } from "../src/dashboard/player-bar";
@@ -13,16 +14,18 @@ const state: PlayerView = { current: { track, liked: false, likedBy: 0 }, playin
   onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true };
 const container = document.createElement("div");
 let lyrics: object;
+let lyricsState: LyricsState;
 const message = vi.fn(async (request: { type: string }) => {
   if (request.type === "popup-state") return { ok: true, state, settings: { playbackTarget: "panel" } };
   if (request.type === "queue-state") return { ok: true, queue: [track, next], queueIndex: 0, revision: "revision" };
   if (request.type === "lyrics-get") return lyrics;
-  if (request.type === "lyrics-state") return { enabled: true };
+  if (request.type === "lyrics-state") return lyricsState;
   return { ok: true };
 });
 const event = () => ({ addListener: vi.fn(), removeListener: vi.fn() });
 beforeEach(() => {
   lyrics = { status: "not-found" };
+  lyricsState = { enabled: true };
   message.mockClear();
   vi.stubGlobal("chrome", { runtime: { sendMessage: message }, storage: { onChanged: event() }, permissions: { onRemoved: event() } });
 });
@@ -52,6 +55,16 @@ it("renders the current song, available controls, queue and unavailable lyrics",
   }
   await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${next.title} を再生"]`)!.click());
   expect(message).toHaveBeenCalledWith({ target: "background", type: "queue-select", index: 1, revision: "revision" });
+});
+
+it("asks for renewed consent before requesting lyrics from Now Playing", async () => {
+  lyricsState = { enabled: false, needsReconfirmation: true };
+  await mount();
+  expect(container.textContent).toContain("もう一度同意してください");
+  expect(container.querySelector<HTMLButtonElement>(".lyrics-enable")).toMatchObject({
+    hidden: false, textContent: "送信内容を確認する",
+  });
+  expect(message.mock.calls.some(([request]) => request.type === "lyrics-get")).toBe(false);
 });
 
 it("renders plain lyrics as text and seeks synchronized lines", async () => {

@@ -1970,7 +1970,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   const page = sender.url?.split(/[?#]/, 1)[0];
   if (message.type === "lyrics-state" || message.type === "lyrics-consent" || message.type === "lyrics-get") {
     if (page !== dashboardUrl && page !== panelUrl) return;
-    const operation = message.type === "lyrics-state" ? lyrics.enabled().then(enabled => ({ enabled }))
+    const operation = message.type === "lyrics-state" ? lyrics.state()
       : message.type === "lyrics-consent" ? lyrics.consent(message)
       : run(() => playerView()).then(view => lyrics.get(view));
     void operation.then(reply, () => reply({ status: "disabled" }));

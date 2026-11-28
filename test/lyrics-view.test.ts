@@ -91,6 +91,32 @@ it("displays unsynchronized lyrics and missing lyrics", () => {
   expect(view.element.querySelector<HTMLElement>(".lyrics-attribution")!.hidden).toBe(true);
   view.destroy();
 });
+it("falls back to plain lyrics when timestamp expansion exceeds its limit", () => {
+  const view = createLyricsView(vi.fn());
+  view.show({ syncedLyrics: `${"[00:01]".repeat(17)}Dummy`, plainLyrics: "Dummy fallback" });
+  expect(view.element.querySelector(".lyric-line")).toBeNull();
+  expect(view.element.querySelector(".lyrics-plain")?.textContent).toBe("Dummy fallback");
+  view.show({ syncedLyrics: `${"[00:01]".repeat(17)}Dummy` });
+  expect(view.element.querySelector(".lyrics-plain")?.textContent).toBe("歌詞が見つかりません");
+  view.destroy();
+});
+it("caps cached plain lyrics by both displayed characters and lines", () => {
+  const view = createLyricsView(vi.fn());
+  view.show({ plainLyrics: "First\r\nSecond" });
+  expect(view.element.querySelector(".lyrics-plain")?.textContent).toBe("First\r\nSecond");
+  view.show({ plainLyrics: "x".repeat(200_001) });
+  expect(view.element.querySelector(".lyrics-plain")?.textContent).toHaveLength(200_000);
+  view.show({ plainLyrics: Array.from({ length: 2_001 }, () => "Dummy").join("\n") });
+  expect(view.element.querySelector(".lyrics-plain")?.textContent?.split("\n")).toHaveLength(2_000);
+  view.destroy();
+});
+it("renders bounded synced lyrics with deduplicated tags and empty placeholders", () => {
+  const view = createLyricsView(vi.fn());
+  view.show({ syncedLyrics: "[00:01][00:01.0]\n[00:01]Dummy" });
+  expect(view.element.querySelectorAll(".lyric-line")).toHaveLength(2);
+  expect(view.element.querySelector(".lyrics-content")?.textContent).toBe("♪Dummy");
+  view.destroy();
+});
 it("loads once per track and keeps position ticks local", async () => {
   const control = createLyrics(vi.fn());
   control.update(player);

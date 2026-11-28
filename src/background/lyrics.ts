@@ -3,8 +3,8 @@ import { normalizeTag } from "../core/features";
 import { isAiSongTrack } from "../shared/ai-songs";
 import { createLyricsFetcher } from "../shared/lyrics-fetch";
 import { pruneLyricsCache } from "../shared/lyrics-cache";
-import { LYRICS_CONSENT_VERSION, LYRICS_ORIGIN, validLyricsConsent } from "../shared/lyrics-types";
-import type { LyricsRequest, LyricsResult } from "../shared/lyrics-types";
+import { LYRICS_CONSENT_VERSION, LYRICS_ORIGIN, lyricsConsentNeedsReconfirmation, validLyricsConsent } from "../shared/lyrics-types";
+import type { LyricsRequest, LyricsResult, LyricsState } from "../shared/lyrics-types";
 
 export function createLyricsService(options: { storage: Pick<chrome.storage.StorageArea, "get" | "set" | "remove">;
   permissions: Pick<typeof chrome.permissions, "contains">; version: string; fetchImpl?: typeof fetch;
@@ -16,10 +16,12 @@ export function createLyricsService(options: { storage: Pick<chrome.storage.Stor
   let cacheWrites = Promise.resolve();
   let failedKey: string | undefined;
   const cancel = () => { generation++; controller.abort(); controller = new AbortController(); jobs.clear(); failedKey = undefined; };
-  async function enabled(): Promise<boolean> {
+  async function state(): Promise<LyricsState> {
     const stored = await options.storage.get("lyricsConsent");
-    return validLyricsConsent(stored.lyricsConsent) && await options.permissions.contains({ origins: [LYRICS_ORIGIN] });
+    if (lyricsConsentNeedsReconfirmation(stored.lyricsConsent)) return { enabled: false, needsReconfirmation: true };
+    return { enabled: validLyricsConsent(stored.lyricsConsent) && await options.permissions.contains({ origins: [LYRICS_ORIGIN] }) };
   }
+  const enabled = async () => (await state()).enabled;
   const fetchLyrics = createLyricsFetcher({ ...options, allowed: enabled });
   async function consent(request: Extract<LyricsRequest, { type: "lyrics-consent" }>): Promise<DashboardResult> {
     cancel();
@@ -99,5 +101,5 @@ export function createLyricsService(options: { storage: Pick<chrome.storage.Stor
       await consent({ target: "background", type: "lyrics-consent", enabled: false });
     }
   }
-  return { enabled, consent, get, cancel, clear, prune, permissionsRemoved };
+  return { enabled, state, consent, get, cancel, clear, prune, permissionsRemoved };
 }

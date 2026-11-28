@@ -35,10 +35,14 @@ export function createLyrics(onSeek: (time: number) => void) {
       const consent = await request({ type: "lyrics-state" });
       if (destroyed || token !== revision) return;
       if (!consent?.enabled) {
-        view.show(undefined, "歌詞はオフです。有効にすると再生中の曲の情報を LRCLIB に送信します。");
+        view.show(undefined, consent?.needsReconfirmation === true
+          ? "送信内容の説明を更新しました。歌詞の取得を再開するには、もう一度同意してください。"
+          : "歌詞はオフです。有効にすると再生中の曲の情報を LRCLIB に送信します。");
+        enable.textContent = consent?.needsReconfirmation === true ? "送信内容を確認する" : "歌詞を有効にする";
         enable.hidden = false;
         return;
       }
+      enable.textContent = "歌詞を有効にする";
       const result = await request({ type: "lyrics-get" });
       if (destroyed || token !== revision) return;
       view.show(result?.status === "ready" ? result.lyrics : undefined,
