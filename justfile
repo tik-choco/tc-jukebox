@@ -1,4 +1,4 @@
-set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
+set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
 npm := if os() == "windows" { "npm.cmd" } else { "npm" }
 
