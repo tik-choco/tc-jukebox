@@ -38,6 +38,32 @@ describe("smart playlist rules", () => {
     expect(ids(rules)).toEqual([library[0].track.id]);
     expect(ids(rules, { mode: "or" })).toEqual([library[2].track.id, library[0].track.id]);
   });
+  it("resolves aliases on both sides without changing stored rules or track tags", () => {
+    const songs = ["lofi", "lo-fi", "rnb", "r&b", "post-rock", "post rock"].map((tag, index) => ({
+      ...library[0], track: { ...song(index + 20), tags: [tag] },
+    }));
+    for (const value of ["lofi", "lo-fi"]) {
+      const list = playlist([{ field: "tag", value }]);
+      expect(resolveSmartPlaylist(list, songs, now)).toEqual(songs.slice(0, 2).map(entry => entry.track));
+      expect(list.definition.rules[0].value).toBe(value);
+    }
+    expect(resolveSmartPlaylist(playlist([{ field: "tagNot", value: "rnb" }]), songs, now))
+      .toEqual([songs[0], songs[1], songs[4], songs[5]].map(entry => entry.track));
+    expect(resolveSmartPlaylist(playlist([{ field: "tag", value: "post-rock" }]), songs, now))
+      .toEqual(songs.slice(4).map(entry => entry.track));
+    expect(songs.map(entry => entry.track.tags[0])).toEqual(["lofi", "lo-fi", "rnb", "r&b", "post-rock", "post rock"]);
+  });
+  it("keeps literal Latin substrings without using parent links or Japanese substrings", () => {
+    const songs = ["rock", "post-rock", "techno", "ブロック", "Custom Mood"].map((tag, index) => ({
+      ...library[0], track: { ...song(index + 20), tags: [tag] },
+    }));
+    const withTag = (value: string) => resolveSmartPlaylist(playlist([{ field: "tag", value }]), songs, now);
+    expect(withTag("ロック")).toEqual([songs[0].track, songs[1].track]);
+    expect(withTag("electronic")).toEqual([]);
+    expect(withTag("ブロ")).toEqual([]);
+    expect(withTag("ぶろっく")).toEqual([songs[3].track]);
+    expect(withTag("mood")).toEqual([songs[4].track]);
+  });
   it("orders by added time and plays and caps the selection", () => {
     const rules: SmartRule[] = [{ field: "playsMin", value: 0 }];
     expect(ids(rules, { sort: "added-asc", limit: 1 })).toEqual([library[1].track.id]);

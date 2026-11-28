@@ -13,6 +13,16 @@ const candidates = buildMixCandidates(members);
 const response = (order: unknown, title = "Mix") => JSON.stringify({ title, description: "Together", order });
 
 describe("friend mix AI validation", () => {
+  it("sends canonical member and candidate tags while preserving unknown labels", () => {
+    const tags = ["lofi", "lo-fi", "rnb", "R&B/Soul", "Custom/Mood"];
+    const listeners = [{ ...members[0], library: [{ ...members[0].library[0],
+      track: { ...members[0].library[0].track, tags: [...tags] } }] }];
+    const prompt = buildMixPrompt(buildMixCandidates(listeners), listeners, 1);
+    const payload = JSON.parse(prompt.slice(prompt.indexOf('{"count"')));
+    expect(payload.members[0][1]).toEqual(["Custom/Mood", "lo-fi", "r&b", "soul"]);
+    expect(payload.candidates[0][3]).toEqual(["lo-fi", "r&b", "soul", "Custom/Mood"]);
+    expect(listeners[0].library[0].track.tags).toEqual(tags);
+  });
   it.each([20, 30, 50])("repairs a full AI proposal of %i songs from one owner and artist", count => {
     const listeners = ["self", "dummy-friend-a", "dummy-friend-b"].map((id, owner) => ({
       id, name: `Listener ${owner}`, library: Array.from({ length: count }, (_, index) => ({

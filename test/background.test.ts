@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PEER_TTL_MS } from "../src/core/constants";
+import { PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import { tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
@@ -825,6 +825,19 @@ it("runs AI after keyless metadata, retries malformed JSON once, and reuses the 
   expect(request).toHaveBeenCalledTimes(2);
 });
 
+it("resolves old cached AI tags when adding them to a track", async () => {
+  const request = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", request);
+  const stored = { checkedAt: 123, tags: ["lofi", "rnb", "lo-fi"] };
+  const { data } = await startBackground({
+    settings: aiHttpSettings, library: [eligibleEntry], aiTagCache: { "ta:artist|track": stored },
+  });
+  await vi.waitFor(() => expect(data.library?.[0].aiCheckedAt).toBe(123));
+  expect(data.library?.[0].track.tags).toEqual(["rock", "lo-fi", "r&b"]);
+  expect(data.aiTagCache?.["ta:artist|track"]).toEqual(stored);
+  expect(request).not.toHaveBeenCalled();
+});
+
 it("adopts an iTunes name only when the original video supports the proposal", async () => {
   const raw = { ...youtubeTrack, artist: "Dummy Singer", title: "Dummy Song (Audio)" };
   const other = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Another Track" };
@@ -1152,9 +1165,45 @@ it("adds dashboard and overlay oEmbed results alongside writes made while fetchi
   ]);
 });
 
+it.each([undefined, 1, 999])("clears saved GLOBAL profiles from protocol %s at startup while preserving library and friends", async peersProtocol => {
+  const friendState = emptyFriendState();
+  const { data } = await startBackground({
+    library: [libraryEntry], friendState, peersProtocol,
+    peers: { "dummy-old-peer": { id: "dummy-old-peer", name: "dummy", nearby: true, lastSeen: Date.now(),
+      profile: tasteProfile([]), tracks: [{ track: youtubeTrack, rating: 1 }] } },
+    onlinePeerIds: ["dummy-old-peer"],
+    recommendations: [{ track: youtubeTrack, score: 1, likedBy: 1, reasons: ["dummy"] }],
+  });
+  expect(data.peers).toEqual({});
+  expect(data.peersProtocol).toBe(PROTOCOL_VERSION);
+  expect(data.onlinePeerIds).toEqual([]);
+  expect(data.recommendations).toEqual([]);
+  expect(data.library).toEqual([libraryEntry]);
+  expect(data.friendState).toEqual(friendState);
+});
+
+it("stamps newly received GLOBAL peers after migration and retains them at the next startup", async () => {
+  const { chrome, data } = await startBackground({ peersProtocol: undefined });
+  chrome.runtime.onMessage.emit({ target: "background", type: "peer-hello", id: "dummy-new-peer",
+    profile: tasteProfile([libraryEntry]), rev: 1, count: 1 },
+  { id: "test", url: chrome.runtime.getURL("offscreen.html") }, () => {});
+  await vi.waitFor(() => expect(data.peers?.["dummy-new-peer"]).toBeDefined());
+  const peer = structuredClone(data.peers?.["dummy-new-peer"]);
+  expect(chrome.storage.local.set).toHaveBeenCalledWith(expect.objectContaining({
+    peers: { "dummy-new-peer": peer }, peersProtocol: PROTOCOL_VERSION,
+  }));
+  vi.clearAllTimers();
+  vi.resetModules();
+  const restarted = await startBackground(data);
+  expect(restarted.data.peers?.["dummy-new-peer"]).toMatchObject({ id: peer?.id, profile: peer?.profile });
+  expect(restarted.chrome.storage.local.set.mock.calls.filter(([patch]) =>
+    patch.peersProtocol !== undefined && Object.keys(patch.peers ?? {}).length === 0)).toHaveLength(0);
+});
+
 it("reuses a recurring alarm and prunes seven-day-old peers and their recommendations on its tick", async () => {
   const now = Date.now();
   const { chrome, data } = await startBackground({
+    peersProtocol: PROTOCOL_VERSION,
     peers: {
       old: {
         id: "old", name: "Old", nearby: true, lastSeen: now - PEER_TTL_MS + 60 * 60_000,
@@ -2013,7 +2062,7 @@ it("migrates all legacy sharing flags to false once and retains later explicit s
 
 it("anonymizes cached and incoming peer names and cached recommendation reasons", async () => {
   const oldPeer = { id: "dummy-peer", name: "Old Display Name", profile: tasteProfile([libraryEntry]), tracks: [{ track: youtubeTrack, rating: 1 }], lastSeen: Date.now(), nearby: true };
-  const { chrome, data } = await startBackground({ migrations: undefined, peers: { [oldPeer.id]: oldPeer }, recommendations: [{ track: youtubeTrack, score: 1, likedBy: 1, reasons: ["Old Display Name"] }] });
+  const { chrome, data } = await startBackground({ migrations: undefined, peersProtocol: PROTOCOL_VERSION, peers: { [oldPeer.id]: oldPeer }, recommendations: [{ track: youtubeTrack, score: 1, likedBy: 1, reasons: ["Old Display Name"] }] });
   expect(data.peers?.[oldPeer.id].name).toBe("匿名のリスナー dummy-pe");
   expect(JSON.stringify(data.recommendations)).not.toContain("Old Display Name");
   chrome.runtime.onMessage.emit({ target: "background", type: "peer-hello", id: "another-peer", name: "Ignored Name", profile: oldPeer.profile, rev: 1, count: 1 } as OffscreenEvent,

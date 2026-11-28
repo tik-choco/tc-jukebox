@@ -1,7 +1,7 @@
 import { acquireExtraRoom } from "@tik-choco/mistseed";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
-import { FEATURE_DIM, JUKEBOX_ROOM_ID, PEER_TTL_MS } from "../src/core/constants";
+import { FEATURE_DIM, JUKEBOX_ROOM_ID, PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
 import type { FriendOffscreenRequest, OffscreenEvent, PublishMessage } from "../src/shared/messages";
 import { OffscreenHost, retryDelay } from "../src/offscreen/host";
 import { deadline } from "../src/offscreen/host";
@@ -14,7 +14,7 @@ const published: PublishMessage = {
   profile: { vector: Array(FEATURE_DIM).fill(0), position: [0.2, -0.3, 0.4] },
   tracks: [{ track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "曲", artist: "歌手", tags: ["rock"] }, rating: 1 }],
 };
-const hello = (rev = 5) => JSON.stringify({ t: "hello", v: 1, name: "相手", profile: published.profile, rev, count: 1 });
+const hello = (rev = 5) => JSON.stringify({ t: "hello", v: PROTOCOL_VERSION, name: "相手", profile: published.profile, rev, count: 1 });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -37,7 +37,7 @@ describe("offscreen のプロトコル", () => {
     host.publish({ ...published, global: undefined });
     host.receive("peer", hello());
     host.publish({ ...published, global: "off" });
-    host.receive("peer", JSON.stringify({ t: "list-req", v: 1 }));
+    host.receive("peer", JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION }));
     expect(send).not.toHaveBeenCalled();
     expect(position).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
@@ -51,8 +51,8 @@ describe("offscreen のプロトコル", () => {
     host.publish({ ...published, global: "receive" });
     host.hello("peer");
     host.receive("peer", hello());
-    host.receive("peer", JSON.stringify({ t: "list-req", v: 1 }));
-    host.receive("peer", JSON.stringify({ t: "list", v: 1, rev: 5, tracks: published.tracks }));
+    host.receive("peer", JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION }));
+    host.receive("peer", JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: published.tracks }));
     expect(send.mock.calls.map(([, payload]) => JSON.parse(payload).t)).toEqual(["list-req"]);
     expect(position).not.toHaveBeenCalled();
     expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ type: "peer-list", tracks: published.tracks }));
@@ -61,7 +61,7 @@ describe("offscreen のプロトコル", () => {
     position.mockClear();
     host.publish({ ...published, global: "receive" });
     host.hello();
-    host.receive("another-peer", JSON.stringify({ t: "list-req", v: 1 }));
+    host.receive("another-peer", JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION }));
     expect(send).not.toHaveBeenCalled();
     expect(position).not.toHaveBeenCalled();
   });
@@ -69,7 +69,7 @@ describe("offscreen のプロトコル", () => {
     let now = 0;
     const send = vi.fn();
     const host = new ProtocolHost({ sendMessage: send, updatePosition: vi.fn() }, vi.fn(), () => now);
-    const request = JSON.stringify({ t: "list-req", v: 1 });
+    const request = JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION });
     host.publish(published);
     send.mockClear();
     host.receive("peer", request);
@@ -88,7 +88,7 @@ describe("offscreen のプロトコル", () => {
   it("共有版が変われば 30 秒以内でもすぐに list を返信する", () => {
     const send = vi.fn();
     const host = new ProtocolHost({ sendMessage: send, updatePosition: vi.fn() }, vi.fn(), () => 0);
-    const request = JSON.stringify({ t: "list-req", v: 1 });
+    const request = JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION });
     host.publish(published);
     host.receive("peer", request);
     host.publish({ ...published, rev: published.rev + 1 });
@@ -107,7 +107,7 @@ describe("offscreen のプロトコル", () => {
     const host = new ProtocolHost({ sendMessage: send, updatePosition: vi.fn() }, vi.fn());
     host.publish({ ...published, tracks });
     const advertised = JSON.parse(send.mock.calls[0][1]);
-    host.receive("peer", JSON.stringify({ t: "list-req", v: 1 }));
+    host.receive("peer", JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION }));
     const wire = send.mock.calls[1][1];
     const list = JSON.parse(wire);
     expect(new TextEncoder().encode(wire).byteLength).toBeLessThanOrEqual(65536);
@@ -146,7 +146,7 @@ describe("offscreen のプロトコル", () => {
     const host = new ProtocolHost({ sendMessage: send, updatePosition: vi.fn() }, notify, () => now);
     host.publish(published);
     host.receive("peer", hello());
-    host.receive("peer", JSON.stringify({ t: "list", v: 1, rev: 5, tracks: published.tracks }));
+    host.receive("peer", JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: published.tracks }));
     send.mockClear();
     host.receive("peer", hello());
     expect(send).not.toHaveBeenCalled();
@@ -163,10 +163,10 @@ describe("offscreen のプロトコル", () => {
     host.publish(published);
     host.receive("peer", "not json");
     host.receive("peer", JSON.stringify({ t: "hello", v: 999 }));
-    host.receive("peer", JSON.stringify({ t: "list", v: 1, rev: 5, tracks: published.tracks }));
+    host.receive("peer", JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: published.tracks }));
     expect(notify).not.toHaveBeenCalled();
     host.receive("peer", hello());
-    host.receive("peer", JSON.stringify({ t: "list", v: 1, rev: 5, tracks: [
+    host.receive("peer", JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: [
       { track: { ...published.tracks[0].track, artwork: "https://evil.example/image" }, rating: 9 },
     ] }));
     expect(notify.mock.calls.at(-1)?.[0].tracks[0]).toMatchObject({ rating: 1, track: { artwork: undefined } });
@@ -231,7 +231,7 @@ describe("offscreen の接続管理", () => {
     const host = new OffscreenHost(node, vi.fn(), rooms);
     host.publish(published);
     await host.start();
-    const request = JSON.stringify({ t: "list-req", v: 1 });
+    const request = JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION });
     const replies = () => vi.mocked(node.sendMessage).mock.calls.filter(([, wire]) => JSON.parse(wire).t === "list");
     emit(EVENT_RAW, "peer", request);
     emit(EVENT_RAW, "other-peer", request);

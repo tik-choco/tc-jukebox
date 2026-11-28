@@ -593,7 +593,7 @@ async function publishFriends(force = false): Promise<void> {
 }
 
 async function initialize(): Promise<void> {
-  local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true });
+  local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true, migratePeers: true });
   await globalAiCatalog.initialize();
   await writeLocal({ spotifyAuth: local.spotifyAuth });
   const spotifySession = await chrome.storage.session.get<{ spotifyError?: string }>(["spotifyError"]);

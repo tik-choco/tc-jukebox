@@ -1,4 +1,4 @@
-import { normalizeTag } from "../core/features";
+import { canonicalTagNames } from "../core/tag-vocabulary";
 import { trackKeys } from "../core/recommender";
 import type { Track } from "../core/types";
 import type { FriendTrack } from "./friends";
@@ -79,8 +79,8 @@ export function mixTopTags(member: MixMember): string[] {
   const tags = new Map<string, number>();
   for (const entry of member.library) {
     if (entry.disliked || entry.friendHidden) continue;
-    for (const raw of entry.track.tags) {
-      const tag = normalizeTag(raw);
+    const canonical = new Set(entry.track.tags.flatMap(canonicalTagNames));
+    for (const tag of canonical) {
       tags.set(tag, (tags.get(tag) ?? 0) + (entry.liked ? 2 : 1));
     }
   }

@@ -5,6 +5,7 @@ import type { AiCachedTags, AiEnrichment, AiMessage, AiNameProposal, AiSettings 
 import { requestAiHttp } from "../shared/ai-http";
 import {
   aiBatches, aiCacheKey, buildTaggingMessages, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
+  resolveAiTags,
 } from "../shared/ai-tagging";
 import type { AiTagResult } from "../shared/ai-tagging";
 import type { AiRoomCancel, AiRoomReply, AiRoomRequest } from "../shared/messages";
@@ -195,7 +196,7 @@ export function createAiQueue(deps: QueueDeps) {
           const after = aiCacheKey({ ...current.track, ...name });
           const cached = before ? data().aiTagCache?.[before] : undefined;
           if (after && after !== before && cached && !data().aiTagCache?.[after]) {
-            await cacheTags(after, { checkedAt: cached.checkedAt, tags: cached.tags });
+            await cacheTags(after, { checkedAt: cached.checkedAt, tags: resolveAiTags(cached.tags) });
           }
         }
         await deps.apply(current, { nameCheckedAt: now, name });
@@ -216,8 +217,9 @@ export function createAiQueue(deps: QueueDeps) {
         if (!current) continue;
         const key = aiCacheKey(current.track);
         const cached = key ? data().aiTagCache?.[key] : undefined;
-        if (cached && (!current.aiTitleFallback || cached.nameProposal !== undefined)) await deps.apply(current, cached);
-        else batch.push(current);
+        if (cached && (!current.aiTitleFallback || cached.nameProposal !== undefined)) {
+          await deps.apply(current, { ...cached, tags: resolveAiTags(cached.tags) });
+        } else batch.push(current);
       }
       return batch;
     });

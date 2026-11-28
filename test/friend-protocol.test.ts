@@ -119,6 +119,15 @@ describe("DID proof と招待 HMAC", () => {
 });
 
 describe("フレンド専用ワイヤ境界", () => {
+  it("receives track data without accepting remote taste vectors or positions", () => {
+    const decoded = decodeFriendMessage({ t: "lib", v: 1, rev: 2, tracks: [track()],
+      profile: { vector: [1], position: [1, 1, 1] }, vector: [1], position: [1, 1, 1] });
+    expect(decoded).toEqual({ t: "lib", v: 1, rev: 2, tracks: [track()] });
+    expect(decoded).not.toHaveProperty("profile");
+    expect(decoded).not.toHaveProperty("vector");
+    expect(decoded).not.toHaveProperty("position");
+  });
+
   it("申請の受領・承認・拒否に proof を要求し、各メッセージの型を復元する", async () => {
     const proof = await signFriendProof(alice, "dummy-room", "dummy-peer");
     const messages: FriendMessage[] = [

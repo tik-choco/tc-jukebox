@@ -56,6 +56,14 @@ it("builds an editable preference suggestion locally without a request", async (
   const library = [{ track: { id: "dummy", title: "dummy", artist: "", tags: ["chill", "jazz"] }, liked: true, disliked: false, plays: 0, skips: 0, addedAt: 1, shared: false }];
   expect(aiSongPreferencePrompt(library)).toContain("chill、jazz");
   expect(aiSongPreferencePrompt(library).length).toBeLessThanOrEqual(500);
+  const aliases = ["lofi", "lo-fi", "rnb"].map((tag, index) => ({ ...library[0],
+    track: { ...library[0].track, id: `dummy-alias-${index}`, tags: [tag] } }));
+  expect(aiSongPreferencePrompt(aliases)).toContain("好きなタグは lo-fi、r&b です。");
+  expect(aliases[0].track.tags).toEqual(["lofi"]);
+  const duplicate = [{ ...library[0], track: { ...library[0].track, tags: ["lofi", "lo-fi", "jazz", "Custom Mood", "constructor"] } }];
+  expect(aiSongPreferencePrompt(duplicate)).toContain("好きなタグは constructor、Custom Mood、jazz、lo-fi です。");
+  const compound = [{ ...library[0], track: { ...library[0].track, tags: ["R&B/Soul", "rnb", "Custom/Mood"] } }];
+  expect(aiSongPreferencePrompt(compound)).toContain("好きなタグは Custom/Mood、r&b、soul です。");
 });
 
 it("confirms the exact submitted prompt, shows progress, and allows cancelling", async () => {

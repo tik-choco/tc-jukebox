@@ -1,4 +1,5 @@
 import { entryWeight, tasteProfile } from "../core/features";
+import { canonicalTagNames } from "../core/tag-vocabulary";
 import type { LibraryEntry } from "../core/types";
 
 /** Build an editable suggestion entirely on this device. */
@@ -7,7 +8,10 @@ export function aiSongPreferencePrompt(library: readonly LibraryEntry[]): string
   for (const entry of library) {
     const weight = entryWeight(entry);
     if (weight <= 0) continue;
-    for (const tag of entry.track.tags) scores.set(tag, (scores.get(tag) ?? 0) + weight);
+    const canonical = new Set(entry.track.tags.flatMap(canonicalTagNames));
+    for (const tag of canonical) {
+      scores.set(tag, (scores.get(tag) ?? 0) + weight);
+    }
   }
   const tags = [...scores].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5).map(([tag]) => tag);
   const position = tasteProfile(library).position;

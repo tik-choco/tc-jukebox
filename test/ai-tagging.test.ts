@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { LibraryEntry } from "../src/core/types";
-import { aiBatches, aiCacheKey, AI_RESPONSE_LIMIT, buildTaggingMessages, extractAiJson, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest } from "../src/shared/ai-tagging";
+import { normalizeTag } from "../src/core/features";
+import { TAG_CANONICAL_NAMES } from "../src/core/tag-vocabulary";
+import { aiBatches, aiCacheKey, AI_RESPONSE_LIMIT, buildTaggingMessages, extractAiJson, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest, resolveAiTags } from "../src/shared/ai-tagging";
+import { LEGACY_GENRE_POSITIONS } from "./fixtures/legacy-genre-positions";
 
 function entry(tags: string[] = [], fields: Partial<LibraryEntry> = {}): LibraryEntry {
   return { track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", artist: "Dummy Artist", title: "Dummy Song", tags },
@@ -28,11 +31,22 @@ describe("AI output parsing", () => {
   });
   it("normalizes aliases, discards untrusted tags, and keeps at most five", () => {
     const tags = [null, 5, "__proto__", "constructor", "unknown", "invented rock tag", "JPOP", "j-pop", "アニソン", "rock", "upbeat", "dance", "happy"];
-    expect(parseTaggingResponse(JSON.stringify({ tracks: [{ i: 0, tags }] }), 1)).toEqual([{ i: 0, tags: ["j-pop", "anisong", "rock", "upbeat", "dance"] }]);
+    expect(parseTaggingResponse(JSON.stringify({ tracks: [{ i: 0, tags }] }), 1)).toEqual([{ i: 0, tags: ["rock", "j-pop", "anisong", "upbeat", "dance"] }]);
   });
   it("bounds optional title suggestions and requires artist and title together", () => {
     expect(parseTaggingResponse(JSON.stringify({ tracks: [{ i: 0, tags: [], artist: "x".repeat(121), title: "Song" }] }), 1)).toEqual([{ i: 0, tags: [] }]);
     expect(parseTaggingResponse(JSON.stringify({ tracks: [{ i: 0, tags: [], title: "Song" }] }), 1)).toEqual([{ i: 0, tags: [] }]);
+  });
+  it("accepts vocabulary aliases and partial matches as canonical names", () => {
+    const tags = ["lofi", "lo-fi", "rnb", "r&b", "post-rock", "synth-pop", "invented rock tag"];
+    expect(parseTaggingResponse(JSON.stringify({ tracks: [{ i: 0, tags }] }), 1)[0].tags)
+      .toEqual(["lo-fi", "r&b", "post rock", "synthpop", "rock"]);
+  });
+  it("resolves compound responses and excludes inherited parents and Japanese substrings", () => {
+    expect(resolveAiTags(["Hip-Hop/Rap", "r&b/soul", "singer/songwriter"]))
+      .toEqual(["hip hop", "rap", "r&b", "soul", "singer-songwriter"]);
+    expect(resolveAiTags(["deep house"])).toEqual(["deep house"]);
+    expect(resolveAiTags(["ブロック", "日本語ロック日本語"])).toEqual([]);
   });
 });
 
@@ -43,12 +57,42 @@ describe("AI work selection", () => {
     expect(needsAiTagging(entry(["unknown", "misc", "dummy"]))).toBe(true);
     expect(needsAiTagging(entry(["constructor", "__proto__", "dummy"]))).toBe(true);
     expect(needsAiTagging(entry(["rock", "upbeat", "happy"]))).toBe(false);
+    expect(needsAiTagging(entry(["japanese city pop", "misc", "dummy"]))).toBe(false);
     expect(needsAiTagging(entry([], { aiCheckedAt: 0 }))).toBe(false);
   });
   it("splits selected tracks into batches of ten", () => {
     const entries = Array.from({ length: 23 }, () => entry());
     expect(aiBatches([...entries, entry([], { aiCheckedAt: 1 })]).map(batch => batch.length)).toEqual([10, 10, 3]);
     expect(aiBatches([])).toEqual([]);
+  });
+  it("retains every old lexicon exact and word-boundary match as known", () => {
+    const legacyNames = Object.keys(LEGACY_GENRE_POSITIONS);
+    expect(legacyNames).toHaveLength(94);
+    // Frozen legacy boundary rule. Japanese aliases were exact-normalized before lookup.
+    const legacyKnown = (tag: string) => {
+      const normalized = normalizeTag(tag);
+      return legacyNames.some(name => {
+        let offset = normalized.indexOf(name);
+        while (offset >= 0) {
+          const before = normalized[offset - 1] ?? "";
+          const after = normalized[offset + name.length] ?? "";
+          if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+          offset = normalized.indexOf(name, offset + 1);
+        }
+        return false;
+      });
+    };
+    for (const name of legacyNames) {
+      for (const tag of [name, `dummy ${name} extra`, `dummy.${name}!extra`, `和文${name}和文`, `'${name}'`, `plain'${name}'end`, `x&${name}&y`]) {
+        expect(legacyKnown(tag), tag).toBe(true);
+        expect(needsAiTagging(entry([tag, "unknown-a", "unknown-b"])), tag).toBe(false);
+        expect(resolveAiTags([tag]).length, tag).toBeGreaterThan(0);
+      }
+    }
+  });
+  it("uses the same known-tag resolution for work selection and responses", () => {
+    for (const tag of ["lofi", "japanese city pop", "Hip-Hop/Rap", "r&b/soul", "singer/songwriter", "ブロック", "日本語ロック日本語", "unknown"])
+      expect(needsAiTagging(entry([tag, "unknown-a", "unknown-b"])), tag).toBe(resolveAiTags([tag]).length === 0);
   });
   it("uses recommender title-artist keys", () => {
     const song = entry().track;
@@ -58,6 +102,12 @@ describe("AI work selection", () => {
   it("sends only song metadata and a title-fallback flag", () => {
     const messages = buildTaggingMessages([entry([], { aiTitleFallback: true }), entry(["rock"])]);
     expect(messages[0].content).toContain('"j-pop"');
+    const vocabulary = messages[0].content.split("\n").map(line => {
+      try { return JSON.parse(line); } catch { return undefined; }
+    }).find(Array.isArray);
+    expect(vocabulary).toEqual(TAG_CANONICAL_NAMES);
+    expect(vocabulary).not.toContain("lofi");
+    expect(vocabulary).not.toContain("rnb");
     expect(JSON.parse(messages[1].content)).toEqual({ tracks: [
       { i: 0, artist: "Dummy Artist", title: "Dummy Song", tags: [], resolveTitle: true },
       { i: 1, artist: "Dummy Artist", title: "Dummy Song", tags: ["rock"], resolveTitle: false },

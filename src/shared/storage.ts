@@ -1,4 +1,5 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
+import { PROTOCOL_VERSION } from "../core/constants";
 import { recommend } from "../core/recommender";
 import type { FriendStatus, NetworkStatus, PlaySource } from "./messages";
 import { defaultAiSettings, parseAiSettings } from "./ai-config";
@@ -70,6 +71,8 @@ export interface LocalData {
   settingsUpdatedAt?: number;
   pendingNowPlayingEventId?: string;
   peers: Record<string, PeerState>;
+  /** Version of every cached GLOBAL profile, also marking completion of the unversioned-peer migration. */
+  peersProtocol?: number;
   recommendations: Recommendation[];
   settings: Settings;
   overlayVisibilityTokens: Record<string, string>;
@@ -199,7 +202,7 @@ function readOverlayHiddenSites(value: unknown): string[] {
   return [...sites];
 }
 
-export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false } = {}): Promise<LocalData> {
+export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false, migratePeers = false } = {}): Promise<LocalData> {
   const { overlayUi, ...stored } = await chrome.storage.local.get<Partial<LocalData>>();
   const consent = currentConsent(stored.consent);
   const globalEnabled = consent !== undefined && consent.global !== "off";
@@ -216,8 +219,13 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     if (stored.overlayUiDefault === undefined) await chrome.storage.local.set({ overlayUiDefault });
     await chrome.storage.local.remove(["overlayUi"]);
   }
-  const peers = Object.fromEntries(Object.entries(stored.peers ?? {}).map(([id, peer]) => [id, { ...peer, name: anonymousPeerName(id) }]));
-  const hasLegacyNames = Object.entries(stored.peers ?? {}).some(([id, peer]) => peer.name !== peers[id].name);
+  const peersCompatible = stored.peersProtocol === PROTOCOL_VERSION;
+  const cachedPeers = peersCompatible ? stored.peers ?? {} : {};
+  const peers = Object.fromEntries(Object.entries(cachedPeers).map(([id, peer]) => [id, { ...peer, name: anonymousPeerName(id) }]));
+  const hasLegacyNames = Object.entries(cachedPeers).some(([id, peer]) => peer.name !== peers[id].name);
+  if (migratePeers && !peersCompatible) {
+    await chrome.storage.local.set({ peers: {}, peersProtocol: PROTOCOL_VERSION, recommendations: [], onlinePeerIds: [] });
+  }
   const legacySettings = (stored.settings ?? {}) as Partial<Settings> & { inPagePlayback?: unknown; openPlayerInForeground?: unknown };
   const { inPagePlayback: _inPagePlayback, openPlayerInForeground: _openPlayerInForeground, ...savedSettings } = legacySettings;
   let ai = defaultAiSettings;
@@ -248,7 +256,8 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     overlayUiDefault,
     consent,
     peers: globalEnabled ? peers : {},
-    onlinePeerIds: globalEnabled ? stored.onlinePeerIds ?? [] : [],
+    peersProtocol: PROTOCOL_VERSION,
+    onlinePeerIds: globalEnabled && peersCompatible ? stored.onlinePeerIds ?? [] : [],
     network: globalEnabled ? stored.network ?? "offline" : "offline",
     friendState: stored.friendState ?? emptyFriendState(),
     mixStore,
@@ -259,7 +268,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     smartPlaylistsV1,
     playlistReadErrors: Object.keys(playlistReadErrors).length ? playlistReadErrors : undefined,
     aiSongs: readAiSongs(stored.aiSongs),
-    recommendations: !globalEnabled ? [] : hasLegacyNames
+    recommendations: !globalEnabled || !peersCompatible ? [] : hasLegacyNames
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
     settings,
     overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},
@@ -280,6 +289,7 @@ export async function writeLocal(patch: Partial<LocalData>): Promise<void> {
   }
   const entries = Object.entries(patch).filter(([key]) => key !== "playlistReadErrors");
   const values = Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+  if (patch.peers !== undefined) values.peersProtocol = PROTOCOL_VERSION;
   const removed = entries.filter(([, value]) => value === undefined).map(([key]) => key);
   if (Object.keys(values).length) await chrome.storage.local.set(values);
   if (removed.length) await chrome.storage.local.remove(removed);

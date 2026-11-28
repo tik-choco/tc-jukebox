@@ -1,3 +1,4 @@
+import { canonicalTagNames } from "../core/tag-vocabulary";
 import { mixTopTags } from "./mix-selection";
 import type { MixCandidate, MixMember } from "./mix-selection";
 
@@ -17,6 +18,8 @@ export function buildMixPrompt(candidates: readonly MixCandidate[], members: rea
     + 'Each owner is a zero-based index into members, identifying that member display name.\n';
   let prompt = "";
   const membersWithTags = members.map(member => ({ name: member.name, tags: mixTopTags(member) }));
+  const candidateTags = candidates.map(candidate =>
+    [...new Set(candidate.track.tags.flatMap(canonicalTagNames))]);
   for (const scale of [1, 0.5, 0.25, 0.1, 0.04, 0.02, 0.01]) {
     const field = (value: string, max: number, min = 2) => cleanMixText(value, Math.max(min, Math.floor(max * scale)), true);
     const payload = {
@@ -25,7 +28,7 @@ export function buildMixPrompt(candidates: readonly MixCandidate[], members: rea
         member.tags.slice(0, Math.ceil(6 * scale)).map(tag => field(tag, 40))]),
       candidates: candidates.map((candidate, index) => [index + 1,
         field(candidate.track.title, 160), field(candidate.track.artist, 100),
-        candidate.track.tags.slice(0, Math.ceil(12 * scale)).map(tag => field(tag, 40)),
+        candidateTags[index].slice(0, Math.ceil(12 * scale)).map(tag => field(tag, 40)),
         candidate.owners.map(id => memberIndices.get(id)).filter(index => index !== undefined),
       ]),
     };

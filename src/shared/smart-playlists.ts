@@ -1,4 +1,5 @@
 import type { LibraryEntry, Track } from "../core/types";
+import { resolveTag } from "../core/tag-vocabulary";
 import { mergePlaylists, prunePlaylistTombstones } from "./playlists";
 import type { PlaylistStore } from "./playlists";
 import { normalizeMusicSearch, trackOrigin } from "./music-search";
@@ -46,11 +47,19 @@ export function pruneSmartPlaylists(store: SmartPlaylistStore, now = Date.now())
 }
 
 const normalize = normalizeMusicSearch;
+function tagValue(raw: string): string {
+  return normalize(resolveTag(raw).canonical ?? raw);
+}
+const japanese = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+function tagMatches(raw: string, condition: string): boolean {
+  const tag = tagValue(raw);
+  return japanese.test(condition) || japanese.test(tag) ? tag === condition : tag.includes(condition);
+}
 function matches(entry: LibraryEntry, rule: SmartRule, now: number): boolean {
   const value = rule.value;
   switch (rule.field) {
-    case "tag": return entry.track.tags.some(tag => normalize(tag).includes(String(value)));
-    case "tagNot": return !entry.track.tags.some(tag => normalize(tag).includes(String(value)));
+    case "tag": return entry.track.tags.some(tag => tagMatches(tag, String(value)));
+    case "tagNot": return !entry.track.tags.some(tag => tagMatches(tag, String(value)));
     case "liked": return entry.liked === value;
     case "excludeDisliked": return value !== true || !entry.disliked;
     case "playsMin": return entry.plays >= Number(value);
@@ -68,7 +77,8 @@ function hash(value: string): number {
 }
 export function resolveSmartPlaylist(playlist: SmartPlaylist, library: readonly LibraryEntry[], now = Date.now()): Track[] {
   const { definition } = playlist;
-  const rules = definition.rules.map(rule => typeof rule.value === "string" ? { ...rule, value: normalize(rule.value) } : rule);
+  const rules = definition.rules.map(rule => typeof rule.value === "string"
+    ? { ...rule, value: rule.field === "tag" || rule.field === "tagNot" ? tagValue(rule.value) : normalize(rule.value) } : rule);
   const selected = library.filter(entry => definition.mode === "and"
     ? rules.every(rule => matches(entry, rule, now)) : rules.some(rule => matches(entry, rule, now)));
   const hashes = definition.sort === "random" ? new Map(selected.map(entry => [entry, hash(`${playlist.id}:${entry.track.id}`)])) : undefined;

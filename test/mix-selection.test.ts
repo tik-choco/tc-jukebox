@@ -13,6 +13,22 @@ const candidate = (id: string, artist: string, tags: string[]): MixCandidate => 
 });
 
 describe("friend mix candidates", () => {
+  it("combines alias votes under canonical top tags", () => {
+    const listener = member("dummy-listener", [track("dummy-a", "A", ["lofi"]),
+      track("dummy-b", "B", ["lo-fi"]), track("dummy-c", "C", ["jazz"])]);
+    expect(mixTopTags(listener)).toEqual(["lo-fi", "jazz"]);
+    expect(listener.library[0].track.tags).toEqual(["lofi"]);
+  });
+  it("counts synonymous tags once per track and preserves unknown tag spelling", () => {
+    const listener = member("dummy-listener", [track("dummy-a", "A", ["lofi", "lo-fi"]),
+      track("dummy-b", "B", ["jazz"]), track("dummy-c", "C", ["Custom Mood", "constructor"])]);
+    expect(mixTopTags(listener)).toEqual(["constructor", "Custom Mood", "jazz", "lo-fi"]);
+  });
+  it("counts compound components and separate synonyms in the same buckets", () => {
+    const listener = member("dummy-listener", [track("dummy-a", "A", ["R&B/Soul", "rnb"]),
+      track("dummy-b", "B", ["soul", "Custom/Mood"])]);
+    expect(mixTopTags(listener)).toEqual(["soul", "Custom/Mood", "r&b"]);
+  });
   it("merges transitive cross-service aliases and preserves ownership, likes and tags", () => {
     const first = { ...track("dummy-a"), youtubeId: "dummy-video" };
     const bridge = { ...track("dummy-b", "Other", ["pop"]), youtubeId: "dummy-video", spotifyId: "dummy-song" };
