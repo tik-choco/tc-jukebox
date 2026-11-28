@@ -222,6 +222,65 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each(["tab", "panel"] as const)("persists the panel's %s playback target through the settings listener", async playbackTarget => {
+  const { chrome, data } = await startBackground({ settings: { ...defaultSettings, autoImport: true, playbackTarget: playbackTarget === "tab" ? "panel" : "tab" } });
+  const previous = structuredClone(data.settings);
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings: { playbackTarget } },
+    { id: "test", url: `${chrome.runtime.getURL("player.html")}?panel=1#settings` }, reply);
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
+  expect(data.settings).toEqual({ ...previous, playbackTarget });
+  expect(chrome.storage.local.set).toHaveBeenCalledWith(expect.objectContaining({ settings: data.settings }));
+});
+
+it.each([
+  undefined, null, {}, { playbackTarget: "unknown" }, { playbackTarget: true },
+  { playbackTarget: "panel", overlayEnabled: false }, { playbackTarget: "panel", ai: { mode: "none" } },
+  { playbackTarget: "panel", extra: undefined }, ["panel"],
+])("rejects invalid panel settings without saving (%j)", async settings => {
+  const { chrome, data } = await startBackground();
+  const previous = structuredClone(data.settings);
+  chrome.storage.local.set.mockClear();
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings } as DashboardRequest,
+    { id: "test", url: chrome.runtime.getURL("player.html") }, reply);
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: false, error: expect.any(String) }));
+  expect(data.settings).toEqual(previous);
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+});
+
+it("returns a panel storage failure and preserves the saved playback target", async () => {
+  const { chrome, data } = await startBackground();
+  chrome.storage.local.set.mockRejectedValueOnce(new Error("保存できませんでした。"));
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } },
+    { id: "test", url: chrome.runtime.getURL("player.html") }, reply);
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: false, error: "保存できませんでした。" }));
+  expect(data.settings.playbackTarget).toBe("tab");
+});
+
+it.each([
+  { id: "test", url: "https://example.test/player.html" },
+  { id: "other-extension", url: "chrome-extension://test/player.html" },
+  { id: "test", url: "chrome-extension://test/player.html.extra" },
+  { id: "test" },
+])("keeps ignoring settings updates from other senders (%j)", async sender => {
+  const { chrome, data, popup } = await startBackground();
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } }, sender, reply);
+  await popup({ type: "popup-state" });
+  expect(reply).not.toHaveBeenCalled();
+  expect(data.settings.playbackTarget).toBe("tab");
+});
+
+it("retains popup and dashboard settings updates for keys beyond the panel's target", async () => {
+  const { popup, dashboard, data } = await startBackground();
+  expect(await popup({ type: "settings-update", settings: { overlayEnabled: false } })).toEqual({ ok: true });
+  expect(data.settings.overlayEnabled).toBe(false);
+  expect(await dashboard({ type: "settings-update", settings: { displayName: "fixture name" } })).toEqual({ ok: true });
+  expect(data.settings.displayName).toBe("fixture name");
+});
+
 it("registers a side panel port without a tab or frame sender and stops on disconnect", async () => {
   const session: Record<string, unknown> = {};
   const { chrome, dashboard } = await startBackground({ library: [libraryEntry] }, {}, session);

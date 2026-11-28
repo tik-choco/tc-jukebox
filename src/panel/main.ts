@@ -3,7 +3,9 @@ import { createPanelEmbed } from "./embed";
 import { guardPanelVisibility } from "./visibility";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import { openPlaylistPicker } from "../shared/playlist-picker";
+import { createSnackbar } from "../shared/snackbar";
 import { playerTrackArtist } from "../shared/ai-songs";
+import { createPlaybackTarget } from "./playback-target";
 import "./style.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -53,8 +55,10 @@ const time = element("p", "0:00 / 0:00");
 const queueHeading = element("h2", "再生キュー");
 const queue = element("ol");
 queue.className = "queue";
-details.append(heading, consentNotice, title, artist, source, controls, seek, time, status, queueHeading, queue);
-app.append(video, sizeNotice, details);
+const playbackTarget = createPlaybackTarget(message => { status.textContent = message; });
+const completion = createSnackbar();
+details.append(heading, consentNotice, title, artist, source, controls, seek, time, status, playbackTarget, queueHeading, queue);
+app.append(video, sizeNotice, details, completion.element);
 let state: PlayerView | undefined;
 let queueSignature = "";
 let seeking = false;
@@ -84,14 +88,18 @@ function button(text: string, cmd: PlayerCommand) {
 }
 const previous = button("前へ", "prev");
 const toggle = button("▶ 再生", "toggle");
-toggle.className = "primary";
+toggle.className = "filled";
 const next = button("次へ", "next");
 const like = button("♡ いいね", "like");
 const playlistAdd = element("button", "＋ プレイリストに追加");
 playlistAdd.type = "button";
+playlistAdd.className = "tonal";
 playlistAdd.disabled = true;
 playlistAdd.addEventListener("click", () => {
-  if (state?.current && !state.preview) void openPlaylistPicker(app, [state.current.track], { notify: message => { status.textContent = message; } });
+  if (state?.current && !state.preview) void openPlaylistPicker(app, [state.current.track], { notify: (message, completed) => {
+    if (completed) completion.show(message);
+    else status.textContent = message;
+  } });
 });
 controls.append(playlistAdd);
 const noTrackHelp = "曲を選ぶとプレイリストへの追加と再生位置の変更ができます。";
@@ -104,6 +112,7 @@ const volume = createVolumeControl(command);
 controls.append(volume.element);
 const dashboard = element("button", "ライブラリを開く");
 dashboard.type = "button";
+dashboard.className = "text";
 dashboard.addEventListener("click", () => void chrome.runtime.openOptionsPage());
 controls.append(dashboard);
 seek.addEventListener("change", () => command("seek", Number(seek.value)));

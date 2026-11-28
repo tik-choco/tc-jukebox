@@ -20,7 +20,7 @@ beforeEach(async () => {
   const app = document.createElement("main");
   app.id = "app";
   document.body.append(app);
-  vi.stubGlobal("chrome", { runtime: {
+  vi.stubGlobal("chrome", { storage: { local: { get: vi.fn(async () => ({ settings: { playbackTarget: "tab" } })) }, onChanged: { addListener: vi.fn() } }, runtime: {
     connect: () => ({ postMessage, onMessage: { addListener: (listener: typeof receive) => { receive = listener; } }, onDisconnect: { addListener: vi.fn() } }),
     openOptionsPage: vi.fn(),
   } });
@@ -52,3 +52,4 @@ it("updates controls on every shared state message even when the queue is unchan
   expect(slider().value).toBe("95");
   expect(speaker().getAttribute("aria-pressed")).toBe("false");
 });
+

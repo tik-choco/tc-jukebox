@@ -1910,6 +1910,18 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (page === panelUrl && message.type === "settings-update") {
+    void run(async () => {
+      const settings = message.settings;
+      if (!settings || typeof settings !== "object" || Array.isArray(settings) || Object.keys(settings).length !== 1
+        || !Object.prototype.hasOwnProperty.call(settings, "playbackTarget")
+        || (settings.playbackTarget !== "tab" && settings.playbackTarget !== "panel")) {
+        throw new Error("再生方法を確認してください。");
+      }
+      await updateSettings({ playbackTarget: settings.playbackTarget });
+    }).then(() => reply({ ok: true }), error => reply(errorResult(error)));
+    return true;
+  }
   if (message.type === "global-ai-preview" || message.type === "global-ai-hide") {
     if (page !== dashboardUrl) return;
     void globalAiDashboard(message).then(reply, error => reply(errorResult(error)));

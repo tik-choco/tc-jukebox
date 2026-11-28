@@ -21,7 +21,7 @@ beforeEach(async () => {
   const app = document.createElement("main");
   app.id = "app";
   document.body.append(app);
-  vi.stubGlobal("chrome", { runtime: {
+  vi.stubGlobal("chrome", { storage: { local: { get: vi.fn(async () => ({ settings: { playbackTarget: "tab" } })) }, onChanged: { addListener: vi.fn() } }, runtime: {
     sendMessage,
     connect: () => ({ postMessage: vi.fn(), onMessage: { addListener: (listener: typeof receive) => { receive = listener; } }, onDisconnect: { addListener: vi.fn() } }),
     openOptionsPage: vi.fn(),
@@ -39,7 +39,7 @@ it("adds the panel current track through the playlist checklist", async () => {
   document.querySelector<HTMLInputElement>('.playlist-picker input[type="checkbox"]')!.click();
   await flush();
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "playlist-add", id: "dummy-list", tracks: [track] });
-  expect(document.querySelector(".status")?.textContent).toBe("プレイリストに追加しました。");
+  expect(document.querySelector(".snackbar[role=status]")?.textContent).toBe("プレイリストに追加しました。");
 });
 
 it("updates the playlist source even when the playback queue is unchanged", () => {
@@ -63,3 +63,4 @@ it("shows GLOBAL preview metadata and disables library-related controls", () => 
   expect(document.querySelector<HTMLElement>(".queue")?.hidden).toBe(true);
   expect(document.querySelector<HTMLInputElement>('input[aria-label="再生位置"]')?.disabled).toBe(false);
 });
+
