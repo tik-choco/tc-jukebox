@@ -1,0 +1,36 @@
+:root { color-scheme: dark; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #f2f2f5; background: #1c1c21; }
+* { box-sizing: border-box; }
+body { width: 320px; margin: 0; }
+main { padding: 16px; }
+h1 { margin: 0 0 14px; font-size: 17px; }
+h2 { margin: 18px 0 8px; font-size: 14px; }
+p { margin: 0; }
+button { appearance: none; border: 1px solid #454550; border-radius: 8px; padding: 8px 10px; background: #2b2b33; color: inherit; font: inherit; cursor: pointer; transition: background 120ms ease; }
+button:hover { background: #3a3a46; }
+button:disabled, input:disabled { opacity: .5; cursor: default; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid #b7a3ff; outline-offset: 3px; }
+button.primary { background: #b7a3ff; color: #201735; border-color: #b7a3ff; font-weight: 600; }
+button[aria-pressed="true"] { color: #b7a3ff; }
+.wide { width: 100%; }
+.track { display: flex; gap: 10px; align-items: center; }
+.art { flex: 0 0 52px; height: 52px; border-radius: 10px; background: linear-gradient(140deg, #b7a3ff, #67458a 48%, #222033); overflow: hidden; }
+.art img { width: 100%; height: 100%; object-fit: cover; }
+.metadata { min-width: 0; }
+.title { font-size: 15px; font-weight: 600; }
+.title, .artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artist, .hint, .site-name { color: #b8b8c4; }
+.controls { display: flex; justify-content: center; gap: 9px; margin: 12px 0; }
+.controls button { min-width: 40px; }
+.destinations { display: grid; gap: 7px; margin-top: 12px; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+legend { font-size: 12px; color: #b8b8c4; padding: 0; }
+.site-name { overflow-wrap: anywhere; margin-bottom: 5px; }
+.toggle-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-height: 38px; cursor: pointer; }
+.toggle-row span { min-width: 0; }
+.toggle-row input { flex: none; width: 17px; height: 17px; accent-color: #b7a3ff; cursor: pointer; }
+a { color: #b7a3ff; display: inline-block; margin-top: 12px; }
+.hint { font-size: 11px; line-height: 1.6; }
+.shortcuts { margin-top: 10px; border-top: 1px solid #3a3a44; padding-top: 10px; }
+.status { color: #edc7a1; margin-top: 8px; overflow-wrap: anywhere; }
+.status:empty { margin: 0; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

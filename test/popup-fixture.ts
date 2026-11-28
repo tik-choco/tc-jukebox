@@ -1,0 +1,57 @@
+import { vi } from "vitest";
+import type { PopupStateResult } from "../src/shared/messages";
+
+export async function popupFixture() {
+  vi.resetModules();
+  const { act } = await import("preact/test-utils");
+  const { render } = await import("preact");
+  const container = document.createElement("div");
+  container.id = "app";
+  document.body.append(container);
+  const data: Extract<PopupStateResult, { ok: true }> = {
+    ok: true, tabHidden: false,
+    state: { playing: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true },
+    settings: { overlayEnabled: true, overlayHiddenSites: [], inPagePlayback: "off", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
+  };
+  let update: () => void = () => undefined;
+  let storageChanged: (changes: object, area: string) => void = () => undefined;
+  const sendMessage = vi.fn(async (message: any) => {
+    if (message.type === "popup-state") return structuredClone(data);
+    if (message.type === "settings-update") Object.assign(data.settings, message.settings);
+    if (message.type === "popup-overlay" && message.scope === "tab") data.tabHidden = !message.visible;
+    if (message.type === "popup-overlay" && message.scope === "site") data.settings.overlayHiddenSites = message.visible ? [] : ["music.example.test"];
+    return { ok: true };
+  });
+  const query = vi.fn(async () => [{ id: 5, windowId: 2, url: "https://music.example.test/song" }]);
+  const open = vi.fn(async () => undefined);
+  const postMessage = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal("chrome", {
+    runtime: { sendMessage, connect: vi.fn(() => ({ postMessage, disconnect, onMessage: { addListener: (listener: typeof update) => { update = listener; } } })) },
+    tabs: { query }, sidePanel: { open },
+    storage: { onChanged: { addListener: (listener: typeof storageChanged) => { storageChanged = listener; }, removeListener: vi.fn() } },
+  });
+  const mount = async () => {
+    await act(async () => { await import("../src/popup/main"); });
+    await act(async () => { await Promise.resolve(); });
+  };
+  const checkbox = (label: string) => {
+    const row = [...container.querySelectorAll("label")].find(node => node.textContent === label);
+    if (!row) throw new Error(`Toggle missing ${label}`);
+    return row.querySelector<HTMLInputElement>("input")!;
+  };
+  const flush = async () => { await act(async () => { await Promise.resolve(); }); };
+  const toggle = async (label: string) => { await act(async () => { checkbox(label).click(); }); await flush(); };
+  const click = async (label: string) => {
+    const node = [...container.querySelectorAll<HTMLButtonElement | HTMLAnchorElement>("button, a")].find(button => button.textContent === label || button.getAttribute("aria-label") === label);
+    if (!node) throw new Error(`Button missing ${label}`);
+    await act(async () => { node.click(); });
+    await flush();
+  };
+  return {
+    container, data, act, flush, query, sendMessage, open, postMessage, checkbox, toggle, click, mount,
+    notify: async () => { await act(async () => { update(); }); },
+    storage: async () => { await act(async () => { storageChanged({ settings: {} }, "local"); }); },
+    cleanup: () => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); },
+  };
+}

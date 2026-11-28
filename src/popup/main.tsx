@@ -1,0 +1,110 @@
+import { render } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { sanitizeArtwork } from "../core/protocol";
+import type { PopupRequest, PopupStateResult } from "../shared/messages";
+import { overlaySiteFromUrl } from "../shared/storage";
+import { QuickSettings } from "./settings";
+import "./style.css";
+
+type State = Extract<PopupStateResult, { ok: true }>;
+
+function App() {
+  const [data, setData] = useState<State>();
+  const [tab, setTab] = useState<chrome.tabs.Tab>();
+  const [status, setStatus] = useState("");
+  const [pending, setPending] = useState(false);
+  const refresh = useRef<() => Promise<void>>(async () => undefined);
+  const restoreFocus = useRef<HTMLElement>();
+  const host = overlaySiteFromUrl(tab?.url);
+
+  useEffect(() => {
+    if (!pending && restoreFocus.current?.isConnected) {
+      restoreFocus.current.focus();
+      restoreFocus.current = undefined;
+    }
+  }, [pending]);
+
+  useEffect(() => {
+    let active = true;
+    let port: chrome.runtime.Port | undefined;
+    let currentTab: chrome.tabs.Tab | undefined;
+    let latestLoad = 0;
+    const load = async () => {
+      const request = ++latestLoad;
+      const reply: PopupStateResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "popup-state", tabId: currentTab?.id });
+      if (!active || request !== latestLoad) return;
+      if (!reply?.ok) throw new Error(reply && !reply.ok ? reply.error : "データを読み込めませんでした。");
+      setData(reply);
+    };
+    refresh.current = load;
+    const reload = () => { void load().catch(() => { if (active) setStatus("データを更新できませんでした。ポップアップを開き直してください。"); }); };
+    const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area === "local" && changes.settings) reload();
+    };
+    chrome.storage.onChanged.addListener(changed);
+    void chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {
+      if (!active) return;
+      currentTab = tabs[0];
+      setTab(currentTab);
+      port = chrome.runtime.connect({ name: "popup" });
+      port.onMessage.addListener(reload);
+      port.postMessage({ type: "popup-watch", tabId: currentTab?.id });
+      return load();
+    }).catch(() => { if (active) setStatus("データを読み込めませんでした。ポップアップを開き直してください。"); });
+    return () => { active = false; chrome.storage.onChanged.removeListener(changed); port?.disconnect(); };
+  }, []);
+
+  const send = async (request: PopupRequest): Promise<boolean> => {
+    if (document.activeElement instanceof HTMLElement) restoreFocus.current = document.activeElement;
+    setPending(true);
+    setStatus("");
+    try {
+      const reply = await chrome.runtime.sendMessage(request);
+      if (!reply?.ok) throw new Error(reply?.error ?? "応答がありませんでした。");
+      await refresh.current();
+      return true;
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "操作に失敗しました。");
+      return false;
+    } finally { setPending(false); }
+  };
+  const command = (cmd: "toggle" | "next" | "prev" | "like") => { void send({ target: "background", type: "player-command", cmd }); };
+  const openPanel = () => {
+    if (tab?.windowId === undefined || !chrome.sidePanel?.open) {
+      setStatus("サイドパネルを開けませんでした。ポップアップを開き直してください。");
+      return;
+    }
+    try {
+      void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => setStatus("サイドパネルを開けませんでした。もう一度ボタンを押してください。"));
+    } catch { setStatus("サイドパネルを開けませんでした。もう一度ボタンを押してください。"); }
+  };
+  const current = data?.state.current;
+  const artwork = sanitizeArtwork(current?.track.artwork);
+  return <main>
+    <h1>TC Jukebox</h1>
+    {data ? <>
+      {current ? <section aria-label="再生中の曲">
+        <div class="track">
+          <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}</div>
+          <div class="metadata"><p class="title">{current.track.title}</p><p class="artist">{current.track.artist}</p></div>
+        </div>
+        <div class="controls">
+          <button disabled={pending} aria-label="前へ" onClick={() => command("prev")}>⏮</button>
+          <button class="primary" disabled={pending} onClick={() => command("toggle")}>{data.state.playing ? "一時停止" : "再生"}</button>
+          <button disabled={pending} aria-label="次へ" onClick={() => command("next")}>⏭</button>
+          <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
+        </div>
+      </section> : <button class="wide primary" disabled={pending} onClick={() => { void send({ target: "background", type: "play", source: "mix" }); }}>おすすめミックスを再生</button>}
+      <div class="destinations">
+        <button onClick={openPanel}>サイドパネルで再生</button>
+        <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>
+      </div>
+      <QuickSettings data={data} tabId={tab?.id} host={host} pending={pending} send={send} />
+      <a href="dashboard.html#settings-overlay" onClick={event => { event.preventDefault(); void send({ target: "background", type: "open-dashboard", settings: true }); }}>ダッシュボードの設定を開く</a>
+    </> : <p>読み込み中…</p>}
+    <p role="status" class="status">{status}</p>
+    <p class="hint shortcuts">再生 Alt+Shift+P · 次へ Alt+Shift+. · 前へ Alt+Shift+, · 表示 Alt+Shift+M<br />chrome://extensions/shortcuts で変更できます。</p>
+  </main>;
+}
+
+render(<App />, document.getElementById("app")!);

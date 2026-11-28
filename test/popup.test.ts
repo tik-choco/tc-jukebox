@@ -1,0 +1,102 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { popupFixture } from "./popup-fixture";
+
+let popup: Awaited<ReturnType<typeof popupFixture>>;
+beforeEach(async () => { popup = await popupFixture(); });
+afterEach(() => popup.cleanup());
+
+it("queries the active tab without broad tabs access and subscribes to its state", async () => {
+  await popup.mount();
+  expect(popup.query).toHaveBeenCalledWith({ active: true, currentWindow: true });
+  expect(popup.postMessage).toHaveBeenCalledWith({ type: "popup-watch", tabId: 5 });
+  expect(popup.container.textContent).toContain("music.example.test");
+});
+
+it("starts the recommended mix and opens reused dashboard routes", async () => {
+  await popup.mount();
+  await popup.click("おすすめミックスを再生");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", source: "mix" });
+  await popup.click("ダッシュボードを開く");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard" });
+  await popup.click("ダッシュボードの設定を開く");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", settings: true });
+});
+
+it("opens the side panel immediately inside the click handler", async () => {
+  await popup.mount();
+  [...popup.container.querySelectorAll("button")].find(button => button.textContent === "サイドパネルで再生")!.click();
+  expect(popup.open).toHaveBeenCalledWith({ windowId: 2 });
+});
+
+it("shows track metadata as text and routes all playback buttons", async () => {
+  popup.data.state.current = { track: { id: "fixture-track", title: "<img src=x>", artist: "<script>test</script>", artwork: "javascript:alert(1)", tags: [] }, liked: false, likedBy: 0 };
+  await popup.mount();
+  expect(popup.container.querySelector(".title")?.textContent).toBe("<img src=x>");
+  expect(popup.container.querySelector(".metadata img, .metadata script, .art img")).toBeNull();
+  for (const [label, cmd] of [["前へ", "prev"], ["再生", "toggle"], ["次へ", "next"], ["いいね", "like"]]) {
+    await popup.click(label);
+    expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd });
+  }
+  popup.data.state.playing = true;
+  popup.data.state.current.liked = true;
+  await popup.notify();
+  expect(popup.container.textContent).toContain("一時停止");
+  expect(popup.container.querySelector('[aria-label="いいね"]')?.getAttribute("aria-pressed")).toBe("true");
+});
+
+it("saves each scoped and global toggle immediately and reflects committed values", async () => {
+  await popup.mount();
+  for (const [label, scope] of [["このタブで表示", "tab"], ["このサイトで表示", "site"]]) {
+    await popup.toggle(label);
+    expect(popup.sendMessage).toHaveBeenCalledWith({
+      target: "background", type: "popup-overlay", tabId: 5, scope, visible: false,
+      ...(scope === "site" ? { host: "music.example.test" } : {}),
+    });
+    expect(popup.checkbox(label).checked).toBe(false);
+  }
+  for (const [label, key] of [["すべてのサイトで表示", "overlayEnabled"], ["聴いた曲を自動で取り込む", "autoImport"], ["新しい曲を匿名で共有する", "shareByDefault"], ["AI タグ付け", "aiTaggingEnabled"]]) {
+    await popup.toggle(label);
+    expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { [key]: false } });
+    expect(popup.checkbox(label).checked).toBe(false);
+  }
+});
+
+it("reflects settings updated by the dashboard through local storage changes", async () => {
+  await popup.mount();
+  popup.data.settings.autoImport = false;
+  popup.data.settings.inPagePlayback = "on";
+  popup.data.settings.overlayHiddenSites = ["music.example.test"];
+  await popup.storage();
+  expect(popup.checkbox("聴いた曲を自動で取り込む").checked).toBe(false);
+  expect(popup.checkbox("ページ内で再生").checked).toBe(true);
+  expect(popup.checkbox("このサイトで表示").checked).toBe(false);
+});
+
+it("disables tab and site settings with a reason when the URL has no web site", async () => {
+  popup.query.mockResolvedValue([{ id: 5, windowId: 2, url: "chrome://extensions/" }]);
+  await popup.mount();
+  expect(popup.checkbox("このタブで表示").disabled).toBe(true);
+  expect(popup.checkbox("このサイトで表示").disabled).toBe(true);
+  expect(popup.checkbox("すべてのサイトで表示").disabled).toBe(false);
+  expect(popup.container.querySelector("#site-unavailable")?.textContent).toContain("サイトを確認できない");
+});
+
+it("hides AI tagging until AI is configured", async () => {
+  popup.data.settings.aiConfigured = false;
+  await popup.mount();
+  expect(popup.container.textContent).not.toContain("AI タグ付け");
+  expect(popup.container.textContent).toContain("chrome://extensions/shortcuts");
+});
+
+it("keeps keyboard focus on a committed setting and exposes saving failures", async () => {
+  await popup.mount();
+  const setting = popup.checkbox("聴いた曲を自動で取り込む");
+  setting.focus();
+  await popup.toggle("聴いた曲を自動で取り込む");
+  expect(document.activeElement).toBe(setting);
+  popup.sendMessage.mockImplementationOnce(async () => ({ ok: false, error: "fixture save failure" }));
+  await popup.toggle("聴いた曲を自動で取り込む");
+  expect(popup.container.querySelector('[role="status"]')?.textContent).toContain("fixture save failure");
+  expect(setting.checked).toBe(false);
+});
