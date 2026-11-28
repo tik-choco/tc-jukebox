@@ -79,7 +79,7 @@ async function startBackground(
   const chrome = {
     alarms: {
       get: vi.fn(async (name: string) => alarms[name] ? { periodInMinutes: alarms[name] } : undefined),
-      create: vi.fn(), onAlarm: event<[{ name: string }]>(),
+      create: vi.fn(), clear: vi.fn(async () => true), onAlarm: event<[{ name: string }]>(),
     },
     commands: { onCommand: event<[string, chrome.tabs.Tab?]>() },
     offscreen: { closeDocument: vi.fn().mockResolvedValue(undefined), createDocument: vi.fn().mockResolvedValue(undefined), Reason: { WEB_RTC: "WEB_RTC" } },
@@ -238,6 +238,29 @@ it.each([
   await dashboard({ type: "settings-update", settings: { displayName: "テストの名前" } });
   if (accepted) await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({ type: "popup-state-changed" }));
   else expect(port.postMessage).not.toHaveBeenCalled();
+});
+
+it("validates queue messages at the background boundary and returns the authoritative queue", async () => {
+  const { chrome, dashboard, data } = await startBackground();
+  const push = { target: "background", type: "queue-add", tracks: [youtubeTrack, youtubeTrack] } as const;
+  for (const sender of [
+    { id: "external", url: chrome.runtime.getURL("dashboard.html") },
+    { id: "test", url: "https://example.test/dashboard.html" },
+    { id: "test", url: chrome.runtime.getURL("popup.html") },
+  ]) {
+    const reply = vi.fn();
+    chrome.runtime.onMessage.emit({ ...push, tracks: [...push.tracks] }, sender, reply);
+    expect(reply).not.toHaveBeenCalled();
+  }
+  expect(await dashboard({ type: "queue-state" })).toMatchObject({ ok: true, queue: [] });
+  expect(await dashboard({ type: "queue-add", tracks: [...push.tracks] })).toMatchObject({ ok: true, queue: [...push.tracks] });
+  const panelReply = await new Promise(resolve => chrome.runtime.onMessage.emit(
+    { target: "background", type: "queue-move", from: 0, to: 2 },
+    { id: "test", url: chrome.runtime.getURL("player.html") }, resolve,
+  ));
+  expect(panelReply).toMatchObject({ ok: false });
+  expect(await dashboard({ type: "queue-remove", index: 1.5 })).toMatchObject({ ok: false });
+  expect(data.player?.queue).toEqual([...push.tracks]);
 });
 
 it("serves the dashboard's player state and applies existing transport and volume commands", async () => {
@@ -2128,10 +2151,13 @@ it("previews only on click without persisting remote metadata, playback, or vaul
   chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-audio-event", token: load.token,
     event: "state", playing: true, ended: false, position: 4, duration: 20 }, offscreen, vi.fn());
   expect(await popup({ type: "player-command", cmd: "like" })).toEqual({ ok: true });
+  expect(await popup({ type: "sleep-timer", value: "track-end" })).toEqual({ ok: true });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { sleepTimer: { trackEnd: true } } });
   chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-audio-event", token: load.token,
     event: "state", playing: false, ended: true, position: 20, duration: 20 }, offscreen, vi.fn());
   const result = await popup({ type: "popup-state" });
   expect(result).not.toMatchObject({ state: { preview: expect.anything() } });
+  expect(result).not.toMatchObject({ state: { sleepTimer: expect.anything() } });
   expect(data).toEqual(before);
   expect(chrome.storage.local.set).not.toHaveBeenCalled();
   expect(session).not.toHaveProperty("nowPlayingEventIds");
@@ -2349,4 +2375,41 @@ it("shares every non-disliked library track after the explicit all-tracks choice
   }] });
   expect(await dashboard({ type: "consent-update", global: "share", autoImport: false, allSites: false, shareLibrary: "all" })).toEqual({ ok: true });
   expect(data.library?.map(entry => entry.shared)).toEqual([true, false]);
+});
+
+it.each(["dashboard.html", "popup.html", "player.html"])("accepts sleep timers from %s and exposes the deadline", async page => {
+  const { chrome, popup } = await startBackground();
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ target: "background", type: "sleep-timer", value: 30 },
+    { id: "test", url: chrome.runtime.getURL(page) }, reply);
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
+  expect(await popup({ type: "popup-state" })).toMatchObject({ ok: true,
+    state: { sleepTimer: { deadline: expect.any(Number) } } });
+  expect(chrome.alarms.create).toHaveBeenCalledWith("player-sleep-timer", { when: expect.any(Number) });
+  expect(await popup({ type: "sleep-timer", value: null })).toEqual({ ok: true });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ ok: true, state: { sleepTimer: undefined } });
+});
+
+it("rejects an invalid sleep duration and ignores untrusted timer senders", async () => {
+  const { chrome, popup } = await startBackground();
+  expect(await popup({ type: "sleep-timer", value: 10 } as unknown as WithoutTarget<PopupRequest>)).toMatchObject({ ok: false });
+  for (const sender of [
+    { id: "test", url: "https://example.test/" },
+    { id: "other-extension", url: chrome.runtime.getURL("popup.html") },
+  ]) {
+    const reply = vi.fn();
+    chrome.runtime.onMessage.emit({ target: "background", type: "sleep-timer", value: 15 }, sender, reply);
+    await popup({ type: "popup-state" });
+    expect(reply).not.toHaveBeenCalled();
+  }
+  expect(chrome.alarms.create).not.toHaveBeenCalledWith("player-sleep-timer", expect.anything());
+});
+
+it("clears the sleep deadline and alarm during complete data deletion", async () => {
+  const { chrome, popup, dashboard } = await startBackground();
+  await popup({ type: "sleep-timer", value: 60 });
+  chrome.runtime.getContexts.mockResolvedValue([]);
+  expect(await dashboard({ type: "clear-data" })).toEqual({ ok: true });
+  expect(chrome.alarms.clear).toHaveBeenCalledWith("player-sleep-timer");
+  expect(await popup({ type: "popup-state" })).toMatchObject({ ok: true, state: { sleepTimer: undefined } });
 });

@@ -2,6 +2,7 @@ import type { LibraryEntry, Track } from "../core/types";
 import { playlistTrackIdentity } from "../shared/playlists";
 import type { PlaylistStore } from "../shared/playlists";
 import type { PlayerState } from "../shared/storage";
+import { limitQueue, shuffleQueue } from "./player-queue";
 
 const prefix = "playlist:";
 
@@ -19,6 +20,22 @@ export function shufflePlaylist(queue: Track[]): void {
 export function reconcilePlaylistQueue(
   player: PlayerState, previous: PlaylistStore, next: PlaylistStore, library: readonly LibraryEntry[],
 ): PlayerState {
+  if (player.queueOrder) {
+    const original = shuffleQueue(player, false);
+    const reconciled = reconcilePlaylistQueue(original, previous, next, library);
+    if (reconciled === original) return player;
+    const remaining = new Set(reconciled.queue.map((_, index) => index));
+    const order: number[] = [];
+    for (const track of player.queue) {
+      const match = [...remaining].find(index => reconciled.queue[index].id === track.id);
+      if (match === undefined) continue;
+      remaining.delete(match);
+      order.push(match);
+    }
+    order.push(...remaining);
+    return limitQueue({ ...reconciled, queue: order.map(index => reconciled.queue[index]),
+      queueIndex: order.indexOf(reconciled.queueIndex), queueOrder: order });
+  }
   const id = playlistSourceId(player.source);
   if (id === undefined) return player;
   const playlist = Object.hasOwn(next.items, id) ? next.items[id] : undefined;
@@ -67,18 +84,21 @@ export function reconcilePlaylistQueue(
     : undefined;
   const queueIndex = found >= 0 ? found : successor ? queue.indexOf(successor) : queue.length;
   queue.splice(queueIndex, found < 0 ? 0 : 1, current);
-  return {
+  return limitQueue({
     queue, queueIndex, source: player.source,
     ...(playlistShuffled ? { playlistShuffled } : {}),
     ...(found < 0 ? { playlistRetained: true } : {}),
-  };
+  });
 }
 
 export function selectQueueIndex(player: PlayerState, index: number): PlayerState {
   if (!player.playlistRetained || index === player.queueIndex) return { ...player, queueIndex: index };
   const { playlistRetained: _retained, ...next } = player;
+  const removedRank = player.queueOrder?.[player.queueIndex];
   return {
     ...next, queue: player.queue.filter((_, index) => index !== player.queueIndex),
     queueIndex: index > player.queueIndex ? index - 1 : index,
+    ...(removedRank === undefined ? {} : { queueOrder: player.queueOrder!
+      .filter((_, index) => index !== player.queueIndex).map(rank => rank > removedRank ? rank - 1 : rank) }),
   };
 }

@@ -57,6 +57,7 @@ import type { AiSongContextReply, AiSongContextRequest, AiSongDashboardRequest, 
 import type { LocalAudioEvent } from "../shared/local-audio";
 import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiPreviewEvent, type GlobalAiPreviewRequest } from "../shared/global-ai";
 import { createGlobalAiCatalog } from "./global-ai-catalog";
+import { createSleepTimer, SLEEP_ALARM } from "./sleep-timer";
 
 declare const __DEV__: boolean;
 
@@ -185,7 +186,9 @@ const player = createPlayerController({
   runSerialized: enqueue,
   ensureOffscreen: syncOffscreen,
   resolveVideo: track => resolveYouTubeId(track.artist, track.title),
+  onEnded: () => sleepTimer.ended(),
 });
+const sleepTimer = createSleepTimer({ pause: () => player.pause(), changed: queueOverlayState });
 
 const aiSongs = createAiSongManager({
   run, getData: () => local, save, ensureOffscreen: syncOffscreen, isCurrent: () => dataGeneration,
@@ -319,7 +322,7 @@ async function playerView() {
     network: local.network,
     overlayEnabled: local.settings.overlayEnabled,
   });
-  return { ...view, consentPending: !local.consent, recommendationsEnabled: recommendationsEnabled(),
+  return { ...view, sleepTimer: sleepTimer.view, consentPending: !local.consent, recommendationsEnabled: recommendationsEnabled(),
     allSitesEnabled: local.consent?.allSites === true };
 }
 
@@ -375,6 +378,7 @@ function connectPanel(port: chrome.runtime.Port): void {
         case "panel-hidden": await player.panelHidden(port); break;
         case "panel-event": await player.handleEmbed(port, message.generation, message.event); break;
         case "panel-command": await player.command(message.cmd, message.value); break;
+        case "sleep-timer": await sleepTimer.set(message.value); break;
       }
     }).catch(error => postPanel(port, { type: "panel-result", ...errorResult(error) }));
   });
@@ -581,6 +585,7 @@ async function initialize(): Promise<void> {
   }
   await prunePeers();
   await player.initialize();
+  await sleepTimer.initialize();
   await syncOffscreen();
   await player.preview.discardPreviousWorkerPreview();
   scheduleRecommendations();
@@ -1491,6 +1496,7 @@ async function clearData(): Promise<void> {
   offscreenContext = undefined;
   resetPublish();
   await player.reset();
+  await sleepTimer.cancel();
   const otherStores = await Promise.allSettled([deleteExtensionDatabases(), syncAllSites(false)]);
   await chrome.storage.local.clear();
   await chrome.storage.session.clear();
@@ -1751,7 +1757,7 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
     case "consent-update":
       return updateConsent(message);
     case "player-command":
-      if (["toggle", "next", "prev", "like", "volume", "mute"].includes(message.cmd)) return player.command(message.cmd, message.value);
+      if (["toggle", "next", "prev", "like", "volume", "mute", "repeat", "shuffle", "seek", "select"].includes(message.cmd)) return player.command(message.cmd, message.value);
       break;
     case "play":
       if (message.source === "mix") return player.play("mix", undefined, undefined, undefined, origin);
@@ -1902,7 +1908,10 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     }
     if (message.type === "global-ai-audio-event") {
       enqueue(async () => {
-        if (!sender.documentId || sender.documentId === offscreenContext?.documentId) await player.preview.handle(message);
+        if (sender.documentId && sender.documentId !== offscreenContext?.documentId) return;
+        const ended = message.event === "state" && message.ended === true && message.token === player.preview.current?.token;
+        await player.preview.handle(message);
+        if (ended) await sleepTimer.ended();
       });
       return;
     }
@@ -1910,6 +1919,18 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (["queue-add", "queue-remove", "queue-move", "queue-clear", "queue-state"].includes(message.type)) {
+    if (page !== dashboardUrl && page !== panelUrl) return;
+    void run(() => player.queue(message as import("../shared/messages").QueueRequest)).then(
+      result => reply(result), error => reply(errorResult(error)),
+    );
+    return true;
+  }
+  if (message.type === "sleep-timer") {
+    if (page !== dashboardUrl && page !== popupUrl && page !== panelUrl) return;
+    void run(() => sleepTimer.set(message.value)).then(() => reply({ ok: true }), error => reply(errorResult(error)));
+    return true;
+  }
   if (page === panelUrl && message.type === "settings-update") {
     void run(async () => {
       const settings = message.settings;
@@ -1955,7 +1976,10 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     return true;
   }
   if (page === dashboardUrl && (message.type === "popup-state" || message.type === "player-command")) {
-    void run(() => popupMessage(message as PopupRequest)).then(
+    const operation = message.type === "player-command" && message.cmd === "select"
+      ? runPlayback({}, sender, origin => player.command("select", message.value, origin))
+      : run(() => popupMessage(message as PopupRequest));
+    void operation.then(
       result => reply(result ?? { ok: true }), error => reply(errorResult(error)),
     );
     return true;
@@ -2087,6 +2111,7 @@ chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
   });
 });
 chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === SLEEP_ALARM) enqueue(() => sleepTimer.alarm(name));
   if (name === peerExpiryAlarm) {
     enqueue(prunePeers);
     enqueue(expireTombstones);
@@ -2100,3 +2125,4 @@ chrome.runtime.onInstalled.addListener(({ reason }) => enqueue(async () => {
 }));
 chrome.permissions?.onRemoved?.addListener(() => enqueue(reconcileAllSites));
 enqueue(async () => {});
+
