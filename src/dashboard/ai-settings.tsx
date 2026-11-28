@@ -1,5 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { aiHttpsPermission, defaultAiSettings, MISTL_BASE_URL, normalizeAiBaseUrl } from "../shared/ai-config";
+import { aiTarget, confirmAiModels, confirmAiUse } from "../shared/ai-consent";
+import type { AiConsent } from "../shared/ai-consent";
 import type { AiSettings } from "../shared/ai-config";
 import type { DashboardRequest } from "../shared/messages";
 import type { LocalData } from "../shared/storage";
@@ -7,6 +9,8 @@ import type { LocalData } from "../shared/storage";
 type Command<T = DashboardRequest> = T extends DashboardRequest ? Omit<T, "target"> : never;
 type Props = {
   settings?: AiSettings;
+  consentPending?: boolean;
+  aiConsent?: AiConsent;
   taggingEnabled?: boolean;
   status: LocalData["aiStatus"];
   pending: boolean;
@@ -27,23 +31,15 @@ function modelList(reply: unknown): string[] | undefined {
   return [...new Set(result.models.filter((model): model is string => typeof model === "string" && model.length > 0 && model.length <= 200))].slice(0, 1000);
 }
 
-export function AiSettingsPanel({ settings, taggingEnabled = true, status, pending, send }: Props) {
+export function AiSettingsPanel({ settings, taggingEnabled = true, status, pending, send, consentPending = true, aiConsent }: Props) {
   const [draft, setDraft] = useState<AiSettings>({ ...defaultAiSettings, ...settings });
   const [enabled, setEnabled] = useState(taggingEnabled);
   const [models, setModels] = useState<string[]>([]);
-  const [mistlModels, setMistlModels] = useState<string[]>();
+  const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => setDraft({ ...defaultAiSettings, ...settings }), [settings?.mode, settings?.roomId, settings?.baseUrl, settings?.model, settings?.apiKey]);
   useEffect(() => setEnabled(taggingEnabled), [taggingEnabled]);
-  useEffect(() => {
-    let active = true;
-    void chrome.runtime.sendMessage({ target: "background", type: "ai-probe-mistl" }).then(reply => {
-      const found = modelList(reply);
-      if (active && found?.length) setMistlModels(found);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, []);
   const set = <K extends keyof AiSettings>(key: K, value: AiSettings[K]) => setDraft(previous => ({ ...previous, [key]: value }));
   const authorize = async () => {
     const baseUrl = normalizeAiBaseUrl(draft.baseUrl);
@@ -55,8 +51,10 @@ export function AiSettingsPanel({ settings, taggingEnabled = true, status, pendi
     setBusy(true);
     setNotice("");
     try {
+      const candidate = normalizeAiBaseUrl(draft.baseUrl);
+      if (!candidate || !confirmAiModels(candidate)) return;
       const baseUrl = await authorize();
-      const reply: unknown = await chrome.runtime.sendMessage({ target: "background", type: "ai-models", baseUrl, apiKey: draft.apiKey });
+      const reply: unknown = await chrome.runtime.sendMessage({ target: "background", type: "ai-models", baseUrl, apiKey: draft.apiKey, consent: true });
       const found = modelList(reply);
       if (!found?.length) throw new Error("モデルを取得できませんでした。URL と接続先を確認してください。");
       setModels(found);
@@ -71,21 +69,24 @@ export function AiSettingsPanel({ settings, taggingEnabled = true, status, pendi
     setNotice("");
     try {
       const ai = { ...draft };
+      const needsConsent = ai.mode !== "none" && aiConsent?.target !== aiTarget(ai);
+      if (needsConsent && !confirmAiUse(ai)) return;
       if (ai.mode === "http") {
         ai.baseUrl = await authorize();
         if (!ai.model.trim()) throw new Error("モデル一覧からモデルを選んでください。");
       }
       if (ai.mode === "room" && !ai.roomId.trim()) throw new Error("Room ID を入力してください。");
-      await send({ type: "settings-update", settings: { ai } }, "AI の設定を保存しました。");
+      await send({ type: "settings-update", settings: { ai }, ...(needsConsent ? { confirmAi: true as const } : {}) }, "AI の設定を保存しました。");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "設定を保存できませんでした。");
     } finally { setBusy(false); }
   };
-  const disabled = pending || busy;
+  const disabled = pending || busy || consentPending;
   const providers = status?.providers ?? [];
   const selectableModels = draft.model && !models.includes(draft.model) ? [draft.model, ...models] : models;
   return <section class="panel settings-panel ai-settings">
     <h2>AI (任意)</h2>
+    {consentPending && <p class="description">「はじめに」で利用方法を選択してから AI を設定してください。</p>}
     <p class="description">曲名・アーティスト名・既存タグが、選んだ AI (ルームの提供者または指定 API) に送られます。AI を使わずにすべての基本機能を利用できます。</p>
     {settings && settings.mode !== "none" && <label class="check"><input type="checkbox" checked={enabled} disabled={disabled} onChange={event => {
       const value = event.currentTarget.checked;
@@ -99,18 +100,18 @@ export function AiSettingsPanel({ settings, taggingEnabled = true, status, pendi
     }}>
       <option value="none">なし</option><option value="room">AI Network ルーム</option><option value="http">ローカル・OpenAI 互換 API</option>
     </select></label>
-    {mistlModels && <div class="ai-discovery"><p class="description">mistl が見つかりました。</p><button type="button" disabled={disabled} onClick={() => {
-      setModels(mistlModels);
-      setDraft(previous => ({ ...previous, mode: "http", baseUrl: MISTL_BASE_URL, model: mistlModels[0], apiKey: "" }));
-      setNotice("mistl を選択しました。「AI の設定を保存」で有効になります。");
-    }}>使う</button></div>}
     {draft.mode === "room" && <>
       <label>Room ID<input maxLength={128} disabled={disabled} value={draft.roomId} onInput={event => set("roomId", event.currentTarget.value)} autoComplete="off" spellcheck={false} /></label>
       <label>モデル名 (任意)<input maxLength={200} disabled={disabled} value={draft.model} onInput={event => set("model", event.currentTarget.value)} placeholder="未指定なら提供者に任せる" autoComplete="off" spellcheck={false} /></label>
     </>}
     {draft.mode === "http" && <>
       <label>Base URL<input type="url" maxLength={2048} disabled={disabled} value={draft.baseUrl} onInput={event => { set("baseUrl", event.currentTarget.value); setModels([]); set("model", ""); }} placeholder={MISTL_BASE_URL} autoComplete="off" spellcheck={false} /></label>
-      <label>API キー (任意)<input type="password" maxLength={4096} disabled={disabled} value={draft.apiKey} onInput={event => { set("apiKey", event.currentTarget.value); setModels([]); set("model", ""); }} autoComplete="off" spellcheck={false} /></label>
+      <label>API キー (任意)<input type={showKey ? "text" : "password"} maxLength={4096} disabled={disabled} value={draft.apiKey} onInput={event => { set("apiKey", event.currentTarget.value); setModels([]); set("model", ""); }} autoComplete="off" spellcheck={false} /></label>
+      <p class="description">キーはこのブラウザーのプロファイル内に暗号化されずに保存されます。</p>
+      <div class="actions"><button type="button" disabled={pending || busy} onClick={() => setShowKey(value => !value)}>{showKey ? "隠す" : "表示"}</button><button type="button" disabled={pending || busy || !draft.apiKey} onClick={() => {
+        set("apiKey", "");
+        if (settings?.apiKey) void send({ type: "settings-update", settings: { ai: { ...settings, apiKey: "" } } }, "API キーを削除しました。");
+      }}>削除</button></div>
       <button type="button" disabled={disabled} onClick={() => void loadModels()}>モデル一覧を取得</button>
       <label>モデル<select value={draft.model} disabled={disabled} onChange={event => set("model", event.currentTarget.value)}><option value="">モデルを選択</option>{selectableModels.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
     </>}

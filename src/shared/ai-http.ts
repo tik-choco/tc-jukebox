@@ -13,6 +13,7 @@ async function aiJson(path: string, config: AiHttpConfig, init: RequestInit, fet
   const apiKey = config.apiKey?.trim();
   if (apiKey && (apiKey.length > 4_096 || /[\r\n]/.test(apiKey))) throw new Error("AI API キーを確認してください。");
   try {
+    signal?.throwIfAborted();
     const response = await fetchImpl(`${baseUrl}/${path}`, {
       ...init, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000), redirect: "error", credentials: "omit",
       headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
@@ -45,8 +46,8 @@ async function aiJson(path: string, config: AiHttpConfig, init: RequestInit, fet
   }
 }
 
-export async function listAiModels(config: AiHttpConfig, fetchImpl: typeof fetch = fetch): Promise<string[]> {
-  const raw = await aiJson("models", config, { method: "GET" }, fetchImpl);
+export async function listAiModels(config: AiHttpConfig, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<string[]> {
+  const raw = await aiJson("models", config, { method: "GET" }, fetchImpl, signal);
   if (!raw || typeof raw !== "object" || !Array.isArray((raw as { data?: unknown }).data)) throw new Error("AI のモデル一覧を読み取れませんでした。");
   const data = (raw as { data: unknown[] }).data;
   return [...new Set(data.slice(0, 2_000).flatMap(item => {
