@@ -4,6 +4,7 @@ import { sanitizeArtwork } from "../core/protocol";
 import type { PopupRequest, PopupStateResult } from "../shared/messages";
 import { overlaySiteFromUrl } from "../shared/storage";
 import { QuickSettings } from "./settings";
+import { Volume } from "./volume";
 import "./style.css";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -95,6 +96,13 @@ function App() {
           <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
         </div>
       </section> : <button class="wide primary" disabled={pending} onClick={() => { void send({ target: "background", type: "play", source: "mix" }); }}>おすすめミックスを再生</button>}
+      <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
+        try {
+          const reply = await chrome.runtime.sendMessage({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
+          if (!reply?.ok) throw new Error(reply?.error ?? "応答がありませんでした。");
+          await refresh.current();
+        } catch (error) { setStatus(error instanceof Error ? error.message : "音量の変更に失敗しました。"); }
+      }} />
       <div class="destinations">
         <button onClick={openPanel}>サイドパネルで再生</button>
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>

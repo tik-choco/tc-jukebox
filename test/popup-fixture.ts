@@ -10,13 +10,15 @@ export async function popupFixture() {
   document.body.append(container);
   const data: Extract<PopupStateResult, { ok: true }> = {
     ok: true, tabHidden: false,
-    state: { playing: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true },
+    state: { playing: false, volume: 80, muted: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true },
     settings: { overlayEnabled: true, overlayHiddenSites: [], inPagePlayback: "off", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
   };
   let update: () => void = () => undefined;
   let storageChanged: (changes: object, area: string) => void = () => undefined;
   const sendMessage = vi.fn(async (message: any) => {
     if (message.type === "popup-state") return structuredClone(data);
+    if (message.type === "player-command" && message.cmd === "volume") data.state.volume = message.value;
+    if (message.type === "player-command" && message.cmd === "mute") data.state.muted = !data.state.muted;
     if (message.type === "settings-update") Object.assign(data.settings, message.settings);
     if (message.type === "popup-overlay" && message.scope === "tab") data.tabHidden = !message.visible;
     if (message.type === "popup-overlay" && message.scope === "site") data.settings.overlayHiddenSites = message.visible ? [] : ["music.example.test"];
