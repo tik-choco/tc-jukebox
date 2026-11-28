@@ -33,12 +33,13 @@ function contrast(foreground, background) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-const surfaces = ["surface", "surface-variant", "surface-container-lowest", "surface-container-low",
+const surfaces = ["background", "surface", "surface-variant", "surface-container-lowest", "surface-container-low",
   "surface-container", "surface-container-high", "surface-container-highest"];
 const body = ["on-surface", "on-surface-variant", "action", "error-action", "success", "warning"];
 const containerPairs = [
   ["on-primary", "primary"], ["on-primary-container", "primary-container"],
-  ["on-secondary-container", "secondary-container"], ["on-error", "error"],
+  ["on-secondary-container", "secondary-container"], ["on-tertiary-container", "tertiary-container"],
+  ["on-accent", "accent"], ["on-sub", "sub"], ["on-error", "error"],
   ["on-error-container", "error-container"], ["inverse-on-surface", "inverse-surface"],
 ];
 const interactionOpacities = theme => ["hover", "focus", "pressed"].map(state => Number.parseFloat(theme[`state-${state}`]) / 100);
@@ -52,13 +53,14 @@ it.each(schemes)("%sの本文・補足・ボタンのコントラストが 4.5:1
   }
 
   const interactivePairs = [
-    ...containerPairs.slice(0, 4),
+    ...containerPairs,
     ...["on-surface", "action", "error-action"].flatMap(f => surfaces.map(s => [f, s])),
   ];
   for (const [foreground, background] of interactivePairs) {
     const ink = color(foreground);
+    const stateInk = color(background === "primary" ? "primary-state" : foreground);
     for (const opacity of interactionOpacities(theme)) {
-      expect(contrast(ink, composite(ink, color(background), opacity)), `${foreground} on ${background} at ${opacity}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, composite(stateInk, color(background), opacity)), `${foreground} on ${background} at ${opacity}`).toBeGreaterThanOrEqual(4.5);
     }
   }
 
@@ -87,12 +89,26 @@ it.each(schemes)("%sの Liquid Glass は背後の色と操作状態を含めて 
   for (const backing of backingColors) {
     const glass = composite(surface, backing, opacity);
     const disabledContainer = composite(rgb(theme, "color-on-surface"), glass, disabled);
+    expect(contrast(rgb(theme, "glass-outline"), glass), "outline on glass").toBeGreaterThanOrEqual(3);
     expect(contrast(rgb(theme, "glass-on-surface-variant"), disabledContainer), `disabled label on glass over rgb(${backing})`).toBeGreaterThanOrEqual(4.5);
     for (const name of inks) {
       const ink = rgb(theme, name);
       for (const state of [0, ...interactionOpacities(theme)]) {
         expect(contrast(ink, composite(ink, glass, state)), `${name} on rgb(${backing}), state ${state}`).toBeGreaterThanOrEqual(4.5);
       }
+    }
+  }
+});
+
+// Text roles cover the brand fills on every solid surface.
+it.each(schemes)("%sのブランド文字は 4.5:1・細線は 3:1 以上", (_, theme) => {
+  for (const surface of surfaces) {
+    const background = rgb(theme, "color-" + surface);
+    for (const role of ["primary-text", "accent-text", "sub-text"]) {
+      expect(contrast(rgb(theme, "color-" + role), background), role + " on " + surface).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const role of ["outline", "outline-variant", "focus"]) {
+      expect(contrast(rgb(theme, "color-" + role), background), role + " on " + surface).toBeGreaterThanOrEqual(3);
     }
   }
 });

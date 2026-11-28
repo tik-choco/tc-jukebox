@@ -12,8 +12,10 @@ import { fixedRem } from "../src/shared/fixed-rem.ts";
 const chrome = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const shared = read("../src/shared/ui.css");
+const brand = read("../src/shared/brand.css");
 const overlay = fixedRem(read("../src/content/overlay.ts").match(/style\.replaceSync\(fixedRem\(`([\s\S]*?)`\)\);/)[1]
   .replace(/\$\{uiCss[^\n]+/, shared.replaceAll(":root, :host", ":where(.player, .close-menu, .snackbar, .playlist-picker)"))
+  .replace("${brandCss}", brand)
   .replace("${volumeControlStyles}", volumeControlStyles));
 
 it.skipIf(!existsSync(chrome))("uses system selection colors across screen styles and the overlay shadow root", async () => {
@@ -35,7 +37,7 @@ it.skipIf(!existsSync(chrome))("uses system selection colors across screen style
       ] }, sessionId);
       expect(await run("matchMedia('(forced-colors: active)').matches")).toBe(true);
       for (const screen of ["dashboard", "popup", "panel", "overlay"]) {
-        const css = screen === "overlay" ? overlay : shared + read(`../src/${screen}/style.css`).replace('@import "../shared/ui.css";', "") + volumeControlStyles;
+        const css = screen === "overlay" ? overlay : shared + brand + read(`../src/${screen}/style.css`).replace(/^@import "[^"]+";\r?\n/gm, "") + volumeControlStyles;
         const result = await run(`(() => {
         document.body.replaceChildren();
         const host = document.createElement('div');
@@ -58,6 +60,17 @@ it.skipIf(!existsSync(chrome))("uses system selection colors across screen style
           ['heart', 'aria-pressed', 'true', 'page-row'],
         ];
         const failures = [];
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.classList.add('brand-logo');
+        const path = document.createElementNS(svg.namespaceURI, 'path');
+        path.setAttribute('fill', 'url(#gradient)');
+        svg.append(path);
+        root.append(svg);
+        system.style.color = 'CanvasText';
+        if (getComputedStyle(path).fill !== expected.color || getComputedStyle(svg).filter !== 'none') {
+          failures.push(['brand logo', getComputedStyle(path).fill, expected.color]);
+        }
+        system.style.color = 'HighlightText';
         for (const [className, attribute, value, parentClass] of fixtures) {
           const parent = document.createElement('div');
           parent.className = parentClass ?? '';

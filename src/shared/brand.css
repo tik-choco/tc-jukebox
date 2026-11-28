@@ -1,0 +1,23 @@
+.brand-logo {
+  display: block;
+  flex-shrink: 0;
+  max-inline-size: 100%;
+  block-size: auto;
+  overflow: visible;
+}
+.brand-logo--wordmark { inline-size: 160px; }
+.brand-logo--mark { inline-size: 40px; }
+.brand-logo-start { stop-color: var(--color-primary, #d91b9b); }
+.brand-logo-end { stop-color: var(--color-tertiary, #f26419); }
+
+@media (prefers-color-scheme: dark) {
+  .brand-logo {
+    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--color-secondary, #00f5ff) 25%, transparent));
+  }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .brand-logo { filter: none; }
+}
+@media (forced-colors: active) {
+  .brand-logo path { forced-color-adjust: none; fill: CanvasText; }
+}

@@ -1,44 +1,61 @@
 :root, :host {
   color-scheme: light;
-  --color-primary: #6351a6;
-  --color-action: #574495;
+  --color-background: #fff7fc;
+  /* Dark state ink keeps white labels legible on the light primary fill. */
+  --color-primary-state: #231138;
+  --color-primary-text: #d51a98;
+  --color-secondary: #00a8b5;
+  --color-accent: var(--color-secondary);
+  --color-accent-text: #007f89;
+  --color-tertiary: #f26419;
+  --color-sub: var(--color-tertiary);
+  --color-sub-text: #c54c0b;
+  --color-on-accent: #231138;
+  --color-on-secondary: var(--color-on-accent);
+  --color-on-sub: #221037;
+  --color-on-tertiary: var(--color-on-sub);
+  --color-tertiary-container: #ffebdf;
+  --color-on-tertiary-container: #7a2d07;
+  --color-primary: #d91b9b;
+  --color-action: #b1167f;
   --color-on-disabled: var(--color-on-surface-variant);
   --color-on-primary: #ffffff;
-  --color-primary-container: #e7deff;
-  --color-on-primary-container: #1f005f;
-  --color-secondary-container: #e7dff8;
-  --color-on-secondary-container: #1d192b;
-  --color-surface: #fffbff;
-  --color-on-surface: #1c1b1e;
-  --color-surface-variant: #e6e0ec;
-  --color-on-surface-variant: #48454e;
-  --color-outline: #79757f;
-  --color-outline-variant: #cac4cf;
-  --color-error: #ba1a1a;
-  --color-error-action: #a01b1b;
+  --color-primary-container: #fce4f5;
+  --color-on-primary-container: #661148;
+  --color-secondary-container: #daf4f6;
+  --color-on-secondary-container: #004c52;
+  --color-surface: #ffffff;
+  --color-on-surface: #231138;
+  --color-surface-variant: #fff7fc;
+  --color-on-surface-variant: #6a5285;
+  --color-outline: #8b739f;
+  --color-outline-variant: #8b739f;
+  --color-error: #c62828;
+  --color-error-action: #b22222;
   --color-on-error: #ffffff;
-  --color-error-container: #ffdad6;
-  --color-on-error-container: #410002;
-  --color-inverse-surface: #313033;
-  --color-inverse-on-surface: #f4eff4;
+  --color-error-container: #ffe5e3;
+  --color-on-error-container: #720e0e;
+  --color-inverse-surface: #231138;
+  --color-inverse-on-surface: #f8f0ff;
   --color-surface-container-lowest: #ffffff;
-  --color-surface-container-low: #f7f2f7;
-  --color-surface-container: #f1ecf1;
-  --color-surface-container-high: #ece7eb;
-  --color-surface-container-highest: #e6e1e6;
+  --color-surface-container-low: #fffdfe;
+  --color-surface-container: #fffbfd;
+  --color-surface-container-high: #fff9fc;
+  --color-surface-container-highest: #fff7fc;
   --color-success: #17664b;
-  --color-warning: #815000;
-  --color-chart-peer: #465a92;
-  --color-focus: var(--color-primary);
-  --color-scrim: rgb(28 27 30 / 52%);
+  --color-warning: var(--color-sub-text);
+  --color-chart-peer: var(--color-accent-text);
+  --color-focus: var(--color-primary-text);
+  --color-scrim: rgb(18 6 36 / 52%);
   --color-video-background: #000000;
+  --glass-outline: #7d6591;
   --glass-on-surface: var(--color-on-surface);
-  --glass-on-surface-variant: #36333c;
-  --glass-on-action: #3b2879;
-  --glass-on-error: #781111;
+  --glass-on-surface-variant: #503663;
+  --glass-on-action: #85105f;
+  --glass-on-error: #8d1b1b;
   --glass-opacity: 80%;
   --glass-highlight: rgb(255 255 255 / 72%);
-  --glass-shadow: rgb(29 19 51 / 16%);
+  --glass-shadow: rgb(35 17 56 / 16%);
 
   --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Segoe UI", "Meiryo", sans-serif;
   --font-caption: .6875rem;
@@ -90,42 +107,53 @@
 @media (prefers-color-scheme: dark) {
   :root, :host {
     color-scheme: dark;
-    --color-primary: #ccbdff;
-    --color-action: #e7deff;
-    --color-on-disabled: #ddd9dd;
-    --color-on-primary: #341f74;
-    --color-primary-container: #4b388c;
-    --color-on-primary-container: #e7deff;
-    --color-secondary-container: #494458;
-    --color-on-secondary-container: #e7dff8;
-    --color-surface: #1c1b1e;
-    --color-on-surface: #e6e1e6;
-    --color-surface-variant: #48454e;
-    --color-on-surface-variant: #cac4cf;
-    --color-outline: #938f99;
-    --color-outline-variant: #48454e;
-    --color-error: #ffb4ab;
-    --color-error-action: #ffc6bf;
-    --color-on-error: #690005;
-    --color-error-container: #93000a;
-    --color-on-error-container: #ffdad6;
-    --color-inverse-surface: #e6e1e6;
-    --color-inverse-on-surface: #313033;
-    --color-surface-container-lowest: #0f0e11;
-    --color-surface-container-low: #1c1b1e;
-    --color-surface-container: #201f23;
-    --color-surface-container-high: #2b292d;
-    --color-surface-container-highest: #363438;
+    --color-background: #120624;
+    --color-primary-state: #120624;
+    --color-primary-text: #ff33cc;
+    --color-secondary: #00f5ff;
+    --color-accent-text: #00f5ff;
+    --color-tertiary: #ff8c00;
+    --color-sub-text: #ff8c00;
+    --color-on-accent: #120624;
+    --color-on-sub: #120624;
+    --color-tertiary-container: #4b2910;
+    --color-on-tertiary-container: #ffdbc0;
+    --color-primary: #ff33cc;
+    --color-action: #ff5bd6;
+    --color-on-disabled: #dfcdec;
+    --color-on-primary: #120624;
+    --color-primary-container: #50113e;
+    --color-on-primary-container: #ffd6f4;
+    --color-secondary-container: #12393e;
+    --color-on-secondary-container: #9dfaff;
+    --color-surface: #1e0e38;
+    --color-on-surface: #f8f0ff;
+    --color-surface-variant: #2b1949;
+    --color-on-surface-variant: #b39cd0;
+    --color-outline: #947bac;
+    --color-outline-variant: #947bac;
+    --color-error: #ff6b6b;
+    --color-error-action: #ff9191;
+    --color-on-error: #120624;
+    --color-error-container: #641919;
+    --color-on-error-container: #ffdedb;
+    --color-inverse-surface: #f8f0ff;
+    --color-inverse-on-surface: #231138;
+    --color-surface-container-lowest: #120624;
+    --color-surface-container-low: #180a2e;
+    --color-surface-container: #1e0e38;
+    --color-surface-container-high: #251440;
+    --color-surface-container-highest: #2b1949;
     --color-success: #a4dec7;
-    --color-warning: #f3ca8c;
-    --color-chart-peer: #acbaf5;
+    --color-chart-peer: var(--color-accent-text);
     --color-scrim: rgb(0 0 0 / 65%);
-    --glass-on-surface: #f4eff4;
-    --glass-on-surface-variant: #ebe6eb;
-    --glass-on-action: #f2ebff;
-    --glass-on-error: #ffe2de;
-    --glass-highlight: rgb(255 255 255 / 17%);
-    --glass-shadow: rgb(0 0 0 / 32%);
+    --glass-outline: #a58dbb;
+    --glass-on-surface: #f8f0ff;
+    --glass-on-surface-variant: #e8d9f5;
+    --glass-on-action: #ffcff3;
+    --glass-on-error: #ffdedb;
+    --glass-highlight: rgb(0 245 255 / 12%);
+    --glass-shadow: rgb(18 6 36 / 40%);
   }
 }
 
@@ -135,6 +163,7 @@
     --color-outline-variant: var(--color-on-surface);
     --color-on-surface-variant: var(--color-on-surface);
     --color-on-disabled: var(--color-on-surface);
+    --glass-outline: var(--glass-on-surface);
     --glass-on-surface-variant: var(--glass-on-surface);
   }
 }
@@ -144,7 +173,7 @@
 }
 
 :where(:root) {
-  background: var(--color-surface);
+  background: var(--color-background);
   color: var(--color-on-surface);
   font-family: var(--font-system);
 }
@@ -190,7 +219,9 @@
   border-color: transparent;
   color: var(--color-on-secondary-container);
 }
+:where(button):is(.selected, [aria-pressed="true"], [aria-current="page"], [aria-current="true"], [aria-selected="true"]) { font-weight: var(--weight-bold); }
 :where(button.filled) {
+  --state-color: var(--color-primary-state);
   background: var(--color-primary);
   border-color: transparent;
   color: var(--color-on-primary);
@@ -264,7 +295,7 @@ input[role="switch"]:checked {
   --switch-track: var(--color-primary);
   --switch-outline: var(--color-primary);
   --switch-thumb: var(--color-on-primary);
-  --switch-on-track: var(--color-on-primary);
+  --switch-on-track: var(--color-primary-state);
 }
 input[role="switch"]:checked::after { justify-self: end; inline-size: 24px; block-size: 24px; margin-inline: 4px; }
 input[role="switch"]:disabled::before { opacity: var(--state-disabled-container); border-style: dashed; }
@@ -274,6 +305,8 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
 .toggle-row:active input[role="switch"]:enabled { --state-opacity: var(--state-pressed); }
 
 :where(.glass, .snackbar) {
+  --color-outline: var(--glass-outline);
+  --color-outline-variant: var(--glass-outline);
   --color-focus: var(--glass-on-action);
   background: var(--glass-surface, var(--color-surface-container-high));
   color: var(--glass-on-surface);

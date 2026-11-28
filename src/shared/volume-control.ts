@@ -11,8 +11,9 @@ export const volumeControlStyles = `
   .volume-slider {
     appearance: none; width: 4.75rem; min-width: 0; min-height: var(--target-size);
     padding: 0; border: 0; margin: 0; background: transparent; cursor: pointer;
-    --slider-fill: var(--color-primary);
+    --slider-fill: var(--color-primary-text);
   }
+  .glass .volume-slider { --slider-fill: var(--glass-on-action); }
   .volume-slider::-webkit-slider-runnable-track {
     height: 8px; border-radius: var(--shape-full);
     background: linear-gradient(to right, var(--slider-fill) var(--volume-progress), var(--color-secondary-container) var(--volume-progress));
@@ -33,7 +34,7 @@ export const volumeControlStyles = `
   @media (any-hover: none), (pointer: coarse) { .volume-collapsible .volume-range { width: 7rem; opacity: 1; visibility: visible; } }
   @media (pointer: coarse) { .volume-slider { min-width: var(--target-size); } }
   @media (forced-colors: active) {
-    .volume-slider { forced-color-adjust: none; --slider-fill: Highlight; --color-secondary-container: GrayText; }
+    .volume-slider, .glass .volume-slider { forced-color-adjust: none; --slider-fill: Highlight; --color-secondary-container: GrayText; }
   }
   @media (prefers-reduced-motion: reduce) { .volume-collapsible .volume-range { transition: none; } }
 `;
