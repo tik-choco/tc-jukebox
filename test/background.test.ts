@@ -5,6 +5,7 @@ import { tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
+import { aiTarget } from "../src/shared/ai-consent";
 import { emptyFriendState } from "../src/shared/friends";
 import { LIBRARY_TOMBSTONE_TTL } from "../src/shared/library-tombstones";
 import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
@@ -12,7 +13,7 @@ import type { PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest 
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
 import { defaultSettings, readLocal } from "../src/shared/storage";
-import type { LocalData, SpotifyAuth } from "../src/shared/storage";
+import type { LocalData, LocalLibraryEntry, SpotifyAuth } from "../src/shared/storage";
 import { PLAYLIST_TOMBSTONE_TTL } from "../src/shared/playlists";
 import { externalTrackId } from "../src/shared/playlist-track";
 import { fetchYouTubeTrack, youtubeThumbnail } from "../src/shared/youtube";
@@ -46,6 +47,7 @@ const youtubeTrack: Track = { id: "yt:dummyVid001", youtubeId: "dummyVid001", ti
 const libraryEntry: LibraryEntry = {
   track: youtubeTrack, liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 1, metaCheckedAt: 2,
 };
+const eligibleEntry: LocalLibraryEntry = { ...libraryEntry, metadataPermission: "manual" };
 const auth: SpotifyAuth = { accessToken: "access", refreshToken: "refresh", expiresAt: 0 };
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
 type DashboardInput = WithoutTarget<DashboardRequest>;
@@ -60,7 +62,13 @@ async function startBackground(
   initial: Partial<LocalData> = {}, alarms: Record<string, number> = {}, session: Record<string, unknown> = {},
   replacementAtStartup?: { addedId: number; removedId: number },
 ) {
-  const data = structuredClone({ migrations: { anonShareV1: true }, ...initial });
+  const data = structuredClone({
+    migrations: { anonShareV1: true, anonShareV2: true },
+    consent: { version: 1, decidedAt: 1, global: "share" as const, autoImport: true, allSites: false },
+    settings: { ...defaultSettings, autoImport: true, shareByDefault: true },
+    ...(initial.settings?.ai && { aiConsent: { at: 1, target: aiTarget(initial.settings.ai) } }),
+    ...initial,
+  });
   const startup = deferred<void>();
   session.nodeId ??= "self";
   const chrome = {
@@ -69,15 +77,21 @@ async function startBackground(
       create: vi.fn(), onAlarm: event<[{ name: string }]>(),
     },
     commands: { onCommand: event<[string, chrome.tabs.Tab?]>() },
-    offscreen: { closeDocument: vi.fn().mockResolvedValue(undefined) },
-    permissions: { contains: vi.fn().mockResolvedValue(true) },
+    offscreen: { closeDocument: vi.fn().mockResolvedValue(undefined), createDocument: vi.fn().mockResolvedValue(undefined), Reason: { WEB_RTC: "WEB_RTC" } },
+    permissions: { contains: vi.fn().mockResolvedValue(true), remove: vi.fn().mockResolvedValue(true), onRemoved: event<[chrome.permissions.Permissions]>() },
+    scripting: {
+      getRegisteredContentScripts: vi.fn().mockResolvedValue([]),
+      registerContentScripts: vi.fn().mockResolvedValue(undefined),
+      unregisterContentScripts: vi.fn().mockResolvedValue(undefined),
+    },
     runtime: {
       id: "test",
       getURL: (path: string) => `chrome-extension://test/${path}`,
+      getManifest: () => ({ content_scripts: [{ js: ["overlay.js"], matches: ["https://www.youtube.com/*"] }] }),
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
       onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult) => void]>(),
-      onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event(),
+      onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event<[chrome.runtime.InstalledDetails]>(),
     },
     storage: {
       local: {
@@ -92,6 +106,8 @@ async function startBackground(
           return structuredClone(session);
         },
         set: vi.fn(async (patch: Record<string, unknown>) => { Object.assign(session, structuredClone(patch)); }),
+        clear: vi.fn(async () => { for (const key of Object.keys(session)) delete session[key]; }),
+        remove: vi.fn(async (keys: string[]) => { for (const key of keys) delete session[key]; }),
       },
     },
     tabs: {
@@ -114,7 +130,6 @@ async function startBackground(
     chrome.tabs.onReplaced.emit(replacementAtStartup.addedId, replacementAtStartup.removedId);
     startup.resolve();
   }
-  await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalled());
   function dashboard(request: DashboardInput): Promise<DashboardResult> {
     return new Promise((resolve) => chrome.runtime.onMessage.emit(
       { ...request, target: "background" } as DashboardRequest,
@@ -184,6 +199,7 @@ async function startBackground(
     chrome.runtime.onConnect.emit(port);
     return port.onMessage.emit;
   }
+  await popup({ type: "popup-state" });
   return { chrome, data, dashboard, popup, playlistPicker, listen, pageState, overlayTab, youtubeTab };
 }
 
@@ -556,7 +572,7 @@ it("waits for the tagging request and shares its hourly rate limit", async () =>
   vi.stubGlobal("fetch", request);
   const { friendState, members } = mixFixture();
   const { data, dashboard } = await startBackground({
-    settings: aiHttpSettings, friendState, library: [libraryEntry], aiRequestTimes: Array(59).fill(Date.now() - 100),
+    settings: aiHttpSettings, friendState, library: [eligibleEntry], aiRequestTimes: Array(59).fill(Date.now() - 100),
   });
   await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
   const creating = dashboard({ type: "mix-create", members, count: 20 });
@@ -612,7 +628,7 @@ it("pauses in-flight AI tagging from the popup and resumes with the same configu
     .mockReturnValueOnce(response.promise)
     .mockResolvedValueOnce(aiCompletion(tagged));
   vi.stubGlobal("fetch", request);
-  const { data, popup, dashboard } = await startBackground({ settings: aiHttpSettings, library: [libraryEntry] });
+  const { data, popup, dashboard } = await startBackground({ settings: aiHttpSettings, library: [eligibleEntry] });
   await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
   expect(await popup({ type: "settings-update", settings: { aiTaggingEnabled: false } })).toEqual({ ok: true });
   expect(await dashboard({ type: "ai-tag-now" })).toMatchObject({ ok: false });
@@ -632,7 +648,7 @@ it("runs AI after keyless metadata, retries malformed JSON once, and reuses the 
   vi.stubGlobal("fetch", request);
   vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...youtubeTrack, tags: ["jazz"] });
   const { data, dashboard, chrome } = await startBackground({
-    settings: aiHttpSettings, library: [{ ...libraryEntry, metaCheckedAt: undefined }],
+    settings: aiHttpSettings, library: [{ ...eligibleEntry, metaCheckedAt: undefined }],
   });
   await vi.waitFor(() => expect(data.library?.[0].aiCheckedAt).toEqual(expect.any(Number)));
   expect(request).toHaveBeenCalledTimes(2);
@@ -673,10 +689,10 @@ it("adopts an iTunes name only when the original video supports the proposal", a
   vi.stubGlobal("fetch", request);
   const { data } = await startBackground({
     settings: aiHttpSettings, library: [
-      { ...libraryEntry, track: raw, aiTitleFallback: true },
-      { ...libraryEntry, track: other, addedAt: 2 },
-      { ...libraryEntry, track: rejected, addedAt: 3, aiTitleFallback: true },
-      { ...libraryEntry, track: unrelated, addedAt: 4, aiTitleFallback: true },
+      { ...eligibleEntry, track: raw, aiTitleFallback: true },
+      { ...eligibleEntry, track: other, addedAt: 2 },
+      { ...eligibleEntry, track: rejected, addedAt: 3, aiTitleFallback: true },
+      { ...eligibleEntry, track: unrelated, addedAt: 4, aiTitleFallback: true },
     ],
   });
   await vi.waitFor(() => expect(data.library?.filter(entry => entry.aiNameCheckedAt !== undefined)).toHaveLength(3), { timeout: 5000 });
@@ -739,7 +755,7 @@ it("blocks outbound AI calls at the persisted hourly limit", async () => {
   const request = vi.fn();
   vi.stubGlobal("fetch", request);
   const history = Array(60).fill(Date.now());
-  const { data } = await startBackground({ settings: aiHttpSettings, library: [libraryEntry], aiRequestTimes: history });
+  const { data } = await startBackground({ settings: aiHttpSettings, library: [eligibleEntry], aiRequestTimes: history });
   await vi.waitFor(() => expect(data.aiStatus?.error).toContain("上限"));
   expect(request).not.toHaveBeenCalled();
   expect(data.library?.[0].aiCheckedAt).toBeUndefined();
@@ -750,7 +766,7 @@ it("keeps existing tags and puts validated AI tags within the existing shared-tr
   vi.stubGlobal("fetch", request);
   const tags = Array.from({ length: 24 }, (_, i) => `dummy-tag-${i}`);
   const { data } = await startBackground({ settings: aiHttpSettings,
-    library: [{ ...libraryEntry, shared: true, track: { ...youtubeTrack, tags } }] });
+    library: [{ ...eligibleEntry, shared: true, track: { ...youtubeTrack, tags } }] });
   await vi.waitFor(() => expect(data.library?.[0].aiCheckedAt).toEqual(expect.any(Number)));
   const track = data.library![0].track;
   expect(track.tags).toHaveLength(25);
@@ -780,7 +796,7 @@ it("merges keyless enrichment into the latest library entry without reverting co
   response.resolve({ ...youtubeTrack, tags: ["rock", "pop"], durationSec: 123 });
   expect(await enrich).toEqual({ ok: true });
   expect(data.library).toEqual([{
-    ...libraryEntry, liked: true, metaCheckedAt: Date.now(), updatedAt: expect.any(Number), aliasKeys: ["yt:dummyVid001", "ta:artist|track"],
+    ...libraryEntry, metadataPermission: "explicit", liked: true, metaCheckedAt: Date.now(), updatedAt: expect.any(Number), aliasKeys: ["yt:dummyVid001", "ta:artist|track"],
     track: { ...youtubeTrack, tags: ["jazz", "pop"], durationSec: 123 },
   }]);
 });
@@ -803,7 +819,7 @@ it("merges official titles across YouTube IDs and keeps the existing video, hist
   expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
   expect(data.library).toEqual([
     {
-      ...existing, liked: true, disliked: false, shared: true, plays: 6, skips: 4, lastPlayedAt: 20, updatedAt: expect.any(Number),
+      ...existing, metadataPermission: "explicit", liked: true, disliked: false, shared: true, plays: 6, skips: 4, lastPlayedAt: 20, updatedAt: expect.any(Number),
       aliasKeys: expect.arrayContaining([
         "yt:abcdefghijk", "sp:0123456789012345678901", "ta:artist|track alternate spelling", "yt:dummyVid001", "ta:artist|track",
       ]),
@@ -947,7 +963,7 @@ it("retries incomplete metadata on the next alarm while keeping partial results 
   vi.mocked(enrichKeyless).mockRejectedValueOnce(new MetadataError("MusicBrainz", 503, partial));
   vi.mocked(resolveYouTubeId).mockResolvedValueOnce(videoId);
   const { chrome, data } = await startBackground({
-    library: [{ ...libraryEntry, track, metaCheckedAt: undefined }],
+    library: [{ ...eligibleEntry, track, metaCheckedAt: undefined }],
     player: { queue: [track], queueIndex: 0, source: "library" },
   });
   await vi.waitFor(() => expect(data.library?.[0].track.youtubeId).toBe(videoId));
@@ -964,7 +980,7 @@ it("keeps a no-match retryable until metadata succeeds and searches the correcte
   const track: Track = { id: "ext:temporary", title: "Uncorrected", artist: "Artist", tags: [] };
   vi.mocked(enrichKeyless).mockRejectedValueOnce(new MetadataError("iTunes", 503));
   const { chrome, data } = await startBackground({
-    library: [{ ...libraryEntry, track, metaCheckedAt: undefined }],
+    library: [{ ...eligibleEntry, track, metaCheckedAt: undefined }],
   });
   await vi.waitFor(() => expect(resolveYouTubeId).toHaveBeenCalledOnce());
   await vi.advanceTimersByTimeAsync(0);
@@ -975,7 +991,7 @@ it("keeps a no-match retryable until metadata succeeds and searches the correcte
   vi.mocked(resolveYouTubeId).mockResolvedValueOnce("abcdefghijk");
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
   await vi.waitFor(() => expect(data.library?.[0].track.youtubeId).toBe("abcdefghijk"));
-  expect(resolveYouTubeId).toHaveBeenLastCalledWith("Artist", "Official title");
+  expect(resolveYouTubeId).toHaveBeenLastCalledWith("Artist", "Official title", expect.any(Function));
   expect(data.library?.[0].metaCheckedAt).toEqual(expect.any(Number));
 });
 
@@ -989,7 +1005,7 @@ it.each(["title", "artist"] as const)("reopens a completed no-match when enrichm
   vi.mocked(resolveYouTubeId).mockResolvedValueOnce("abcdefghijk");
   expect(await dashboard({ type: "enrich", trackId: track.id })).toEqual({ ok: true });
   expect(resolveYouTubeId).toHaveBeenCalledOnce();
-  expect(resolveYouTubeId).toHaveBeenCalledWith(corrected.artist, corrected.title);
+  expect(resolveYouTubeId).toHaveBeenCalledWith(corrected.artist, corrected.title, expect.any(Function));
   expect(data.library?.[0].track.youtubeId).toBe("abcdefghijk");
   expect(data.library?.[0].youtubeLookup).toBeUndefined();
 });
@@ -1000,7 +1016,7 @@ it("drops a no-match inherited by a merge whose corrected identity still has inc
   vi.mocked(enrichKeyless).mockRejectedValueOnce(new MetadataError("MusicBrainz", 503, corrected));
   const { chrome, data } = await startBackground({ library: [
     { ...libraryEntry, track: { ...corrected, id: "ext:existing" }, youtubeLookup: "not-found" },
-    { ...libraryEntry, track, addedAt: 3, metaCheckedAt: undefined },
+    { ...eligibleEntry, track, addedAt: 3, metaCheckedAt: undefined },
   ] });
   await vi.waitFor(() => expect(data.library).toHaveLength(1));
   expect(data.library?.[0].youtubeLookup).toBeUndefined();
@@ -1016,7 +1032,7 @@ it("retries YouTube lookup on the next due alarm without repeating completed met
   vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...track, tags: ["pop"] });
   vi.mocked(resolveYouTubeId).mockRejectedValueOnce(new Error("HTTP 503")).mockResolvedValueOnce(videoId);
   const { chrome, data } = await startBackground({
-    library: [{ ...libraryEntry, track, metaCheckedAt: undefined }],
+    library: [{ ...eligibleEntry, track, metaCheckedAt: undefined }],
     player: { queue: [track], queueIndex: 0, source: "library" },
   });
   await vi.waitFor(() => expect(data.library?.[0]).toMatchObject({
@@ -1045,7 +1061,7 @@ it("backs off repeated transient YouTube failures and stops on a definitive no-m
     throw new Error("Temporary YouTube search failure");
   }
   vi.mocked(resolveYouTubeId).mockImplementationOnce(failLookup).mockImplementationOnce(failLookup);
-  const { chrome, data } = await startBackground({ library: [{ ...libraryEntry, track }] });
+  const { chrome, data } = await startBackground({ library: [{ ...eligibleEntry, track }] });
   await vi.waitFor(() => expect(data.library?.[0].youtubeLookup).toEqual({ failures: 1, retryAt: failures[0] + 30_000 }));
   vi.setSystemTime(failures[0] + 60_000);
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
@@ -1333,17 +1349,17 @@ it("rejects unsupported and mismatched overlay URLs without fetching", async () 
 it("rejects the same song with autoImport off and confirms the retry after enabling it", async () => {
   const { data, dashboard, listen } = await startBackground();
   const event = { eventId: crypto.randomUUID() };
-  await dashboard({ type: "settings-update", settings: { autoImport: false } });
+  await dashboard({ type: "consent-update", global: "share", autoImport: false, allSites: false });
   expect(await listen(event)).toEqual({ accepted: false });
   expect(data.library ?? []).toEqual([]);
-  await dashboard({ type: "settings-update", settings: { autoImport: true } });
+  await dashboard({ type: "consent-update", global: "share", autoImport: true, allSites: false });
   expect(await listen(event)).toEqual({ accepted: true });
   expect(data.library).toEqual([expect.objectContaining({ plays: 1, source: "Spotify" })]);
   await vi.waitFor(() => expect(data.library?.[0].metaCheckedAt).toEqual(expect.any(Number)));
   await vi.advanceTimersByTimeAsync(0);
 });
 
-it("accepts retries without writing another play, including after a worker restart", async () => {
+it("accepts retries once and ignores observations when import is disabled after a worker restart", async () => {
   const session = {};
   const first = await startBackground({ library: [libraryEntry] }, {}, session);
   const event = { eventId: crypto.randomUUID() };
@@ -1355,12 +1371,12 @@ it("accepts retries without writing another play, including after a worker resta
   vi.clearAllTimers();
   vi.resetModules();
   const restarted = await startBackground(first.data, {}, session);
-  await restarted.dashboard({ type: "settings-update", settings: { autoImport: false } });
-  expect(await restarted.listen(event)).toEqual({ accepted: true });
+  await restarted.dashboard({ type: "consent-update", global: "share", autoImport: false, allSites: false });
+  expect(await restarted.listen(event)).toEqual({ accepted: false });
   expect(restarted.data.library?.[0].plays).toBe(1);
   expect(restarted.chrome.storage.local.set.mock.calls.filter(([patch]) => patch.library)).toHaveLength(0);
 
-  await restarted.dashboard({ type: "settings-update", settings: { autoImport: true } });
+  await restarted.dashboard({ type: "consent-update", global: "share", autoImport: true, allSites: false });
   expect(await restarted.listen({ eventId: crypto.randomUUID() })).toEqual({ accepted: true });
   expect(restarted.data.library?.[0].plays).toBe(2);
 });
@@ -1426,36 +1442,22 @@ it("keeps a new ID-less entry local even when sharing is selected", async () => 
   expect(chrome.runtime.sendMessage.mock.calls.every(([message]) => message.tracks.length === 0)).toBe(true);
 });
 
-it("imports a non-player YouTube Music video once at 30 seconds and ignores the player tab and non-Music videos", async () => {
+it("imports YouTube music Media Session notifications and ignores unclassified videos and its own player", async () => {
   const owned = { ...youtubeTrack, id: "yt:abcdefghijk", youtubeId: "abcdefghijk", title: "Owned" };
-  const { dashboard, data, youtubeTab } = await startBackground({
+  const { data, listen, pageState } = await startBackground({
     player: { queue: [owned], queueIndex: 0, source: "library" },
-  }, {}, { playerTabId: 7 });
-  const normal = youtubeTab(1);
-  const player = youtubeTab(7);
-  const other = youtubeTab(8);
-  const start = Date.now();
-  function tick(second: number) {
-    vi.setSystemTime(start + 1000 * second);
-    const state = {
-      type: "yt-state", videoId: youtubeTrack.youtubeId!, currentTime: second, duration: 180,
-      paused: false, ended: false, meta: { title: "Artist - Track - Part Two [MV]", channel: "Artist - Topic", keywords: [], genre: "Music" },
-    } as const;
-    normal({ ...state, meta: { ...state.meta, keywords: [] } });
-    player({ ...state, videoId: owned.youtubeId, meta: { ...state.meta, title: "Owned", keywords: [] } });
-    other({ ...state, videoId: "12345678901", meta: { ...state.meta, genre: "Gaming", keywords: [] } });
-  }
-  for (let second = 0; second < 30; second++) tick(second);
-  await dashboard({ type: "settings-update", settings: {} });
-  expect(data.library ?? []).toEqual([]);
-  for (let second = 30; second <= 33; second++) tick(second);
-  await dashboard({ type: "settings-update", settings: {} });
+  }, {}, { playerTabId: 101 });
+  const url = "https://www.youtube.com/watch?v=dummyVid001";
+  const track = { title: "Track", artist: "Artist", album: "Album" };
+  expect(await pageState({ ...track, playing: true }, 101, url)).toEqual({ accepted: false });
+  expect(await listen({ title: "Game Review", artist: "Channel" }, url)).toEqual({ accepted: false });
+  expect(await listen(track, url)).toEqual({ accepted: true });
   expect(data.library).toEqual([expect.objectContaining({
-    track: expect.objectContaining({ id: youtubeTrack.id, title: "Track - Part Two", artist: "Artist" }),
+    track: expect.objectContaining({ id: expect.stringMatching(/^ext:/), title: "Track", artist: "Artist" }),
     plays: 1, source: "YouTube",
   })]);
   await vi.waitFor(() => expect(enrichKeyless).toHaveBeenCalledWith(
-    expect.objectContaining({ id: youtubeTrack.id, title: "Track - Part Two", artist: "Artist" }), expect.any(Object),
+    expect.objectContaining({ title: "Track", artist: "Artist" }), expect.any(Object),
   ));
 });
 
@@ -1659,7 +1661,9 @@ it("saves popup settings centrally and keeps dashboard and overlay views in sync
   });
   const quick = { overlayEnabled: false, playbackTarget: "panel", autoImport: false, shareByDefault: false, aiTaggingEnabled: false } as const;
   for (const [key, value] of Object.entries(quick)) {
-    expect(await popup({ type: "settings-update", settings: { [key]: value } })).toEqual({ ok: true });
+    if (key === "autoImport") {
+      expect(await popup({ type: "consent-update", global: "share", autoImport: false, allSites: false })).toEqual({ ok: true });
+    } else expect(await popup({ type: "settings-update", settings: { [key]: value } })).toEqual({ ok: true });
   }
   expect(data.settings).toMatchObject({ ...quick, ai: aiHttpSettings.ai });
   const state = await popup({ type: "popup-state", tabId: 1 });
@@ -1671,7 +1675,9 @@ it("saves popup settings centrally and keeps dashboard and overlay views in sync
     }
   });
   expect(await dashboard({ type: "overlay-unhide", scope: "site", host: "music.example.test" })).toEqual({ ok: true });
-  expect(await dashboard({ type: "settings-update", settings: { overlayEnabled: true, autoImport: true } })).toEqual({ ok: true });
+  expect(await dashboard({ type: "settings-update", settings: { overlayEnabled: true } })).toEqual({ ok: true });
+  expect(await dashboard({ type: "consent-update", global: "share", autoImport: true, allSites: false })).toEqual({ ok: true });
+  expect(await dashboard({ type: "consent-update", global: "share", autoImport: true, allSites: false })).toEqual({ ok: true });
   expect(await popup({ type: "popup-state", tabId: 1 })).toMatchObject({
     settings: { overlayHiddenSites: [], overlayEnabled: true, autoImport: true, aiTaggingEnabled: false },
   });
@@ -1757,18 +1763,18 @@ it("routes playback and active-tab shortcuts through the existing player and ove
   expect(tab.latestState()).toMatchObject({ tabHidden: false });
 });
 
-it("migrates the indistinguishable legacy false default to sharing on once and retains later opt-outs", async () => {
+it("migrates all legacy sharing flags to false once and retains later explicit selections", async () => {
   const disliked = { ...libraryEntry, disliked: true, track: { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002" } };
-  const first = await startBackground({ migrations: undefined, settings: { ...defaultSettings, shareByDefault: false }, library: [libraryEntry, disliked] });
-  expect(first.data.migrations).toEqual({ anonShareV1: true });
-  expect(first.data.library?.map(entry => entry.shared)).toEqual([true, false]);
-  expect(first.data.settings?.shareByDefault).toBe(true);
+  const first = await startBackground({ migrations: undefined, settings: { ...defaultSettings, shareByDefault: true }, library: [{ ...libraryEntry, shared: true }, { ...disliked, shared: true }] });
+  expect(first.data.migrations).toEqual({ anonShareV2: true });
+  expect(first.data.library?.map(entry => entry.shared)).toEqual([false, false]);
+  expect(first.data.settings?.shareByDefault).toBe(false);
   expect(await first.dashboard({ type: "settings-update", settings: { shareByDefault: false } })).toEqual({ ok: true });
-  expect(await first.dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { shared: false } })).toEqual({ ok: true });
+  expect(await first.dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { shared: true } })).toEqual({ ok: true });
   vi.clearAllTimers();
   vi.resetModules();
   const second = await startBackground(first.data);
-  expect(second.data.library?.map(entry => entry.shared)).toEqual([false, false]);
+  expect(second.data.library?.map(entry => entry.shared)).toEqual([true, false]);
   expect(second.data.settings?.shareByDefault).toBe(false);
   expect(second.chrome.storage.local.set.mock.calls.filter(([patch]) => patch.migrations)).toHaveLength(0);
 });
@@ -1820,8 +1826,10 @@ it("removes a legacy persistent routing ID and publishes with a session token an
 
 it("publishes friend visibility separately and keeps the GLOBAL payload anonymous", async () => {
   const { did } = await createDidIdentity();
+  const friendState = emptyFriendState();
+  friendState.friends.push({ did, name: "Fixture friend", addedAt: 1, online: false });
   const { chrome, dashboard } = await startBackground({
-    did, library: [{ ...libraryEntry, shared: true, liked: true }],
+    did, friendState, library: [{ ...libraryEntry, shared: true, liked: true }],
     settings: { ...defaultSettings, displayName: "テスト表示名" },
   });
   await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
@@ -1850,66 +1858,191 @@ it("plays a track from a saved friend library without adding it before playback"
   expect(data.library ?? []).toHaveLength(0);
 });
 
-it("marks a cleared library migrated before a new sharing opt-out and worker restart", async () => {
-  const first = await startBackground({ library: [libraryEntry] });
+it("clears local and session stores and returns to onboarding without restarting communication", async () => {
+  const databases = new Set(["tc-jukebox-parts", "fixture-database"]);
+  vi.stubGlobal("indexedDB", {
+    databases: async () => [...databases].map(name => ({ name })),
+    deleteDatabase(name: string) {
+      const request = {} as IDBOpenDBRequest;
+      queueMicrotask(() => { databases.delete(name); request.onsuccess?.({} as Event); });
+      return request;
+    },
+  });
+  const session: Record<string, unknown> = { staleSession: "fixture" };
+  const first = await startBackground({ library: [libraryEntry] }, {}, session);
+  first.chrome.runtime.sendMessage.mockClear();
   expect(await first.dashboard({ type: "clear-data" })).toEqual({ ok: true });
-  expect(first.data.migrations).toEqual({ anonShareV1: true });
-  expect(first.data.library).toEqual([]);
-  expect(await first.dashboard({ type: "library-add", track: youtubeTrack })).toEqual({ ok: true });
-  expect(first.data.library?.[0].shared).toBe(true);
-  expect(await first.dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { shared: false } })).toEqual({ ok: true });
-  vi.clearAllTimers();
-  vi.resetModules();
-  const restarted = await startBackground(first.data);
-  expect(restarted.data.library?.[0].shared).toBe(false);
-  expect(restarted.chrome.storage.local.set.mock.calls.filter(([patch]) => patch.migrations)).toHaveLength(0);
+  expect(first.data).toEqual({});
+  expect(session).toEqual({});
+  expect(databases.size).toBe(0);
+  expect(first.chrome.storage.local.clear).toHaveBeenCalledOnce();
+  expect(first.chrome.storage.session.clear).toHaveBeenCalledOnce();
+  expect(first.chrome.offscreen.closeDocument).toHaveBeenCalledOnce();
+  expect(first.chrome.runtime.sendMessage.mock.calls.map(([message]) => message.type)).toEqual(["friend-clear"]);
+  expect(first.chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html#welcome" });
 });
 
-
-it("isolates position/minimization, seeds new tabs from the latest commit and removes closed state", async () => {
-  const initial = { x: 20, y: 30, minimized: false };
-  const changed = { x: 200, y: 300, minimized: true };
-  const session: Record<string, unknown> = {};
-  const { chrome, data, overlayTab } = await startBackground({ overlayUi: initial }, {}, session);
-  expect(data.overlayUiDefault).toEqual(initial);
-  expect(data.overlayUi).toBeUndefined();
-  const first = overlayTab(1, "https://first.example.test/");
-  const second = overlayTab(2, "https://second.example.test/");
-  await vi.waitFor(() => expect(second.latestState()?.overlayUi).toEqual(initial));
-  first.postMessage.mockClear();
-  second.postMessage.mockClear();
-  first.onMessage.emit({ type: "overlay-ui", overlayUi: changed });
-  await vi.waitFor(() => expect(first.latestState()?.overlayUi).toEqual(changed));
-  expect(second.postMessage).not.toHaveBeenCalled();
-  expect(data.overlayUiDefault).toEqual(changed);
-  const third = overlayTab(3, "https://third.example.test/");
-  await vi.waitFor(() => expect(third.latestState()?.overlayUi).toEqual(changed));
-  expect((session.overlayTabs as Record<string, unknown>)["2"]).toMatchObject({ overlayUi: initial });
-  chrome.tabs.onRemoved.emit(1);
-  await vi.waitFor(() => expect(session.overlayTabs).not.toHaveProperty("1"));
+it("aborts iTunes on erase and discards its late reply and already queued enrichment", async () => {
+  const actual = await vi.importActual<typeof import("../src/shared/metadata")>("../src/shared/metadata");
+  vi.mocked(enrichKeyless).mockImplementation(actual.enrichKeyless);
+  const itunes = deferred<Response>();
+  const fetchImpl = vi.fn<typeof fetch>().mockReturnValueOnce(itunes.promise);
+  vi.stubGlobal("fetch", fetchImpl);
+  const old = { ...libraryEntry, track: { id: "ext:dummy-old", title: "Dummy old", artist: "Dummy artist", tags: [] }, metaCheckedAt: undefined };
+  const second = { ...old, addedAt: 2, track: { ...old.track, id: "ext:dummy-second", title: "Dummy second" } };
+  const { chrome, data, dashboard, popup } = await startBackground({ library: [old, second] });
+  const active = dashboard({ type: "enrich", trackId: old.track.id });
+  await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledOnce());
+  expect(String(fetchImpl.mock.calls[0][0])).toMatch(/^https:\/\/itunes\.apple\.com\/search/);
+  const signal = fetchImpl.mock.calls[0][1]?.signal;
+  const queued = dashboard({ type: "enrich", trackId: second.track.id });
+  await popup({ type: "popup-state" });
+  expect(await dashboard({ type: "clear-data" })).toEqual({ ok: true });
+  expect(signal?.aborted).toBe(true);
+  itunes.resolve(Response.json({ results: [{ trackName: old.track.title, artistName: old.track.artist }] }));
+  expect(await active).toMatchObject({ ok: false });
+  expect(await queued).toMatchObject({ ok: false });
+  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  expect(resolveYouTubeId).not.toHaveBeenCalled();
+  expect(data).toEqual({});
 });
 
-it("persists tab hiding across reload/navigation and removes it only when the tab closes", async () => {
-  const session: Record<string, unknown> = {};
-  const { chrome, overlayTab } = await startBackground({}, {}, session);
-  const original = overlayTab(1, "https://first.example.test/");
-  const other = overlayTab(2, "https://other.example.test/");
-  await vi.waitFor(() => expect(other.latestState()).toBeDefined());
-  expect(await original.visibility({ type: "overlay-hide", scope: "tab" })).toMatchObject({ ok: true, changed: true });
-  expect(original.latestState()?.tabHidden).toBe(true);
-  expect(other.latestState()?.tabHidden).toBe(false);
-  original.onDisconnect.emit();
-  chrome.tabs.onUpdated.emit(1, { url: "https://next.example.test/", status: "loading" });
-  const navigated = overlayTab(1, "https://next.example.test/");
-  await vi.waitFor(() => expect(navigated.latestState()?.tabHidden).toBe(true));
-  navigated.onDisconnect.emit();
-  const reloaded = overlayTab(1, "https://next.example.test/");
-  await vi.waitFor(() => expect(reloaded.latestState()?.tabHidden).toBe(true));
-  expect(await reloaded.visibility({ type: "overlay-unhide", scope: "tab" })).toMatchObject({ ok: true, changed: true });
-  expect(reloaded.latestState()?.tabHidden).toBe(false);
-  await reloaded.visibility({ type: "overlay-hide", scope: "tab" });
-  chrome.tabs.onRemoved.emit(1);
-  await vi.waitFor(() => expect(session.overlayTabs).not.toHaveProperty("1"));
-  const fresh = overlayTab(1, "https://first.example.test/");
-  await vi.waitFor(() => expect(fresh.latestState()?.tabHidden).toBe(false));
+it("discards automatic enrichment when auto-import consent is withdrawn, even after re-enabling", async () => {
+  const actual = await vi.importActual<typeof import("../src/shared/metadata")>("../src/shared/metadata");
+  vi.mocked(enrichKeyless).mockImplementation(actual.enrichKeyless);
+  const itunes = deferred<Response>();
+  const fetchImpl = vi.fn<typeof fetch>().mockReturnValueOnce(itunes.promise);
+  vi.stubGlobal("fetch", fetchImpl);
+  const { chrome, data, dashboard, listen } = await startBackground();
+  expect(await listen()).toMatchObject({ accepted: true });
+  await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledOnce());
+  expect(await dashboard({ type: "consent-update", global: "share", autoImport: false, allSites: false })).toEqual({ ok: true });
+  expect(fetchImpl.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  itunes.resolve(Response.json({ results: [] }));
+  expect(await dashboard({ type: "consent-update", global: "share", autoImport: true, allSites: false })).toEqual({ ok: true });
+  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  expect(resolveYouTubeId).not.toHaveBeenCalled();
+  expect(data.library?.[0].metadataPermission).toBeUndefined();
+  expect(data.library?.[0].metaCheckedAt).toBeUndefined();
+});
+
+it.each([false, true])("keeps legacy tracks local on startup and consent save (prior consent %s)", async priorConsent => {
+  const pendingTrack = { id: "ext:dummy-legacy", title: "Dummy legacy", artist: "Dummy artist", tags: [] };
+  const consent = priorConsent ? { version: 1, decidedAt: 1, global: "off" as const, autoImport: false, allSites: false } : undefined;
+  const fetchImpl = vi.fn();
+  vi.stubGlobal("fetch", fetchImpl);
+  const { chrome, dashboard } = await startBackground({
+    consent, settings: aiHttpSettings, library: [{ ...libraryEntry, track: pendingTrack, metaCheckedAt: undefined }, libraryEntry],
+  });
+  expect(await dashboard({ type: "consent-update", global: "off", autoImport: false, allSites: false })).toEqual({ ok: true });
+  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(enrichKeyless).not.toHaveBeenCalled();
+  expect(resolveYouTubeId).not.toHaveBeenCalled();
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(await dashboard({ type: "enrich", trackId: pendingTrack.id })).toEqual({ ok: true });
+  expect(enrichKeyless).toHaveBeenCalledOnce();
+  expect(enrichKeyless).toHaveBeenCalledWith(pendingTrack, expect.any(Object));
+  expect(resolveYouTubeId).toHaveBeenCalledOnce();
+});
+
+it("keeps an undecided install silent and ignores now-playing observations", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { chrome, data, listen, pageState, popup } = await startBackground({
+    consent: undefined, settings: { ...aiHttpSettings, autoImport: true }, library: [{ ...libraryEntry, metaCheckedAt: undefined }],
+  });
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+  expect(chrome.offscreen.createDocument).not.toHaveBeenCalled();
+  expect(await listen()).toEqual({ accepted: false });
+  expect(await pageState({ title: "Fixture", artist: "Example", playing: true })).toEqual({ accepted: false });
+  expect(data.library?.[0].plays).toBe(0);
+  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { consentPending: true } });
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(enrichKeyless).not.toHaveBeenCalled();
+});
+
+it("requires a new confirmation when the AI destination changes", async () => {
+  const { dashboard, data } = await startBackground({ settings: aiHttpSettings });
+  const ai = { ...aiHttpSettings.ai, model: "other-fixture-model" };
+  expect(await dashboard({ type: "settings-update", settings: { ai } })).toMatchObject({ ok: false });
+  expect(data.settings?.ai.model).toBe(aiHttpSettings.ai.model);
+  expect(await dashboard({ type: "settings-update", settings: { ai }, confirmAi: true })).toEqual({ ok: true });
+  expect(data.aiConsent).toMatchObject({ at: expect.any(Number), target: aiTarget(ai) });
+});
+
+it("removes a locally saved API key before onboarding without enabling AI", async () => {
+  const settings = { ...aiHttpSettings, ai: { ...aiHttpSettings.ai, apiKey: "fixture" } };
+  const { chrome, dashboard, data } = await startBackground({ settings, consent: undefined, aiConsent: undefined });
+  const ai = { ...settings.ai, apiKey: "" };
+  expect(await dashboard({ type: "settings-update", settings: { ai } })).toEqual({ ok: true });
+  expect(data.settings?.ai.apiKey).toBe("");
+  expect(data.aiConsent).toBeUndefined();
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+});
+
+it("opens onboarding on update when the stored disclosure version is obsolete", async () => {
+  const { chrome, popup } = await startBackground({
+    consent: { version: 0, decidedAt: 1, global: "share", autoImport: true, allSites: false },
+  });
+  chrome.runtime.onInstalled.emit({ reason: "update", previousVersion: "0.0.0" });
+  await popup({ type: "popup-state" });
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html#welcome" });
+});
+
+it("opens onboarding on a new install", async () => {
+  const { chrome, popup } = await startBackground({ consent: undefined });
+  chrome.tabs.create.mockClear();
+  chrome.runtime.onInstalled.emit({ reason: "install" });
+  await popup({ type: "popup-state" });
+  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html#welcome" });
+});
+
+it("passes only an empty public profile and list to receive mode", async () => {
+  const { chrome, dashboard } = await startBackground({ consent: undefined, library: [{ ...libraryEntry, shared: true }] });
+  expect(await dashboard({ type: "consent-update", global: "receive", autoImport: false, allSites: false })).toEqual({ ok: true });
+  const publishes = chrome.runtime.sendMessage.mock.calls.map(([message]) => message).filter(message => message.type === "publish");
+  expect(publishes.at(-1)).toMatchObject({ global: "receive", tracks: [], profile: tasteProfile([]) });
+});
+
+it("uses received track lists for recommendations without an AOI boost", async () => {
+  const { chrome, data, dashboard } = await startBackground({
+    consent: { version: 1, decidedAt: 1, global: "receive", autoImport: false, allSites: false },
+  });
+  const sender = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  chrome.runtime.onMessage.emit({ target: "background", type: "peer-hello", id: "fixture-peer", profile: tasteProfile([libraryEntry]), rev: 1, count: 1 }, sender, () => {});
+  chrome.runtime.onMessage.emit({ target: "background", type: "peer-aoi", id: "fixture-peer", nearby: true }, sender, () => {});
+  chrome.runtime.onMessage.emit({ target: "background", type: "peer-list", id: "fixture-peer", rev: 1, tracks: [{ track: youtubeTrack, rating: 1 }] }, sender, () => {});
+  await dashboard({ type: "settings-update", settings: { overlayEnabled: true } });
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(data.peers?.["fixture-peer"].nearby).toBe(false);
+  expect(data.recommendations).toEqual([expect.objectContaining({ track: youtubeTrack })]);
+});
+
+it("stops public sharing before a receive-mode settings change resolves", async () => {
+  const { chrome, dashboard } = await startBackground({ library: [{ ...libraryEntry, shared: true }] });
+  chrome.runtime.sendMessage.mockClear();
+  expect(await dashboard({ type: "consent-update", global: "receive", autoImport: false, allSites: false })).toEqual({ ok: true });
+  const publish = chrome.runtime.sendMessage.mock.calls.map(([message]) => message).filter(message => message.type === "publish").at(-1);
+  expect(publish).toMatchObject({ global: "receive", tracks: [], profile: tasteProfile([]) });
+});
+
+it("requires an explicit library choice before enabling sharing", async () => {
+  const { chrome, dashboard } = await startBackground({ consent: undefined });
+  expect(await dashboard({ type: "consent-update", global: "share", autoImport: false, allSites: false })).toMatchObject({ ok: false });
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+});
+
+it("shares every non-disliked library track after the explicit all-tracks choice", async () => {
+  const { data, dashboard } = await startBackground({ consent: undefined, library: [libraryEntry, {
+    ...libraryEntry, disliked: true, track: { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002" },
+  }] });
+  expect(await dashboard({ type: "consent-update", global: "share", autoImport: false, allSites: false, shareLibrary: "all" })).toEqual({ ok: true });
+  expect(data.library?.map(entry => entry.shared)).toEqual([true, false]);
 });

@@ -3,24 +3,27 @@ import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
 import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
 import { trackKeys } from "../core/recommender";
-import type { LibraryEntry, Track } from "../core/types";
+import type { LibraryEntry, PeerState, SharedTrack, Track } from "../core/types";
+import { CONSENT_VERSION, isGlobalMode } from "../shared/consent";
+import type { ConsentUpdate } from "../shared/consent";
 import type {
   AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
   FriendOffscreenRequest, OffscreenEvent, PlaybackRequest, PlaybackRequestContext, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
   PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest, PlaylistRequest,
-  PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound, YoutubeState,
+  PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound,
 } from "../shared/messages";
 import type { FriendOffscreenCommand, FriendReply } from "../shared/friends";
 import { MAX_FRIEND_NAME } from "../shared/friends";
 import { MISTL_BASE_URL, normalizeAiBaseUrl, parseAiSettings } from "../shared/ai-config";
 import type { AiEnrichment } from "../shared/ai-config";
+import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { listAiModels } from "../shared/ai-http";
-import { ListeningTracker } from "../shared/listening";
-import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry, parseVideoTitleDetails } from "../shared/metadata";
+import { isYouTubeMusicMetadata } from "../shared/listening";
+import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry } from "../shared/metadata";
 import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError } from "../shared/spotify";
 import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
 import { anonymousPeerName, anonymousShareMigration, defaultSettings, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
-import type { LocalData, Settings, SpotifyAuth } from "../shared/storage";
+import type { LocalData, LocalLibraryEntry, Settings, SpotifyAuth } from "../shared/storage";
 import { changesVaultData, preparePersistencePatch } from "../shared/persistence";
 import { pruneLibraryTombstones } from "../shared/library-tombstones";
 import { createVaultBridge } from "./vault";
@@ -29,9 +32,9 @@ import { pruneMixTombstones } from "../shared/mixes";
 import { playlistTrackIdentity, prunePlaylistTombstones } from "../shared/playlists";
 import { playlistPageTrackId } from "../shared/playlist-page";
 import { playlistTrackSnapshot } from "../shared/playlist-track";
-import { fetchYouTubeTrack, parseYouTubeUrl, VIDEO_ID, youtubeThumbnail } from "../shared/youtube";
+import { fetchYouTubeTrack, parseYouTubeUrl, youtubeThumbnail } from "../shared/youtube";
 import { resolveYouTubeId } from "../shared/youtube-search";
-import { nowPlayingSource, toListenedTrack } from "./listened";
+import { nowPlayingPage, nowPlayingSource, toListenedTrack } from "./listened";
 import { expirePeers } from "./peers";
 import { createPlayerController } from "./player";
 import { ensureEmbedReferrer } from "./embed-referrer";
@@ -44,6 +47,8 @@ import { validatePlaylistTrack } from "./playlist-validation";
 import { reconcilePlaylistQueue } from "./playlist-playback";
 import { createOverlayTabs } from "./overlay-tabs";
 import type { PlaybackOrigin } from "./tab-start";
+import { syncAllSites } from "./all-sites";
+import { deleteExtensionDatabases } from "./clear-data";
 
 declare const __DEV__: boolean;
 
@@ -64,10 +69,6 @@ const overlayTabs = createOverlayTabs();
 const panels = new Set<chrome.runtime.Port>();
 const popups = new Map<chrome.runtime.Port, number | undefined>();
 const youtubePorts = new Map<number, chrome.runtime.Port>();
-const youtubeListening = new Map<number, {
-  tracker: ListeningTracker; videoId?: string; position?: number;
-  title?: string; channel?: string; parsed?: ReturnType<typeof parseVideoTitleDetails>;
-}>();
 interface PagePlayback {
   site: string;
   origin: string;
@@ -89,12 +90,14 @@ let spotifyConnecting = false;
 let spotifyGeneration = 0;
 let spotifyRefresh: { auth: SpotifyAuth; promise: Promise<SpotifyAuth> } | undefined;
 let dataGeneration = 0;
+let aiDiscovery = new AbortController();
+let metadataRequests = new AbortController();
 let stateQueued = false;
 let metadataDeps: ReturnType<typeof createMetadataDeps> | undefined;
 let metadataPending = Promise.resolve();
 const metadataJobs = new Map<string, Promise<void>>();
 const metadataAttempts = new Map<string, number>();
-let metadataBatchRunning = false;
+let metadataBatchRunning: AbortSignal | undefined;
 let metadataBatchRequested = false;
 let metadataRetryRequested = false;
 
@@ -128,7 +131,6 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
       || JSON.stringify(settings.overlayHiddenSites) !== JSON.stringify(local.settings.overlayHiddenSites)) {
       patch = { ...patch, overlayVisibilityTokens: {} };
     }
-    if (!settings.autoImport) youtubeListening.clear();
   }
   if (patch.playlists) {
     const current = patch.player ?? local.player;
@@ -145,7 +147,6 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
   if (patch.library) {
     scheduleRecommendations();
     enqueue(syncOffscreen);
-    if (patch.library.length > previousLibrary.length) scheduleMetadataBatch();
   }
   queueOverlayState();
 }
@@ -202,7 +203,8 @@ async function runPlayback<T>(request: PlaybackRequestContext, sender: chrome.ru
 
 const aiQueue = createAiQueue({
   run, save, getData: () => local, findCurrent: findCurrentEntry,
-  getMetadataDeps: () => metadataDeps ??= metadataDependencies(),
+  getGeneration: () => dataGeneration, getMetadataDeps: requestMetadata,
+  metadataAllowed,
   apply: (entry, result) => applyMetadata(entry, {
     ...entry.track,
     ...("tags" in result ? { tags: result.tags } : result.name),
@@ -245,10 +247,10 @@ function postOverlay(port: chrome.runtime.Port, message: OverlayOutbound): void 
 }
 
 function pagePlaybackForOverlay(sender: chrome.runtime.MessageSender | undefined, tabId: number | undefined): PagePlayback | undefined {
-  const url = sender?.tab?.url;
-  if (tabId === undefined || tabId === player.tabId || !sender || !url || !nowPlayingSource(sender)) return;
+  if (tabId === undefined || tabId === player.tabId || !sender) return;
+  const origin = nowPlayingPage(sender)?.origin;
   const page = pagePlaybackByTab[tabId];
-  if (page?.origin === new URL(url).origin && page.documentId === sender.documentId) return page;
+  if (page && page.origin === origin && page.documentId === sender.documentId) return page;
 }
 
 function overlaySenderSite(sender: chrome.runtime.MessageSender | undefined): string | undefined {
@@ -258,13 +260,15 @@ function overlaySenderSite(sender: chrome.runtime.MessageSender | undefined): st
   if (host && (sender.url === undefined || overlaySiteFromUrl(sender.url) === host)) return host;
 }
 
-function playerView() {
-  return player.view({
+async function playerView() {
+  const view = await player.view({
     peers: local.peers,
     onlinePeerIds: new Set(local.onlinePeerIds),
     network: local.network,
     overlayEnabled: local.settings.overlayEnabled,
   });
+  return { ...view, consentPending: !local.consent, recommendationsEnabled: recommendationsEnabled(),
+    allSitesEnabled: local.consent?.allSites === true };
 }
 
 async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<void> {
@@ -283,7 +287,8 @@ async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<
     };
     const host = overlaySenderSite(port.sender);
     const siteHidden = host !== undefined && local.settings.overlayHiddenSites.includes(host);
-    const tab = tabId === undefined ? undefined : await overlayTabs.ensure(tabId, local.overlayUiDefault);
+    const tab = tabId === undefined ? undefined : local.overlayUiDefault
+      ? await overlayTabs.ensure(tabId, local.overlayUiDefault) : overlayTabs.get(tabId);
     postOverlay(port, { type: "state", state, siteHidden, tabHidden: tab?.hidden ?? false, overlayUi: tab?.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
   }
 }
@@ -336,10 +341,21 @@ async function setPagePlayback(tabId: number, page?: PagePlayback): Promise<void
 
 function scheduleRecommendations(): void {
   clearTimeout(recommendationTimer);
+  if (!recommendationsEnabled()) return;
   recommendationTimer = setTimeout(() => enqueue(async () => {
+    if (!recommendationsEnabled()) return;
     await prunePeers(false);
     await save({ recommendations: recommendationsWithFriends(local.library, Object.values(local.peers), local.friendState) });
   }), 1000);
+}
+
+function recommendationsEnabled(): boolean {
+  return !!local.consent && local.consent.global !== "off";
+}
+
+function profileFromList(tracks: SharedTrack[]): PeerState["profile"] {
+  return tasteProfile(tracks.map(({ track, rating }) => ({ track, liked: rating >= 0.8, disliked: rating === 0,
+    plays: Math.max(0, Math.round((rating - 0.3) / 0.05)), skips: 0, shared: true, addedAt: 0 })));
 }
 
 async function prunePeers(recalculate = true): Promise<void> {
@@ -375,7 +391,13 @@ function resetPublish(): void {
   lastFriendPublish = undefined;
 }
 
-async function syncOffscreen(): Promise<void> {
+async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
+  if (!local.consent) {
+    if (await findOffscreen()) await chrome.offscreen.closeDocument();
+    offscreenContext = undefined;
+    resetPublish();
+    return;
+  }
   try {
     let context = await findOffscreen();
     if (!context) {
@@ -384,8 +406,8 @@ async function syncOffscreen(): Promise<void> {
       if (local.friendState.friends.some(friend => friend.online)) await save({
         friendState: { ...local.friendState, friends: local.friendState.friends.map(friend => ({ ...friend, online: false })) },
       });
-      await networkStatus("connecting");
-      if (local.settings.ai.mode === "room") await save({
+      if (recommendationsEnabled()) await networkStatus("connecting");
+      if (local.settings.ai.mode === "room" && hasAiConsent(local)) await save({
         aiStatus: { ...local.aiStatus, providers: [], roomStatus: "connecting" },
       });
       await chrome.offscreen.createDocument({
@@ -399,6 +421,11 @@ async function syncOffscreen(): Promise<void> {
     await publish();
     await publishFriends().catch(() => {});
   } catch {
+    if (stopSharingOnFailure && await findOffscreen()) {
+      await chrome.offscreen.closeDocument();
+      offscreenContext = undefined;
+      resetPublish();
+    }
     await networkStatus("error");
   }
 }
@@ -409,30 +436,39 @@ async function trackDigest(tracks: string): Promise<string> {
 }
 
 async function publish(force = false): Promise<void> {
+  if (!local.consent) return;
   if (!local.nodeId) {
     local.nodeId = crypto.randomUUID();
     await chrome.storage.session.set({ nodeId: local.nodeId });
   }
-  const tracks = local.library.filter(({ shared, track }) => shared && (track.youtubeId || track.spotifyId)).slice(0, MAX_SHARED_TRACKS)
-    .map((entry) => ({ track: toWireTrack(entry.track), rating: entryRating(entry) }));
-  const digest = await trackDigest(JSON.stringify(tracks));
+  const share = local.consent.global === "share";
+  const tracks = share ? local.library.filter(({ shared, track }) => shared && (track.youtubeId || track.spotifyId)).slice(0, MAX_SHARED_TRACKS)
+    .map((entry) => {
+      const { durationSec: _duration, ...track } = toWireTrack(entry.track);
+      return { track, rating: entryRating(entry) };
+    }) : [];
   let revision = local.publishRevision;
-  if (revision?.digest !== digest) {
-    revision = { digest, rev: Math.max(Date.now(), (revision?.rev ?? 0) + 1) };
-    await save({ publishRevision: revision });
+  if (share) {
+    const digest = await trackDigest(JSON.stringify(tracks));
+    if (revision?.digest !== digest) {
+      revision = { digest, rev: Math.max(Date.now(), (revision?.rev ?? 0) + 1) };
+      await save({ publishRevision: revision });
+    }
   }
   const message: PublishMessage = {
     target: "offscreen", type: "publish", nodeId: local.nodeId!,
-    profile: tasteProfile(local.library), rev: revision.rev, tracks,
-    ...(local.settings.ai.mode === "room" ? { aiRoomId: local.settings.ai.roomId } : {}),
+    global: local.consent.global, profile: tasteProfile(share ? local.library : []), rev: share ? revision!.rev : 0, tracks,
+    ...(local.settings.ai.mode === "room" && hasAiConsent(local) ? { aiRoomId: local.settings.ai.roomId } : {}),
   };
   const serialized = JSON.stringify(message);
   if (!force && lastPublish === serialized) return;
   const response: { ok?: boolean } | undefined = await chrome.runtime.sendMessage(message);
-  if (response?.ok) lastPublish = serialized;
+  if (!response?.ok) throw new Error("ピア接続の設定を反映できませんでした。");
+  lastPublish = serialized;
 }
 
 async function publishFriends(force = false): Promise<void> {
+  if (!local.consent || !local.nodeId || !local.friendState.friends.length) return;
   const tracks = friendShare(local.library);
   let revision = local.friendPublishRevision;
   if (!tracks.length && !revision) return;
@@ -457,13 +493,17 @@ async function initialize(): Promise<void> {
   await chrome.storage.local.remove(["nodeId"]);
   const migration = anonymousShareMigration(local);
   if (migration) await save({ ...migration, peers: local.peers, recommendations: local.recommendations });
-  pagePlaybackByTab = session.pagePlaybackByTab ?? {};
+  pagePlaybackByTab = local.consent?.autoImport ? session.pagePlaybackByTab ?? {} : {};
+  if (!local.consent?.autoImport && session.pagePlaybackByTab) await chrome.storage.session.remove(["pagePlaybackByTab"]);
+  await reconcileAllSites();
   if (local.aiStatus?.running) await save({ aiStatus: { ...local.aiStatus, running: false } });
   const alarm = await chrome.alarms.get(peerExpiryAlarm);
   if (alarm?.periodInMinutes !== 60) await chrome.alarms.create(peerExpiryAlarm, { periodInMinutes: 60 });
   const metadataTick = await chrome.alarms.get(metadataAlarm);
   if (metadataTick?.periodInMinutes !== 1) await chrome.alarms.create(metadataAlarm, { periodInMinutes: 1 });
-  for (const peer of Object.values(local.peers)) if (peer.nearby && local.onlinePeerIds.includes(peer.id)) nearby.add(peer.id);
+  if (local.consent?.global === "share") {
+    for (const peer of Object.values(local.peers)) if (peer.nearby && local.onlinePeerIds.includes(peer.id)) nearby.add(peer.id);
+  }
   await prunePeers();
   await player.initialize();
   await syncOffscreen();
@@ -484,16 +524,42 @@ async function expireTombstones(): Promise<void> {
   }
 }
 
-function metadataDependencies() {
-  const generation = dataGeneration;
-  return createMetadataDeps({
+function guardedFetch(signal: AbortSignal, isCurrent: () => boolean): typeof fetch {
+  return async (resource, init) => {
+    if (!isCurrent()) throw new DOMException("Request cancelled", "AbortError");
+    return fetch(resource, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
+  };
+}
+
+function requestMetadata(signal: AbortSignal, isCurrent: () => boolean) {
+  return {
+    ...(metadataDeps ??= createMetadataDeps()),
+    fetchImpl: guardedFetch(signal, isCurrent),
     storage: {
-      get: (key) => chrome.storage.local.get(key),
-      set: async (values) => {
-        if (generation === dataGeneration) await chrome.storage.local.set(values);
-      },
+      get: (key: string) => chrome.storage.local.get(key),
+      set: (values: Record<string, unknown>) => run(async () => {
+        if (isCurrent()) await chrome.storage.local.set(values);
+      }),
     },
-  });
+  };
+}
+
+function cancelMetadata(): void {
+  metadataRequests.abort();
+  metadataRequests = new AbortController();
+  metadataDeps = undefined;
+  metadataPending = Promise.resolve();
+  metadataJobs.clear();
+  metadataAttempts.clear();
+  metadataBatchRunning = undefined;
+  metadataBatchRequested = false;
+  metadataRetryRequested = false;
+}
+
+function metadataAllowed(entry: LocalLibraryEntry): boolean {
+  return entry.metadataPermission === "manual"
+    || (entry.metadataPermission === "explicit" && !!local.consent)
+    || (entry.metadataPermission === "auto" && local.consent?.autoImport === true);
 }
 
 function entryJobKey(entry: LibraryEntry): string {
@@ -508,7 +574,7 @@ function mergeAliasKeys(...keys: string[][]): string[] {
   return [...new Set(keys.flat())].slice(0, 16);
 }
 
-function findCurrentEntry(entry: LibraryEntry): LibraryEntry | undefined {
+function findCurrentEntry(entry: LibraryEntry): LocalLibraryEntry | undefined {
   const exact = local.library.find((item) => item.addedAt === entry.addedAt && item.track.id === entry.track.id);
   if (exact) return exact;
   const keys = new Set(entryKeys(entry));
@@ -636,12 +702,18 @@ function youtubeLookupIsDue(entry: LibraryEntry, now: number): boolean {
   return needsYouTubeLookup(entry) && (typeof entry.youtubeLookup !== "object" || entry.youtubeLookup.retryAt <= now);
 }
 
-function enrichEntry(entry: LibraryEntry, generation: number, force = false): Promise<void> {
+function enrichEntry(entry: LocalLibraryEntry, generation: number, signal: AbortSignal, force = false): Promise<void> {
   const key = `${generation}:${entryJobKey(entry)}`;
   const existing = metadataJobs.get(key);
   if (existing) return existing;
+  const eligibleEntry = () => {
+    if (signal.aborted || generation !== dataGeneration) return;
+    const current = findCurrentEntry(entry);
+    if (current && metadataAllowed(current)) return current;
+  };
+  const isCurrent = () => eligibleEntry() !== undefined;
   const job = metadataPending.then(async () => {
-    const current = await run(async () => generation === dataGeneration ? findCurrentEntry(entry) : undefined);
+    const current = await run(async () => eligibleEntry());
     if (!current) return;
     const now = Date.now();
     const checkMetadata = force || current.metaCheckedAt === undefined;
@@ -653,20 +725,21 @@ function enrichEntry(entry: LibraryEntry, generation: number, force = false): Pr
     let failure: MetadataError | undefined;
     if (checkMetadata) {
       try {
-        enriched = await enrichKeyless(track, metadataDeps ??= metadataDependencies());
+        enriched = await enrichKeyless(track, requestMetadata(signal, isCurrent));
       } catch (error) {
         if (!(error instanceof MetadataError)) throw error;
         failure = error;
         enriched = error.partial ?? track;
       }
     }
+    if (!isCurrent()) return;
     let youtubeId: string | undefined;
     let youtubeLookup: LibraryEntry["youtubeLookup"];
     const identityChanged = enriched.title !== track.title || enriched.artist !== track.artist;
     const checkYouTube = lookupDue || (!track.youtubeId && current.youtubeLookup === "not-found" && identityChanged);
     if (checkYouTube) {
       try {
-        youtubeId = await resolveYouTubeId(enriched.artist, enriched.title);
+        youtubeId = await resolveYouTubeId(enriched.artist, enriched.title, guardedFetch(signal, isCurrent));
         if (!youtubeId && !failure && (checkMetadata || current.metaCheckedAt !== undefined)) youtubeLookup = "not-found";
       } catch {
         const previousFailures = typeof current.youtubeLookup === "object" ? current.youtubeLookup.failures : 0;
@@ -675,12 +748,15 @@ function enrichEntry(entry: LibraryEntry, generation: number, force = false): Pr
     }
     if (!failure || enriched !== track || checkYouTube) {
       await run(async () => {
-        if (generation === dataGeneration) await applyMetadata(current, enriched, checkMetadata && !failure, youtubeId, youtubeLookup);
+        if (isCurrent()) await applyMetadata(current, enriched, checkMetadata && !failure, youtubeId, youtubeLookup);
       });
     }
+    if (signal.aborted) return;
     if (failure) throw failure;
     if (typeof youtubeLookup === "object") throw new Error("YouTube の検索に失敗しました。時間をおいて自動で再試行します。");
-  }).finally(() => metadataJobs.delete(key));
+  }).finally(() => {
+    if (metadataJobs.get(key) === job) metadataJobs.delete(key);
+  });
   metadataJobs.set(key, job);
   metadataPending = job.catch(() => undefined);
   return job;
@@ -690,14 +766,17 @@ function scheduleMetadataBatch(retry = false): void {
   metadataBatchRequested = true;
   metadataRetryRequested ||= retry;
   if (metadataBatchRunning) return;
-  metadataBatchRunning = true;
+  const signal = metadataRequests.signal;
+  metadataBatchRunning = signal;
   void (async () => {
-    while (metadataBatchRequested) {
+    while (!signal.aborted && metadataBatchRequested) {
       metadataBatchRequested = false;
       const retryFailed = metadataRetryRequested;
       metadataRetryRequested = false;
       const { entries, generation } = await run(async () => {
-        const unchecked = local.library.filter((entry) => entry.metaCheckedAt === undefined || needsYouTubeLookup(entry));
+        if (signal.aborted) return { entries: [], generation: dataGeneration };
+        const unchecked = local.library.filter((entry) => metadataAllowed(entry)
+          && (entry.metaCheckedAt === undefined || needsYouTubeLookup(entry)));
         const keys = new Set(unchecked.map(entryJobKey));
         for (const key of metadataAttempts.keys()) if (!keys.has(key)) metadataAttempts.delete(key);
         const attempt = (entry: LibraryEntry) => metadataAttempts.get(entryJobKey(entry)) ?? -1;
@@ -707,16 +786,21 @@ function scheduleMetadataBatch(retry = false): void {
           .sort((a, b) => attempt(a) - attempt(b)).slice(0, metadataBatchSize);
         return { entries, generation: dataGeneration };
       });
-      for (const entry of entries) await enrichEntry(entry, generation).catch(() => {});
+      for (const entry of entries) {
+        if (signal.aborted) break;
+        await enrichEntry(entry, generation, signal).catch(() => {});
+      }
     }
   })().catch(() => {}).finally(() => {
-    metadataBatchRunning = false;
+    if (metadataBatchRunning !== signal) return;
+    metadataBatchRunning = undefined;
     if (metadataBatchRequested) scheduleMetadataBatch();
     else aiQueue.schedule();
   });
 }
 
 async function handleOffscreen(event: OffscreenEvent, documentId?: string): Promise<void> {
+  if (!local.consent) return;
   if (documentId && offscreenContext?.documentId && documentId !== offscreenContext.documentId) return;
   if (event.nodeId && event.nodeId !== local.nodeId) return;
   if (event.type === "offscreen-ready") {
@@ -739,13 +823,14 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
     const recommendationInput = (item: typeof state) => JSON.stringify({
       friends: item.friends.map(({ did, name }) => ({ did, name })), libraries: item.libraries,
     });
-    const recommendations = recommendationInput(previous) === recommendationInput(state)
+    const recommendations = !recommendationsEnabled() || recommendationInput(previous) === recommendationInput(state)
       ? local.recommendations : recommendationsWithFriends(local.library, Object.values(local.peers), state);
     await save({ friendState: state, recommendations });
+    if (state.friends.length > previous.friends.length) await publishFriends(true);
     return;
   }
   if (event.type === "ai-providers") {
-    if (local.settings.ai.mode !== "room" || event.roomId !== local.settings.ai.roomId) return;
+    if (!hasAiConsent(local) || local.settings.ai.mode !== "room" || event.roomId !== local.settings.ai.roomId) return;
     const previous = local.aiStatus;
     const becameAvailable = event.roomStatus === "online" && event.providers.length &&
       (previous?.roomStatus !== "online" || !previous.providers.length);
@@ -754,6 +839,7 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
     if (becameAvailable) aiQueue.schedule();
     return;
   }
+  if (!recommendationsEnabled()) return;
   await prunePeers();
   if (event.type === "net-status") {
     await networkStatus(event.status);
@@ -765,26 +851,29 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   const online = new Set(local.onlinePeerIds);
   let recalculate = true;
   if (event.type === "peer-aoi") {
+    if (local.consent.global !== "share") return;
     if (event.nearby) nearby.add(id);
     else nearby.delete(id);
     if (!peer || !online.has(id) || peer.nearby === event.nearby) return;
     await save({ peers: { ...local.peers, [id]: { ...peer, nearby: event.nearby, lastSeen: Date.now() } } });
   } else if (event.type === "peer-hello") {
     const name = anonymousPeerName(id);
+    const profile = local.consent.global === "share" ? event.profile : peer?.profile ?? profileFromList([]);
     recalculate = !peer || !online.has(id) || peer.name !== name || peer.nearby !== nearby.has(id)
-      || JSON.stringify(peer.profile) !== JSON.stringify(event.profile);
+      || JSON.stringify(peer.profile) !== JSON.stringify(profile);
     online.add(id);
     await save({
       peers: {
         ...local.peers,
-        [id]: { id, name, profile: event.profile, tracks: peer?.tracks ?? [], lastSeen: Date.now(), nearby: nearby.has(id) },
+        [id]: { id, name, profile, tracks: peer?.tracks ?? [], lastSeen: Date.now(), nearby: nearby.has(id) },
       },
       onlinePeerIds: [...online],
     });
   } else if (event.type === "peer-list") {
     if (!online.has(id) || !peer) return;
     recalculate = JSON.stringify(peer.tracks) !== JSON.stringify(event.tracks);
-    await save({ peers: { ...local.peers, [id]: { ...peer, tracks: event.tracks, lastSeen: Date.now() } } });
+    const profile = local.consent.global === "receive" ? profileFromList(event.tracks) : peer.profile;
+    await save({ peers: { ...local.peers, [id]: { ...peer, profile, tracks: event.tracks, lastSeen: Date.now() } } });
   } else {
     nearby.delete(id);
     if (!online.delete(id) || !peer) return;
@@ -829,20 +918,15 @@ function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry
 }
 
 async function addCurrent(tabId: number): Promise<void> {
-  const { state, generation } = await run(async () => {
+  const generation = await run(async () => {
     if (tabId === player.tabId) throw new Error("再生タブ以外の YouTube 動画から追加してください。");
-    return { state: player.metadataForTab(tabId), generation: dataGeneration };
+    return dataGeneration;
   });
   const tab = await chrome.tabs.get(tabId);
   const url = tab.url ? new URL(tab.url) : undefined;
   const videoId = url?.pathname === "/watch" ? parseYouTubeUrl(url.href) : undefined;
   if (!videoId) throw new Error("追加する曲の YouTube 視聴ページを開いてください。");
-  const meta = state?.videoId === videoId && !state.ad ? state.meta : undefined;
-  const tags = normalizeTags([...(meta?.keywords ?? []), ...(meta?.genre ? [meta.genre] : [])]);
-  const video = meta?.title ? {
-    ...parseVideoTitleDetails(meta.title, meta.channel ?? ""), id: `yt:${videoId}`, youtubeId: videoId,
-    artwork: youtubeThumbnail(videoId), durationSec: state?.duration, tags,
-  } : await fetchYouTubeTrack(videoId, tags);
+  const video = await fetchYouTubeTrack(videoId);
   const track = sanitizeTrack(video);
   if (!track) throw new Error("動画の情報を取得できませんでした。");
   await saveAddedTracks([track], generation, false, video.aiVideoSource);
@@ -851,8 +935,16 @@ async function addCurrent(tabId: number): Promise<void> {
 async function saveAddedTracks(tracks: Track[], generation: number, liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"]): Promise<void> {
   await run(async () => {
     if (generation !== dataGeneration) throw new Error("ライブラリが初期化されました。再度追加してください。");
-    await save({ library: addEntries(tracks, liked, aiVideoSource) });
+    await saveManualEntries(addEntries(tracks, liked, aiVideoSource));
   });
+}
+
+async function saveManualEntries(library: LibraryEntry[]): Promise<void> {
+  // New entries are appended by the add paths. A duplicate keeps its existing permission.
+  const entries: LocalLibraryEntry[] = library.map((entry, index) =>
+    index < local.library.length ? entry : { ...entry, metadataPermission: "manual" });
+  await save({ library: entries });
+  scheduleMetadataBatch();
 }
 
 function findEntryByKeys(track: Track, library: LibraryEntry[]): LibraryEntry | undefined {
@@ -882,7 +974,7 @@ async function addPageTrack(port: chrome.runtime.Port, tabId: number, liked?: bo
   if (!page) throw new Error("このページの曲情報を取得できませんでした。曲を再生してからお試しください。");
   const existing = findListenedEntry(page.track);
   if (!existing) {
-    await save({ library: [...local.library, { ...newListenedEntry(page.track, page.site, Date.now()), liked: liked === true }] });
+    await saveManualEntries([...local.library, { ...newListenedEntry(page.track, page.site, Date.now()), liked: liked === true }]);
     return;
   }
   const spotifyId = existing.track.spotifyId ?? page.track.spotifyId;
@@ -932,9 +1024,11 @@ async function recordListened(track: Track, source: string, eventId?: string, ai
   await persist({
     library: [...local.library, {
       ...newListenedEntry(track, source, now), plays: 1, lastPlayedAt: now,
+      metadataPermission: "auto",
       ...(aiVideoSource ? { aiTitleFallback: true, aiVideoSource: { ...aiVideoSource, durationSec: track.durationSec } } : {}),
     }],
   });
+  scheduleMetadataBatch();
 }
 
 async function finishNowPlayingEvent(eventId: string, recent: string[]): Promise<string[]> {
@@ -948,50 +1042,18 @@ async function finishNowPlayingEvent(eventId: string, recent: string[]): Promise
 }
 
 async function acceptNowPlaying(track: Track, source: string, eventId: string): Promise<boolean> {
+  if (!local.consent?.autoImport) return false;
   const { nowPlayingEventIds = [] } = await chrome.storage.session.get<{ nowPlayingEventIds?: string[] }>("nowPlayingEventIds");
   if (nowPlayingEventIds.includes(eventId)) return true;
   const unfinished = local.pendingNowPlayingEventId;
   const recent = unfinished ? await finishNowPlayingEvent(unfinished, nowPlayingEventIds) : nowPlayingEventIds;
   if (recent.includes(eventId)) return true;
-  if (!local.settings.autoImport) return false;
   await recordListened(track, source, eventId);
   await finishNowPlayingEvent(eventId, recent);
   return true;
 }
 
-async function trackYouTubeListening(tabId: number, state: YoutubeState, now: number): Promise<void> {
-  if (!local.settings.autoImport || tabId === player.tabId || !VIDEO_ID.test(state.videoId)) {
-    youtubeListening.delete(tabId);
-    return;
-  }
-  let listening = youtubeListening.get(tabId);
-  if (!listening) {
-    listening = { tracker: new ListeningTracker() };
-    youtubeListening.set(tabId, listening);
-  }
-  const music = state.meta?.genre === "Music";
-  const active = music && !state.paused && !state.ended && !state.ad && Number.isFinite(state.currentTime);
-  const advanced = listening.videoId !== state.videoId || listening.position === undefined || state.currentTime > listening.position;
-  if (listening.videoId !== state.videoId) listening.parsed = undefined;
-  listening.videoId = state.videoId;
-  listening.position = active ? state.currentTime : undefined;
-  if (active && (!listening.parsed || listening.title !== state.meta.title || listening.channel !== state.meta.channel)) {
-    listening.title = state.meta.title;
-    listening.channel = state.meta.channel;
-    listening.parsed = parseVideoTitleDetails(state.meta.title ?? "", state.meta.channel ?? "");
-  }
-  const track = active && listening.parsed && toListenedTrack({
-    ...listening.parsed,
-    youtubeId: state.videoId, durationSec: state.duration,
-    tags: [...(state.meta.keywords ?? []), state.meta.genre!],
-  });
-  if (listening.tracker.sample(state.videoId, Boolean(track && advanced), now) && track) {
-    await recordListened(track, "YouTube", undefined, listening.parsed?.aiVideoSource);
-  }
-}
-
 async function openDashboard(settingsHash = ""): Promise<void> {
-  await syncOffscreen();
   // 既に開いているダッシュボードがあれば、新しいタブを作らずにそのタブを前面に出す。
   // runtime.getContexts は自分の拡張機能のページだけを返すので "tabs" 権限は不要。
   const contexts = await chrome.runtime.getContexts({ contextTypes: ["TAB" as chrome.runtime.ContextType] }).catch(() => []);
@@ -1007,16 +1069,14 @@ async function openDashboard(settingsHash = ""): Promise<void> {
   await chrome.tabs.create({ url: dashboardUrl + settingsHash });
 }
 
-async function youtubeMessage(id: number, port: chrome.runtime.Port, message: YoutubeInbound, now: number): Promise<void> {
-  if (youtubePorts.get(id) !== port) return;
+async function youtubeMessage(id: number, port: chrome.runtime.Port, message: YoutubeInbound): Promise<void> {
+  if (youtubePorts.get(id) !== port || id !== player.tabId) return;
   if (message.type === "yt-resolved") {
-    if (id !== player.tabId) return;
     const tab = await chrome.tabs.get(id);
     const url = tab.url ? new URL(tab.url) : undefined;
     if (url?.pathname !== "/results" || url.searchParams.get("tcjb") !== "resolve") return;
   }
   await player.handleYoutube(id, message, port);
-  if (message.type === "yt-state") await trackYouTubeListening(id, message, now);
 }
 
 type OverlayAdd = Extract<OverlayInbound, { type: "add-current" | "add-page" | "add-page-url" }>;
@@ -1127,7 +1187,7 @@ async function overlayMessage(port: chrome.runtime.Port, message: Exclude<Overla
       await player.command(message.cmd, message.value, playbackOrigin(port.sender?.tab));
       break;
     case "open-dashboard":
-      await openDashboard();
+      await openDashboard(message.welcome === true ? "#welcome" : "");
       break;
     case "overlay-ui": {
       const ui = message.overlayUi;
@@ -1193,20 +1253,26 @@ async function spotifyConnect(): Promise<void> {
   } finally { spotifyConnecting = false; }
 }
 
-async function updateSettings(patch: Partial<Settings>): Promise<void> {
+async function updateSettings(patch: Partial<Settings>, confirmAi: boolean = false): Promise<void> {
   const settings = { ...local.settings };
   if (typeof patch.displayName === "string") settings.displayName = patch.displayName.trim().slice(0, 40) || defaultSettings.displayName;
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
-  for (const key of ["shareByDefault", "overlayEnabled", "autoImport", "aiTaggingEnabled", "showDeveloperInfo"] as const) {
+  for (const key of ["shareByDefault", "overlayEnabled", "aiTaggingEnabled", "showDeveloperInfo"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
   if (patch.playbackTarget === "panel" || patch.playbackTarget === "tab") settings.playbackTarget = patch.playbackTarget;
+  const updates: Partial<LocalData> = { settings };
   if (patch.ai !== undefined) {
     const ai = parseAiSettings(patch.ai);
-    if (ai.mode === "http") await requireAiHost(ai.baseUrl);
+    const removingKey = settings.ai.apiKey && !ai.apiKey && JSON.stringify({ ...settings.ai, apiKey: "" }) === JSON.stringify(ai);
+    if (ai.mode !== "none" && !removingKey && !(local.consent && (confirmAi || hasAiConsent({ ...local, settings: { ai } })))) {
+      throw new Error("AI への送信内容と接続先を確認してください。");
+    }
+    if (ai.mode === "http" && !removingKey) await requireAiHost(ai.baseUrl);
     if (JSON.stringify(ai) !== JSON.stringify(settings.ai)) settings.ai = ai;
+    if (ai.mode === "none") updates.aiConsent = undefined;
+    else if (confirmAi && local.consent) updates.aiConsent = { at: Date.now(), target: aiTarget(ai) };
   }
-  const updates: Partial<LocalData> = { settings };
   if (settings.overlayEnabled !== local.settings.overlayEnabled) {
     const tokens = { ...local.overlayVisibilityTokens };
     delete tokens.all;
@@ -1224,37 +1290,112 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
     spotifyGeneration++;
     updates.spotifyAuth = undefined;
   }
-  await save(updates);
   if (taggingChanged && !settings.aiTaggingEnabled) aiQueue.stopTagging();
-  if (!settings.autoImport) youtubeListening.clear();
-  enqueue(syncOffscreen);
-  if ((aiChanged || taggingChanged) && settings.aiTaggingEnabled && settings.ai.mode !== "none") aiQueue.schedule();
+  await save(updates);
+  if (aiChanged) await syncOffscreen();
+  if ((aiChanged || taggingChanged) && settings.aiTaggingEnabled && hasAiConsent(local)) aiQueue.schedule();
+}
+
+async function reconcileAllSites(): Promise<void> {
+  const accepted = await syncAllSites(local.consent?.allSites === true).catch(async () => {
+    await syncAllSites(false).catch(() => {});
+    return false;
+  });
+  if (!accepted && local.consent?.allSites) await save({ consent: { ...local.consent, allSites: false } });
+}
+
+async function updateConsent(request: ConsentUpdate): Promise<void> {
+  if (!isGlobalMode(request.global) || typeof request.autoImport !== "boolean" || typeof request.allSites !== "boolean") {
+    throw new Error("プライバシー設定を選択してください。");
+  }
+  const previous = local.consent;
+  const newShare = request.global === "share" && previous?.global !== "share";
+  if (newShare && request.shareLibrary !== "all" && request.shareLibrary !== "selected") {
+    throw new Error("ライブラリの共有範囲を選択してください。");
+  }
+  const updates: Partial<LocalData> = {
+    consent: { version: CONSENT_VERSION, decidedAt: Date.now(), global: request.global,
+      autoImport: request.autoImport, allSites: request.allSites },
+    settings: { ...local.settings, autoImport: request.autoImport },
+  };
+  if (!previous) updates.aiConsent = undefined;
+  if (newShare && request.shareLibrary === "all") {
+    updates.library = local.library.map(entry => ({ ...entry, shared: !entry.disliked }));
+  }
+  if (request.global === "off") {
+    nearby.clear();
+    Object.assign(updates, { peers: {}, recommendations: [], onlinePeerIds: [], network: "offline" });
+  } else if (request.global === "receive" && previous?.global === "share") {
+    nearby.clear();
+    updates.peers = Object.fromEntries(Object.entries(local.peers).map(([id, peer]) => [id,
+      { ...peer, nearby: false, profile: profileFromList(peer.tracks) }]));
+    updates.recommendations = recommendationsWithFriends(local.library, Object.values(updates.peers), local.friendState);
+  }
+  if (!previous || (previous.autoImport && !request.autoImport)) {
+    const library = updates.library ?? local.library;
+    const revoke = (entry: LocalLibraryEntry) => entry.metadataPermission === "auto"
+      || (!previous && entry.metadataPermission === "explicit");
+    if (library.some(revoke)) updates.library = library.map(entry =>
+      revoke(entry) ? { ...entry, metadataPermission: undefined } : entry);
+  }
+  if (previous && ((previous.autoImport && !request.autoImport) || (previous.allSites && !request.allSites)
+    || (previous.global !== "off" && request.global === "off") || (previous.global === "share" && request.global !== "share"))) {
+    cancelMetadata();
+    aiQueue.cancel();
+    aiDiscovery.abort();
+    aiDiscovery = new AbortController();
+    if (local.aiStatus?.running) updates.aiStatus = { ...local.aiStatus, running: false };
+  }
+  await save(updates);
+  await syncOffscreen(previous?.global === "share" && request.global !== "share");
+  if (!request.autoImport) {
+    pagePlaybackByTab = {};
+    await chrome.storage.session.remove(["pagePlaybackByTab"]);
+  }
+  await reconcileAllSites();
+  if (request.allSites && !local.consent?.allSites) throw new Error("すべてのサイトへのアクセスが許可されていません。");
 }
 
 async function clearData(): Promise<void> {
-  if (!await findOffscreen()) {
-    await syncOffscreen();
-    if (!await findOffscreen()) throw new Error("フレンドの保存領域を開けませんでした。少し待ってからお試しください。");
-  }
-  const message: FriendOffscreenRequest = { target: "offscreen", type: "friend-clear", nodeId: local.nodeId! };
-  const result: DashboardResult | undefined = await chrome.runtime.sendMessage(message);
-  if (!result?.ok) throw new Error("フレンドのデータを消去できませんでした。少し待ってからお試しください。");
-  await chrome.offscreen.closeDocument();
   spotifyGeneration++;
   dataGeneration++;
   aiQueue.cancel();
-  metadataDeps = undefined;
-  metadataAttempts.clear();
-  youtubeListening.clear();
+  aiDiscovery.abort();
+  aiDiscovery = new AbortController();
+  cancelMetadata();
+  pagePlaybackByTab = {};
   clearTimeout(recommendationTimer);
   nearby.clear();
+  vault.reset();
+  const message: FriendOffscreenRequest = { target: "offscreen", type: "friend-clear", nodeId: local.nodeId ?? "" };
+  let offscreenCleared = false;
+  try {
+    if (!await findOffscreen()) {
+      await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: [chrome.offscreen.Reason.LOCAL_STORAGE],
+        justification: "拡張機能のローカルデータを消去するため" });
+    }
+    const result: DashboardResult | undefined = await chrome.runtime.sendMessage(message);
+    offscreenCleared = result?.ok === true;
+  } catch {
+    // Continue clearing browser-managed stores even if the DOM storage reset failed.
+  } finally {
+    if (await findOffscreen().catch(() => undefined)) {
+      await chrome.offscreen.closeDocument().catch(() => { offscreenCleared = false; });
+    }
+  }
   offscreenContext = undefined;
   resetPublish();
   await player.reset();
+  const otherStores = await Promise.allSettled([deleteExtensionDatabases(), syncAllSites(false)]);
   await chrome.storage.local.clear();
+  await chrome.storage.session.clear();
   local = await readLocal();
-  await save(anonymousShareMigration(local)!);
-  await syncOffscreen();
+  await overlayTabs.load();
+  queueOverlayState();
+  await openDashboard("#welcome");
+  if (!offscreenCleared || otherStores.some(result => result.status === "rejected")) {
+    throw new Error("一部のデータを消去できませんでした。もう一度消去してください。");
+  }
 }
 
 type NetworkDashboardRequest = Extract<DashboardRequest, { type: "spotify-connect" | "spotify-import" | "enrich" | "library-add" }>;
@@ -1266,7 +1407,7 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
         await run(async () => {
           const track = sanitizeTrack(message.track);
           if (!track) throw new Error("追加する曲を確認できませんでした。");
-          await save({ library: addEntries([track], message.liked === true) });
+          await saveManualEntries(addEntries([track], message.liked === true));
         });
         break;
       }
@@ -1286,22 +1427,30 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       break;
     }
     case "spotify-connect":
+      await run(async () => { if (!local.consent) throw new Error("はじめにの設定を完了してください。"); });
       await spotifyConnect();
       break;
     case "spotify-import": {
+      await run(async () => { if (!local.consent) throw new Error("はじめにの設定を完了してください。"); });
       const { result, generation } = await spotifyCall(importTopTracks);
       await run(async () => {
         verifySpotifyGeneration(generation);
-        await save({ library: addEntries(result, true) });
+        await saveManualEntries(addEntries(result, true));
       });
       break;
     }
     case "enrich": {
-      const { entry, generation } = await run(async () => ({
-        entry: local.library.find(({ track }) => track.id === message.trackId), generation: dataGeneration,
-      }));
-      if (!entry) throw new Error("ライブラリに曲が見つかりませんでした。");
-      await enrichEntry(entry, generation, true);
+      const { entry, generation, signal } = await run(async () => {
+        const current = local.library.find(item => item.track.id === message.trackId);
+        if (!current || (!local.consent && current.metadataPermission !== "manual")) {
+          throw new Error("はじめにの設定を完了し、ライブラリの曲を選んでください。");
+        }
+        const entry: LocalLibraryEntry = current.metadataPermission === "manual" ? current : { ...current, metadataPermission: "explicit" };
+        if (entry !== current) await save({ library: local.library.map(item => item === current ? entry : item) });
+        return { entry, generation: dataGeneration, signal: metadataRequests.signal };
+      });
+      await enrichEntry(entry, generation, signal, true);
+      if (signal.aborted) throw new Error("プライバシー設定の変更により曲情報の補完を中断しました。");
       aiQueue.schedule();
       break;
     }
@@ -1309,6 +1458,7 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
 }
 
 async function sendFriendCommand(command: FriendOffscreenCommand): Promise<FriendReply> {
+  if (!local.consent) throw new Error("はじめにの設定を完了してください。");
   const context = await findOffscreen();
   if (!context || context.contextId !== offscreenContext?.contextId) await syncOffscreen();
   const request: FriendOffscreenRequest = { target: "offscreen", type: "friend-command", nodeId: local.nodeId!, command };
@@ -1369,7 +1519,10 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       break;
     }
     case "settings-update":
-      await updateSettings(message.settings);
+      await updateSettings(message.settings, message.confirmAi === true);
+      break;
+    case "consent-update":
+      await updateConsent(message);
       break;
     case "overlay-hide":
     case "overlay-unhide": {
@@ -1379,7 +1532,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       break;
     }
     case "ai-tag-now":
-      if (local.settings.ai.mode === "none") throw new Error("設定で AI の接続方式を選択してください。");
+      if (!hasAiConsent(local)) throw new Error("設定で AI の接続先と送信内容を確認してください。");
       if (!local.settings.aiTaggingEnabled) throw new Error("設定で AI タグ付けを有効にしてください。");
       scheduleMetadataBatch(true);
       aiQueue.schedule();
@@ -1398,35 +1551,38 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
 }
 
 async function dashboardAiModels(request: Extract<DashboardRequest, { type: "ai-probe-mistl" | "ai-models" }>): Promise<AiModelsResult> {
-  if (request.type === "ai-probe-mistl") return { ok: true, models: await listAiModels({ baseUrl: MISTL_BASE_URL }) };
+  const signal = await run(async () => {
+    if (!local.consent || request.consent !== true) throw new Error("AI の接続先を確認してください。");
+    return aiDiscovery.signal;
+  });
+  if (request.type === "ai-probe-mistl") return { ok: true, models: await listAiModels({ baseUrl: MISTL_BASE_URL }, fetch, signal) };
   const baseUrl = normalizeAiBaseUrl(request.baseUrl);
   if (!baseUrl) throw new Error("API の Base URL を確認してください。");
   const { apiKey } = parseAiSettings({ mode: "none", apiKey: request.apiKey });
   await requireAiHost(baseUrl);
-  return { ok: true, models: await listAiModels({ baseUrl, apiKey }) };
+  return { ok: true, models: await listAiModels({ baseUrl, apiKey }, fetch, signal) };
 }
 
 function acceptPageState(message: NowPlayingState, sender: chrome.runtime.MessageSender): Promise<boolean> {
-  const site = nowPlayingSource(sender);
-  const tabId = sender.tab?.id;
-  const url = sender.tab?.url;
-  if (!site || tabId === undefined || !url) return Promise.resolve(false);
-  if ("cleared" in message) {
-    if (message.cleared !== true) return Promise.resolve(false);
-    return run(async () => {
-      const page = pagePlaybackByTab[tabId];
-      if (page?.origin === new URL(url).origin && page.documentId === sender.documentId) await setPagePlayback(tabId);
-      return true;
-    });
-  }
-  const track = toListenedTrack({
-    title: message.title, artist: message.artist, artwork: message.artwork,
-    spotifyId: site === "Spotify" ? message.spotifyId : undefined,
-  });
-  if (!track || typeof message.playing !== "boolean") return Promise.resolve(false);
-  const album = typeof message.album === "string" ? message.album.trim().slice(0, 200) || undefined : undefined;
   return run(async () => {
-    await setPagePlayback(tabId, { site, origin: new URL(url).origin, documentId: sender.documentId, track, album, playing: message.playing });
+    if (!local.consent?.autoImport) return false;
+    const source = nowPlayingPage(sender);
+    const tabId = sender.tab?.id;
+    if (!source || tabId === undefined || tabId === player.tabId) return false;
+    const { site, origin } = source;
+    if ("cleared" in message) {
+      if (message.cleared !== true) return false;
+      const page = pagePlaybackByTab[tabId];
+      if (page?.origin === origin && page.documentId === sender.documentId) await setPagePlayback(tabId);
+      return true;
+    }
+    const track = toListenedTrack({
+      title: message.title, artist: message.artist, artwork: message.artwork,
+      spotifyId: site === "Spotify" ? message.spotifyId : undefined,
+    });
+    const album = typeof message.album === "string" ? message.album.trim().slice(0, 200) || undefined : undefined;
+    if (!track || typeof message.playing !== "boolean" || (site === "YouTube" && !isYouTubeMusicMetadata(track.artist, album))) return false;
+    await setPagePlayback(tabId, { site, origin, documentId: sender.documentId, track, album, playing: message.playing });
     return true;
   });
 }
@@ -1439,7 +1595,8 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
         ok: true,
         state: await playerView(),
         tabHidden: isTabId(message.tabId) && overlayTabs.get(message.tabId).hidden,
-        settings: { overlayEnabled, overlayHiddenSites, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled, aiConfigured: ai.mode !== "none" },
+        settings: { overlayEnabled, overlayHiddenSites, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled,
+          consent: local.consent, aiConfigured: ai.mode !== "none" && hasAiConsent(local) },
       };
     }
     case "popup-overlay": {
@@ -1457,9 +1614,11 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
     }
     case "settings-update": {
       if (!message.settings || typeof message.settings !== "object") break;
-      const { overlayEnabled, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled } = message.settings;
-      return updateSettings({ overlayEnabled, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled });
+      const { overlayEnabled, playbackTarget, shareByDefault, aiTaggingEnabled } = message.settings;
+      return updateSettings({ overlayEnabled, playbackTarget, shareByDefault, aiTaggingEnabled });
     }
+    case "consent-update":
+      return updateConsent(message);
     case "player-command":
       if (["toggle", "next", "prev", "like", "volume", "mute"].includes(message.cmd)) return player.command(message.cmd, message.value);
       break;
@@ -1467,7 +1626,7 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
       if (message.source === "mix") return player.play("mix", undefined, undefined, undefined, origin);
       break;
     case "open-dashboard":
-      return openDashboard(message.settings === true ? "#settings-overlay" : "");
+      return openDashboard(message.welcome === true ? "#welcome" : message.settings === true ? "#settings-overlay" : "");
   }
   throw new Error("ポップアップの操作を確認できませんでした。");
 }
@@ -1571,17 +1730,17 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     return true;
   }
   if (message?.type === "np-listened") {
-    const source = nowPlayingSource(sender);
-    const track = source && toListenedTrack({
-      title: message.title, artist: message.artist, artwork: message.artwork,
-      spotifyId: source === "Spotify" ? message.spotifyId : undefined,
-    });
-    const { eventId } = message;
-    if (!source || !track || typeof eventId !== "string" || !nowPlayingEventPattern.test(eventId)) {
-      reply({ accepted: false });
-      return;
-    }
-    void run(() => acceptNowPlaying(track, source, eventId)).then(
+    void run(async () => {
+      if (!local.consent?.autoImport || sender.tab?.id === player.tabId) return false;
+      const source = nowPlayingSource(sender);
+      const track = source && toListenedTrack({ title: message.title, artist: message.artist, artwork: message.artwork,
+        spotifyId: source === "Spotify" ? message.spotifyId : undefined });
+      const album = typeof message.album === "string" ? message.album.trim() : undefined;
+      if (source === "YouTube" && track && !isYouTubeMusicMetadata(track.artist, album)) return false;
+      const { eventId } = message;
+      return !!(source && track && typeof eventId === "string" && nowPlayingEventPattern.test(eventId))
+        && acceptNowPlaying(track, source, eventId);
+    }).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
     );
     return true;
@@ -1589,7 +1748,10 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
   if (sender.id !== chrome.runtime.id || message?.target !== "background") return;
   if (message.type === "vault-snapshot" || message.type === "vault-apply") {
     if (sender.url !== offscreenUrl || sender.tab) return;
-    void run(() => vault.handle(message)).then(reply, () => reply({ ok: false, error: "保管庫のデータを処理できませんでした。" }));
+    void run(async () => {
+      if (!local.consent) throw new Error("はじめにの設定を完了してください。");
+      return vault.handle(message);
+    }).then(reply, () => reply({ ok: false, error: "保管庫のデータを処理できませんでした。" }));
     return true;
   }
   if (sender.url === offscreenUrl) {
@@ -1597,6 +1759,10 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (page === panelUrl && message.type === "open-dashboard" && message.welcome === true) {
+    void run(() => openDashboard("#welcome")).then(() => reply({ ok: true }), error => reply(errorResult(error)));
+    return true;
+  }
   if (message.type === "start-playback" || message.type === "open-player-tab") {
     if (page !== dashboardUrl && page !== popupUrl && page !== panelUrl && !overlaySenderSite(sender)) return;
     const operation = message.type === "start-playback"
@@ -1681,11 +1847,12 @@ chrome.runtime.onConnect.addListener((port) => {
     youtubePorts.set(id, port);
     port.onDisconnect.addListener(() => { if (youtubePorts.get(id) === port) youtubePorts.delete(id); });
     enqueue(async () => {
-      if (youtubePorts.get(id) === port) await player.connectYoutube(port);
+      if (youtubePorts.get(id) !== port) return;
+      if (id === player.tabId) port.postMessage({ type: "yt-observe", active: true });
+      await player.connectYoutube(port);
     });
     port.onMessage.addListener((message: YoutubeInbound) => {
-      const now = Date.now();
-      enqueue(() => youtubeMessage(id, port, message, now));
+      enqueue(() => youtubeMessage(id, port, message));
     });
   }
 });
@@ -1694,6 +1861,7 @@ chrome.tabs.onReplaced?.addListener((addedTabId, removedTabId) => {
   player.noteTabReplacement(removedTabId, addedTabId);
   enqueue(async () => {
     await player.tabReplaced(removedTabId, addedTabId);
+    if (player.tabId === addedTabId) youtubePorts.get(addedTabId)?.postMessage({ type: "yt-observe", active: true });
     await overlayTabs.replace(removedTabId, addedTabId);
   });
 });
@@ -1703,7 +1871,6 @@ chrome.tabs.onActivated.addListener((info) => {
 });
 chrome.tabs.onRemoved.addListener((id) => {
   youtubePorts.delete(id);
-  youtubeListening.delete(id);
   for (const port of overlays) if (port.sender?.tab?.id === id) overlays.delete(port);
   enqueue(async () => {
     await overlayTabs.remove(id);
@@ -1715,7 +1882,6 @@ chrome.tabs.onRemoved.addListener((id) => {
 // YouTube 内の URL は見え、YouTube 外へ出ると tab.url が undefined になる。それを「離脱」とみなす。
 chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
   if (url === undefined && status !== "loading") return;
-  if (status === "loading") youtubeListening.delete(id);
   const visible = url ?? tab?.url ?? "about:blank";
   enqueue(async () => {
     await player.tabUpdated(id, visible);
@@ -1733,6 +1899,9 @@ chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === metadataAlarm) scheduleMetadataBatch(true);
 });
 chrome.commands.onCommand.addListener((command, tab) => enqueue(() => shortcut(command, tab)));
-chrome.runtime.onStartup.addListener(() => enqueue(syncOffscreen));
-chrome.runtime.onInstalled.addListener(() => enqueue(syncOffscreen));
+chrome.runtime.onStartup.addListener(() => enqueue(() => syncOffscreen()));
+chrome.runtime.onInstalled.addListener(({ reason }) => enqueue(async () => {
+  if (reason === "install" || (reason === "update" && !local.consent)) await openDashboard("#welcome");
+}));
+chrome.permissions?.onRemoved?.addListener(() => enqueue(reconcileAllSites));
 enqueue(async () => {});
