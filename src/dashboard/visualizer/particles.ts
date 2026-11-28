@@ -1,10 +1,11 @@
 import { program } from "./gl";
 import { noise } from "./noise";
+import type { RenderOptions } from "./types";
 
 const vertex = `#version 300 es
 precision highp float;
 in vec4 position;
-uniform float time,delta,aspect,intensity,onset,level,update;
+uniform float time,delta,aspect,intensity,burst,level,update,particleBrightness,visibleCount;
 out vec4 nextPosition;
 out float brightness;
 ${noise}
@@ -18,9 +19,9 @@ void main(){
       p=vec4(vec3(cos(a)*sqrt(1.-z*z),sin(a)*sqrt(1.-z*z),z)*.15,hash(id+3.)*.8+.2);
     }
     p.xyz+=curl(p.xyz*.9+vec3(time*.08)) * delta*(.08+level*.32)*intensity;
-    p.xyz+=normalize(p.xyz+vec3(.001))*onset*.07*intensity;
+    p.xyz+=normalize(p.xyz+vec3(.001))*burst*delta*.8*intensity;
   }
-  nextPosition=p;brightness=p.w*(.25+level*.4);
+  nextPosition=p;brightness=particleBrightness*clamp(visibleCount-id,0.,1.);
   float depth=3.5-p.z*.5;
   gl_Position=vec4(p.x/aspect*1.8,p.y*1.8,0.,depth);
   gl_PointSize=2.+hash(id)*2.;
@@ -63,10 +64,12 @@ export function particles(gl: WebGL2RenderingContext) {
   } catch (error) { dispose(); throw error; }
   let front = 0, previousTime: number | undefined;
   return {
-    draw(time: number, aspect: number, intensity: number, level: number, onset: number) {
+    draw(time: number, aspect: number, intensity: number, level: number, burst: number, light: RenderOptions["light"]) {
       gl.useProgram(shader);
       const set = (name: string, value: number) => gl.uniform1f(gl.getUniformLocation(shader, name), value);
-      set("time", time); set("aspect", aspect); set("intensity", intensity); set("level", level); set("onset", onset);
+      const visibleCount = count * light.particleFraction;
+      set("time", time); set("aspect", aspect); set("intensity", intensity); set("level", level); set("burst", burst);
+      set("particleBrightness", light.particleBrightness); set("visibleCount", visibleCount);
       set("delta", previousTime === undefined ? 0 : Math.min(.05, Math.max(0, time - previousTime)));
       previousTime = time;
       gl.bindVertexArray(arrays[front]);
@@ -78,7 +81,7 @@ export function particles(gl: WebGL2RenderingContext) {
       front = 1 - front;
       set("update", 0); gl.bindVertexArray(arrays[front]);
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      gl.drawArrays(gl.POINTS, 0, Math.floor(count * (.25 + level * .75)));
+      gl.drawArrays(gl.POINTS, 0, Math.ceil(visibleCount));
       gl.disable(gl.BLEND);
     }, dispose,
   };

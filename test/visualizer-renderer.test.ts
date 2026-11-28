@@ -6,7 +6,9 @@ import { drawSpectrum } from "../src/dashboard/visualizer/canvas";
 
 vi.mock("../src/dashboard/visualizer/webgl", () => ({ webglScene: vi.fn() }));
 vi.mock("../src/dashboard/visualizer/canvas", () => ({ drawSpectrum: vi.fn() }));
-const options = { mode: "ball" as const, time: 1, intensity: 1, glitch: 0, scanlines: false, reducedMotion: false };
+const options = { mode: "ball" as const, time: 1, intensity: 1, glitch: 0, glitchSeed: 0, particleBurst: 0,
+  light: { exposure: 0.94, rim: 0.75, particleBrightness: 0.23, particleFraction: 0.55, bloom: 0.41 },
+  scanlines: false, reducedMotion: false };
 const frame = Array.from({ length: 164 }, (_, i) => i < 36 ? 100 : 128);
 const scene = () => ({ render: vi.fn(), dispose: vi.fn() });
 let canvas: HTMLCanvasElement;
@@ -82,10 +84,10 @@ it("draws every GPU mode and frees all programs, shaders, buffers, arrays, targe
         if (!constants.has(name)) constants.set(name, constants.size + 1);
         return constants.get(name);
       }
-      if (!methods.has(name)) methods.set(name, vi.fn(() => {
+      if (!methods.has(name)) methods.set(name, vi.fn((...args: unknown[]) => {
         if (name.startsWith("create")) return {};
         if (name === "getShaderParameter" || name === "getProgramParameter") return true;
-        if (name === "getUniformLocation") return {};
+        if (name === "getUniformLocation") return args[1];
         if (name === "getAttribLocation") return 0;
         if (name === "checkFramebufferStatus") {
           if (!constants.has("FRAMEBUFFER_COMPLETE")) constants.set("FRAMEBUFFER_COMPLETE", constants.size + 1);
@@ -106,6 +108,13 @@ it("draws every GPU mode and frees all programs, shaders, buffers, arrays, targe
   }
   expect(methods.get("beginTransformFeedback")).toHaveBeenCalledTimes(1);
   expect(methods.get("drawArrays")!.mock.calls.length).toBeGreaterThan(9);
+  const uniform = methods.get("uniform1f");
+  expect(uniform).toHaveBeenCalledWith("rim", options.light.rim);
+  expect(uniform).toHaveBeenCalledWith("particleBrightness", options.light.particleBrightness);
+  expect(uniform).toHaveBeenCalledWith("visibleCount", 8192 * options.light.particleFraction);
+  expect(uniform).toHaveBeenCalledWith("exposure", options.light.exposure);
+  expect(uniform).toHaveBeenCalledWith("bloomStrength", options.light.bloom);
+  expect(uniform).toHaveBeenCalledWith("glitchSeed", options.glitchSeed);
 });
 
 it("lowers internal resolution when rendering exceeds the frame budget", () => {

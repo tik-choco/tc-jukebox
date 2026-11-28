@@ -4,6 +4,7 @@ export function drawSpectrum(context: CanvasRenderingContext2D, frame: readonly 
   const { width, height } = context.canvas;
   const intensity = options.intensity * (options.reducedMotion ? .22 : 1);
   context.fillStyle = "#0d061f"; context.fillRect(0, 0, width, height);
+  context.globalAlpha = options.light.exposure;
   const gradient = context.createLinearGradient(0, 0, width, 0);
   gradient.addColorStop(0, "#f32485"); gradient.addColorStop(.55, "#16d5e8"); gradient.addColorStop(1, "#ff824a");
   context.fillStyle = gradient; context.strokeStyle = gradient;
@@ -28,4 +29,5 @@ export function drawSpectrum(context: CanvasRenderingContext2D, frame: readonly 
   context.beginPath();
   context.arc(width / 2 + Math.cos(sweep) * radius, height * .36 + Math.sin(sweep) * radius, context.lineWidth, 0, Math.PI * 2);
   context.fill();
+  context.globalAlpha = 1;
 }

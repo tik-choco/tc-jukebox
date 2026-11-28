@@ -4,7 +4,7 @@ export const ballVertex = `#version 300 es
 precision highp float;
 in vec3 position;
 uniform float time,noiseTime,aspect,intensity;
-uniform vec3 levels;
+uniform vec2 levels;
 out vec3 normal;
 out float height;
 ${noise}
@@ -20,14 +20,14 @@ void main(){
 export const ballFragment = `#version 300 es
 precision highp float;
 in vec3 normal;in float height;
-uniform vec3 levels;
+uniform float rim;
 out vec4 color;
 void main(){
   float edge=pow(1.-abs(normal.z),2.3);
   float light=.15+.45*max(dot(normal,normalize(vec3(-1,1,2))),0.);
   vec3 pink=vec3(.88,.08,.43),cyan=vec3(.04,.72,.85),orange=vec3(1.,.28,.07);
   vec3 tint=mix(pink,cyan,smoothstep(-.5,.5,normal.x+height*.5));
-  color=vec4(tint*light+tint*edge*(.5+levels.z*.65)+orange*max(height,0.)*.23,1.);
+  color=vec4(tint*light+tint*edge*rim+orange*max(height,0.)*.23,1.);
 }`;
 
 export const spectrumFragment = `#version 300 es
@@ -64,16 +64,18 @@ export const compositeFragment = `#version 300 es
 precision highp float;
 in vec2 uv;out vec4 color;
 uniform sampler2D source,bloom;
-uniform float glitch,time,scanlines;
+uniform float glitch,glitchSeed,time,scanlines,exposure,bloomStrength;
 void main(){
   float block=floor(uv.y*21.);
-  float shift=sin(block*51.7+floor(time*15.))*glitch*.018;
+  float shift=sin(block*51.7+glitchSeed)*.018;
   vec2 p=uv+vec2(shift,0);
-  vec3 scene=texture(source,p).rgb;
-  scene.r=texture(source,p+vec2(glitch*.007,0)).r;
-  scene.b=texture(source,p-vec2(glitch*.007,0)).b;
-  vec3 glow=texture(bloom,uv).rgb*.45;
+  vec3 scene=texture(source,uv).rgb;
+  if(glitch>0.){
+    vec3 displaced=vec3(texture(source,p+vec2(.007,0)).r,texture(source,p).g,texture(source,p-vec2(.007,0)).b);
+    scene=mix(scene,displaced,glitch);
+  }
+  vec3 glow=texture(bloom,uv).rgb*bloomStrength;
   vec3 background=vec3(.026,.013,.065)+vec3(.018,.007,.027)*(1.-length(uv-.5));
-  vec3 result=background+(scene+glow)*(.98-scanlines*.025*sin(uv.y*900.+time*.4));
+  vec3 result=background+(scene+glow)*exposure*(.98-scanlines*.025*sin(uv.y*900.+time*.4));
   color=vec4(min(result,vec3(.82)),1.);
 }`;

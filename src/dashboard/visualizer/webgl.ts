@@ -58,16 +58,19 @@ export function webglScene(gl: WebGL2RenderingContext) {
         gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
         const time = options.time;
         const intensity = options.intensity * (options.reducedMotion ? .22 : 1);
-        const low = (frame[0] || 0) / 255, mid = (frame[1] || 0) / 255, high = (frame[2] || 0) / 255;
+        const low = frame[0] / 255, mid = frame[1] / 255;
+        const { light } = options;
         noiseTime += Math.min(.12, Math.max(0, time - previousTime)) * (.18 + mid * .4);
         previousTime = time;
         if (options.mode === "ball") {
           gl.useProgram(ball); gl.bindVertexArray(meshArray);
           scalar(ball, "time", time); scalar(ball, "noiseTime", noiseTime); scalar(ball, "aspect", w / h); scalar(ball, "intensity", intensity);
-          gl.uniform3f(gl.getUniformLocation(ball, "levels"), low, mid, high);
+          gl.uniform2f(gl.getUniformLocation(ball, "levels"), low, mid);
+          scalar(ball, "rim", light.rim);
           gl.enable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 3); gl.disable(gl.CULL_FACE);
         } else if (options.mode === "spray") {
-          spray!.draw(time, w / h, intensity, (low + mid + high) / 3, options.reducedMotion ? 0 : (frame[3] || 0) / 255);
+          const level = (low + mid + frame[2] / 255) / 3;
+          spray!.draw(time, w / h, intensity, level, options.particleBurst, light);
         } else {
           screen(spectrum);
           for (let i = 0; i < 32; i++) bands[i] = (frame[i + 4] || 0) / 255;
@@ -83,7 +86,9 @@ export function webglScene(gl: WebGL2RenderingContext) {
         gl.uniform2f(gl.getUniformLocation(blur, "direction"), 0, 1 / smallHeight); gl.drawArrays(gl.TRIANGLES, 0, 3);
         screen(composite); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
         texture(composite, "source", targets[0].texture, 0); texture(composite, "bloom", targets[2].texture, 1);
-        scalar(composite, "time", time); scalar(composite, "glitch", options.reducedMotion ? 0 : options.glitch);
+        scalar(composite, "time", time); scalar(composite, "glitch", options.glitch);
+        scalar(composite, "glitchSeed", options.glitchSeed);
+        scalar(composite, "exposure", light.exposure); scalar(composite, "bloomStrength", light.bloom);
         scalar(composite, "scanlines", options.scanlines ? 1 : 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
       }, dispose,
     };

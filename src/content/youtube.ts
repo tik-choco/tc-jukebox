@@ -19,9 +19,15 @@ let managed = false;
 let disposeVisualizer: (() => void) | undefined;
 function stopVisualizer() { disposeVisualizer?.(); disposeVisualizer = undefined; }
 function setManaged(active: boolean) {
+  if (active && !managed) videoObserver.observe(document.documentElement, { childList: true, subtree: true });
   managed = active;
   if (active) disposeVisualizer ??= connectVisualizerSource(() => video);
-  else stopVisualizer();
+  else {
+    videoObserver.disconnect();
+    stopVisualizer();
+    resolutionObserver?.disconnect();
+    clearTimeout(resolutionTimer);
+  }
 }
 window.addEventListener("pagehide", stopVisualizer, { once: true });
 
@@ -47,6 +53,7 @@ function report() {
   send({ type: "yt-state", videoId: videoId(), currentTime: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0, paused: video.paused, ended: video.ended, playing, ad });
 }
 async function play() {
+  if (!managed) return;
   const current = video;
   if (!current) return;
   applyAudio();
@@ -56,7 +63,7 @@ async function play() {
     if (video === current && !started && !current.paused && !current.ended) onPlaying();
   }
   catch (error) {
-    if (!ad && !adShowing() && error instanceof DOMException && error.name === "NotAllowedError") send({ type: "yt-blocked" });
+    if (managed && !ad && !adShowing() && error instanceof DOMException && error.name === "NotAllowedError") send({ type: "yt-blocked" });
   }
 }
 function applyAudio() {
@@ -110,6 +117,7 @@ function attachVideo() {
   report();
 }
 function onLoaded() {
+  if (!managed) return;
   startupAudioDeadline = started ? Date.now() + STARTUP_AUDIO_WINDOW_MS : 0;
   if (!adShowing()) playingVideoId = videoId();
   if (wantsPlay) void play();
@@ -124,6 +132,7 @@ function resolveSearch() {
   if (url.pathname !== "/results" || url.searchParams.get("tcjb") !== "resolve" || resolvedUrl === location.href) return;
   const requestedUrl = location.href;
   function find() {
+    if (!managed) return;
     if (location.href !== requestedUrl) { resolutionObserver?.disconnect(); return; }
     for (const anchor of document.querySelectorAll<HTMLAnchorElement>("ytd-video-renderer a#video-title")) {
       if (anchor.closest("ytd-ad-slot-renderer, ytd-promoted-video-renderer, ytd-in-feed-ad-layout-renderer, ytd-reel-shelf-renderer")) continue;
@@ -165,7 +174,7 @@ function connect() {
     port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
       port = undefined;
-      stopVisualizer();
+      setManaged(false);
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connect, 1_000);
     });
@@ -176,7 +185,7 @@ function connect() {
 }
 
 document.addEventListener("yt-navigate-finish", () => { attachVideo(); report(); resolveSearch(); });
-new MutationObserver(attachVideo).observe(document.documentElement, { childList: true, subtree: true });
+const videoObserver = new MutationObserver(attachVideo);
 setInterval(() => { attachVideo(); report(); }, 1_000);
 attachVideo();
 connect();
