@@ -3,7 +3,21 @@
 好みが近い人の曲リストを mistseed と mistlib を使って匿名で P2P 共有し、協調フィルタリングで知らない曲を推薦する Chrome 拡張機能 (Manifest V3)。
 再生には YouTube の公式埋め込みプレーヤーと視聴ページを使う。閲覧中のページ右下にドラッグ可能なミニプレーヤーを常駐させる。
 
+## 同意と通信の開始
+
+`consent = { version, decidedAt, global, autoImport, allSites }` を chrome.storage.local に保存する。説明の現在版は `CONSENT_VERSION = 1`。未保存または旧版では未同意として GLOBAL のリース、自動取り込み、AI・フレンド・保管庫の通信を開始しない。初回インストールと旧版からの更新時に既存タブ再利用で `dashboard.html#welcome` を開く。ポップアップ、ミニプレーヤー、サイドパネルでも案内する。
+
+GLOBAL は `off`、`receive`、`share` の選択を必須とする。`off` はルームに参加せず、`receive` は hello を受けて list-req を送り受信リストを既存の推薦関数へ渡す。receive では hello・list・好み座標・AOI 更新を送らない。`share` だけが従来の hello と共有リストを送る。モード変更は直ちに送信へ反映し、off はリースを解放する。
+
+共有と自動取り込みの既定はオフ。`anonShareV2` は既存の全曲の shared と shareByDefault を false に戻す。公開前のため以前の個別選択を区別しない。share を選んだときは全曲共有か個別選択かを確認し、全曲共有なら低評価以外に適用する。曲ごとの shared は share モードの送信対象だけを決める。
+
 ## 全体構成
+
+静的 overlay 注入は YouTube と対象音楽サイトの 7 ホストに限定する。`optional_host_permissions` の `<all_urls>` は画面のユーザー操作で要求する。`background/all-sites.ts` の `syncAllSites` は同意と permissions.contains を確認し、許可済みなら scripting の動的登録を作成・更新する。静的対象は excludeMatches で二重注入を防ぐ。無効化・権限取消時は登録を解除し、無効化時は任意権限も削除する。`tabs` 権限は使わない。
+
+`content/nowplaying.ts` は consent.autoImport が有効になるまで Media Session を参照せず、storage.onChanged で即座に停止する。対象ページの DOM・URL を収集せず、Media Session の曲情報と再生状態を用いる。無効化した後の再開は聴取カウンターを初期化する。
+
+AI の送信直前には現在の同意と aiConsent.target を照合する。接続先またはモデルを変更した場合は再確認する。API キーの平文保存を設定画面に説明する。データ消去時は通信とキューを停止したうえで chrome.storage.local / session、拡張機能オリジンの IndexedDB、offscreen の localStorage を消去する。DID、フレンドの鍵と招待、保管庫のコードも削除し、未同意の「はじめに」へ戻る。
 
 ```text
  [任意のWebページ]                         [YouTube 再生タブ (拡張が開く)]
@@ -55,9 +69,9 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。受信は必ず `decodeWire()`
 
 | メッセージ | 送信 | 内容 |
 |---|---|---|
-| `hello` | ルーム参加時・ピア接続時 (宛先指定)・好み変化時・60 秒ごと (ブロードキャスト) | profile{vector, position}, rev (共有リスト版番号), count |
+| `hello` | share のルーム参加時・ピア接続時 (宛先指定)・好み変化時・60 秒ごと (ブロードキャスト) | profile{vector, position}, rev (共有リスト版番号), count |
 | `list-req` | hello の rev が手元のキャッシュと違うとき、その相手へ | — |
-| `list` | list-req への返信 (宛先指定) | rev, tracks: {track, rating}[] (最大 150 曲) |
+| `list` | share の list-req への返信 (相手が receive でも宛先指定) | rev, tracks: {track, rating}[] (最大 150 曲) |
 
 共有する曲は `shared: true` かつ YouTube ID または Spotify ID のある曲に限定する。送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルはライブラリ全体から算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`is1-ssl.mzstatic.com`〜`is5-ssl.mzstatic.com`、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。各 CDN のホスト名を検査し、Apple Music / Amazon などの許可外画像は捨てて iTunes 補完に任せる。
 
@@ -125,22 +139,22 @@ interface PlayerView {
 TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付きの曲プレビューを表示する。TC Jukebox の再生中はヘッダー下の 1 行に表示し、どちらにも追加といいねの操作を付ける。追加済み表示とハートは `inLibrary` と `liked` に従う。画像の読込失敗時はプレースホルダーへ戻し、外部の文字列は `textContent` で表示する。Spotify ページの追加ボタンは SPA の URL 変化にも追従する。`isPlayerTab` のタブは非表示にする。
 
 ### youtube ⇄ background (Port 名 `"yt"`)
-- yt → bg: `{ type: "yt-state", videoId, currentTime, duration, paused, ended, meta: { title, channel, keywords: string[], genre?: string } }` (1 秒ごと + play/pause/ended イベント時)
+- yt → bg: `{ type: "yt-state", videoId, currentTime, duration, paused, ended, playing, ad }` (1 秒ごと + play/pause/ended イベント時)
 - yt → bg: `{ type: "yt-ended", videoId }`、`{ type: "yt-blocked" }` (play() が NotAllowedError)、`{ type: "yt-resolved", videoId }` (検索結果ページで 1 件目を選んだ)
-- bg → yt: `{ type: "yt-cmd", cmd: "play" | "pause" | "seek", value?: number }`
-- background は自分が開いた「再生タブ」(tabId を chrome.storage.session に保存) からの状態だけを再生状態として扱う。他の YouTube タブでは「この曲を追加」のメタデータ取得に加え、`meta.genre === "Music"` の動画を累計 30 秒再生すると自動取り込みする。再生タブはこの集計から除外し、通常の再生回数記録と二重に数えない。
+- bg → yt: `yt-observe` で再生タブを指定し、`yt-cmd` で再生・一時停止・シーク・音量を制御する。
+- `youtube.js` は background が指定した「再生タブ」の再生制御に使う。通常の YouTube タブでは、手動追加時に oEmbed から動画メタデータを取得し、同意済みの自動取り込みでは Media Session のアルバム名または `- Topic` のアーティスト名を音楽動画の手がかりにする。再生タブは自動取り込み対象から除外する。
 
 ### nowplaying → background (`chrome.runtime.sendMessage`)
 
-- `content/nowplaying.ts` を Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music の指定ホストに注入する。`navigator.mediaSession.metadata` の曲名・アーティスト・アルバム・画像と、`playbackState` または audio/video 要素の再生状態を 1 秒ごとに読み取る。
-- 曲情報・再生状態・画像などが変わったときだけ、最短 1 秒間隔で `{ type: "np-state", title, artist, album?, artwork?, spotifyId?, playing }` を送る。曲情報が消えたら `{ type: "np-state", cleared: true }` を送る。応答は `{ accepted: boolean }`。
-- 同じ曲を累計 30 秒再生すると `{ type: "np-listened", eventId, title, artist, album?, artwork?, spotifyId? }` を 1 回送る。曲変更時にカウンターをリセットし、一時停止中は加算しない。title は 200 文字、artist は 120 文字、album は 200 文字に制限し、画像は `sanitizeArtwork` で検査する。この制限は `np-state` と共通。Spotify ID は now-playing ウィジェットの曲リンクから取得できる場合だけ付ける。
-- background は両メッセージで `sender.id === chrome.runtime.id` と送信元 URL の HTTPS ホスト完全一致を検査する。対象は `open.spotify.com`、`music.youtube.com`、`music.apple.com`、`soundcloud.com`、`music.amazon.co.jp`、`music.amazon.com`。対象ホストへの host_permissions は送信元タブ URL の検証にも使う。`np-listened` はさらに `settings.autoImport` が有効な場合だけ取り込む。
+- `content/nowplaying.ts` を対象の音楽サイトと YouTube に注入する。現在版の `consent.autoImport` が有効な間だけ Media Session の曲名・アーティスト・アルバム・再生状態を 1 秒ごとに読む。
+- 曲情報・再生状態が変わったときだけ、最短 1 秒間隔で `{ type: "np-state", title, artist, album?, playing }` を送る。曲情報が消えたら `{ type: "np-state", cleared: true }` を送る。応答は `{ accepted: boolean }`。
+- 同じ曲を累計 30 秒再生すると `{ type: "np-listened", eventId, title, artist, album? }` を 1 回送る。曲変更時にカウンターをリセットする。文字数上限は両メッセージで共通し、title は 200、artist は 120、album は 200。
+- background は `consent.autoImport` が有効な場合に両メッセージを処理し、`sender.id === chrome.runtime.id` と送信元 URL の HTTPS ホスト完全一致を検査する。対象は `www.youtube.com`、`open.spotify.com`、`music.youtube.com`、`music.apple.com`、`soundcloud.com`、`music.amazon.co.jp`、`music.amazon.com`。対象ホストへの `host_permissions` は送信元の検証にも使う。
 - `np-state` はタブごとの最新状態をメモリと `chrome.storage.session` に保持する。`cleared`、タブの終了、対象ホスト外への移動で削除する。ライブラリの一致状態といいねを合わせて `OverlayState.page` を作る。
 - `trackKeys` の正規化された曲名・アーティストキー、YouTube ID、Spotify ID で既存曲を探す。一致時は `plays` と `lastPlayedAt` を更新する。新規時は liked=false、plays=1、shared=settings.shareByDefault として追加し、`source` にサイト名を保存する。推薦再計算と publish は既存の更新経路を使う。
 
 ### background ⇄ offscreen (`chrome.runtime.sendMessage`、`target` で宛先を区別)
-- bg → off: `{ target: "offscreen", type: "publish", nodeId, profile, rev, tracks, aiRoomId? }`
+- bg → off: `{ target: "offscreen", type: "publish", nodeId, global, profile, rev, tracks, aiRoomId? }`。GLOBAL の曲と好みを渡すのは `share` の場合。
 - off → bg: `{ target: "background", type: "net-status", status }`、`"peer-hello"` {id, profile, rev, count}、`"peer-list"` {id, rev, tracks}、`"peer-aoi"` {id, nearby}、`"peer-left"` {id}、`"offscreen-ready"`、`"offscreen-identity"` {did}
 - bg → off: `"ai-request"` {nodeId, roomId, messages, model?}。応答は `{ ok: true, content }` または定型エラー付きの `{ ok: false, error }`。
 - off → bg: `"ai-providers"` {roomId, roomStatus, providers: {peerId, models}[]}。background は設定中のルームの情報だけを保存する。
@@ -193,7 +207,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 ## 登録不要のメタ情報補完 (src/shared/metadata.ts)
 
-1. 手動追加・自動取り込みした曲は `LibraryEntry.metaCheckedAt` 未設定の補完待ちとして保存する。起動時、追加時、および 1 分ごとの chrome.alarms で数件ずつ直列処理し、service worker が終了しても未完了の曲から再開する。「情報を補完」は同じ処理を即時実行する。
+1. 手動で追加した曲、同意後に自動取り込みした曲、「情報を補完」を押した曲に端末内の `metadataPermission` を記録する。起動時、追加時、1 分ごとの chrome.alarms では許可のある曲の未完了処理を再開する。以前からある曲は「情報を補完」で送り先を確認してから補完する。自動取り込みをオフにすると、自動取り込みに基づく補完許可も取り消す。
 2. YouTube タイトルの典型的な装飾やチャンネルの Topic / VEVO / Official / 公式を整理し、アーティスト名と曲名を抽出する。iTunes Search API (`country=JP`, entity=song, limit=5) の候補を正規化した曲名とアーティストで照合する。信頼できる一致から正式表記、600px アートワーク、長さ、ジャンルを補う。
 3. MusicBrainz の artist 検索でタグを取得し、count の高いタグを最大 6 件、既存タグとジャンルに `normalizeTags` で合成する。iTunes の一致がない場合もタグ補完を行う。
 4. YouTube ID がない曲は YouTube 検索 HTML の `ytInitialData` から通常の `videoRenderer.videoId` を探す。11 文字の ID を検証し、解決時は ID を `yt:<id>` に統一して library と player.queue の参照を更新する。取得できない場合は既存の再生時検索で解決する。
@@ -262,13 +276,15 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 | `mixStore` | ミックス ID ごとの `items`、`deleted`、`prunedBefore`。項目は更新日時と再生用の曲のスナップショットを含む。旧 `mixes` / `mixTracks` から移行し、既存処理向けに互換形式も保持する |
 | `playlists` | UUID ごとのプレイリスト本体 `items`、削除時刻 `deleted`、墓標掃除の境界 `prunedBefore` |
 | `recommendations` | `Recommendation[]` |
-| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
+| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `autoImport` の既定は `false`、`aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `settingsUpdatedAt` | バックアップ対象の設定が変更された時刻 |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
 | `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>` |
 | `overlayUiDefault` | `{ x, y, minimized }`。最後に確定した位置・最小化。状態のないタブの初期値に使う。旧 `overlayUi` から移行する |
 | `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない |
-| `migrations.anonShareV1` | 既存ライブラリの低評価以外の曲を `shared: true` にし、`settings.shareByDefault` を `true` にする一度限りの移行の適用済みフラグ |
+| `migrations.anonShareV2` | 全曲の shared と settings.shareByDefault を false に戻す適用済みフラグ。旧 anonShareV1 の自動共有を取り消す |
+| `consent` | version、decidedAt、global (`off` / `receive` / `share`)、autoImport、allSites。未保存・旧版は未同意 |
+| `aiConsent` | AI の送信前確認を行った at と target。接続先・モデルの変更時は再確認 |
 | `spotifyAuth` | `{ accessToken, refreshToken, expiresAt }` |
 | `metaCache` | 正規化された曲キーごとの補完結果。TTL 30 日、最大 500 件 LRU |
 | `aiTagCache` | `trackKeys` の `ta:` キーごとの検証済みタグと曲名候補。直近の書き込み最大 500 キー |
