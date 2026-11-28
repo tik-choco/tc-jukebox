@@ -1,6 +1,7 @@
 import type { PlaylistMutationResult, PlaylistRequest } from "../shared/messages";
 import type { Playlist } from "../shared/playlists";
 import { MAX_PLAYLISTS, PLAYLIST_TOMBSTONE_TTL, prunePlaylistTombstones } from "../shared/playlists";
+import { assertPlaylistStoreReadable } from "../shared/storage";
 import type { LocalData } from "../shared/storage";
 import { playlistTrackSnapshot } from "../shared/playlist-track";
 import { playlistIndex, playlistText, playlistTracks } from "./playlist-validation";
@@ -16,6 +17,7 @@ export function createPlaylistManager({ run, getData, save }: PlaylistDeps) {
     return run(async () => {
       const request = typeof input === "function" ? await input() : input;
       const data = getData();
+      assertPlaylistStoreReadable(data, "playlists");
       const store = prunePlaylistTombstones(data.playlists);
       const items = { ...store.items };
       const deleted = { ...store.deleted };

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LibraryEntry } from "../core/types";
 import type { Playlist, PlaylistStore } from "../shared/playlists";
+import type { LocalData } from "../shared/storage";
 import type { PlaylistSend } from "./playlist-picker";
 import { DELETE_UNDO_MS } from "./undo-delete";
 import { QueueTrackActions } from "./queue-track-actions";
@@ -14,9 +15,10 @@ function duration(playlist: Playlist): string {
   return `${Math.floor(seconds / 60)} 分 ${Math.floor(seconds % 60)} 秒`;
 }
 
-export function PlaylistsPanel({ playlists, smartPlaylists, library = [], pending, send }: {
+export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library = [], pending, send }: {
   playlists: PlaylistStore;
   smartPlaylists?: SmartPlaylistStore;
+  readErrors?: LocalData["playlistReadErrors"];
   library?: LibraryEntry[];
   pending: boolean;
   send: PlaylistSend;
@@ -46,16 +48,18 @@ export function PlaylistsPanel({ playlists, smartPlaylists, library = [], pendin
     undoTimer.current = setTimeout(() => setUndoEntries(entries => entries.filter(entry => entry !== undo)), DELETE_UNDO_MS);
   }, [undo, pending]);
   return <div class="playlists-page">
-    <div class="section-toolbar"><span>{items.length} 件のプレイリスト</span><div class="actions">{!creating && <button class={playlist ? undefined : "filled"} disabled={pending || ordinaryLimit} aria-describedby={ordinaryLimit ? "playlist-limit" : undefined} onClick={() => { setCreating(true); setCreatingSmart(false); }}>新しいプレイリスト</button>}
-      {!creatingSmart && <button class="tonal" disabled={pending || smartLimit} aria-describedby={smartLimit ? "smart-playlist-limit" : undefined} onClick={() => { setCreatingSmart(true); setCreating(false); }}>スマートプレイリストを作成</button>}</div></div>
+    <div class="section-toolbar"><span>{items.length} 件のプレイリスト</span><div class="actions">{!creating && <button class={playlist ? undefined : "filled"} disabled={pending || ordinaryLimit || !!readErrors?.playlists} aria-describedby={readErrors?.playlists ? "playlist-read-error" : ordinaryLimit ? "playlist-limit" : undefined} onClick={() => { setCreating(true); setCreatingSmart(false); }}>新しいプレイリスト</button>}
+      {!creatingSmart && <button class="tonal" disabled={pending || smartLimit || !!readErrors?.smartPlaylistsV1} aria-describedby={readErrors?.smartPlaylistsV1 ? "smart-playlist-read-error" : smartLimit ? "smart-playlist-limit" : undefined} onClick={() => { setCreatingSmart(true); setCreating(false); }}>スマートプレイリストを作成</button>}</div></div>
+    {readErrors?.playlists && <p class="status-error" role="alert" id="playlist-read-error">{readErrors.playlists}</p>}
+    {readErrors?.smartPlaylistsV1 && <p class="status-error" role="alert" id="smart-playlist-read-error">{readErrors.smartPlaylistsV1}</p>}
     {ordinaryLimit && <p class="description" id="playlist-limit">プレイリストは 200 件まで作成できます。</p>}
     {smartLimit && <p class="description" id="smart-playlist-limit">スマートプレイリストは 200 件まで作成できます。</p>}
     {undo && <div class="playlist-undo snackbar" role="status" aria-live="polite"><span class="snackbar-message">「{displayName(undo.playlist)}」を削除しました。</span><button class="text" disabled={pending || (undo.deletedAt ?? playlists.deleted[undo.playlist.id]) === undefined} onClick={async () => {
       if (await send({ type: "playlist-restore", playlist: undo.playlist, deletedAt: undo.deletedAt ?? playlists.deleted[undo.playlist.id] }, "プレイリストを元に戻しました。")) setUndoEntries(entries => entries.filter(entry => entry !== undo));
     }}>元に戻す</button></div>}
     <SmartPlaylistUndo store={smartPlaylists} entry={smartUndo[0]} pending={pending} send={send} dismissed={() => setSmartUndo(entries => entries.slice(1))} />
-    {creatingSmart && <SmartPlaylistEditor pending={pending} send={send} close={() => setCreatingSmart(false)} />}
-    {creating && <form class="panel playlist-form" onSubmit={async event => {
+    {creatingSmart && !readErrors?.smartPlaylistsV1 && <SmartPlaylistEditor pending={pending} send={send} close={() => setCreatingSmart(false)} />}
+    {creating && !readErrors?.playlists && <form class="panel playlist-form" onSubmit={async event => {
       event.preventDefault();
       if (await send({ type: "playlist-create", name }, "プレイリストを作成しました。")) { setCreating(false); setName(""); }
     }}>
@@ -66,7 +70,7 @@ export function PlaylistsPanel({ playlists, smartPlaylists, library = [], pendin
       : playlist ? <PlaylistDetail key={playlist.id} playlist={playlist} pending={pending} send={send} back={() => setSelected(undefined)} deleted={(snapshot, deletedAt) => { setUndoEntries(entries => [...entries, { playlist: snapshot, deletedAt }]); setSelected(undefined); }} /> : <div class="playlist-list">{items.map(({ item, smart, count, duration: length }) => <article class="panel playlist-card" key={`${smart ? "smart" : "ordinary"}:${item.id}`}>
       <button class="playlist-select" onClick={() => setSelected({ id: item.id, smart })}><strong>{item.name || "無題のプレイリスト"}{smart && <span class="smart-label">スマート</span>}</strong><span>{count} 曲 ・ {smart ? "自分だけ" : length}</span><span>更新 {new Date(item.updatedAt).toLocaleString("ja-JP")}</span></button>
     </article>)}</div>}
-    {!items.length && !creating && !creatingSmart && <p class="empty panel">プレイリストを作成して、好きな曲をまとめられます。</p>}
+    {!items.length && !readErrors && !creating && !creatingSmart && <p class="empty panel">プレイリストを作成して、好きな曲をまとめられます。</p>}
   </div>;
 }
 

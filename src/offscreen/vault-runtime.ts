@@ -24,9 +24,18 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
   const stopChanges = subscribeVaultChanges(controller, changed);
   const stopSongBackup = subscribeAiSongBackup(controller, persistence.storage, () => latestSnapshot?.(),
     id => adapter.parts?.has(id) ?? Promise.resolve(false));
-  const unsubscribe = controller.subscribe(view => {
-    void chrome.runtime.sendMessage({ target: "dashboard", type: "vault-view", view }).catch(() => {});
-  });
+  const getView = () => {
+    const view = controller.getView();
+    const smartView = smart.controller.getView();
+    if (view.mode === "off" || !view.appEnabled || smartView.mode === "off" || !smartView.appEnabled || smartView.status !== "error") return view;
+    return { ...view, status: view.status === "saving" || view.status === "restoring" ? view.status : "error" as const,
+      error: [view.error, smartView.error].filter(Boolean).join("\n") || undefined };
+  };
+  const publishView = () => {
+    void chrome.runtime.sendMessage({ target: "dashboard", type: "vault-view", view: getView() }).catch(() => {});
+  };
+  const unsubscribe = controller.subscribe(publishView);
+  const unsubscribeSmart = smart.controller.subscribe(publishView);
   const onMessage = (message: unknown, sender: chrome.runtime.MessageSender, reply: Reply): boolean | undefined => {
     if (!message || typeof message !== "object" || sender.id !== chrome.runtime.id) return;
     const request = message as { target?: unknown; type?: unknown; method?: unknown; args?: unknown };
@@ -46,6 +55,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
     if (!valid) { reply({ ok: false, error: "保管庫の入力が不正です" }); return; }
     void Promise.resolve().then(() => {
       if (!persistence.isCurrent()) throw new Error("Vault storage was cleared");
+      if (method === "getView") return getView();
       const action = controller[method] as (...input: unknown[]) => unknown;
       return action.apply(controller, args);
     }).then(async value => {
@@ -67,6 +77,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
       stopChanges();
       stopSongBackup();
       unsubscribe();
+      unsubscribeSmart();
       controller.dispose();
     },
   };

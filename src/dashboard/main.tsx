@@ -254,7 +254,7 @@ function App() {
 
       {tab === "フレンド" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}
       {tab === "ミックス" && <MixesPanel mixes={visibleMixes} deleteMix={mix => deletion.remove(`mix:${mix.id}`, mix.name, () => send({ type: "mix-delete", id: mix.id }, "ミックスを削除しました。"))} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={data.settings.displayName} pending={pending > 0 || consentPending} consentPending={consentPending} send={send} playlistAction={playlistAction} />}
-      {tab === "プレイリスト" && <PlaylistsPanel playlists={data.playlists} smartPlaylists={data.smartPlaylistsV1} library={visibleLibrary} pending={pending > 0} send={send} />}
+      {tab === "プレイリスト" && <PlaylistsPanel playlists={data.playlists} smartPlaylists={data.smartPlaylistsV1} readErrors={data.playlistReadErrors} library={visibleLibrary} pending={pending > 0} send={send} />}
       {tab === "AI で作曲" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => setTab("設定")} playlistAction={playlistAction} />}
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
       {tab === "設定" && <SettingsForm consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} />}

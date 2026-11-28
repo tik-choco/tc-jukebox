@@ -1,8 +1,10 @@
+import { assertPlaylistStoreReadable } from "../shared/storage";
 import type { LocalData } from "../shared/storage";
 import { emptySmartPlaylists, pruneSmartPlaylists } from "../shared/smart-playlists";
 import type { SmartPlaylist } from "../shared/smart-playlists";
 import type { SmartMutationResult, SmartPlaylistRequest } from "../shared/smart-playlist-messages";
-import { parseSmartDefinition, parseSmartPlaylist, smartText } from "../shared/smart-playlist-validation";
+import { parseSmartDefinition, parseSmartPlaylist, parseSmartPlaylists, smartText } from "../shared/smart-playlist-validation";
+import { parseSmartVault } from "../shared/smart-vault";
 import { PLAYLIST_TOMBSTONE_TTL } from "../shared/playlists";
 
 interface Deps {
@@ -13,7 +15,9 @@ interface Deps {
 export function createSmartPlaylistManager({ run, getData, save }: Deps) {
   return { handle(request: SmartPlaylistRequest): Promise<SmartMutationResult> {
     return run(async () => {
-      const store = pruneSmartPlaylists(getData().smartPlaylistsV1 ?? emptySmartPlaylists());
+      const data = getData();
+      assertPlaylistStoreReadable(data, "smartPlaylistsV1");
+      const store = pruneSmartPlaylists(data.smartPlaylistsV1 ?? emptySmartPlaylists());
       const items = { ...store.items };
       const deleted = { ...store.deleted };
       const capacity = () => { if (Object.keys(items).length >= 200) throw new Error("スマートプレイリストは最大 200 件です。"); };
@@ -58,7 +62,10 @@ export function createSmartPlaylistManager({ run, getData, save }: Deps) {
         }
         default: throw new Error("スマートプレイリストの操作が不正です。");
       }
-      await save({ smartPlaylistsV1: { items, deleted, prunedBefore: store.prunedBefore } });
+      const next = { items, deleted, prunedBefore: store.prunedBefore };
+      // Deletion also lets older local stores shrink back under the vault size limit.
+      const validated = request.type === "smart-playlist-delete" ? parseSmartPlaylists(next) : parseSmartVault(next);
+      await save({ smartPlaylistsV1: validated });
       return { ok: true, id: playlist.id, ...(deletedAt === undefined ? {} : { deletedAt, smartPlaylist: playlist }) };
     });
   } };

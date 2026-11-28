@@ -2,6 +2,7 @@ import { createVaultSnapshot, parseVaultData, protectVaultChanges } from "../sha
 import type { VaultData } from "../shared/vault-data";
 import { pruneLibraryTombstones } from "../shared/library-tombstones";
 import { mixStoreViews } from "../shared/mixes";
+import { assertPlaylistStoreReadable } from "../shared/storage";
 import type { LocalData, LocalLibraryEntry } from "../shared/storage";
 import { trackKeys } from "../core/recommender";
 import type { LibraryEntry } from "../core/types";
@@ -34,8 +35,10 @@ export function createVaultBridge({ getData, save }: VaultBridgeDeps) {
   const snapshots = new Map<string, VaultData>();
 
   async function handle(request: VaultDataRequest): Promise<VaultDataResult> {
+    const data = getData();
+    assertPlaylistStoreReadable(data, "playlists");
     if (request.type === "vault-snapshot") {
-      const state = createVaultSnapshot(getData());
+      const state = createVaultSnapshot(data);
       const revision = crypto.randomUUID();
       snapshots.set(revision, structuredClone(state));
       // The offscreen controller serializes operations. Bound abandoned snapshots.
@@ -44,7 +47,6 @@ export function createVaultBridge({ getData, save }: VaultBridgeDeps) {
     }
     const base = snapshots.get(request.revision);
     if (!base) throw new Error("保管庫の状態を読み直してから復元してください。");
-    const data = getData();
     const now = Date.now();
     const current = createVaultSnapshot(data, now);
     const merged = protectVaultChanges(base, current, parseVaultData(request.state));

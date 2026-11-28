@@ -93,12 +93,50 @@ export interface LocalData {
   mixTracks: MixTrackSnapshots;
   playlists: PlaylistStore;
   smartPlaylistsV1?: SmartPlaylistStore;
+  /** Read failures are transient. The original storage values remain protected from writes. */
+  playlistReadErrors?: Partial<Record<PlaylistStorageKey, string>>;
   friendStatus?: FriendStatus;
   aiStatus?: AiStatus;
   aiRequestTimes?: number[];
   aiTagCache?: AiTagCache;
   aiSongs?: AiSongs;
   aiSongBackup?: AiSongBackup;
+}
+
+type PlaylistStorageKey = "playlists" | "smartPlaylistsV1";
+
+export function assertPlaylistStoreReadable(data: LocalData, key: PlaylistStorageKey): void {
+  const error = data.playlistReadErrors?.[key];
+  if (error) throw new Error(error);
+}
+
+function readPlaylistStore(value: unknown): PlaylistStore {
+  const dictionary = (item: unknown): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item);
+  const timestamp = (item: unknown): item is number => typeof item === "number" && Number.isFinite(item) && item >= 0;
+  if (!dictionary(value) || !dictionary(value.items) || !dictionary(value.deleted)
+    || value.prunedBefore !== undefined && !timestamp(value.prunedBefore)) throw new Error("プレイリストの形式が不正です。");
+  for (const [id, raw] of Object.entries(value.items)) {
+    if (!dictionary(raw) || raw.id !== id || typeof raw.name !== "string" || !Array.isArray(raw.tracks)
+      || !timestamp(raw.createdAt) || !timestamp(raw.updatedAt) || raw.updatedAt < raw.createdAt
+      || raw.description !== undefined && typeof raw.description !== "string"
+      || raw.visibility !== undefined && raw.visibility !== "private") throw new Error("プレイリストの形式が不正です。");
+    for (const track of raw.tracks) {
+      if (!dictionary(track) || typeof track.id !== "string" || !track.id || typeof track.title !== "string"
+        || typeof track.artist !== "string" || !Array.isArray(track.tags) || track.tags.some(tag => typeof tag !== "string")
+        || ["youtubeId", "spotifyId", "localAudioId", "artwork"].some(key => track[key] !== undefined && typeof track[key] !== "string")
+        || track.durationSec !== undefined && (typeof track.durationSec !== "number" || !Number.isFinite(track.durationSec))) {
+        throw new Error("プレイリストの曲情報が不正です。");
+      }
+    }
+  }
+  if (Object.values(value.deleted).some(time => !timestamp(time))) throw new Error("プレイリストの削除日時が不正です。");
+  return { ...value, prunedBefore: value.prunedBefore ?? 0 } as unknown as PlaylistStore;
+}
+
+function playlistReadError(key: PlaylistStorageKey, error: unknown): string {
+  const label = key === "playlists" ? "プレイリスト" : "スマートプレイリスト";
+  const reason = error instanceof Error ? error.message : String(error);
+  return `${label}の保存データを読み込めませんでした。元のデータを保護するため書き込みを停止しています。${reason}`;
 }
 
 export const defaultSettings: Settings = {
@@ -167,11 +205,13 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   const globalEnabled = consent !== undefined && consent.global !== "off";
   const overlayUiDefault = stored.overlayUiDefault ?? overlayUi;
   const mixStore = stored.mixStore ?? migrateMixStore(stored.mixes, stored.mixTracks);
-  const playlists = stored.playlists
-    ? { ...stored.playlists, prunedBefore: stored.playlists.prunedBefore ?? 0 }
-    : emptyPlaylists();
+  const playlistReadErrors: LocalData["playlistReadErrors"] = {};
+  let playlists = emptyPlaylists();
+  try { if (stored.playlists !== undefined) playlists = readPlaylistStore(stored.playlists); }
+  catch (error) { playlistReadErrors.playlists = playlistReadError("playlists", error); }
   let smartPlaylistsV1 = emptySmartPlaylists();
-  try { if (stored.smartPlaylistsV1) smartPlaylistsV1 = parseSmartPlaylists(stored.smartPlaylistsV1); } catch { /* Invalid auxiliary data stays isolated. */ }
+  try { if (stored.smartPlaylistsV1 !== undefined) smartPlaylistsV1 = parseSmartPlaylists(stored.smartPlaylistsV1); }
+  catch (error) { playlistReadErrors.smartPlaylistsV1 = playlistReadError("smartPlaylistsV1", error); }
   if (migrateOverlayUi && overlayUi !== undefined) {
     if (stored.overlayUiDefault === undefined) await chrome.storage.local.set({ overlayUiDefault });
     await chrome.storage.local.remove(["overlayUi"]);
@@ -217,6 +257,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     libraryPrunedBefore: stored.libraryPrunedBefore ?? 0,
     playlists,
     smartPlaylistsV1,
+    playlistReadErrors: Object.keys(playlistReadErrors).length ? playlistReadErrors : undefined,
     aiSongs: readAiSongs(stored.aiSongs),
     recommendations: !globalEnabled ? [] : hasLegacyNames
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
@@ -226,7 +267,18 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
 }
 
 export async function writeLocal(patch: Partial<LocalData>): Promise<void> {
-  const entries = Object.entries(patch);
+  const keys = (["playlists", "smartPlaylistsV1"] as const).filter(key => Object.hasOwn(patch, key));
+  if (keys.length) {
+    const stored = await chrome.storage.local.get<Partial<LocalData>>(keys);
+    for (const key of keys) {
+      if (stored[key] === undefined) continue;
+      try {
+        if (key === "playlists") readPlaylistStore(stored[key]);
+        else parseSmartPlaylists(stored[key]);
+      } catch (error) { throw new Error(playlistReadError(key, error)); }
+    }
+  }
+  const entries = Object.entries(patch).filter(([key]) => key !== "playlistReadErrors");
   const values = Object.fromEntries(entries.filter(([, value]) => value !== undefined));
   const removed = entries.filter(([, value]) => value === undefined).map(([key]) => key);
   if (Object.keys(values).length) await chrome.storage.local.set(values);

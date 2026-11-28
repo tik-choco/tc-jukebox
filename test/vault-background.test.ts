@@ -23,6 +23,17 @@ function fixture() {
 }
 
 describe("background vault revisions", () => {
+  it("blocks snapshots and restores when the ordinary playlist store could not be read", async () => {
+    const { bridge, get, save } = fixture();
+    const snapshot = await bridge.handle({ target: "background", type: "vault-snapshot" });
+    if (!("state" in snapshot)) throw new Error("Expected snapshot");
+    const error = "プレイリストの保存データを読み込めませんでした。";
+    get().playlistReadErrors = { playlists: error };
+    await expect(bridge.handle({ target: "background", type: "vault-snapshot" })).rejects.toThrow(error);
+    await expect(bridge.handle({ target: "background", type: "vault-apply", state: snapshot.state, revision: snapshot.revision })).rejects.toThrow(error);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("keeps a remote restore when its local tombstone expires between snapshot and apply", async () => {
     const clock = vi.spyOn(Date, "now");
     try {

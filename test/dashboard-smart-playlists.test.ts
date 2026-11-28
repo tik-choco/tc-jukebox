@@ -75,6 +75,17 @@ it("keeps the ordinary limit help tied to the ordinary playlist count", async ()
   expect(container.querySelector("#playlist-limit")).toBeNull();
 });
 
+it.each([
+  ["playlists", "新しいプレイリスト", "スマートプレイリストを作成"],
+  ["smartPlaylistsV1", "スマートプレイリストを作成", "新しいプレイリスト"],
+] as const)("shows a %s read error and blocks only that store's creation", async (key, blocked, available) => {
+  const error = "保存データを読み込めませんでした。元のデータを保護するため書き込みを停止しています。";
+  await act(async () => render(h(PlaylistsPanel, { playlists: emptyPlaylists(), readErrors: { [key]: error }, pending: false, send }), container));
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(error);
+  expect(button(blocked).disabled).toBe(true);
+  expect(button(available).disabled).toBe(false);
+});
+
 it("creates conditions with AND/OR, exclusions, numeric limits and sort controls", async () => {
   await mount(); await click("スマートプレイリストを作成");
   const form = container.querySelector<HTMLFormElement>(".smart-playlist-editor")!;

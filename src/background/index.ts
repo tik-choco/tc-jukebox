@@ -1924,7 +1924,7 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     void run(async () => {
       if (!local.consent) throw new Error("はじめにの設定を完了してください。");
       return smartVault.handle(message);
-    }).then(reply, () => reply({ ok: false, error: "保管庫のデータを処理できませんでした。" }));
+    }).then(reply, error => reply(errorResult(error)));
     return true;
   }
   if (sender.url === offscreenUrl) {

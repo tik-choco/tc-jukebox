@@ -1,3 +1,4 @@
+import { assertPlaylistStoreReadable } from "../shared/storage";
 import type { LocalData } from "../shared/storage";
 import { emptySmartPlaylists, parseSmartVault, protectSmartChanges } from "../shared/smart-vault";
 import { pruneSmartPlaylists } from "../shared/smart-playlists";
@@ -10,7 +11,9 @@ export function createSmartVaultBridge(deps: { getData(): LocalData; save(patch:
   const snapshots = new Map<string, SmartPlaylistStore>();
   return {
     async handle(request: SmartVaultRequest): Promise<SmartVaultResult> {
-      const current = parseSmartVault(deps.getData().smartPlaylistsV1 ?? emptySmartPlaylists());
+      const data = deps.getData();
+      assertPlaylistStoreReadable(data, "smartPlaylistsV1");
+      const current = parseSmartVault(data.smartPlaylistsV1 ?? emptySmartPlaylists());
       if (request.type === "smart-vault-snapshot") {
         const revision = crypto.randomUUID();
         snapshots.set(revision, structuredClone(current));
@@ -19,7 +22,7 @@ export function createSmartVaultBridge(deps: { getData(): LocalData; save(patch:
       }
       const base = snapshots.get(request.revision);
       if (!base) throw new Error("保管庫の状態を読み直してください。");
-      const merged = pruneSmartPlaylists(protectSmartChanges(base, current, parseSmartVault(request.state)));
+      const merged = parseSmartVault(pruneSmartPlaylists(protectSmartChanges(base, current, parseSmartVault(request.state))));
       if (JSON.stringify(current) !== JSON.stringify(merged)) await deps.save({ smartPlaylistsV1: merged });
       snapshots.delete(request.revision);
       return { ok: true };
