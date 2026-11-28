@@ -42,3 +42,27 @@ check: typecheck test build
 # dist と dist-dev を削除します
 clean:
     node -e "for (const directory of ['dist', 'dist-dev']) require('node:fs').rmSync(directory, { recursive: true, force: true })"
+
+# リリースのバージョンをまとめて更新します
+version $bump:
+    node scripts/version.mjs {{if os() == "windows" { "$env:bump" } else { '"$bump"' }}}
+
+# 本番版をビルドし ZIP と SHA-256 を作成します
+package:
+    node scripts/package.mjs
+
+# Chrome ウェブストアへ提出する前に成果物を検査します
+release-check:
+    node scripts/release-check.mjs
+
+# Chrome ウェブストアの審査と公開状況を取得します
+cws-status:
+    node scripts/cws.mjs status
+
+# confirm=yes を指定すると ZIP をアップロードします
+cws-upload confirm="":
+    node scripts/cws.mjs upload {{if confirm == "confirm=yes" { "--confirm" } else { "" }}}
+
+# confirm=yes を指定すると審査へ提出します
+cws-publish confirm="":
+    node scripts/cws.mjs publish {{if confirm == "confirm=yes" { "--confirm" } else { "" }}}
