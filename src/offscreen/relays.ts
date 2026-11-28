@@ -1,0 +1,58 @@
+export const RELAY_LIST_URL = "https://data.tik-choco.com/server/relays.json";
+export const FALLBACK_RELAYS = [
+  "wss://nostr.fediverse.jp",
+  "wss://relay-jp.nostr.wirednet.jp",
+  "wss://relay.primal.net",
+];
+const MAX_RELAYS = 16;
+
+/**
+ * リレー URL の配列から有効な wss:// URL のみを抽出し、重複を除去して最大 16 件を返す。
+ */
+export function filterRelays(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    let url: URL;
+    try {
+      url = new URL(item);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "wss:") continue;
+    // 末尾スラッシュの有無による差異を同一リレーとして扱う
+    const key = url.href.replace(/\/+$/, "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(item);
+    if (result.length >= MAX_RELAYS) break;
+  }
+  return result;
+}
+
+/**
+ * リレー一覧を取得し、利用可能な wss:// リレー配列を返す。失敗時や空結果時は既定リストのコピーを返す。
+ */
+export async function resolveRelays(
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 5000,
+): Promise<string[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
+  try {
+    const res = await fetchImpl(RELAY_LIST_URL, {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) return [...FALLBACK_RELAYS];
+    const data: unknown = await res.json();
+    const filtered = filterRelays(data);
+    return filtered.length > 0 ? filtered : [...FALLBACK_RELAYS];
+  } catch {
+    return [...FALLBACK_RELAYS];
+  } finally {
+    clearTimeout(timer);
+  }
+}
