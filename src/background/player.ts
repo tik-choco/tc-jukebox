@@ -2,6 +2,8 @@ import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/typ
 import { trackKeys } from "../core/recommender";
 import type { PlaySource, PlayerCommand, PlayerView, YoutubeInbound, YoutubeState } from "../shared/messages";
 import type { LocalData } from "../shared/storage";
+import type { EmbedEvent } from "../shared/yt-embed";
+import { createEmbedOutput } from "./embed-output";
 
 export type QueueSource = PlaySource;
 type SavedMixData = { mixes?: readonly { id: string; name: string; trackKeys: readonly string[] }[]; mixTracks?: Record<string, { tracks: Record<string, Track> }> };
@@ -68,6 +70,7 @@ export interface PlayerDependencies {
   save(patch: Partial<Pick<PlayerData, "library" | "player">>): Promise<void>;
   changed(): void;
   runSerialized?(task: () => Promise<void>): void;
+  resolveVideo?(track: Track): Promise<string | undefined>;
 }
 
 export function createPlayerController(dependencies: PlayerDependencies) {
@@ -84,6 +87,9 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   let awaitingPlayback = false;
   let resolveDeadline = 0;
   let pendingSeek: number | undefined;
+  const embed = createEmbedOutput();
+  let output: "embed" | "tab" = "tab";
+  let embedFailedVideo: string | undefined;
 
   function scheduleResolveTimeout() {
     const token = generation;
@@ -95,18 +101,48 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   }
 
   async function persistSession() {
-    await chrome.storage.session.set({ playerTabId: tabId ?? null, playback, playbackVideoId: playbackVideoId ?? null, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
+    await chrome.storage.session.set({ playerOutput: output, playerTabId: tabId ?? null, playback, playbackVideoId: playbackVideoId ?? null, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
     dependencies.changed();
   }
   async function sendCommand(cmd: "play" | "pause" | "seek", value?: number) {
+    if (output === "embed") { if (embed.available) embed.command(generation, cmd, value); return; }
     if (tabId === undefined) return;
     const port = ports.get(tabId);
     if (!port) return;
     try { port.postMessage({ type: "yt-cmd", cmd, value }); }
     catch { ports.delete(tabId); }
   }
-  async function navigate() {
+  async function stopTab() {
+    if (tabId === undefined) return;
+    const previousId = tabId;
+    // Closing the owned tab unloads its media even if its content port is gone.
+    try { await chrome.tabs.remove(previousId); }
+    catch {
+      // Missing tabs are already stopped. Any other failure must not start a second output.
+      try { await chrome.tabs.get(previousId); }
+      catch { tabId = undefined; return; }
+      throw new Error("YouTube タブの停止を確認できませんでした。");
+    }
+    const port = ports.get(previousId);
+    ports.delete(previousId);
+    metadata.delete(previousId);
+    port?.disconnect?.();
+    tabId = undefined;
+  }
+  async function resolveTrack(track: Track, data: PlayerData): Promise<Track> {
+    let videoId: string | undefined;
+    try { videoId = await dependencies.resolveVideo?.(track); } catch { /* Continue with tab search. */ }
+    if (!videoId || !/^[\w-]{11}$/.test(videoId)) return track;
+    const resolved = (item: Track) => ({ ...item, youtubeId: videoId, id: `yt:${videoId}` });
+    const library = data.library.map(entry => sameTrack(entry.track, track) ? { ...entry, track: resolved(entry.track) } : entry);
+    const queue = data.player.queue.map(item => sameTrack(item, track) ? resolved(item) : item);
+    await dependencies.save({ library, player: { ...data.player, queue } });
+    return resolved(track);
+  }
+  async function navigate(options: { position?: number; playing?: boolean; forceTab?: boolean } = {}) {
+    const keepCompletion = options.playing === false && completedGeneration === generation;
     const token = ++generation;
+    if (keepCompletion) completedGeneration = token;
     pendingSeek = undefined;
     if (tabId !== undefined) {
       const previousPort = ports.get(tabId);
@@ -118,12 +154,24 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     resolvingTrackId = undefined;
     resolveDeadline = 0;
     const data = await dependencies.getData();
-    const track = data.player.queue[data.player.queueIndex];
+    let track = data.player.queue[data.player.queueIndex];
+    if (track && !track.youtubeId && embed.available && !options.forceTab) track = await resolveTrack(track, data);
+    if (token !== generation) return;
     playbackVideoId = track?.youtubeId;
-    playback = { playing: false, position: 0, duration: track?.durationSec ?? 0, needsGesture: false };
-    wantsPlay = Boolean(track);
+    playback = { playing: false, position: options.position ?? 0, duration: track?.durationSec ?? 0, needsGesture: false };
+    wantsPlay = Boolean(track) && options.playing !== false;
     awaitingPlayback = wantsPlay;
     if (!track) { await persistSession(); return; }
+    if (embed.available && track.youtubeId && track.youtubeId !== embedFailedVideo && !options.forceTab) {
+      await stopTab();
+      output = "embed";
+      embed.load(token, track.youtubeId, playback.position, wantsPlay);
+      await persistSession();
+      return;
+    }
+    await embed.stop(token);
+    output = "tab";
+    if (options.position) pendingSeek = options.position;
     const url = track.youtubeId
       ? `https://www.youtube.com/watch?v=${encodeURIComponent(track.youtubeId)}`
       : `https://www.youtube.com/results?search_query=${encodeURIComponent(`${track.artist} ${track.title}`)}&tcjb=resolve`;
@@ -169,8 +217,84 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     await dependencies.save({ player: { ...data.player, queueIndex: nextIndex } });
     await navigate();
   }
+  async function handlePlayback(message: YoutubeState | Extract<YoutubeInbound, { type: "yt-ended" }>, track: Track, id?: number) {
+    if (message.videoId !== (playbackVideoId ?? track.youtubeId)) return;
+    if (message.ad || (message.type === "yt-ended" && (id !== undefined && metadata.get(id)?.ad))) return;
+    if (message.type === "yt-ended") {
+      if (completedGeneration === generation) return;
+      await record(true);
+      completedGeneration = generation;
+      return next(false);
+    }
+    if (message.type !== "yt-state") return;
+    // 完走後に YouTube 側の再生ボタンなどで同じ曲を頭から聴き直したら、新しい再生として次の完走を数える
+    if (completedGeneration === generation && !message.paused && !message.ended
+      && Number.isFinite(message.duration) && message.duration > 0 && message.currentTime < message.duration - 1.5) {
+      completedGeneration = -1;
+    }
+    if (pendingSeek !== undefined && Number.isFinite(message.duration) && message.duration > 0 && (output === "embed" ? embed.available : id !== undefined && ports.has(id))) {
+      await sendCommand("seek", Math.min(pendingSeek, message.duration));
+      pendingSeek = undefined;
+    }
+    playback = { playing: !message.paused && !message.ended, position: Number.isFinite(message.currentTime) ? Math.max(0, message.currentTime) : 0, duration: Number.isFinite(message.duration) ? Math.max(0, message.duration) : 0, needsGesture: message.paused ? playback.needsGesture : false };
+    if (playback.playing) awaitingPlayback = false;
+    if (awaitingPlayback && message.paused && !message.ended) {
+      if (output === "tab") await sendCommand("play");
+    } else wantsPlay = playback.playing;
+    await persistSession();
+  }
   return {
     get tabId() { return tabId; },
+    panelStopped(port: chrome.runtime.Port, token: number) { embed.stopped(port, token); },
+    panelDisconnected(port: chrome.runtime.Port) { embed.disconnected(port); },
+    async panelReady(port: chrome.runtime.Port) {
+      if (embed.owns(port)) return;
+      await embed.attach(port, generation);
+      embedFailedVideo = undefined;
+      const data = await dependencies.getData();
+      if (data.player.queue[data.player.queueIndex]) {
+        await navigate({ position: playback.position, playing: playback.playing || wantsPlay });
+      } else {
+        output = "embed";
+        await persistSession();
+      }
+    },
+    async panelHidden(port: chrome.runtime.Port) {
+      if (!embed.detach(port)) return;
+      if (output === "tab") await stopTab();
+      if (completedGeneration === generation) completedGeneration = generation + 1;
+      ++generation;
+      clearTimeout(resolveTimer);
+      resolvingTrackId = undefined;
+      resolveDeadline = 0;
+      pendingSeek = undefined;
+      playback.playing = false;
+      playback.needsGesture = false;
+      wantsPlay = false;
+      awaitingPlayback = false;
+      await persistSession();
+    },
+    async handleEmbed(port: chrome.runtime.Port, token: number, event: EmbedEvent) {
+      if (!embed.owns(port) || output !== "embed" || token !== generation) return;
+      if (event.type === "error") {
+        embedFailedVideo = playbackVideoId;
+        return navigate({ position: playback.position, playing: playback.playing || wantsPlay, forceTab: true });
+      }
+      if (event.type === "blocked") {
+        playback.playing = false;
+        playback.needsGesture = true;
+        wantsPlay = false;
+        awaitingPlayback = false;
+        return persistSession();
+      }
+      if (event.type !== "state") return;
+      const data = await dependencies.getData();
+      const track = data.player.queue[data.player.queueIndex];
+      if (!track) return;
+      const message: YoutubeState = { ...event, type: "yt-state", meta: { title: track.title, channel: track.artist, keywords: [] } };
+      await handlePlayback(message, track);
+      if (event.ended && event.videoId === playbackVideoId) await handlePlayback({ type: "yt-ended", videoId: event.videoId }, track);
+    },
     metadataForTab(id: number) { return metadata.get(id); },
     async updateLibraryTrack(
       library: LibraryEntry[], previous: Track, updated: Track, duplicates: readonly Track[] = [], persist = dependencies.save,
@@ -184,7 +308,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       const current = player.queue[player.queueIndex];
       const currentMatches = current && matches(current);
       const resolving = currentMatches && current.id === resolvingTrackId;
-      if (tabId !== undefined && currentMatches && current.youtubeId && current.youtubeId !== updated.youtubeId) {
+      if ((tabId !== undefined || output === "embed") && currentMatches && current.youtubeId && current.youtubeId !== updated.youtubeId) {
         playbackVideoId ??= current.youtubeId;
         await persistSession();
       }
@@ -199,13 +323,22 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       }
     },
     async initialize() {
-      const session = await chrome.storage.session.get(["playerTabId", "playback", "playbackVideoId", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration"]);
+      const session = await chrome.storage.session.get(["playerOutput", "playerTabId", "playback", "playbackVideoId", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration"]);
       if (typeof session.playerGeneration === "number" && Number.isSafeInteger(session.playerGeneration) && session.playerGeneration >= 0) generation = session.playerGeneration;
       if (typeof session.playerCompletedGeneration === "number" && Number.isSafeInteger(session.playerCompletedGeneration) && session.playerCompletedGeneration >= 0) completedGeneration = session.playerCompletedGeneration;
       if (typeof session.playerTabId === "number") {
         try { await chrome.tabs.get(session.playerTabId); tabId = session.playerTabId; } catch { tabId = undefined; }
       }
-      if (tabId !== undefined && session.playback) playback = session.playback as PlaybackStatus;
+      if (session.playback && (tabId !== undefined || session.playerOutput === "tab")) {
+        playback = session.playback as PlaybackStatus;
+        if (tabId === undefined) playback = { ...playback, playing: false, needsGesture: false };
+      }
+      if (session.playerOutput === "embed") {
+        output = "embed";
+        if (session.playback) playback = { ...session.playback as PlaybackStatus, playing: false, needsGesture: false };
+        // A restored worker waits for the visible panel to reconnect before sending media commands.
+        tabId = undefined;
+      }
       const data = await dependencies.getData();
       playbackVideoId = typeof session.playbackVideoId === "string" && /^[\w-]{11}$/.test(session.playbackVideoId)
         ? session.playbackVideoId : data.player.queue[data.player.queueIndex]?.youtubeId;
@@ -230,7 +363,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         if (dependencies.runSerialized) dependencies.runSerialized(task);
         else void task();
       });
-      if (id === tabId && wantsPlay && !resolvingTrackId) port.postMessage({ type: "yt-cmd", cmd: "play" });
+      if (id === tabId && !resolvingTrackId) port.postMessage({ type: "yt-cmd", cmd: wantsPlay ? "play" : "pause" });
     },
     async play(source: QueueSource = "mix", index = 0, trackId?: string) {
       const data = await dependencies.getData();
@@ -248,6 +381,12 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     },
     async command(cmd: PlayerCommand, value?: number) {
       const data = await dependencies.getData();
+      if (cmd === "select") {
+        if (value === undefined || !Number.isInteger(value) || value < 0 || value >= data.player.queue.length) return;
+        if (value !== data.player.queueIndex) await record(false);
+        await dependencies.save({ player: { ...data.player, queueIndex: value } });
+        return navigate();
+      }
       if (cmd === "next") return next();
       if (cmd === "prev") {
         if (playback.position >= 5) { await sendCommand("seek", 0); playback.position = 0; return persistSession(); }
@@ -257,7 +396,8 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       if (cmd === "seek") {
         if (typeof value === "number" && Number.isFinite(value)) {
           const position = Math.max(0, playback.duration > 0 ? Math.min(value, playback.duration) : value);
-          if (tabId === undefined || !ports.has(tabId)) {
+          if (output === "embed" && embed.available) await sendCommand("seek", position);
+          else if (tabId === undefined || !ports.has(tabId)) {
             await navigate();
             pendingSeek = position;
           } else await sendCommand("seek", position);
@@ -274,7 +414,14 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         return;
       }
       if (!data.player.queue.length) return this.play(data.player.source === "friend" ? "mix" : data.player.source);
-      if (tabId === undefined || !ports.has(tabId) || completedGeneration === generation) return navigate();
+      if (output === "embed" && embed.available && completedGeneration !== generation) {
+        wantsPlay = !playback.playing;
+        awaitingPlayback = wantsPlay;
+        await sendCommand(wantsPlay ? "play" : "pause");
+        return persistSession();
+      }
+      if (completedGeneration === generation) return navigate();
+      if (tabId === undefined || !ports.has(tabId)) return navigate({ position: playback.position });
       wantsPlay = !playback.playing;
       awaitingPlayback = wantsPlay;
       await sendCommand(wantsPlay ? "play" : "pause");
@@ -283,7 +430,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     async handleYoutube(id: number, message: YoutubeMessage, sourcePort?: chrome.runtime.Port) {
       if (sourcePort && ports.get(id) !== sourcePort) return;
       if (message.type === "yt-state") metadata.set(id, message);
-      if (id !== tabId) return;
+      if (output !== "tab" || id !== tabId) return;
       const data = await dependencies.getData();
       const track = data.player.queue[data.player.queueIndex];
       if (!track) return;
@@ -307,29 +454,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         if (tab?.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
         return persistSession();
       }
-      if (message.videoId !== (playbackVideoId ?? track.youtubeId)) return;
-      if (message.ad || (message.type === "yt-ended" && metadata.get(id)?.ad)) return;
-      if (message.type === "yt-ended") {
-        if (completedGeneration === generation) return;
-        await record(true);
-        completedGeneration = generation;
-        return next(false);
-      }
-      if (message.type !== "yt-state") return;
-      // 完走後に YouTube 側の再生ボタンなどで同じ曲を頭から聴き直したら、新しい再生として次の完走を数える
-      if (completedGeneration === generation && !message.paused && !message.ended
-        && Number.isFinite(message.duration) && message.duration > 0 && message.currentTime < message.duration - 1.5) {
-        completedGeneration = -1;
-      }
-      if (pendingSeek !== undefined && Number.isFinite(message.duration) && message.duration > 0 && ports.has(id)) {
-        await sendCommand("seek", Math.min(pendingSeek, message.duration));
-        pendingSeek = undefined;
-      }
-      playback = { playing: !message.paused && !message.ended, position: Number.isFinite(message.currentTime) ? Math.max(0, message.currentTime) : 0, duration: Number.isFinite(message.duration) ? Math.max(0, message.duration) : 0, needsGesture: message.paused ? playback.needsGesture : false };
-      if (playback.playing) awaitingPlayback = false;
-      if (awaitingPlayback && message.paused && !message.ended) await sendCommand("play");
-      else wantsPlay = playback.playing;
-      await persistSession();
+      await handlePlayback(message, track, id);
     },
     async tabRemoved(id: number) {
       ports.delete(id); metadata.delete(id);
@@ -356,6 +481,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       ++generation;
       pendingSeek = undefined;
       await sendCommand("pause");
+      await embed.stop(generation);
       tabId = undefined;
       resolvingTrackId = undefined;
       playbackVideoId = undefined;
@@ -368,7 +494,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     async view(options: { peers: Record<string, PeerState>; onlinePeerIds: ReadonlySet<string>; network: PlayerView["network"]; overlayEnabled?: boolean }) {
       const data = await dependencies.getData();
       if (options.overlayEnabled !== undefined) data.settings = { ...data.settings, overlayEnabled: options.overlayEnabled };
-      return createPlayerView(data, playback, options.peers, options.onlinePeerIds, options.network);
+      return { ...createPlayerView(data, playback, options.peers, options.onlinePeerIds, options.network), output };
     },
   };
 }
