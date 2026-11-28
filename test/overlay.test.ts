@@ -31,6 +31,10 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    // Assert the assigned URL while keeping happy-dom on its empty document.
+    vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(function (this: HTMLIFrameElement, value) {
+      this.dataset.testSrc = value;
+    });
     postMessage.mockReset();
     sendMessage.mockReset().mockResolvedValue({ ok: true });
     location.href = "https://open.spotify.com/";
@@ -75,7 +79,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     }));
     vi.stubGlobal("cancelAnimationFrame", vi.fn((id: number) => frames.delete(id)));
     vi.stubGlobal("chrome", {
-      runtime: { id: "dummy-extension", sendMessage, connect: vi.fn(() => ({
+      runtime: { id: "dummy-extension", sendMessage, getURL: (path: string) => `chrome-extension://dummy-extension/${path}`, connect: vi.fn(() => ({
         postMessage,
         onMessage: { addListener: (listener: typeof receive) => { receive = listener; } },
         onDisconnect: { addListener: (listener: () => void) => { disconnect = listener; } },
@@ -87,7 +91,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   afterEach(() => {
     for (const [type, listener] of windowListeners) window.removeEventListener(type, listener);
     for (const [type, listener] of documentListeners) document.removeEventListener(type, listener);
-    document.querySelector("tc-jukebox-player")?.remove();
+    document.querySelector("[data-tc-jukebox-player]")?.remove();
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -110,8 +114,136 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".notice").textContent).toContain("サイドパネルの ▶ 再生");
   });
 
+  it("ignores synthetic clicks on the consent button (page scripts cannot enable in-page playback)", async () => {
+    await mount("https://example.test/");
+    update({ current }, null, { inPagePlayback: "off" });
+    node<HTMLButtonElement>(".enable-in-page").click();
+    node<HTMLButtonElement>('[role="dialog"] button:last-child').click();
+    node<HTMLButtonElement>('[role="dialog"] button:last-child').dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await Promise.resolve();
+    expect(postMessage.mock.calls.some(([message]) => message.type === "overlay-play")).toBe(false);
+    expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("defaults to panel playback and waits for explicit consent before requesting page playback", async () => {
+    await mount("https://example.test/");
+    // happy-dom の click() は isTrusted=false なので、利用者の本物のクリックとして扱う
+    vi.spyOn((await import("../src/shared/in-page-consent")).consentInput, "isTrusted").mockReturnValue(true);
+    update({ current }, null, { inPagePlayback: "off" });
+    expect(node<HTMLElement>(".play-here").hidden).toBe(true);
+    node<HTMLButtonElement>(".toggle").click();
+    expect(sendMessage).toHaveBeenCalledWith({ type: "open-player-panel", play: true });
+    expect(postMessage.mock.calls.some(([message]) => message.type === "overlay-play")).toBe(false);
+    node<HTMLButtonElement>(".enable-in-page").click();
+    expect(node('[role="dialog"]').textContent).toContain("見ているページのドメイン (例: example.com) が YouTube に伝わる場合があります。");
+    expect(postMessage.mock.calls.some(([message]) => message.type === "overlay-play")).toBe(false);
+    node<HTMLButtonElement>('[role="dialog"] button').click();
+    await Promise.resolve();
+    expect(root.querySelector('[role="dialog"]')).toBeNull();
+    expect(postMessage.mock.calls.some(([message]) => message.type === "overlay-play")).toBe(false);
+    node<HTMLButtonElement>(".enable-in-page").click();
+    node<HTMLButtonElement>('[role="dialog"] button:last-child').click();
+    await Promise.resolve();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-play", consent: true });
+    update({ current }, null, { inPagePlayback: "on" });
+    expect(node<HTMLElement>(".play-here").hidden).toBe(false);
+    expect(node<HTMLElement>(".enable-in-page").hidden).toBe(true);
+    update({ current }, null, { inPagePlayback: "off" });
+    expect(node<HTMLElement>(".play-here").hidden).toBe(true);
+  });
+
+  it("reports initial and changed document visibility through the overlay port", async () => {
+    await mount();
+    expect(postMessage).toHaveBeenCalledWith({ type: "overlay-visibility", visible: document.visibilityState === "visible" });
+    update();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-visibility", visible: false });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-visibility", visible: true });
+  });
+
+  it("keeps other tabs as remotes and only mounts the extension frame in the selected tab", async () => {
+    await mount("https://example.test/");
+    update({ current, playing: true, output: "overlay" }, null);
+    expect(root.querySelector("iframe")).toBeNull();
+    node<HTMLButtonElement>(".play-here").click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-play" });
+    update({ current, playing: true, output: "overlay" }, null, { overlayPlayback: { key: "fixture", ready: true } });
+    const frame = node<HTMLIFrameElement>(".overlay-video iframe");
+    expect(frame.dataset.testSrc).toBe("chrome-extension://dummy-extension/embed-frame.html#fixture");
+    expect(frame.referrerPolicy).toBe("no-referrer");
+    expect(node<HTMLElement>(".play-here").hidden).toBe(true);
+    update({ current, playing: true, output: "embed", panelOpen: true }, null);
+    expect(node<HTMLElement>(".play-here").hidden).toBe(true);
+    expect(root.querySelector("iframe")).toBeNull();
+    update({ current, output: "embed", panelOpen: false }, null);
+    expect(node<HTMLElement>(".play-here").hidden).toBe(false);
+  });
+
+  it("keeps the same 200×200 tile during minimized playback and disables frame input during drag", async () => {
+    await mount();
+    update({ current, playing: true, output: "overlay" }, null, { overlayPlayback: { key: "fixture", ready: true } });
+    const region = node(".overlay-video");
+    const frame = node<HTMLIFrameElement>(".overlay-video iframe");
+    expect(getComputedStyle(region).minWidth).toBe("240px");
+    expect(getComputedStyle(region).height).toBe("200px");
+    node<HTMLButtonElement>('.header button[aria-label="最小化"]').click();
+    expect(root.querySelector(".minimized iframe")).toBe(frame);
+    expect(getComputedStyle(region).width).toBe("200px");
+    expect(getComputedStyle(region).height).toBe("200px");
+    const pill = node(".pill");
+    pointer(pill, "pointerdown", 560, 430);
+    pointer(pill, "pointermove", 530, 400);
+    flushFrame();
+    expect(getComputedStyle(frame).pointerEvents).toBe("none");
+    pointer(pill, "pointerup", 530, 400);
+    expect(getComputedStyle(frame).pointerEvents).not.toBe("none");
+  });
+
+  it("pauses and hides the tile on request, then shows it when playback resumes", async () => {
+    await mount();
+    const overlayPlayback = { key: "fixture", ready: true, wantsPlay: true, playRequest: 1 };
+    update({ current, playing: true, output: "overlay" }, null, { overlayPlayback });
+    node<HTMLButtonElement>(".pause-minimize").click();
+    expect(postMessage).toHaveBeenCalledWith({ type: "overlay-pause" });
+    expect(node<HTMLElement>(".overlay-video").hidden).toBe(true);
+    update({ current, output: "overlay" }, null, { overlayPlayback: { ...overlayPlayback, wantsPlay: false } });
+    expect(node<HTMLElement>(".overlay-video").hidden).toBe(true);
+    update({ current, playing: true, output: "overlay" }, null, { overlayPlayback });
+    expect(node<HTMLElement>(".overlay-video").hidden).toBe(true);
+    update({ current, output: "overlay" }, null, { overlayPlayback: { ...overlayPlayback, playRequest: 2 } });
+    expect(node<HTMLElement>(".overlay-video").hidden).toBe(false);
+  });
+
+  it("requires the extension's ready acknowledgement and offers the side panel when CSP blocks the frame", async () => {
+    await mount();
+    update({ current, output: "overlay" }, null, { overlayPlayback: { key: "fixture" } });
+    node(".overlay-video iframe").dispatchEvent(new Event("load"));
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-unavailable", key: "fixture" });
+    expect(root.querySelector("iframe")).toBeNull();
+    expect(node<HTMLElement>(".video-actions").hidden).toBe(false);
+    expect(node(".video-notice").textContent).toBe("このページでは再生できません。");
+    node<HTMLButtonElement>(".video-panel").click();
+    expect(sendMessage).toHaveBeenCalledWith({ type: "open-player-panel" });
+  });
+
+  it("offers a resume control and stops the owned frame when closing the mini-player", async () => {
+    await mount();
+    update({ current, output: "overlay", needsGesture: true }, null, { overlayPlayback: { key: "fixture", ready: true } });
+    expect(node<HTMLElement>(".video-resume").hidden).toBe(false);
+    node<HTMLButtonElement>(".video-resume").click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "toggle", value: undefined });
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice("このタブで閉じる").click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-close" });
+    expect(root.querySelector("iframe")).toBeNull();
+  });
+
   function update(state: Partial<PlayerView> = {}, pageState: OverlayState["page"] | null = page, extra: Partial<OverlayState> = {}): void {
-    receive({ type: "state", state: { ...baseState, ...state }, siteHidden: false, page: pageState ?? undefined, ...extra });
+    receive({ type: "state", state: { ...baseState, ...state }, siteHidden: false, inPagePlayback: "on", page: pageState ?? undefined, ...extra });
   }
 
   function node<T extends Element = HTMLElement>(selector: string): T {
@@ -350,7 +482,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   it("閉じたShadow DOMにページ曲をプレビューし、追加といいねを送信する", async () => {
     await mount();
     update();
-    expect(document.querySelector("tc-jukebox-player")?.shadowRoot).toBeNull();
+    expect(document.querySelector("[data-tc-jukebox-player]")?.shadowRoot).toBeNull();
     expect(node(".title").textContent).toBe("ページの曲");
     expect(node(".page-label").textContent).toBe("Spotify で再生中");
     expect(node<HTMLElement>(".track").hidden).toBe(false);
@@ -488,7 +620,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node<HTMLElement>(".empty").hidden).toBe(false);
     update({ overlayEnabled: false });
     finishAnimations();
-    expect((document.querySelector("tc-jukebox-player") as HTMLElement).style.display).toBe("none");
+    expect((document.querySelector("[data-tc-jukebox-player]") as HTMLElement).style.display).toBe("none");
   });
 
   it("最小化表示を4px動かすとドラッグになり、クリックで展開せず位置を保存する", async () => {
@@ -498,7 +630,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     pointer(pill, "pointerdown", 110, 130);
     pointer(pill, "pointermove", 114, 130);
     flushFrame();
-    const host = document.querySelector<HTMLElement>("tc-jukebox-player")!;
+    const host = document.querySelector<HTMLElement>("[data-tc-jukebox-player]")!;
     expect(host.style.left).toBe("100px");
     expect(host.style.transform).toContain("translate3d");
     expect(pill.setPointerCapture).toHaveBeenCalledWith(1);
@@ -527,7 +659,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
     const pill = node<HTMLElement>(".pill");
     const player = node<HTMLElement>(".player");
-    const host = document.querySelector<HTMLElement>("tc-jukebox-player")!;
+    const host = document.querySelector<HTMLElement>("[data-tc-jukebox-player]")!;
     pointer(pill, "pointerdown", 110, 130);
     pointer(pill, "pointermove", innerWidth + 100, innerHeight + 100);
     flushFrame();
@@ -646,7 +778,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     vi.stubGlobal("innerHeight", 400);
     window.dispatchEvent(new Event("resize"));
     flushFrame();
-    const host = document.querySelector<HTMLElement>("tc-jukebox-player")!;
+    const host = document.querySelector<HTMLElement>("[data-tc-jukebox-player]")!;
     expect(host.style.transform).toBe("");
     expect(node<HTMLElement>(".player").style.transform).toBe("");
     expect(node(".player").className).not.toMatch(/entering|animating|transitioning|dragging/);
@@ -664,7 +796,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     pointer(pill, "pointerdown", 110, 130);
     pointer(pill, "pointermove", 150, 160);
     flushFrame();
-    const host = document.querySelector<HTMLElement>("tc-jukebox-player")!;
+    const host = document.querySelector<HTMLElement>("[data-tc-jukebox-player]")!;
     expect(host.style.transform).toBe("");
     expect(host.style.left).toBe("140px");
     expect(host.style.top).toBe("150px");

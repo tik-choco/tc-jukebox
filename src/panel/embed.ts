@@ -130,6 +130,7 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
         frame.referrerPolicy = "strict-origin-when-cross-origin";
         const url = new URL(embedUrl(videoId, location.origin));
         url.searchParams.set("autoplay", playing ? "1" : "0");
+        url.searchParams.set("start", String(Math.floor(seek)));
         frame.src = url.href;
         container.replaceChildren(frame);
         const listen = () => frame?.contentWindow?.postMessage(embedListening(), EMBED_ORIGIN);

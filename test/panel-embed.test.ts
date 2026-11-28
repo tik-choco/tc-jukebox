@@ -43,6 +43,15 @@ describe("panel iframe lifecycle", () => {
     receive({ event: "infoDelivery", info: { videoData: { video_id: "dummyVid002" }, playerState: 1, currentTime: 15, duration: 120 } });
     expect(report).toHaveBeenLastCalledWith(2, { type: "state", videoId: "dummyVid002", currentTime: 15, duration: 120, paused: false, ended: false });
   });
+  it("starts a freshly mounted frame at the saved position before API readiness", () => {
+    load(1, "dummyVid001", 37.75);
+    const setter = vi.mocked(Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src")!.set!);
+    const url = new URL(setter.mock.calls.at(-1)![0]);
+    expect(url.searchParams.get("start")).toBe("37");
+    const post = vi.spyOn(container.querySelector("iframe")!.contentWindow!, "postMessage");
+    receive({ event: "onReady" });
+    expect(post).toHaveBeenCalledWith(expect.stringContaining('"args":[37.75,true]'), EMBED_ORIGIN);
+  });
   it("preserves iframe identity for switches before readiness", () => {
     load(1, "dummyVid001", 0);
     const frame = container.querySelector("iframe")!;
