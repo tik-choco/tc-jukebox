@@ -6,6 +6,7 @@ import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, context } from "esbuild";
 import { loadDevExtensionKey, extensionIdFromKey } from "./dev-extension-key.mjs";
+import { validateSpotifyClientId } from "./spotify-client-id.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dev = process.argv.includes("--dev");
@@ -17,9 +18,11 @@ const mistai = resolve(root, "node_modules/@tik-choco/mistai");
 const mistseed = resolve(root, "node_modules/@tik-choco/mistseed");
 const mistvault = resolve(root, "node_modules/@tik-choco/mistvault");
 const watch = process.argv.includes("--watch");
+const spotifyClientId = validateSpotifyClientId(process.env.TCJB_SPOTIFY_CLIENT_ID);
+console.log(`Spotify Client ID: 組み込み${spotifyClientId ? "あり" : "なし"}`);
 const base = {
   absWorkingDir: root, outdir: dist, bundle: true, target: "chrome120", logLevel: "info",
-  define: { __DEV__: String(dev) },
+  define: { __DEV__: String(dev), __SPOTIFY_CLIENT_ID__: JSON.stringify(spotifyClientId) },
 };
 const bundles = [
   { ...base, format: "esm", entryPoints: {
