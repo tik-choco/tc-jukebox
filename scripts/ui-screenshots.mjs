@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { connect, evaluate, until } from "./ui-cdp.mjs";
 import { captureOverlayFixtures } from "./ui-glass-screenshots.mjs";
+import { capturePlaybackFixtures } from "./ui-playback-screenshots.mjs";
 
 const [chromePath, extensionPath = "dist-dev"] = process.argv.slice(2);
 if (!chromePath) throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev]");
@@ -137,6 +138,13 @@ try {
     target: "background", type: "consent-update", global: "off", autoImport: false, allSites: false
   })`);
   assert.equal(seeded?.ok, true, "Could not configure the disposable profile for offline use");
+  const dashboardPlayer = await run(seed.sessionId, "chrome.runtime.sendMessage({ target: 'background', type: 'popup-state' })");
+  assert.ok(dashboardPlayer?.ok && dashboardPlayer.state && dashboardPlayer.settings && !dashboardPlayer.state.current,
+    "The real dashboard must receive the existing player state before fixture injection");
+  const popupSeed = await openPage(`${origin}/popup.html`, 360, 900, "light");
+  const popupData = await run(popupSeed.sessionId, "chrome.runtime.sendMessage({ target: 'background', type: 'popup-state' })");
+  assert.ok(popupData?.ok && popupData.state && popupData.settings, "Could not obtain local playback fixture settings");
+  await call("Target.closeTarget", { targetId: popupSeed.targetId });
   await run(seed.sessionId, `chrome.storage.local.set({ library: [{
     track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "静かな午後", artist: "ローカルの表示用アーティスト", tags: [] },
     liked: true, disliked: false, plays: 0, skips: 0, addedAt: Date.now(), shared: false, metadataPermission: "manual", metaCheckedAt: Date.now()
@@ -196,12 +204,15 @@ try {
       await call("Target.closeTarget", { targetId: page.targetId });
     }
     await captureOverlayFixtures({ call, run, capture, screenSize, extension, scheme });
+    await capturePlaybackFixtures({ call, run, capture, screenSize, extension, origin, output, scheme, popupData });
   }
   console.log("Responsive widths verified: dashboard 640px / 320px, popup and panel 320px");
   console.log("High contrast and 48px touch targets verified in all three extension surfaces");
   console.log("Brand variants, accessible headings and theme gradient colors verified");
   console.log("Confirmation verified: danger style, initial focus, Escape, restored focus");
   console.log("Glass verified on sidebar, open dialog, menu and undo snackbar; real overlay captured on 3 local backgrounds and with reduced transparency");
+  console.log("Playback lighting captured on all four surfaces with 3 generated local artworks in both themes; accessibility media and compact/preview player bar verified");
+  console.log("Player state route, single-request artwork reuse, 48px touch playback controls, invalid/missing artwork suppression and 960/800/640/320px measured player-bar clearance verified");
   console.log(`Saved ${screenshotCount} screenshots to ${output}`);
 } finally {
   await call("Browser.close").catch(() => browser.kill());

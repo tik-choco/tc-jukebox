@@ -5,6 +5,7 @@ export function connect(browser) {
   let nextId = 0;
   let buffer = "";
   const pending = new Map();
+  const listeners = new Map();
   browser.stdio[3].on("error", () => {});
   browser.stdio[4].setEncoding("utf8").on("data", chunk => {
     buffer += chunk;
@@ -13,9 +14,10 @@ export function connect(browser) {
       const frame = JSON.parse(buffer.slice(0, separator));
       buffer = buffer.slice(separator + 1);
       pending.get(frame.id)?.(frame);
+      if (frame.method) for (const listener of listeners.get(frame.method) ?? []) listener(frame.params, frame.sessionId);
     }
   });
-  return (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = ++nextId;
     const timeout = setTimeout(() => {
       pending.delete(id);
@@ -29,6 +31,12 @@ export function connect(browser) {
     });
     browser.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
   });
+  call.on = (method, listener) => {
+    if (!listeners.has(method)) listeners.set(method, new Set());
+    listeners.get(method).add(listener);
+    return () => listeners.get(method).delete(listener);
+  };
+  return call;
 }
 
 export async function until(check, description) {
