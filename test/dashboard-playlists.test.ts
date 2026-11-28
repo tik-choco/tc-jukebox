@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PROTOCOL_VERSION } from "../src/core/constants";
 import type { LocalData } from "../src/shared/storage";
 import { defaultSettings } from "../src/shared/storage";
 import { emptyFriendState } from "../src/shared/friends";
@@ -28,7 +29,7 @@ beforeEach(async () => {
   friendState.friends = [{ did: "dummy-friend", name: "友人", addedAt: 1, online: false }];
   friendState.libraries["dummy-friend"] = { tracks: [{ track: first, liked: true, plays: 1 }], receivedAt: 1, rev: 1 };
   data = { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false },
-    settings: defaultSettings, friendState, migrations: { anonShareV1: true },
+    settings: defaultSettings, friendState, migrations: { anonShareV1: true }, peersProtocol: PROTOCOL_VERSION,
     library: [{ track: first, liked: true, disliked: false, plays: 1, skips: 0, addedAt: 1, shared: false }],
     recommendations: [{ track: second, score: 1, likedBy: 1, reasons: [] }],
     playlists: { ...emptyPlaylists(), items: { [playlist.id]: structuredClone(playlist) } },

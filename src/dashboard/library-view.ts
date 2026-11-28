@@ -1,4 +1,5 @@
 import type { LibraryEntry } from "../core/types";
+import { resolveTag } from "../core/tag-vocabulary";
 import { normalizeMusicSearch, TRACK_ORIGINS, trackOrigin, type TrackOrigin } from "../shared/music-search";
 
 export const LIBRARY_SORTS = {
@@ -46,18 +47,23 @@ export function writeLibraryView(view: LibraryView): void {
   try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(view)); } catch { /* The view remains usable without browser storage. */ }
 }
 
+function resolvedTagKey(raw: string): string {
+  return normalizeMusicSearch(resolveTag(raw).canonical ?? raw);
+}
 export function indexLibrary<T extends LibraryEntry>(library: readonly T[]) {
   const labels = new Map<string, string>();
   const entries = library.map(entry => {
     const { track } = entry;
     const tags = new Set<string>();
+    const searchTags = new Set<string>();
     for (const label of track.tags) {
-      const tag = normalizeMusicSearch(label);
-      if (!tag) continue;
-      tags.add(tag);
-      if (!labels.has(tag)) labels.set(tag, label);
+      const search = normalizeMusicSearch(label);
+      if (!search) continue;
+      searchTags.add(search);
+      tags.add(resolvedTagKey(label));
+      if (!labels.has(search)) labels.set(search, label);
     }
-    return { entry, title: normalizeMusicSearch(track.title), artist: normalizeMusicSearch(track.artist), tags, origin: trackOrigin(track, entry.source) };
+    return { entry, title: normalizeMusicSearch(track.title), artist: normalizeMusicSearch(track.artist), tags, searchTags: [...searchTags], origin: trackOrigin(track, entry.source) };
   });
   return {
     entries,
@@ -68,12 +74,13 @@ export function indexLibrary<T extends LibraryEntry>(library: readonly T[]) {
 
 export function selectLibrary<T extends LibraryEntry>(index: ReturnType<typeof indexLibrary<T>>, view: LibraryView): T[] {
   const query = normalizeMusicSearch(view.query);
+  const selectedTags = view.tags.map(raw => ({ canonical: resolvedTagKey(raw), search: normalizeMusicSearch(raw) }));
   const matches = index.entries.filter(item =>
-    (!query || item.title.includes(query) || item.artist.includes(query) || [...item.tags].some(tag => tag.includes(query)))
+    (!query || item.title.includes(query) || item.artist.includes(query) || item.searchTags.some(tag => tag.includes(query)))
     && (!view.liked || item.entry.liked)
     && (!view.excludeDisliked || !item.entry.disliked)
     && (!view.origins.length || item.origin !== undefined && view.origins.includes(item.origin))
-    && view.tags.every(tag => item.tags.has(tag)));
+    && selectedTags.every(tag => item.tags.has(tag.canonical) || item.searchTags.includes(tag.search)));
   matches.sort((a, b) => {
     const newest = b.entry.addedAt - a.entry.addedAt;
     switch (view.sort) {

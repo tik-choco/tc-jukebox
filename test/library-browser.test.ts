@@ -4,7 +4,7 @@ import { act } from "preact/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { LibraryBrowser } from "../src/dashboard/library-browser";
-import { DEFAULT_LIBRARY_VIEW, indexLibrary, selectLibrary } from "../src/dashboard/library-view";
+import { DEFAULT_LIBRARY_VIEW, indexLibrary, readLibraryView, selectLibrary, writeLibraryView } from "../src/dashboard/library-view";
 import { normalizeMusicSearch } from "../src/shared/music-search";
 
 const track = (id: string, title: string, artist: string, tags: string[]): Track => ({ id, title, artist, tags });
@@ -43,9 +43,36 @@ it("sorts by each library order and leaves old entries without listening dates a
   expect(ids({ ...DEFAULT_LIBRARY_VIEW, sort: "lastPlayed" })).toEqual(["ai:dummy03", "yt:dummy01", "sp:dummy02", "yt:dummy04"]);
 });
 
+it("keeps tag choices and text search in their original spelling while matching aliases in filters", () => {
+  const songs = ["lofi", "lo-fi", "rnb", "r&b"].map((tag, index) =>
+    entry(track(`dummy-alias-${index}`, "Song", "Artist", [tag]), index));
+  const index = indexLibrary(songs);
+  expect(index.tags).toEqual([["lo-fi", "lo-fi"], ["lofi", "lofi"], ["r&b", "r&b"], ["rnb", "rnb"]]);
+  for (const tag of ["lofi", "lo-fi"]) {
+    const view = { ...DEFAULT_LIBRARY_VIEW, tags: [tag] };
+    expect(selectLibrary(index, view)).toEqual([songs[1], songs[0]]);
+    expect(view.tags).toEqual([tag]);
+  }
+  expect(selectLibrary(index, { ...DEFAULT_LIBRARY_VIEW, tags: ["rnb"] })).toEqual([songs[3], songs[2]]);
+  expect(selectLibrary(index, { ...DEFAULT_LIBRARY_VIEW, query: "lofi" })).toEqual([songs[0]]);
+  expect(songs.map(entry => entry.track.tags[0])).toEqual(["lofi", "lo-fi", "rnb", "r&b"]);
+});
+
+it("keeps tag filters exact across substrings, compound components and genre hierarchy", () => {
+  const songs = ["rock", "post rock", "techno", "ブロック", "hip-hop/rap"].map((tag, index) =>
+    entry(track(`dummy-exact-${index}`, "Song", "Artist", [tag]), index));
+  const index = indexLibrary(songs);
+  const withTag = (tag: string) => selectLibrary(index, { ...DEFAULT_LIBRARY_VIEW, tags: [tag] });
+  expect(withTag("ロック")).toEqual([songs[0]]);
+  expect(withTag("electronic")).toEqual([]);
+  expect(withTag("rap")).toEqual([]);
+  expect(withTag("ブロ")).toEqual([]);
+  expect(withTag("hip-hop/rap")).toEqual([songs[4]]);
+});
+
 it("combines query, ratings, all selected tags and any selected origin", () => {
   expect(ids({ ...DEFAULT_LIBRARY_VIEW, query: "ＡＭＰ", liked: true, excludeDisliked: true,
-    tags: ["ちる", "rock"], origins: ["youtube", "spotify"], sort: "plays" })).toEqual(["yt:dummy01"]);
+    tags: ["ちる", "rock"], origins: ["youtube", "spotify"], sort: "plays" })).toEqual(["sp:dummy02", "yt:dummy01"]);
   expect(ids({ ...DEFAULT_LIBRARY_VIEW, origins: ["ai", "spotify"] })).toEqual(["sp:dummy02", "ai:dummy03"]);
   expect(ids({ ...DEFAULT_LIBRARY_VIEW, origins: ["ai"], excludeDisliked: true })).toEqual([]);
   const imported = entry(track("ext:dummy", "Live take", "Demo", []), 3, { source: "YouTube Music" });
@@ -62,6 +89,23 @@ it("indexes and filters 6,000 entries within a second", () => {
   const result = selectLibrary(index, { ...DEFAULT_LIBRARY_VIEW, query: "ガイド", liked: true, origins: ["youtube"], sort: "artist" });
   expect(result).toHaveLength(1000);
   expect(performance.now() - started).toBeLessThan(1000);
+});
+
+it("shows the saved alias in its original spelling and removes that alias on click", () => {
+  const songs = [entry(track("dummy-alias-chip", "Song", "Artist", ["lo-fi", "constructor"]), 1)];
+  writeLibraryView({ ...DEFAULT_LIBRARY_VIEW, tags: ["lofi"] });
+  act(() => render(createElement(LibraryBrowser, {
+    library: songs, renderRow: item => createElement("p", { key: item.track.id }, item.track.title), mixAction: null, help: null,
+  }), container));
+  const chips = [...container.querySelectorAll<HTMLButtonElement>('.library-tags button')];
+  const canonical = chips.find(chip => chip.textContent?.includes("lo-fi"))!;
+  const alias = chips.find(chip => chip.textContent?.includes("lofi"))!;
+  expect(canonical.getAttribute("aria-pressed")).toBe("false");
+  expect(alias.getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("1 曲");
+  expect(readLibraryView().tags).toEqual(["lofi"]);
+  act(() => alias.click());
+  expect(readLibraryView().tags).toEqual([]);
 });
 
 it("debounces the visible count, saves search per session and clears all filters", () => {

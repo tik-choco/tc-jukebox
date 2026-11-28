@@ -1,6 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { TRACK_ORIGINS, type TrackOrigin } from "../shared/music-search";
+import { normalizeMusicSearch, TRACK_ORIGINS, type TrackOrigin } from "../shared/music-search";
 import type { LocalLibraryEntry } from "../shared/storage";
 import { DEFAULT_LIBRARY_VIEW, indexLibrary, LIBRARY_SORTS, MAX_LIBRARY_QUERY, readLibraryView, selectLibrary, writeLibraryView } from "./library-view";
 import type { LibrarySort, LibraryView } from "./library-view";
@@ -30,9 +30,13 @@ export function LibraryBrowser({ library, renderRow, mixAction, help }: {
     [index, query, activeSort, liked, excludeDisliked, tags, origins]);
   const visibleTags = useMemo(() => {
     const visible = new Map(index.tags.slice(0, tagLimit));
-    for (const tag of tags) if (!visible.has(tag)) visible.set(tag, index.tags.find(([key]) => key === tag)?.[1] ?? tag);
+    for (const raw of tags) {
+      const tag = normalizeMusicSearch(raw);
+      if (!visible.has(tag)) visible.set(tag, raw);
+    }
     return visible;
   }, [index, tagLimit, tags]);
+  const selectedTags = new Set(tags.map(normalizeMusicSearch));
 
   useEffect(() => writeLibraryView(view), [view]);
   useEffect(() => {
@@ -76,8 +80,9 @@ export function LibraryBrowser({ library, renderRow, mixAction, help }: {
       {!!visibleTags.size && <details class="library-tags">
         <summary>タグ{tags.length ? `（${tags.length} 件選択）` : ""}</summary>
         <div class="filter-chip-group" role="group" aria-label="タグ">
-          {[...visibleTags].map(([tag, label]) => <FilterChip key={tag} selected={tags.includes(tag)}
-            onClick={() => update({ tags: toggle(tags, tag) })}>{label}</FilterChip>)}
+          {[...visibleTags].map(([tag, label]) => <FilterChip key={tag} selected={selectedTags.has(tag)}
+            onClick={() => update({ tags: selectedTags.has(tag)
+              ? tags.filter(raw => normalizeMusicSearch(raw) !== tag) : [...tags, tag] })}>{label}</FilterChip>)}
           {tagLimit < index.tags.length && <button class="text" type="button" onClick={() => setTagLimit(value => value + TAG_PAGE_SIZE)}>さらにタグを表示</button>}
         </div>
       </details>}
