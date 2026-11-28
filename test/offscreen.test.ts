@@ -24,6 +24,7 @@ afterEach(() => {
   vi.doUnmock("@tik-choco/mistseed");
   vi.doUnmock("../src/offscreen/relays");
   vi.doUnmock("../src/offscreen/friend-network");
+  vi.doUnmock("../src/offscreen/vault-runtime");
 });
 
 describe("offscreen のプロトコル", () => {
@@ -336,8 +337,12 @@ describe("offscreen の接続管理", () => {
   });
 });
 
-async function browserEntry(lockAvailable: boolean) {
+async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
   vi.resetModules();
+  const disableVault = vi.fn();
+  vi.doMock("../src/offscreen/vault-runtime", () => ({ createVaultRuntime: () => ({
+    controller: { getView: () => ({ mode: vaultEnabled ? "auto" : "off" }), disable: disableVault }, dispose: vi.fn(),
+  }) }));
   const order: string[] = [];
   const { node, rooms } = mockNode();
   const init = vi.fn(async () => { order.push("wasm"); });
@@ -382,10 +387,18 @@ async function browserEntry(lockAvailable: boolean) {
     sendMessage, onMessage: { addListener: (handler: typeof listener) => { listener = handler; } },
   } });
   const { boundRoomJoins } = await import("../src/offscreen/offscreen");
-  return { receive, close: () => close(), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins };
+  return { receive, close: () => close(), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins, disableVault };
 }
 
 describe("offscreen のブラウザー入口", () => {
+  it("全消去は有効な保管庫を停止し、自動復元を防ぐ", async () => {
+    const browser = await browserEntry(true, true);
+    browser.receive({ target: "offscreen", type: "friend-clear", nodeId: published.nodeId }, { id: "extension-id" });
+    expect(browser.disableVault).toHaveBeenCalledOnce();
+    expect(browser.respond).toHaveBeenCalledWith({ ok: true });
+    browser.close();
+  });
+
   it("明示 WASM 初期化後にノードを一度だけ作り、文書の寿命までロックを保持する", async () => {
     const browser = await browserEntry(true);
     expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "offscreen-ready" });

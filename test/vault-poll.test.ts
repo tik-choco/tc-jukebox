@@ -1,0 +1,40 @@
+import { afterEach, expect, it, vi } from "vitest";
+import type { VaultController, VaultView } from "@tik-choco/mistvault";
+import { pollOffscreenVault } from "../src/offscreen/vault-poll";
+
+afterEach(() => vi.useRealTimers());
+
+it("polls enabled offscreen vaults without overlapping or polling while busy, then stops", async () => {
+  vi.useFakeTimers();
+  let view = { mode: "off", appEnabled: true, status: "off" } as VaultView;
+  let changed: (view: VaultView) => void = () => {};
+  let finish: () => void = () => {};
+  const restoreNow = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  const controller = { getView: () => view, subscribe: (cb: typeof changed) => { changed = cb; return vi.fn(); }, restoreNow } as unknown as VaultController;
+  const stop = pollOffscreenVault(controller);
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(restoreNow).not.toHaveBeenCalled();
+  view = { ...view, mode: "auto", status: "searching" };
+  changed(view);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(restoreNow).not.toHaveBeenCalled();
+  view = { ...view, status: "saved" };
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(restoreNow).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(restoreNow).toHaveBeenCalledTimes(1);
+  finish();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(restoreNow).toHaveBeenCalledTimes(2);
+  finish();
+  view = { ...view, appEnabled: false };
+  changed(view);
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(restoreNow).toHaveBeenCalledTimes(2);
+  view = { ...view, appEnabled: true };
+  changed(view);
+  stop();
+  expect(vi.getTimerCount()).toBe(0);
+});

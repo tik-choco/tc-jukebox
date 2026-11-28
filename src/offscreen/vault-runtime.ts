@@ -1,0 +1,58 @@
+import { createVault } from "@tik-choco/mistvault";
+import type { VaultController } from "@tik-choco/mistvault";
+import { createVaultAdapter } from "./vault-adapter";
+import { createVaultTransport } from "./vault-transport";
+import { serveVaultSecrets } from "./vault-secret";
+import { pollOffscreenVault } from "./vault-poll";
+import { subscribeVaultChanges } from "./vault-changes";
+import { JUKEBOX_ROOM_ID } from "../core/constants";
+
+const COMMANDS = new Set(["getView", "enable", "disable", "setAppEnabled", "configure", "saveNow", "restoreNow"]);
+type Reply = (response: { ok: boolean; value?: unknown; error?: string }) => void;
+
+/** The secret is returned only to a direct, explicit dashboard request. */
+export function createVaultRuntime(ensureReady: () => Promise<void>) {
+  const { adapter, changed } = createVaultAdapter();
+  const controller = createVault({ adapter, transport: () => createVaultTransport(ensureReady) });
+  const stopSecrets = serveVaultSecrets(controller);
+  const stopPolling = pollOffscreenVault(controller);
+  const stopChanges = subscribeVaultChanges(controller, changed);
+  const unsubscribe = controller.subscribe(view => {
+    void chrome.runtime.sendMessage({ target: "dashboard", type: "vault-view", view }).catch(() => {});
+  });
+  const onMessage = (message: unknown, sender: chrome.runtime.MessageSender, reply: Reply): boolean | undefined => {
+    if (!message || typeof message !== "object" || sender.id !== chrome.runtime.id) return;
+    const request = message as { target?: unknown; type?: unknown; method?: unknown; args?: unknown };
+    if (request.target !== "offscreen") return;
+    if (request.type !== "vault-command" || sender.url !== chrome.runtime.getURL("dashboard.html")) return;
+    if (typeof request.method !== "string" || !COMMANDS.has(request.method) || !Array.isArray(request.args)) {
+      reply({ ok: false, error: "保管庫の操作が不正です" });
+      return;
+    }
+    const method = request.method as keyof VaultController;
+    const args = request.args;
+    const valid = method === "setAppEnabled" ? args.length === 1 && typeof args[0] === "boolean"
+      : method === "configure" ? args.length <= 2 && ["off", "auto", "custom"].includes(args[0]) &&
+        (args[1] === undefined || typeof args[1] === "string" && args[1].length <= 256) &&
+        !(args[0] === "custom" && args[1] === JUKEBOX_ROOM_ID)
+      : args.length === 0;
+    if (!valid) { reply({ ok: false, error: "保管庫の入力が不正です" }); return; }
+    void Promise.resolve().then(() => {
+      const action = controller[method] as (...input: unknown[]) => unknown;
+      return action.apply(controller, args);
+    }).then(value => reply({ ok: true, value }), () => reply({ ok: false, error: "保管庫を操作できませんでした" }));
+    return true;
+  };
+  chrome.runtime.onMessage.addListener(onMessage);
+  return {
+    controller,
+    dispose() {
+      chrome.runtime.onMessage.removeListener(onMessage);
+      stopSecrets();
+      stopPolling();
+      stopChanges();
+      unsubscribe();
+      controller.dispose();
+    },
+  };
+}

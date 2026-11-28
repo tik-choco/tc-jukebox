@@ -9,6 +9,11 @@ import { emptyFriendState, friendInviteDisplayKey, friendInviteInputKey } from "
 import type { FriendCommand, FriendTrack } from "../shared/friends";
 import { OffscreenHost, deadline, retryDelay, sharedRooms } from "./host";
 import { resolveRelays } from "./relays";
+import { createVaultRuntime } from "./vault-runtime";
+
+let resolveVaultNode: () => void;
+const vaultNodeReady = new Promise<void>(resolve => { resolveVaultNode = resolve; });
+const vault = createVaultRuntime(() => deadline(vaultNodeReady, 30_000));
 
 const notify = (event: OffscreenEvent): void => {
   const message = latest ? { ...event, nodeId: latest.nodeId } : event;
@@ -142,6 +147,7 @@ async function start(message: PublishMessage): Promise<void> {
       }
       const node = await ensureNode();
       if (closing) return;
+      resolveVaultNode();
       // Shared storage replicates blobs. Keep the private identity in the extension
       // origin's localStorage mirror until an encrypted backend is available.
       void startFriends(node, friendGeneration);
@@ -169,6 +175,7 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
     // Service-worker senders may omit url. Extension documents always have one.
     if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
     if (message.type === "friend-clear") {
+      if (vault.controller.getView().mode !== "off") vault.controller.disable();
       friendPublication = undefined;
       if (friends) {
         friends.publish(0, []);
@@ -235,5 +242,5 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
   });
   sendResponse({ ok: true });
 });
-window.addEventListener("pagehide", () => { closing = true; stopFriends(); clearTimeout(retry); release?.(); });
+window.addEventListener("pagehide", () => { closing = true; vault.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
 notify({ target: "background", type: "offscreen-ready" });
