@@ -23,8 +23,8 @@ export function createEmbedOutput() {
       post({ type: "embed-load", generation, videoId, position, playing, volume, muted });
       loaded = true;
     },
-    command(generation: number, cmd: "play" | "pause" | "seek" | "volume" | "mute", value?: number, allowHidden = false) {
-      post({ type: "embed-command", generation, cmd, value, ...(allowHidden ? { allowHidden: true } : {}) });
+    command(generation: number, cmd: "play" | "pause" | "seek" | "volume" | "mute", value?: number) {
+      post({ type: "embed-command", generation, cmd, value });
     },
     stopped(port: chrome.runtime.Port, generation: number) {
       if (stopWaiter?.port === port && stopWaiter.generation === generation) stopWaiter.finish();

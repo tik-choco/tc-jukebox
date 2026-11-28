@@ -66,3 +66,33 @@ it("reapplies audio when YouTube replaces the video element and ignores invalid 
   expect(next.volume).toBe(1);
   expect(next.muted).toBe(false);
 });
+
+it("keeps saved audio during background startup and respects subsequent native changes", () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  vi.spyOn(video, "paused", "get").mockReturnValue(false);
+  audio(40, true);
+  video.dispatchEvent(new Event("playing"));
+  video.volume = 1;
+  video.muted = false;
+  video.currentTime = 0.5;
+  vi.advanceTimersByTime(1_000);
+  expect(video.volume).toBe(0.4);
+  expect(video.muted).toBe(true);
+
+  video.volume = 1;
+  vi.advanceTimersByTime(1_000);
+  expect(video.volume).toBe(0.4);
+
+  hidden.mockReturnValue(false);
+  video.volume = 0.7;
+  vi.advanceTimersByTime(1_000);
+  expect(video.volume).toBe(0.7);
+
+  hidden.mockReturnValue(true);
+  vi.advanceTimersByTime(5_000);
+  video.volume = 0.8;
+  video.muted = false;
+  vi.advanceTimersByTime(1_000);
+  expect(video.volume).toBe(0.8);
+  expect(video.muted).toBe(false);
+});

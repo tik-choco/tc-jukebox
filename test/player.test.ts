@@ -40,7 +40,7 @@ describe("再生の純粋関数", () => {
   });
   it("近くの接続中ピアとキャッシュのいいね数をビューへ反映する", () => {
     const current = entry("current");
-    const data: PlayerData = { library: [current], recommendations: [], settings: { ...defaultSettings, shareByDefault: false, openPlayerInForeground: false }, player: { queue: [current.track], queueIndex: 0, source: "mix" } };
+    const data: PlayerData = { library: [current], recommendations: [], settings: { ...defaultSettings, shareByDefault: false }, player: { queue: [current.track], queueIndex: 0, source: "mix" } };
     const peer: PeerState = { id: "p", name: "ピア", profile: { vector: [], position: [0, 0, 0] }, tracks: [{ track: current.track, rating: 1 }], nearby: true, lastSeen: 0 };
     const view = createPlayerView(data, { playing: true, position: 5, duration: 10, needsGesture: false }, { p: peer }, new Set(["p"]), "online");
     expect(view.current).toEqual({ track: current.track, liked: true, likedBy: 1 });
@@ -55,12 +55,12 @@ describe("再生タブと再生履歴", () => {
   const postMessage = vi.fn();
   beforeEach(() => {
     session = {};
-    data = { library: [entry("a"), entry("b")], recommendations: [], settings: { ...defaultSettings, openPlayerInForeground: false }, player: { queue: [], queueIndex: -1, source: "mix" } };
+    data = { library: [entry("a"), entry("b")], recommendations: [], settings: { ...defaultSettings }, player: { queue: [], queueIndex: -1, source: "mix" } };
     data.library[1].track.youtubeId = "lmnopqrstuv";
     postMessage.mockReset();
     vi.stubGlobal("chrome", {
       storage: { session: { get: vi.fn(async () => session), set: vi.fn(async (patch: Record<string, unknown>) => { Object.assign(session, patch); }) } },
-      tabs: { create: vi.fn(async () => ({ id: 7 })), update: vi.fn(async () => ({ id: 7 })), get: vi.fn(async () => ({ id: 7 })) },
+      tabs: { remove: vi.fn(async () => undefined), create: vi.fn(async () => ({ id: 7 })), update: vi.fn(async () => ({ id: 7 })), get: vi.fn(async () => ({ id: 7 })) },
     });
   });
   function setup() {
@@ -125,7 +125,7 @@ describe("再生タブと再生履歴", () => {
     await controller.updateLibraryTrack([data.library[0]], pending, canonical);
     expect(data.player.queue).toEqual([canonical, canonical]);
     expect(data.player.queueIndex).toBe(1);
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=abcdefghijk", active: false });
+    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=abcdefghijk", pinned: true });
     expect(session.resolvingTrackId).toBeNull();
     expect(session.playbackVideoId).toBe("abcdefghijk");
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "abcdefghijk" });
@@ -143,7 +143,7 @@ describe("再生タブと再生履歴", () => {
     expect(session.resolvingTrackId).toBe(canonical.id);
     await controller.handleYoutube(7, { type: "yt-resolved", videoId: "abcdefghijk" });
     expect(data.player.queue[data.player.queueIndex].id).toBe("yt:abcdefghijk");
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=abcdefghijk", active: false });
+    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=abcdefghijk", pinned: true });
   });
   it("手動で次へ進むと80%未満の曲にスキップを記録する", async () => {
     const controller = setup();
@@ -159,7 +159,7 @@ describe("再生タブと再生履歴", () => {
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "abcdefghijk" });
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "abcdefghijk" });
     expect(data.library[0].plays).toBe(1);
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=lmnopqrstuv", active: false });
+    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=lmnopqrstuv", pinned: true });
   });
   it("最後の曲の終了が重複しても再生回数を増やさない", async () => {
     const controller = setup();
@@ -190,7 +190,7 @@ describe("再生タブと再生履歴", () => {
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "lmnopqrstuv" });
     expect(data.library[1].plays).toBe(2);
     expect(data.player.queueIndex).toBe(1);
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=lmnopqrstuv", active: false });
+    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=lmnopqrstuv", pinned: true });
   });
   it("広告中は直前の曲の再生状態を保持し、終了も記録しない", async () => {
     const controller = setup();
@@ -216,7 +216,7 @@ describe("再生タブと再生履歴", () => {
     disconnect();
     expect((await controller.view({ peers: {}, onlinePeerIds: new Set(), network: "online" })).playing).toBe(false);
     await controller.command("toggle");
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=lmnopqrstuv", active: false });
+    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=lmnopqrstuv", pinned: true });
     expect(data.player.queueIndex).toBe(1);
   });
   it("Portなしのシークは再接続後の対象曲のメタデータを待って一度だけ送る", async () => {
@@ -224,7 +224,7 @@ describe("再生タブと再生履歴", () => {
     await controller.play("library", 1);
     await controller.handleYoutube(7, state("lmnopqrstuv"));
     await controller.command("seek", 40);
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=lmnopqrstuv", active: false });
+    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=lmnopqrstuv", pinned: true });
     controller.connectYoutube({ sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port);
     await controller.handleYoutube(7, state("abcdefghijk"));
     await controller.handleYoutube(7, { ...state("lmnopqrstuv"), ad: true });
@@ -272,7 +272,7 @@ describe("再生タブと再生履歴", () => {
     expect(controller.tabId).toBeUndefined();
     expect(session.playerTabId).toBeNull();
     await controller.command("toggle");
-    expect(chrome.tabs.create).toHaveBeenLastCalledWith({ url: "https://www.youtube.com/watch?v=lmnopqrstuv", active: false });
+    expect(chrome.tabs.create).toHaveBeenLastCalledWith({ url: "https://www.youtube.com/watch?v=lmnopqrstuv", active: false, pinned: true });
     await controller.tabRemoved(7);
     expect(controller.tabId).toBeUndefined();
     await controller.command("seek", 0);
@@ -296,7 +296,7 @@ describe("再生タブと再生履歴", () => {
     await controller.handleYoutube(7, { type: "yt-resolved", videoId: "abcdefghijk" });
     expect(data.library[0].track).toMatchObject({ id: "yt:abcdefghijk", youtubeId: "abcdefghijk" });
   });
-  it("5秒以上の前へ操作は頭出しし、自動再生拒否ではタブを前面化する", async () => {
+  it("5秒以上の前へ操作は頭出しし、自動再生拒否はジェスチャーの案内へ反映する", async () => {
     const controller = setup();
     await controller.play("library");
     controller.connectYoutube({ sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port);
@@ -304,7 +304,7 @@ describe("再生タブと再生履歴", () => {
     await controller.command("prev");
     expect(postMessage).toHaveBeenLastCalledWith({ type: "yt-cmd", cmd: "seek", value: 0 });
     await controller.handleYoutube(7, { type: "yt-blocked" });
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { active: true });
+    expect(chrome.tabs.update).not.toHaveBeenCalledWith(7, { active: true });
     expect((await controller.view({ peers: {}, onlinePeerIds: new Set(), network: "online" })).needsGesture).toBe(true);
     await controller.reset();
     expect(session.playerTabId).toBeNull();
