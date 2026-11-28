@@ -1,0 +1,200 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createDidIdentity } from "@tik-choco/mistseed/identity";
+import { defaultSettings } from "../src/shared/storage";
+import { emptyFriendState, friendInviteDisplayKey, friendInviteInputKey } from "../src/shared/friends";
+import type { FriendReply } from "../src/shared/friends";
+import type { LocalData } from "../src/shared/storage";
+
+let container: HTMLDivElement;
+let data: Partial<LocalData>;
+let did: string;
+let act: typeof import("preact/test-utils")["act"];
+let render: typeof import("preact")["render"];
+const sendMessage = vi.fn();
+const submittedLinks: { type: string; link: string | null; inputId: string }[] = [];
+const track = { id: "yt:dummyvideo1", youtubeId: "dummyvideo1", title: "ダミー曲", artist: "ダミー", tags: [] };
+
+beforeEach(async () => {
+  vi.resetModules();
+  ({ act } = await import("preact/test-utils"));
+  ({ render } = await import("preact"));
+  did = (await createDidIdentity()).did;
+  location.href = "http://localhost/dashboard.html";
+  container = document.createElement("div");
+  container.id = "app";
+  document.body.append(container);
+  data = { settings: defaultSettings, friendState: emptyFriendState() };
+  submittedLinks.length = 0;
+  sendMessage.mockReset().mockResolvedValue({ ok: true });
+  vi.stubGlobal("chrome", {
+    runtime: { id: "dummy-extension", sendMessage },
+    identity: { getRedirectURL: () => "https://dummy-extension.example.test/spotify" },
+    storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
+  });
+});
+
+afterEach(() => {
+  render(null, container);
+  container.remove();
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function mount(): Promise<void> {
+  await act(async () => { await import("../src/dashboard/main"); });
+  await act(async () => { await Promise.resolve(); });
+}
+
+function button(text: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find(node => node.textContent === text);
+  if (!found) throw new Error(`Button missing ${text}`);
+  return found;
+}
+
+async function click(text: string): Promise<void> { await act(async () => { button(text).click(); }); }
+
+it("shows the friend initialization retry status", async () => {
+  data.friendStatus = "error";
+  await mount();
+  await click("フレンド");
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe("フレンド機能を開始できませんでした。再試行中…");
+});
+
+it("confirms the public name and shortened DID before submitting a pasted invitation", async () => {
+  sendMessage.mockImplementation(async message => {
+    if (message.inputId) submittedLinks.push({ type: message.type, link: localStorage.getItem(friendInviteInputKey(message.inputId)), inputId: message.inputId });
+    return message.type === "friend-preview-invite"
+      ? { ok: true, invite: { did, name: "ダミーフレンド", exp: Date.now() + 1_000 } }
+      : { ok: true };
+  });
+  await mount();
+  await click("フレンド");
+  const input = container.querySelector<HTMLInputElement>('input[placeholder="tcjb://friend/v1/…"]')!;
+  await act(async () => {
+    input.value = "tcjb://friend/v1/dummy";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    input.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-preview-invite", inputId: expect.any(String) });
+  expect(submittedLinks[0].link).toBe("tcjb://friend/v1/dummy");
+  expect(container.textContent).toContain("ダミーフレンド");
+  expect(container.textContent).toContain(`${did.slice(0, 18)}…${did.slice(-8)}`);
+  expect(container.textContent).not.toContain(did);
+  expect(sendMessage.mock.calls.some(([message]) => message.type === "friend-request")).toBe(false);
+  await click("この人にフレンド申請");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-request", inputId: expect.any(String) });
+  expect(submittedLinks[1].link).toBe("tcjb://friend/v1/dummy");
+  for (const entry of submittedLinks) expect(localStorage.getItem(friendInviteInputKey(entry.inputId))).toBeNull();
+  expect(JSON.stringify(sendMessage.mock.calls)).not.toContain("tcjb://friend/v1/dummy");
+});
+
+it("reads the created invitation from the origin display bridge and clears that bridge", async () => {
+  localStorage.setItem(friendInviteDisplayKey("dummy-invite"), "tcjb://friend/v1/dummy");
+  sendMessage.mockResolvedValue({ ok: true, inviteId: "dummy-invite" });
+  await mount();
+  await click("フレンド");
+  await click("招待リンクを作成");
+  expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe("tcjb://friend/v1/dummy");
+  expect(localStorage.getItem(friendInviteDisplayKey("dummy-invite"))).toBeNull();
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-create-invite" });
+});
+
+it("discards an old preview after editing and requests only the newly confirmed invitation", async () => {
+  let finishPreview!: (reply: FriendReply) => void;
+  sendMessage.mockImplementation(message => {
+    const submittedLink = message.inputId ? localStorage.getItem(friendInviteInputKey(message.inputId)) : null;
+    if (message.inputId) submittedLinks.push({ type: message.type, link: submittedLink, inputId: message.inputId });
+    if (message.type === "friend-preview-invite" && submittedLink === "tcjb://friend/v1/dummy-old") {
+      return new Promise<FriendReply>(resolve => { finishPreview = resolve; });
+    }
+    return Promise.resolve(message.type === "friend-preview-invite"
+      ? { ok: true, invite: { did, name: "新しいダミーフレンド", exp: Date.now() + 1_000 } }
+      : { ok: true });
+  });
+  await mount();
+  await click("フレンド");
+  const input = container.querySelector<HTMLInputElement>('input[placeholder="tcjb://friend/v1/…"]')!;
+  const edit = async (value: string) => act(async () => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const submit = async () => act(async () => {
+    input.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await edit("tcjb://friend/v1/dummy-old");
+  await submit();
+  await edit("tcjb://friend/v1/dummy-new");
+  await act(async () => {
+    finishPreview({ ok: true, invite: { did, name: "古いダミーフレンド", exp: Date.now() + 1_000 } });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(container.querySelector(".friend-confirm")).toBeNull();
+  expect(container.textContent).not.toContain("古いダミーフレンド");
+  await submit();
+  expect(container.querySelector(".friend-confirm h2")?.textContent).toBe("新しいダミーフレンド");
+  await click("この人にフレンド申請");
+  expect(submittedLinks.filter(entry => entry.type === "friend-request").map(entry => entry.link)).toEqual(["tcjb://friend/v1/dummy-new"]);
+  expect(JSON.stringify(sendMessage.mock.calls)).not.toContain("tcjb://friend/v1/");
+});
+
+it("keeps the displayed new invitation when a different invitation is revoked", async () => {
+  data.friendState!.invites = [
+    { id: "dummy-old", name: "古い招待", createdAt: 1, exp: Date.now() + 1_000 },
+    { id: "dummy-new", name: "新しい招待", createdAt: 2, exp: Date.now() + 1_000 },
+  ];
+  localStorage.setItem(friendInviteDisplayKey("dummy-new"), "tcjb://friend/v1/dummy-new");
+  sendMessage.mockImplementation(async message => message.type === "friend-create-invite"
+    ? { ok: true, inviteId: "dummy-new" } : { ok: true });
+  await mount();
+  await click("フレンド");
+  await click("招待リンクを作成");
+  await click("無効にする");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-revoke-invite", id: "dummy-old" });
+  expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe("tcjb://friend/v1/dummy-new");
+  const revokeNew = [...container.querySelectorAll<HTMLLIElement>(".friend-records li")].find(item => item.textContent?.includes("新しい招待"))!.querySelector("button")!;
+  await act(async () => { revokeNew.click(); await Promise.resolve(); await Promise.resolve(); });
+  expect(container.querySelector("input[readonly]")).toBeNull();
+});
+
+it("includes friends and invitation links in the clear-data explanation and confirmation", async () => {
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  await mount();
+  await click("設定");
+  expect(container.querySelector(".danger-zone")?.textContent).toContain("フレンド、招待リンク");
+  await click("すべてのデータを消去");
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("フレンド・招待リンク"));
+});
+
+it("shows cached offline playlists with liked tracks first and provides add and play actions", async () => {
+  data.friendState!.friends = [{ did, name: "ダミーフレンド", addedAt: 1, online: false }];
+  data.friendState!.libraries[did] = { rev: 1, receivedAt: 1, tracks: [
+    { track: { ...track, id: "yt:dummyvideo2", title: "未いいね" }, liked: false, plays: 20 },
+    { track, liked: true, plays: 1 },
+  ] };
+  await mount();
+  await click("フレンド");
+  expect(container.textContent).toContain("オフライン ・ 2 曲");
+  expect(container.textContent).toContain("オフライン中は最後に取得した内容");
+  expect([...container.querySelectorAll(".friend-library h2")].map(item => item.textContent)).toEqual(["ダミー曲", "未いいね"]);
+  await click("ライブラリに追加");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "library-add", track, liked: false });
+  await click("再生");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-play", did, trackId: track.id });
+});
+
+it("lets each local track be hidden from friends independently of anonymous sharing", async () => {
+  data.library = [{ track, liked: true, disliked: false, shared: true, plays: 0, skips: 0, addedAt: 1 }];
+  await mount();
+  const checkbox = container.querySelector<HTMLInputElement>(".friend-visibility input")!;
+  await act(async () => { checkbox.click(); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "library-update", trackId: track.id, patch: { friendHidden: true } });
+});
