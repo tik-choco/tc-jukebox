@@ -226,3 +226,5 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
   .player-bar-status { position: absolute; inset-inline: .75rem; bottom: 100%; padding: .5rem; background: var(--glass-surface, var(--color-surface-container-high)); border-radius: var(--shape-small); }
   .app-shell:has(.dashboard-player-bar) { --player-bar-clearance: calc(var(--player-bar-height, 5rem) + max(1rem, env(safe-area-inset-bottom)) + .75rem); }
 }
+/* The page heading receives focus only so screen readers announce the new page; it is not an interactive control. */
+.page-header h1[tabindex="-1"]:focus { outline: none; }

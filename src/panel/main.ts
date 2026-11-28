@@ -12,6 +12,7 @@ import { createArtworkLighting } from "../shared/artwork-lighting";
 import { createPlaybackModes, createSleepControl } from "../shared/player-controls";
 import { createQueueEditor } from "../shared/queue-editor";
 import { installPlayerKeyboard } from "../shared/player-keyboard";
+import { createLyrics } from "../shared/lyrics-controller";
 import "./style.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -97,6 +98,19 @@ function command(cmd: PlayerCommand, value?: number) {
   if (cmd === "toggle" && state?.output === "embed") embed.command(state.playing ? "pause" : "play");
   send({ type: "panel-command", cmd, value });
 }
+const lyricsSection = element("details");
+lyricsSection.className = "panel-lyrics glass";
+lyricsSection.append(element("summary", "歌詞"));
+let lyrics: ReturnType<typeof createLyrics> | undefined;
+details.insertBefore(lyricsSection, queue);
+lyricsSection.addEventListener("toggle", () => {
+  if (!lyricsSection.open) return;
+  if (!lyrics) {
+    lyrics = createLyrics(seconds => command("seek", seconds));
+    lyricsSection.append(lyrics.element);
+  }
+  if (state) lyrics.update(state);
+});
 function button(text: string, cmd: PlayerCommand) {
   const node = element("button", text);
   node.type = "button";
@@ -140,7 +154,7 @@ const sleep = createSleepControl(value => {
 });
 nowPlaying.append(modes.element, sleep.element);
 const removeKeyboard = installPlayerKeyboard({ getState: () => state, command });
-window.addEventListener("pagehide", () => { removeKeyboard(); sleep.destroy(); }, { once: true });
+window.addEventListener("pagehide", () => { removeKeyboard(); sleep.destroy(); lyrics?.destroy(); }, { once: true });
 const dashboard = element("button", "ライブラリを開く");
 dashboard.type = "button";
 dashboard.className = "text";
@@ -177,6 +191,7 @@ function receive(message: PanelOutbound) {
     if (!message.ok) status.textContent = message.error;
   } else if (message.type === "state") {
     state = message.state;
+    if (lyricsSection.open) lyrics?.update(state);
     modes.update(state);
     sleep.update(state);
     consentNotice.hidden = !state.consentPending;

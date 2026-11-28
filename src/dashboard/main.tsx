@@ -1,6 +1,9 @@
 import { confirmDialog } from "../shared/confirm-dialog";
 import { BrandLogo } from "../shared/brand";
 import { PlayerBar } from "./player-bar";
+import { NowPlaying } from "./now-playing";
+import { LyricsSettings } from "./lyrics-settings";
+import type { PlayerView } from "../shared/messages";
 import { QueueTrackActions } from "./queue-track-actions";
 import { openDashboardQueue } from "./queue-dialog";
 import { useUndoDelete } from "./undo-delete";
@@ -38,7 +41,7 @@ const defaults: LocalData = {
   library: [], peers: {}, recommendations: [], friendState: emptyFriendState(), mixes: [], mixTracks: {}, playlists: emptyPlaylists(),
   settings: defaultSettings, overlayVisibilityTokens: {}, player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline",
 };
-const tabs = ["ホーム", "ライブラリ", "おすすめ", "フレンド", "ミックス", "プレイリスト", "AI で作曲", "ピア", "好みマップ", "設定"] as const;
+const tabs = ["ホーム", "再生中", "ライブラリ", "おすすめ", "フレンド", "ミックス", "プレイリスト", "AI で作曲", "ピア", "好みマップ", "設定"] as const;
 type Tab = typeof tabs[number] | "はじめに";
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
 type Command = WithoutTarget<DashboardRequest>;
@@ -66,7 +69,14 @@ function App() {
   const deletion = useUndoDelete();
   const [globalAiSongs, setGlobalAiSongs] = useState<GlobalAiOffer[]>([]);
   const [overlayFocus, setOverlayFocus] = useState(overlayFocusFromHash);
-  const [tab, setTab] = useState<Tab | undefined>(() => consumeWelcomeHash() ? "はじめに" : overlayFocus ? "設定" : undefined);
+  const [tab, setTab] = useState<Tab | undefined>(() => consumeWelcomeHash() ? "はじめに" : overlayFocus ? "設定" : location.hash === "#now-playing" ? "再生中" : undefined);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (tab !== "再生中") return;
+    window.scrollTo({ top: 0, behavior: "instant" });
+    heading.current?.focus({ preventScroll: true });
+  }, [tab]);
+  const [playerState, setPlayerState] = useState<PlayerView>();
   const [similar, setSimilar] = useState<Track>();
   const [status, setStatus] = useState<{ text: string; error?: true }>();
   const [pending, setPending] = useState(0);
@@ -110,6 +120,7 @@ function App() {
       setTab("設定");
     };
     const hashChanged = () => {
+      if (location.hash === "#now-playing") { setTab("再生中"); return; }
       if (consumeWelcomeHash()) { setTab("はじめに"); return; }
       const target = overlayFocusFromHash();
       if (target) focusSettings(target.host);
@@ -202,13 +213,14 @@ function App() {
       <div class="sidebar-summary" aria-live="polite"><span class={`connection-dot ${data.network}`} aria-hidden="true" />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
     </aside>
     <main>
-      <header class="page-header"><h1>{tab ?? "TC Jukebox"}</h1><button class="tonal" disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><button class="text" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー</button><span class="user-name">{data.settings.displayName}</span></header>
+      <header class="page-header"><h1 ref={heading} tabIndex={tab === "再生中" ? -1 : undefined}>{tab ?? "TC Jukebox"}</h1>{tab !== "再生中" && <><button class="tonal" disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><button class="text" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー</button></>}<span class="user-name">{data.settings.displayName}</span></header>
       {consentPending && tab && tab !== "はじめに" && <div class="notice panel"><p>共有・自動取り込み・AI を使う前に利用方法を選んでください。</p><button onClick={() => setTab("はじめに")}>利用方法を選ぶ</button></div>}
       {tab === "はじめに" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => { const saved = await send(request, success); if (saved) setTab("ホーム"); return saved; }} />}
       <div role="status" aria-live="polite" class={enriching || pending ? "status" : "status snackbar"}>{statusText && <span class="snackbar-message">{statusText}</span>}</div>
       {status?.error && status.text && <div role="alert" class="status-error">{status.text}</div>}
 
       {deletion.notice}
+      {tab === "再生中" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} />}
       {tab === "ホーム" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
         smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send}
         play={request => void send(request, "再生を開始しました。")} openLibrary={() => setTab("ライブラリ")} />}
@@ -259,7 +271,7 @@ function App() {
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
       {tab === "設定" && <SettingsForm consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} />}
     </main>
-    <PlayerBar onSettings={() => setTab("設定")} onSimilar={setSimilar} />
+    <PlayerBar onSettings={() => setTab("設定")} onSimilar={setSimilar} onNowPlaying={() => setTab("再生中")} onState={setPlayerState} hidden={tab === "再生中"} />
     {similar && <SimilarTracks reference={similar} library={visibleLibrary} recommendations={data.recommendations}
       pending={pending > 0} send={send} onClose={() => setSimilar(undefined)} />}
   </div>;
@@ -352,6 +364,7 @@ function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatu
       })}</ul> : <p class="description">表示しないサイトはありません。</p>}
     </section>
     <SpotifySettings clientId={settings.spotifyClientId} connected={connected} displayName={spotifyDisplayName} pending={pending} consentPending={!consent} send={send} />
+    <LyricsSettings />
     <AiSettingsPanel consentPending={!consent} aiConsent={aiConsent} settings={settings.ai} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} />
     {!consent && <p class="description" id="vault-access-help">バックアップと同期を使うには先に利用方法を選んでください。</p>}
     <fieldset class="vault-access" disabled={!consent} aria-describedby={!consent ? "vault-access-help" : undefined}><VaultSettingsPanel /></fieldset>

@@ -11,12 +11,12 @@ import type { Track } from "../core/types";
 
 type State = Extract<PopupStateResult, { ok: true }>;
 
-export function PlayerBar({ onSettings, onSimilar }: { onSettings: () => void; onSimilar?: (track: Track) => void }) {
+export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, hidden = false }: { onSettings: () => void; onSimilar?: (track: Track) => void; onNowPlaying?: () => void; onState?: (state: PlayerView) => void; hidden?: boolean }) {
   const [data, setData] = useState<State>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const bar = useRef<HTMLElement>(null);
-  const visible = !!(data?.state?.current || data?.state?.preview);
+  const visible = !hidden && !!(data?.state?.current || data?.state?.preview);
   const refresh = useRef<() => Promise<void>>(async () => undefined);
   const keyboardState = useRef<PlayerView>();
   const keyboardCommand = useRef<(cmd: PlayerCommand, value?: number) => void>(() => undefined);
@@ -95,9 +95,10 @@ export function PlayerBar({ onSettings, onSimilar }: { onSettings: () => void; o
     } finally { setPending(false); }
   };
   const state = data?.state;
+  useEffect(() => { if (state) onState?.(state); }, [state, onState]);
   keyboardState.current = state;
   keyboardCommand.current = (cmd, value) => { void command(cmd, value); };
-  if (!state || (!state.current && !state.preview)) return null;
+  if (!visible || !state) return null;
   const preview = state.preview;
   const currentTrack = state.current?.track;
   const title = preview?.title ?? currentTrack?.title;
@@ -106,8 +107,8 @@ export function PlayerBar({ onSettings, onSimilar }: { onSettings: () => void; o
   const playing = preview?.playing ?? state.playing;
   const output = state.output === "local" ? "ローカル音声" : state.output === "embed" ? "サイドパネル" : state.output === "tab" ? "YouTube タブ" : data.settings.playbackTarget === "panel" ? "サイドパネル" : "YouTube タブ";
   return <section ref={bar} class="dashboard-player-bar glass" role="region" aria-label="再生中">
-    <div class="player-bar-art" aria-hidden="true">{artwork ? <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : "♪"}</div>
-    <div class="player-bar-metadata"><p class="player-bar-title" title={title}>{preview && <span>試聴 · </span>}{title}</p><p class="player-bar-artist" title={artist}>{artist}</p></div>
+    <button type="button" class="player-bar-art player-bar-open" aria-label="再生中の画面を開く" onClick={onNowPlaying}>{artwork ? <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : "♪"}</button>
+    <button type="button" class="player-bar-metadata player-bar-open" aria-label={`${title} の再生中の画面を開く`} onClick={onNowPlaying}><span class="player-bar-title" title={title}>{preview && <span>試聴 · </span>}{title}</span><span class="player-bar-artist" title={artist}>{artist}</span></button>
     <div class="player-bar-transport" role="group" aria-label="再生操作">
       <button type="button" class="playback-button tonal player-bar-skip" aria-label="前へ" disabled={pending || !!preview} onClick={() => void command("prev")}>⏮</button>
       <button type="button" class="playback-button playback-button--primary filled" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preview?.loading ? "player-bar-status" : undefined} disabled={pending || preview?.loading} onClick={() => void command("toggle")}><span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span></button>
