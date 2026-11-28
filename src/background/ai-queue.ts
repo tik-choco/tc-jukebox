@@ -1,6 +1,6 @@
 import type { LibraryEntry } from "../core/types";
 import { aiHttpsPermission } from "../shared/ai-config";
-import type { AiCachedTags, AiEnrichment, AiNameProposal, AiSettings } from "../shared/ai-config";
+import type { AiCachedTags, AiEnrichment, AiMessage, AiNameProposal, AiSettings } from "../shared/ai-config";
 import { requestAiHttp } from "../shared/ai-http";
 import {
   aiBatches, aiCacheKey, buildTaggingMessages, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
@@ -33,7 +33,82 @@ export async function requireAiHost(baseUrl: string): Promise<void> {
 export function createAiQueue(deps: QueueDeps) {
   let requested = false;
   let active: AbortController | undefined;
+  let mixRequests = new AbortController();
+  let pending = Promise.resolve();
   const data = deps.getData;
+
+  function serialize<T>(task: () => Promise<T>): Promise<T> {
+    const next = pending.then(task);
+    pending = next.then(() => {}, () => {});
+    return next;
+  }
+
+  async function request(settings: AiSettings, messages: AiMessage[], signal: AbortSignal, isCurrent: () => boolean) {
+    const plan = await deps.run(async () => {
+      if (!isCurrent() || settings.mode === "none") return;
+      const { aiStatus, nodeId, aiRequestTimes } = data();
+      if (settings.mode === "room" && (!nodeId || aiStatus?.roomStatus !== "online" || !aiStatus.providers.length)) return;
+      const now = Date.now();
+      const reserved = reserveAiRequest(aiRequestTimes ?? [], now);
+      if (!reserved) {
+        await deps.save({ aiStatus: { ...aiStatus, providers: aiStatus?.providers ?? [], running: false,
+          lastFailureAt: now, error: "1 時間あたりの AI リクエスト上限に達しました。" } });
+        return;
+      }
+      await deps.save({ aiRequestTimes: reserved, aiStatus: { ...aiStatus,
+        providers: aiStatus?.providers ?? [], running: true, error: undefined } });
+      return { nodeId };
+    });
+    if (!plan || !isCurrent()) return;
+    // Keep the worker alive during the existing HTTP and room request timeouts.
+    const heartbeat = setInterval(() => {
+      void chrome.storage.local.get("aiRequestTimes").catch(() => {});
+    }, 20_000);
+    try {
+      if (settings.mode === "http") {
+        await requireAiHost(settings.baseUrl);
+        if (isCurrent()) return await requestAiHttp(settings, messages, fetch, signal);
+        return;
+      }
+      const message: AiRoomRequest = { target: "offscreen", type: "ai-request", nodeId: plan.nodeId!,
+        roomId: settings.roomId, model: settings.model || undefined, messages };
+      const reply: AiRoomReply | undefined = await chrome.runtime.sendMessage(message);
+      if (reply?.ok && typeof reply.content === "string") return reply.content;
+      throw new Error("AI Network から応答を取得できませんでした。");
+    } finally { clearInterval(heartbeat); }
+  }
+
+  async function requestMix<T>(messages: AiMessage[], parse: (content: string) => T | undefined, isValid: () => boolean) {
+    const settings = data().settings.ai;
+    if (settings.mode === "none") return;
+    const signal = mixRequests.signal;
+    const settingsCurrent = () => !signal.aborted && data().settings.ai === settings;
+    const isCurrent = () => settingsCurrent() && isValid();
+    return serialize(async () => {
+      try {
+        const content = await request(settings, messages, signal, isCurrent);
+        if (content === undefined || !isCurrent()) return;
+        const result = parse(content);
+        await deps.run(async () => {
+          if (!isCurrent()) return;
+          const status = { ...data().aiStatus, providers: data().aiStatus?.providers ?? [] };
+          await deps.save({ aiStatus: result !== undefined ? { ...status, lastSuccessAt: Date.now() }
+            : { ...status, lastFailureAt: Date.now(), error: "AI のミックス応答を読み取れませんでした。" } });
+        });
+        return isCurrent() ? result : undefined;
+      } catch {
+        await deps.run(async () => {
+          if (isCurrent()) await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
+            lastFailureAt: Date.now(), error: "AI に接続できないか、応答を取得できませんでした。" } });
+        });
+        return;
+      } finally {
+        await deps.run(async () => {
+          if (settingsCurrent() && data().aiStatus?.running) await deps.save({ aiStatus: { ...data().aiStatus!, running: false } });
+        });
+      }
+    });
+  }
 
   async function cacheTags(key: string | undefined, result: AiCachedTags): Promise<void> {
     if (!key) return;
@@ -119,59 +194,22 @@ export function createAiQueue(deps: QueueDeps) {
         if (cached && (!current.aiTitleFallback || cached.nameProposal !== undefined)) await deps.apply(current, cached);
         else batch.push(current);
       }
-      if (!batch.length) return { batch };
-      const status = data().aiStatus;
-      if (settings.mode === "room" && (!data().nodeId || status?.roomStatus !== "online" || !status.providers.length)) return;
-      const nodeId = data().nodeId;
-      return { batch, nodeId };
+      return batch;
     });
     if (!plan) return false;
-    const { batch, nodeId } = plan;
+    const batch = plan;
     if (!batch.length) return true;
-
-    const request = async () => {
-      const reserved = await deps.run(async () => {
-        if (!isCurrent()) return false;
-        const now = Date.now();
-        const aiRequestTimes = reserveAiRequest(data().aiRequestTimes ?? [], now);
-        if (!aiRequestTimes) {
-          await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
-            running: false, lastFailureAt: now, error: "1 時間あたりの AI リクエスト上限に達しました。" } });
-          return false;
-        }
-        await deps.save({ aiRequestTimes, aiStatus: { ...data().aiStatus,
-          providers: data().aiStatus?.providers ?? [], running: true, error: undefined } });
-        return true;
-      });
-      if (!reserved || !isCurrent()) return;
-      const messages = buildTaggingMessages(batch);
-      // A long room request can outlive the worker's idle timer. Touch an extension API only while it is pending.
-      const heartbeat = setInterval(() => {
-        void chrome.storage.local.get("aiRequestTimes").catch(() => {});
-      }, 20_000);
-      try {
-        if (settings.mode === "http") {
-          await requireAiHost(settings.baseUrl);
-          if (!isCurrent()) return;
-          return await requestAiHttp(settings, messages, fetch, signal);
-        }
-        const message: AiRoomRequest = { target: "offscreen", type: "ai-request", nodeId: nodeId!,
-          roomId: settings.roomId, model: settings.model || undefined, messages };
-        const reply: AiRoomReply | undefined = await chrome.runtime.sendMessage(message);
-        if (reply?.ok && typeof reply.content === "string") return reply.content;
-        throw new Error("AI Network から応答を取得できませんでした。");
-      } finally { clearInterval(heartbeat); }
-    };
+    const messages = buildTaggingMessages(batch);
 
     try {
-      const content = await request();
+      const content = await request(settings, messages, signal, isCurrent);
       if (content === undefined || !isCurrent()) return false;
       let results: AiTagResult[];
       try {
         results = parseTaggingResponse(content, batch.length);
       } catch (error) {
         if (!(error instanceof InvalidAiResponseError)) throw error;
-        const retry = await request();
+        const retry = await request(settings, messages, signal, isCurrent);
         if (retry === undefined || !isCurrent()) return false;
         results = parseTaggingResponse(retry, batch.length);
       }
@@ -226,7 +264,7 @@ export function createAiQueue(deps: QueueDeps) {
         const isCurrent = () => !controller.signal.aborted && data().settings.ai === settings;
         await processNames(isCurrent);
         for (const batch of batches) {
-          const proceed = await processBatch(batch, settings, controller.signal);
+          const proceed = await serialize(() => processBatch(batch, settings, controller.signal));
           await processNames(isCurrent);
           if (!proceed || !isCurrent()) break;
         }
@@ -237,5 +275,10 @@ export function createAiQueue(deps: QueueDeps) {
     });
   }
 
-  return { schedule, cancel: () => { requested = false; active?.abort(); } };
+  return { schedule, requestMix, cancel: () => {
+    requested = false;
+    active?.abort();
+    mixRequests.abort();
+    mixRequests = new AbortController();
+  } };
 }
