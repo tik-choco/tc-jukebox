@@ -2,6 +2,7 @@ import type { PanelInbound, PanelOutbound, PlayerCommand, PlayerView } from "../
 import { createPanelEmbed } from "./embed";
 import { guardPanelVisibility } from "./visibility";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
+import { openPlaylistPicker } from "../shared/playlist-picker";
 import "./style.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -23,6 +24,9 @@ const details = element("div");
 details.className = "details";
 const title = element("h2", "曲を選んで再生してください");
 const artist = element("p");
+const source = element("p");
+source.className = "playlist-source";
+source.hidden = true;
 const status = element("p");
 status.className = "status";
 status.setAttribute("role", "status");
@@ -39,7 +43,7 @@ const time = element("p", "0:00 / 0:00");
 const queueHeading = element("h2", "再生キュー");
 const queue = element("ol");
 queue.className = "queue";
-details.append(heading, title, artist, controls, seek, time, status, queueHeading, queue);
+details.append(heading, title, artist, source, controls, seek, time, status, queueHeading, queue);
 app.append(video, sizeNotice, details);
 let state: PlayerView | undefined;
 let queueSignature = "";
@@ -72,6 +76,13 @@ const previous = button("前へ", "prev");
 const toggle = button("▶ 再生", "toggle");
 const next = button("次へ", "next");
 const like = button("♡ いいね", "like");
+const playlistAdd = element("button", "＋ プレイリストに追加");
+playlistAdd.type = "button";
+playlistAdd.disabled = true;
+playlistAdd.addEventListener("click", () => {
+  if (state?.current) void openPlaylistPicker(app, [state.current.track], { notify: message => { status.textContent = message; } });
+});
+controls.append(playlistAdd);
 const volume = createVolumeControl(command);
 controls.append(volume.element);
 const dashboard = element("button", "ライブラリを開く");
@@ -90,7 +101,7 @@ function disconnect() {
   port = undefined;
   embed.stop();
   status.textContent = chrome.runtime.id ? "再接続しています…" : "サイドパネルを開き直してください。";
-  for (const control of [previous, toggle, next, like, seek]) control.disabled = true;
+  for (const control of [previous, toggle, next, like, seek, playlistAdd]) control.disabled = true;
   clearTimeout(reconnectTimer);
   if (chrome.runtime.id && !document.hidden) reconnectTimer = setTimeout(connect, 1_000);
 }
@@ -112,6 +123,10 @@ function receive(message: PanelOutbound) {
     volume.update(state.volume, state.muted);
     title.textContent = state.current?.track.title ?? "曲を選んで再生してください";
     artist.textContent = state.current?.track.artist ?? "";
+    const playlistName = state.current && state.playlistSource ? state.sourceName : undefined;
+    source.textContent = playlistName ?? "";
+    source.hidden = !playlistName;
+    playlistAdd.disabled = !state.current;
     toggle.textContent = state.playing ? "Ⅱ 一時停止" : "▶ 再生";
     like.textContent = state.current?.liked ? "♥ いいね済み" : "♡ いいね";
     like.setAttribute("aria-pressed", String(Boolean(state.current?.liked)));

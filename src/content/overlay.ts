@@ -5,6 +5,8 @@ import type { OverlayUi } from "../shared/storage";
 import { createOverlayVideo } from "./overlay-video";
 import { confirmInPagePlayback } from "../shared/in-page-consent";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
+import { openPlaylistPicker } from "../shared/playlist-picker";
+import { playlistPageTrackId } from "../shared/playlist-page";
 
 const motion = {
   easeOut: "cubic-bezier(0.22, 1, 0.36, 1)",
@@ -84,7 +86,7 @@ style.replaceSync(`
   .footer > button:only-of-type { margin-left: auto; }
   .footer button { padding: 3px; }
   .notice { color: #b8b8c4; font-size: 12px; margin: 0 0 12px; }
-  .empty, .add, .open-panel, .play-here, .enable-in-page, .video-panel { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
+  .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add, .open-panel, .play-here, .enable-in-page, .video-panel { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
   .pill button { width: 32px; height: 32px; border-radius: 50%; background: #b7a3ff; color: #201735; flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
@@ -296,6 +298,20 @@ const rowAdd = button("＋ 追加", () => addPage());
 const rowHeart = button("♡ いいね", () => { animateHeart(rowHeart); addPage(!page?.liked); });
 pageRow.append(pageSummary, rowAdd, rowHeart);
 const pageAdd = button("＋ 追加", () => addPage(), undefined, "add page-add");
+const playlistPickerOptions = { notify: showResult, animate: (node: HTMLElement) => animateElement(node,
+  [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]) };
+const playlistAdd = button("＋ プレイリストに追加", () => {
+  const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId }
+    : state?.current ? [state.current.track] : undefined;
+  if (target) void openPlaylistPicker(root, target, playlistPickerOptions);
+}, undefined, "playlist-add");
+const pagePlaylistAdd = button("＋ ページの曲をプレイリストに追加", () => {
+  if (page?.trackId) void openPlaylistPicker(root, { page: true, trackId: page.trackId }, playlistPickerOptions);
+}, undefined, "page-playlist-add");
+const urlPlaylistAdd = button("＋ この曲をプレイリストに追加", () => {
+  const trackId = playlistPageTrackId(location.href);
+  if (trackId) void openPlaylistPicker(root, { page: true, trackId }, playlistPickerOptions);
+}, undefined, "url-playlist-add");
 const progress = element("div", "progress");
 progress.tabIndex = 0;
 progress.setAttribute("role", "slider");
@@ -351,7 +367,7 @@ const add = button("＋ この曲を追加", () => {
   showResult("追加しています…");
   send({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" });
 }, undefined, "add");
-body.append(pageRow, track, pageAdd, progress, controls, notice, playHere, enableInPage, openPanel, empty, add, result);
+body.append(pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, controls, notice, playHere, enableInPage, openPanel, empty, add, urlPlaylistAdd, result);
 const footer = element("div", "footer");
 const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
@@ -766,6 +782,8 @@ function render(): void {
   pageSummary.textContent = visiblePage ? `${siteLabel}: ${visiblePage.title} — ${visiblePage.artist}` : "";
   pageSummary.title = pageSummary.textContent;
   pageAdd.hidden = !preview;
+  playlistAdd.hidden = preview ? !visiblePage?.trackId : !current;
+  pagePlaylistAdd.hidden = !visiblePage?.trackId || preview;
   for (const addButton of [pageAdd, rowAdd]) {
     addButton.textContent = visiblePage?.inLibrary ? "追加済み" : "＋ 追加";
     addButton.disabled = !!visiblePage?.inLibrary;
@@ -826,6 +844,8 @@ function render(): void {
   peerInfo.hidden = state.showDeveloperInfo !== true;
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";
   const spotify = parseSpotifyUrl(location.href);
+  const urlTrackId = playlistPageTrackId(location.href);
+  urlPlaylistAdd.hidden = isPlayerTab || !urlTrackId || visiblePage?.trackId === urlTrackId;
   add.hidden = isPlayerTab || (!isWatchPage() && !spotify);
   const addLabel = spotify?.type === "album" ? "＋ このアルバムを追加"
     : spotify?.type === "playlist" ? "＋ このプレイリストを追加" : "＋ この曲を追加";

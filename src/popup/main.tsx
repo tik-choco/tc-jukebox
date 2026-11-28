@@ -5,6 +5,7 @@ import type { PopupRequest, PopupStateResult } from "../shared/messages";
 import { overlaySiteFromUrl } from "../shared/storage";
 import { QuickSettings } from "./settings";
 import { Volume } from "./volume";
+import { openPlaylistPicker } from "../shared/playlist-picker";
 import "./style.css";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -89,12 +90,14 @@ function App() {
           <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}</div>
           <div class="metadata"><p class="title">{current.track.title}</p><p class="artist">{current.track.artist}</p></div>
         </div>
+        {data.state.playlistSource && data.state.sourceName && <p class="playlist-source">{data.state.sourceName}</p>}
         <div class="controls">
           <button disabled={pending} aria-label="前へ" onClick={() => command("prev")}>⏮</button>
           <button class="primary" disabled={pending} onClick={() => command("toggle")}>{data.state.playing ? "一時停止" : "再生"}</button>
           <button disabled={pending} aria-label="次へ" onClick={() => command("next")}>⏭</button>
           <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
         </div>
+        <button class="wide" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: setStatus }); }}>＋ プレイリストに追加</button>
       </section> : <button class="wide primary" disabled={pending} onClick={() => { void send({ target: "background", type: "play", source: "mix" }); }}>おすすめミックスを再生</button>}
       <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
         try {
