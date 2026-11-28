@@ -2,7 +2,7 @@ import { acquireExtraRoom } from "@tik-choco/mistseed";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
 import { FEATURE_DIM, JUKEBOX_ROOM_ID, PEER_TTL_MS } from "../src/core/constants";
-import type { OffscreenEvent, PublishMessage } from "../src/shared/messages";
+import type { FriendOffscreenRequest, OffscreenEvent, PublishMessage } from "../src/shared/messages";
 import { OffscreenHost, retryDelay } from "../src/offscreen/host";
 import { deadline } from "../src/offscreen/host";
 import type { RoomManager } from "../src/offscreen/host";
@@ -23,6 +23,7 @@ afterEach(() => {
   vi.doUnmock("@tik-choco/mistlib-web");
   vi.doUnmock("@tik-choco/mistseed");
   vi.doUnmock("../src/offscreen/relays");
+  vi.doUnmock("../src/offscreen/friend-network");
 });
 
 describe("offscreen のプロトコル", () => {
@@ -343,6 +344,16 @@ async function browserEntry(lockAvailable: boolean) {
   const createNode = vi.fn(async () => { order.push("node"); return node; });
   const configure = vi.fn();
   const identity = vi.fn(async () => ({ did: "did:key:dummy-public", privateKey: "dummy-private-material" }));
+  const friendStart = vi.fn(async () => {});
+  const networks: { start: typeof friendStart; stop: ReturnType<typeof vi.fn>; publish: ReturnType<typeof vi.fn>; command: ReturnType<typeof vi.fn> }[] = [];
+  vi.doMock("../src/offscreen/friend-network", () => ({ FriendNetwork: class {
+    start = friendStart;
+    stop = vi.fn();
+    publish = vi.fn();
+    command = vi.fn(async () => ({ ok: true }));
+    constructor() { networks.push(this); }
+  } }));
+  vi.stubGlobal("localStorage", { getItem: vi.fn(() => null), setItem: vi.fn(), removeItem: vi.fn() });
   let ready = false;
   const actual = await vi.importActual<typeof import("@tik-choco/mistseed")>("@tik-choco/mistseed");
   vi.doMock("@tik-choco/mistlib", () => ({ default: init }));
@@ -356,9 +367,9 @@ async function browserEntry(lockAvailable: boolean) {
     acquireRoom: rooms.acquire, subscribeRoom: rooms.subscribe,
   }));
   vi.doMock("../src/offscreen/relays", () => ({ resolveRelays: async () => ["wss://dummy.example"] }));
-  let listener: (message: PublishMessage, sender: { id: string }, sendResponse: (value: unknown) => void) => void = () => {};
+  let listener: (message: PublishMessage | FriendOffscreenRequest, sender: { id: string }, sendResponse: (value: unknown) => void) => void = () => {};
   const respond = vi.fn();
-  const receive = (message: PublishMessage, sender: { id: string }) => listener(message, sender, respond);
+  const receive = (message: PublishMessage | FriendOffscreenRequest, sender: { id: string }) => listener(message, sender, respond);
   let close: () => void = () => {};
   const sendMessage = vi.fn(async (_event: OffscreenEvent) => {});
   const lock = vi.fn(async (_name: string, _options: object, callback: (lock: object | null) => Promise<void>) => {
@@ -371,7 +382,7 @@ async function browserEntry(lockAvailable: boolean) {
     sendMessage, onMessage: { addListener: (handler: typeof listener) => { listener = handler; } },
   } });
   const { boundRoomJoins } = await import("../src/offscreen/offscreen");
-  return { receive, close: () => close(), sendMessage, lock, init, createNode, configure, identity, node, order, respond, boundRoomJoins };
+  return { receive, close: () => close(), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins };
 }
 
 describe("offscreen のブラウザー入口", () => {
@@ -420,6 +431,64 @@ describe("offscreen のブラウザー入口", () => {
     }));
     expect(browser.sendMessage.mock.calls.some(([event]) => event.type === "offscreen-identity")).toBe(false);
     browser.close();
+  });
+
+  it("DID 失敗を通知して操作へ即時に返し、5秒後に再試行して復旧する", async () => {
+    const browser = await browserEntry(true);
+    vi.useFakeTimers();
+    browser.identity.mockRejectedValueOnce(new Error("dummy storage failure"));
+    browser.receive(published, { id: "extension-id" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-status", status: "error", nodeId: "local" });
+    expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "net-status", status: "online", nodeId: "local" });
+    browser.respond.mockClear();
+    browser.receive({ target: "offscreen", type: "friend-command", nodeId: "local", command: { type: "create", name: "dummy" } }, { id: "extension-id" });
+    expect(browser.respond).toHaveBeenCalledWith({ ok: false, error: "フレンド機能を開始できませんでした。再試行中…" });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(browser.identity).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(browser.identity).toHaveBeenCalledTimes(2);
+    expect(browser.sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "friend-status", status: "ready", nodeId: "local" });
+    browser.close();
+  });
+
+  it("開始待ちの操作を失敗で解決し、失敗ネットワークを停止してから作り直す", async () => {
+    const browser = await browserEntry(true);
+    vi.useFakeTimers();
+    let fail: (error: Error) => void = () => {};
+    browser.friendStart.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+    browser.receive(published, { id: "extension-id" });
+    await vi.advanceTimersByTimeAsync(0);
+    browser.respond.mockClear();
+    browser.receive({ target: "offscreen", type: "friend-command", nodeId: "local", command: { type: "create", name: "dummy" } }, { id: "extension-id" });
+    fail(new Error("dummy startup failure"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browser.respond).toHaveBeenCalledExactlyOnceWith({ ok: false, error: "フレンド接続を準備できませんでした" });
+    expect(browser.networks[0].stop).toHaveBeenCalledTimes(1);
+    expect(browser.networks[0].command).not.toHaveBeenCalled();
+    browser.friendStart.mockImplementationOnce(async () => { expect(browser.networks[0].stop).toHaveBeenCalledTimes(1); });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(browser.networks).toHaveLength(2);
+    expect(browser.sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "friend-status", status: "ready", nodeId: "local" });
+    browser.close();
+  });
+
+  it("再試行の待ち時間を5分に制限し、文書終了で再試行を解除する", async () => {
+    const browser = await browserEntry(true);
+    vi.useFakeTimers();
+    browser.identity.mockRejectedValue(new Error("dummy unavailable"));
+    browser.receive(published, { id: "extension-id" });
+    await vi.advanceTimersByTimeAsync(0);
+    for (const delay of [5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000]) {
+      const calls = browser.identity.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(browser.identity).toHaveBeenCalledTimes(calls);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(browser.identity).toHaveBeenCalledTimes(calls + 1);
+    }
+    browser.close();
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(browser.identity).toHaveBeenCalledTimes(9);
   });
 
   it("シグナリングの共通名前空間を保ち CSP のリレーだけを渡す", async () => {
