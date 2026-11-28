@@ -5,3 +5,5 @@ dist-dev/
 .concord/
 .omc/
 .env
+release/
+.env.cws
