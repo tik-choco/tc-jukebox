@@ -20,7 +20,7 @@
                  │ chrome.runtime.sendMessage (target: "offscreen"/"background")
                  ▼
   offscreen/offscreen.ts  (chrome.offscreen, reason WEB_RTC)
-  @tik-choco/mistseed — 1 ノードで GLOBAL と任意の AI ルームを管理
+  @tik-choco/mistseed — 1 ノードで GLOBAL、AI、招待、フレンドのルームを管理
         ⇅ Nostr シグナリング + WebRTC (tik-choco 共通名前空間)
   他のピアの TC Jukebox
 ```
@@ -28,7 +28,7 @@
 - MV3 の service worker では WebRTC が使えないため、WASM の初期化と mistseed の単一ノードは offscreen document に置く。Web Locks で多重起動を防ぎ、GLOBAL と AI の参加と購読はそれぞれ `acquireRoom` と `subscribeRoom` で管理する。
 - シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間をそのまま使う (招待用の値は誰でも知っている公開値で、資格情報ではない。具体的な値は mistseed の定義に従う)。モードは明示的に `nostr` とし、`relays.json` の `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` だけを渡す。CSP の WebSocket 許可範囲も同じで、取得失敗時は既定の 3 件を使う。
 - 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
-- dashboard.html (拡張機能アイコンのクリックで開く) でライブラリ・おすすめ・ピア・好みマップ・設定を扱う。
+- dashboard.html (拡張機能アイコンのクリックで開く) でライブラリ・おすすめ・フレンド・ピア・好みマップ・設定を扱う。
 
 ## 定数 (src/core/constants.ts)
 
@@ -47,6 +47,7 @@
 5. **協調フィルタリング** (`core/recommender.ts`): ピア類似度 = 0.6·cos(64次元) + 0.4·いいね曲の重なり (近くのピアは ×1.15)。
    `cf(t) = Σ_評価者 sim·rating / (Σ_評価者 sim + 1)` (値域固定の縮小推定)、`score = 0.65·cf + 0.35·内容類似`、同アーティスト連続を減衰。
 6. ピアがオフラインになっても、受け取った共有リストは 7 日間キャッシュして推薦に使う。
+7. `background/friends.ts` はフレンドの受信済みリストを `PeerState` に変換し、フレンドの類似度を 1.2 倍にして既存のスコア計算に渡す。フレンドがいいねした曲には表示名を使った推薦理由を付ける。最後に取得したリストはオフライン中も使い、フレンド解除時に取り除く。
 
 ## GLOBAL の P2P プロトコル (src/core/protocol.ts)
 
@@ -61,6 +62,17 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。受信は必ず `decodeWire()`
 共有する曲は `shared: true` かつ YouTube ID または Spotify ID のある曲に限定する。送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルはライブラリ全体から算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`is1-ssl.mzstatic.com`〜`is5-ssl.mzstatic.com`、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。各 CDN のホスト名を検査し、Apple Music / Amazon などの許可外画像は捨てて iTunes 補完に任せる。
 
 GLOBAL では表示名、DID、peer proof を送らない。旧クライアントの `hello` に `name` があれば受信時に破棄する。画面には「匿名のリスナー」と短いピア ID を表示する。公開 DID の通知先は background で、鍵を含む DID レコードは拡張機能オリジンの `localStorage` に置く。mistseed の共有ストレージへ渡すと鍵も含めたレコードが書き出されるため、DID の生成と復元には mistseed のローカル保存経路を使う。
+
+## フレンドと招待のプロトコル (`src/offscreen/friend-protocol.ts`)
+
+- 招待は `tcjb://friend/v1/<base64url(JSON)>` を貼り付けて使う。JSON は `v`、招待者の `did`、40 文字までの `name`、32 バイト乱数の base64url `secret`、作成の 7 日後を示す UNIX ミリ秒 `exp`、DID 署名 `sig` を持つ。招待者は `tc-jukebox/invite/v1`、`did`、`name`、`exp`、`SHA-256(secret)` の 16 進表記を改行で連結して署名する。リンクを作成した側は有効な招待ごとに待ち合わせルームをリースする。ルーム ID は `tcjb-inv-` に `SHA-256("tc-jukebox/invite/v1\n" + secret)` の 16 進表記の先頭 32 文字を続ける。
+- リンクを貼り付けた側は署名の検証後に表示名と短縮 DID を見て申請を確定する。申請者は待ち合わせルームで `friend-req` を送る。受信側は mistseed の peer proof をコンテキスト `tc-jukebox/friend/v1`、受信ルーム、transport が報告した送信元 ID で検証し、招待の秘密値で申請の HMAC-SHA256 を検証する。招待者はダッシュボードで承認または拒否する。自己申請は両側で拒否する。
+- 招待ルームの申請は 4 KiB 以下、送信元ごとに 10 秒に 1 件まで受け付ける。新規申請のルーム全体の上限は 1 秒に 5 件。同じルーム・送信元の申請で proof、MAC、鍵オファーが一致すれば検証結果を再利用し、認証済みの再送は新規申請の枠を消費しない。データ受信は処理中の 1 件を含め 256 件まで保持し、待機中のデータより利用者の操作と接続制御イベントを優先する。定期処理でもルームの参加状態と参加処理のタイムアウトを確認し、古いリースは解放して上限付きのバックオフで再取得する。
+- 招待側は申請を承認待ちに入れた時点で、認証・暗号化した `friend-req-ack` (`state: "pending"`) を返す。申請側は受領応答まで 10〜20 秒の間隔で再送し、受領後は 60 秒ごとに承認または拒否の結果を確認する。
+- `friend-ok` は承認者の peer proof と表示名、および 32 バイト乱数の `pairKey` を持つ。mistlib が中継する場合も申請元だけが `pairKey` を読めるよう、双方の DID に署名で結び付けた P-256 ECDH の鍵で共有鍵を導出し、`friend-ok` を AES-GCM で暗号化して宛先指定で送る。申請側はリンクに載った DID との一致を検証して保存する。拒否は署名付きの `friend-no` を使う。各招待は期限内に繰り返し使え、無効化はその待ち合わせルームのリースと未承認申請を解除する。
+- ペアルームは `tcjb-f-` に、接頭辞 `tc-jukebox/pair/v1`、辞書順の 2 つの DID、`pairKey` を改行でつないでハッシュ化した 16 進表記の先頭 32 文字を続ける。最大 50 件を offscreen 起動時と追加時にリースする。`friend-hello` の proof が保存済みの相手 DID に一致した送信元をオンラインとし、その送信元からだけ後続メッセージを受け付ける。
+- 相手が広告した版番号に対応するキャッシュが無ければ `lib-req` で要求し、`lib` で版番号と `{ track, liked, plays }` の配列を返す。送信は相手ごとに 30 秒に 1 回まで。低評価・フレンド非表示の曲を除き、`sanitizeTrack` を通った最大 500 曲を送る。ペアルーム内のメッセージは `pairKey` を使って AES-GCM で暗号化し、暗号文の JSON が UTF-8 の 64 KiB 上限に収まるようにする。フレンド用ワイヤ型の受信検証は GLOBAL と独立する。解除した側は関係とキャッシュを削除して `friend-bye` の送信を試みる。受信した側も同じデータを削除し、解除を表示する。
+- 秘密鍵、招待の秘密値、ペア鍵は拡張機能オリジンの `localStorage` で管理する。公開情報と受信リストのスナップショットは background がダッシュボード用に保存する。GLOBAL との間で DID や表示名は共有しない。同じ transport ID で両方のルームに参加するため、認証済みフレンドは GLOBAL の匿名プロファイルと照合できる。曲のフレンド非表示フラグはフレンド用リストに適用する。GLOBAL には従来の匿名共有設定と好みプロファイルが適用される。
 
 ## 拡張機能内メッセージ (src/shared/messages.ts)
 
@@ -129,12 +141,15 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 - off → bg: `{ target: "background", type: "net-status", status }`、`"peer-hello"` {id, profile, rev, count}、`"peer-list"` {id, rev, tracks}、`"peer-aoi"` {id, nearby}、`"peer-left"` {id}、`"offscreen-ready"`、`"offscreen-identity"` {did}
 - bg → off: `"ai-request"` {nodeId, roomId, messages, model?}。応答は `{ ok: true, content }` または定型エラー付きの `{ ok: false, error }`。
 - off → bg: `"ai-providers"` {roomId, roomStatus, providers: {peerId, models}[]}。background は設定中のルームの情報だけを保存する。
+- background から offscreen へは `friend-command` (招待、プレビュー、申請、承認、拒否、解除)、`friend-publish` (共有用の曲と版番号)、`friend-clear` を送る。offscreen から background へは `friend-state` (フレンド・招待・申請・解除・受信曲の表示用スナップショット) と `friend-status` (初期化の状態) を送る。初期化に失敗するとフレンド接続を停止し、5 秒から最大 5 分のバックオフで再試行する。作成・貼り付けした招待リンクはダッシュボードと offscreen が共有するオリジンの一時キーを通し、拡張機能内メッセージには参照 ID を載せる。
 
 ### dashboard → background (`chrome.runtime.sendMessage`、`target: "background"`)
 `library-add` / `library-update` / `library-remove` / `play` {source, index | trackId} / `settings-update` / `overlay-unhide` {scope: "site", host} / `spotify-connect` / `spotify-disconnect` / `spotify-import` / `enrich` / `clear-data`。
 dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage.onChanged` で再描画する (書き込みは background だけ)。
 `action.onClicked` でタブの URL を取得でき、全体またはサイトが非表示なら、既存または新規ダッシュボードの URL フラグメントで設定の対象項目を強調する。
 `ai-tag-now` はタグ付けキューを起動する。`ai-probe-mistl` は設定を開くたびに 1 回だけ送信し、固定のループバック先でモデル一覧を確認する。`ai-models` {baseUrl, apiKey?} は選択した API の一覧を取得する。モデル取得の成功時は `{ ok: true, models }` を返す。
+
+`friend-create-invite` / `friend-preview-invite` / `friend-request` / `friend-revoke-invite` / `friend-approve` / `friend-reject` / `friend-remove` / `friend-play` はフレンドタブで使う。`library-update` の `friendHidden` はフレンド向けの掲載を制御する。
 
 ## 再生 (background/player.ts)
 
@@ -181,6 +196,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 |---|---|
 | `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は音楽サイトからの手動追加・自動取り込み元 |
 | `peers` | `Record<string, PeerState>` (7 日で失効) |
+| `friendState` | 表示用のフレンド・招待・申請・解除・受信ライブラリ。秘密値とペア鍵は offscreen のオリジン `localStorage` に保存する |
 | `recommendations` | `Recommendation[]` |
 | `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, openPlayerInForeground, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` の既定は `true`。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
