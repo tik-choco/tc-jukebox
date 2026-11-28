@@ -12,6 +12,7 @@ import { createSnackbar } from "../shared/snackbar";
 import { playlistPageTrackId } from "../shared/playlist-page";
 import { AI_SONG_LABEL, playerTrackArtist } from "../shared/ai-songs";
 import { createArtworkLighting } from "../shared/artwork-lighting";
+import { createPlaybackModes } from "../shared/player-controls";
 
 const motion = {
   easeOut: "cubic-bezier(0.05, 0.7, 0.1, 1)",
@@ -219,7 +220,7 @@ function send(message: OverlayInbound): boolean {
   }
 }
 
-function command(cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number): void {
+function command(cmd: "toggle" | "next" | "prev" | "like" | "seek" | "repeat" | "shuffle", value?: number): void {
   if (state?.preview && !["toggle", "seek"].includes(cmd)) return;
   if (cmd === "seek") {
     seekUntil = performance.now() + 1200;
@@ -318,6 +319,8 @@ const next = button("次へ", () => command("next"), "next", "tonal playback-but
 controls.append(previous, toggle, next);
 const volumeControl = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { collapsible: true });
 controls.append(volumeControl.element);
+const playbackModes = createPlaybackModes((cmd, value) => send({ type: "cmd", cmd, value }));
+controls.append(playbackModes.element);
 const notice = element("p", "notice");
 notice.id = "playback-notice";
 notice.setAttribute("aria-live", "polite");
@@ -982,6 +985,7 @@ function receive(message: OverlayOutbound): void {
   }
   if (message.type !== "state" || !message.state) return;
   state = message.state;
+  playbackModes.update(state);
   siteHidden = message.siteHidden || false;
   tabHidden = message.tabHidden || false;
   page = message.page;

@@ -11,6 +11,7 @@ import { SNACKBAR_MS } from "../shared/snackbar";
 import { playerTrackArtist } from "../shared/ai-songs";
 import { BrandLogo } from "../shared/brand";
 import { createArtworkLighting } from "../shared/artwork-lighting";
+import { PlayerExtras } from "../shared/player-extras";
 import "./style.css";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -134,6 +135,7 @@ function App() {
           await refresh.current();
         } catch (error) { setStatus(error instanceof Error ? error.message : "音量の変更に失敗しました。"); }
       }} />
+      <PlayerExtras state={data.state} command={(cmd, value) => { void send({ target: "background", type: "player-command", cmd: cmd as Exclude<typeof cmd, "seek" | "select">, value }); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
       {data.state.needsGesture && <p class="hint">{data.state.output === "local" ? "▶ 再生を押してください。" : data.state.output === "embed" ? "サイドパネルの ▶ 再生を押してください。" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
       <div class="destinations">
         {data.state.playerTabOpen && <button class="player-tab text" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>プレーヤーのタブを開く</button>}

@@ -9,6 +9,9 @@ import { createBrandLogo } from "../shared/brand";
 import { createPlaybackTarget } from "./playback-target";
 import { sanitizeArtwork } from "../core/protocol";
 import { createArtworkLighting } from "../shared/artwork-lighting";
+import { createPlaybackModes, createSleepControl } from "../shared/player-controls";
+import { createQueueEditor } from "../shared/queue-editor";
+import { installPlayerKeyboard } from "../shared/player-keyboard";
 import "./style.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -60,16 +63,18 @@ seek.value = "0";
 seek.disabled = true;
 seek.setAttribute("aria-label", "再生位置");
 const time = element("p", "0:00 / 0:00");
-const queueHeading = element("h2", "再生キュー");
-const queue = element("ol");
-queue.className = "queue";
+const queueEditor = createQueueEditor({ command, request: request => {
+  void chrome.runtime.sendMessage({ target: "background", ...request }).then(reply => {
+    if (!reply?.ok) status.textContent = reply?.error ?? "キューを更新できませんでした。";
+  }).catch(() => { status.textContent = "キューを更新できませんでした。"; });
+} });
+const queue = queueEditor.element;
 const playbackTarget = createPlaybackTarget(message => { status.textContent = message; });
 const completion = createSnackbar();
 nowPlaying.append(title, artist, source, controls, seek, time, status);
-details.append(heading, consentNotice, nowPlaying, playbackTarget, queueHeading, queue);
+details.append(heading, consentNotice, nowPlaying, playbackTarget, queue);
 app.append(video, sizeNotice, details, completion.element);
 let state: PlayerView | undefined;
-let queueSignature = "";
 let seeking = false;
 let generation = 0;
 let port: chrome.runtime.Port | undefined;
@@ -123,6 +128,15 @@ nowPlaying.insertBefore(unavailable, seek);
 for (const control of [previous, toggle, next, like, seek, playlistAdd]) control.setAttribute("aria-describedby", "player-unavailable player-status");
 const volume = createVolumeControl(command);
 controls.append(volume.element);
+const modes = createPlaybackModes(command);
+const sleep = createSleepControl(value => {
+  void chrome.runtime.sendMessage({ target: "background", type: "sleep-timer", value }).then(reply => {
+    if (!reply?.ok) status.textContent = reply?.error ?? "タイマーを変更できませんでした。";
+  }).catch(() => { status.textContent = "タイマーを変更できませんでした。"; });
+});
+nowPlaying.append(modes.element, sleep.element);
+const removeKeyboard = installPlayerKeyboard({ getState: () => state, command });
+window.addEventListener("pagehide", () => { removeKeyboard(); sleep.destroy(); }, { once: true });
 const dashboard = element("button", "ライブラリを開く");
 dashboard.type = "button";
 dashboard.className = "text";
@@ -159,6 +173,8 @@ function receive(message: PanelOutbound) {
     if (!message.ok) status.textContent = message.error;
   } else if (message.type === "state") {
     state = message.state;
+    modes.update(state);
+    sleep.update(state);
     consentNotice.hidden = !state.consentPending;
     volume.update(state.volume, state.muted);
     const preview = state.preview;
@@ -193,20 +209,9 @@ function receive(message: PanelOutbound) {
     status.textContent = preview?.loading ? "試聴の音声を取得しています…" : state.needsGesture
       ? state.output === "tab" ? "YouTube タブの動画をクリックしてください。" : "▶ 再生を押してください。"
       : state.output === "tab" && state.current ? "再生先は YouTube タブです。" : "";
-    queueHeading.hidden = !!preview;
     queue.hidden = !!preview;
-    const signature = JSON.stringify([state.queueIndex, message.queue.map(track => [track.id, track.title, track.artist])]);
-    if (signature === queueSignature) return;
-    queueSignature = signature;
-    queue.replaceChildren(...message.queue.map((track, index) => {
-      const row = element("li");
-      const select = element("button", `${track.title} — ${track.artist}`);
-      select.type = "button";
-      select.setAttribute("aria-current", String(index === state?.queueIndex));
-      select.addEventListener("click", () => command("select", index));
-      row.append(select);
-      return row;
-    }));
+    queue.querySelector<HTMLElement>(".queue")!.hidden = !!preview;
+    queueEditor.update(message.queue, state.queueIndex);
   }
 }
 function connect() {
