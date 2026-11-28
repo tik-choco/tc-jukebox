@@ -232,6 +232,10 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await dependencies.save({ player: { queue, queueIndex, source } });
       await navigate();
     },
+    async playFriendTrack(track: Track) {
+      await dependencies.save({ player: { queue: [track], queueIndex: 0, source: "friend" } });
+      await navigate();
+    },
     async command(cmd: PlayerCommand, value?: number) {
       const data = await dependencies.getData();
       if (cmd === "next") return next();
@@ -259,7 +263,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         await dependencies.save({ library: data.library });
         return;
       }
-      if (!data.player.queue.length) return this.play(data.player.source ?? "mix");
+      if (!data.player.queue.length) return this.play(data.player.source === "friend" ? "mix" : data.player.source);
       if (tabId === undefined || !ports.has(tabId) || completedGeneration === generation) return navigate();
       wantsPlay = !playback.playing;
       awaitingPlayback = wantsPlay;

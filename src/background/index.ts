@@ -2,12 +2,14 @@ import { MAX_SHARED_TRACKS } from "../core/constants";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
 import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
-import { recommend, trackKeys } from "../core/recommender";
+import { trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type {
   AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
-  OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PublishMessage, YoutubeInbound, YoutubeState,
+  FriendOffscreenRequest, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PublishMessage, YoutubeInbound, YoutubeState,
 } from "../shared/messages";
+import type { FriendOffscreenCommand, FriendReply } from "../shared/friends";
+import { MAX_FRIEND_NAME } from "../shared/friends";
 import { MISTL_BASE_URL, normalizeAiBaseUrl, parseAiSettings } from "../shared/ai-config";
 import type { AiEnrichment } from "../shared/ai-config";
 import { listAiModels } from "../shared/ai-http";
@@ -24,6 +26,7 @@ import { expirePeers } from "./peers";
 import { createPlayerController } from "./player";
 import { startDevReload } from "./dev-reload";
 import { createAiQueue, requireAiHost } from "./ai-queue";
+import { friendShare, recommendationsWithFriends } from "./friends";
 
 declare const __DEV__: boolean;
 
@@ -58,6 +61,7 @@ let initialized: Promise<void> | undefined;
 let pending = Promise.resolve();
 let recommendationTimer: ReturnType<typeof setTimeout> | undefined;
 let lastPublish: string | undefined;
+let lastFriendPublish: number | undefined;
 let spotifyConnecting = false;
 let spotifyGeneration = 0;
 let spotifyRefresh: { auth: SpotifyAuth; promise: Promise<SpotifyAuth> } | undefined;
@@ -185,7 +189,7 @@ function scheduleRecommendations(): void {
   clearTimeout(recommendationTimer);
   recommendationTimer = setTimeout(() => enqueue(async () => {
     await prunePeers(false);
-    await save({ recommendations: recommend(local.library, Object.values(local.peers)) });
+    await save({ recommendations: recommendationsWithFriends(local.library, Object.values(local.peers), local.friendState) });
   }), 1000);
 }
 
@@ -195,7 +199,7 @@ async function prunePeers(recalculate = true): Promise<void> {
   const onlinePeerIds = local.onlinePeerIds.filter((id) => Object.hasOwn(peers, id));
   for (const id of Object.keys(local.peers)) if (!Object.hasOwn(peers, id)) nearby.delete(id);
   await save(recalculate
-    ? { peers, onlinePeerIds, recommendations: recommend(local.library, Object.values(peers)) }
+    ? { peers, onlinePeerIds, recommendations: recommendationsWithFriends(local.library, Object.values(peers), local.friendState) }
     : { peers, onlinePeerIds });
 }
 
@@ -217,12 +221,20 @@ async function findOffscreen(): Promise<chrome.runtime.ExtensionContext | undefi
   return context;
 }
 
+function resetPublish(): void {
+  lastPublish = undefined;
+  lastFriendPublish = undefined;
+}
+
 async function syncOffscreen(): Promise<void> {
   try {
     let context = await findOffscreen();
     if (!context) {
       offscreenContext = undefined;
-      lastPublish = undefined;
+      resetPublish();
+      if (local.friendState.friends.some(friend => friend.online)) await save({
+        friendState: { ...local.friendState, friends: local.friendState.friends.map(friend => ({ ...friend, online: false })) },
+      });
       await networkStatus("connecting");
       if (local.settings.ai.mode === "room") await save({
         aiStatus: { ...local.aiStatus, providers: [], roomStatus: "connecting" },
@@ -233,12 +245,18 @@ async function syncOffscreen(): Promise<void> {
       });
       context = await findOffscreen();
     }
-    if (offscreenContext?.contextId !== context?.contextId) lastPublish = undefined;
+    if (offscreenContext?.contextId !== context?.contextId) resetPublish();
     offscreenContext = context;
     await publish();
+    await publishFriends().catch(() => {});
   } catch {
     await networkStatus("error");
   }
+}
+
+async function trackDigest(tracks: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(tracks));
+  return [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, "0")).join("");
 }
 
 async function publish(force = false): Promise<void> {
@@ -248,8 +266,7 @@ async function publish(force = false): Promise<void> {
   }
   const tracks = local.library.filter(({ shared, track }) => shared && (track.youtubeId || track.spotifyId)).slice(0, MAX_SHARED_TRACKS)
     .map((entry) => ({ track: toWireTrack(entry.track), rating: entryRating(entry) }));
-  const digestBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(tracks)));
-  const digest = [...new Uint8Array(digestBytes)].map((value) => value.toString(16).padStart(2, "0")).join("");
+  const digest = await trackDigest(JSON.stringify(tracks));
   let revision = local.publishRevision;
   if (revision?.digest !== digest) {
     revision = { digest, rev: Math.max(Date.now(), (revision?.rev ?? 0) + 1) };
@@ -264,6 +281,21 @@ async function publish(force = false): Promise<void> {
   if (!force && lastPublish === serialized) return;
   const response: { ok?: boolean } | undefined = await chrome.runtime.sendMessage(message);
   if (response?.ok) lastPublish = serialized;
+}
+
+async function publishFriends(force = false): Promise<void> {
+  const tracks = friendShare(local.library);
+  let revision = local.friendPublishRevision;
+  if (!tracks.length && !revision) return;
+  const digest = await trackDigest(JSON.stringify(tracks));
+  if (revision?.digest !== digest) {
+    revision = { digest, rev: Math.max(Date.now(), (revision?.rev ?? 0) + 1) };
+    await save({ friendPublishRevision: revision });
+  }
+  if (!force && lastFriendPublish === revision.rev) return;
+  const message: FriendOffscreenRequest = { target: "offscreen", type: "friend-publish", nodeId: local.nodeId!, rev: revision.rev, tracks };
+  const response: DashboardResult | undefined = await chrome.runtime.sendMessage(message);
+  if (response?.ok) lastFriendPublish = revision.rev;
 }
 
 async function initialize(): Promise<void> {
@@ -398,6 +430,7 @@ async function applyMetadata(
     updated.liked ||= duplicate.liked;
     updated.disliked ||= duplicate.disliked;
     updated.shared ||= duplicate.shared;
+    if (duplicate.friendHidden) updated.friendHidden = true;
     updated.plays += duplicate.plays;
     updated.skips += duplicate.skips;
     if (duplicate.lastPlayedAt !== undefined) {
@@ -523,10 +556,27 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   if (event.nodeId && event.nodeId !== local.nodeId) return;
   if (event.type === "offscreen-ready") {
     await publish(true);
+    await publishFriends(true);
     return;
   }
   if (event.type === "offscreen-identity") {
     if (typeof event.did === "string" && isEd25519DidKey(event.did) && event.did !== local.did) await save({ did: event.did });
+    return;
+  }
+  if (event.type === "friend-status") {
+    if (["starting", "ready", "error"].includes(event.status)) await save({ friendStatus: event.status });
+    return;
+  }
+  if (event.type === "friend-state") {
+    const previous = local.friendState;
+    const state = event.state;
+    if (JSON.stringify(previous) === JSON.stringify(state)) return;
+    const recommendationInput = (item: typeof state) => JSON.stringify({
+      friends: item.friends.map(({ did, name }) => ({ did, name })), libraries: item.libraries,
+    });
+    const recommendations = recommendationInput(previous) === recommendationInput(state)
+      ? local.recommendations : recommendationsWithFriends(local.library, Object.values(local.peers), state);
+    await save({ friendState: state, recommendations });
     return;
   }
   if (event.type === "ai-providers") {
@@ -1002,6 +1052,14 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
 }
 
 async function clearData(): Promise<void> {
+  if (!await findOffscreen()) {
+    await syncOffscreen();
+    if (!await findOffscreen()) throw new Error("フレンドの保存領域を開けませんでした。少し待ってからお試しください。");
+  }
+  const message: FriendOffscreenRequest = { target: "offscreen", type: "friend-clear", nodeId: local.nodeId! };
+  const result: DashboardResult | undefined = await chrome.runtime.sendMessage(message);
+  if (!result?.ok) throw new Error("フレンドのデータを消去できませんでした。少し待ってからお試しください。");
+  await chrome.offscreen.closeDocument();
   spotifyGeneration++;
   dataGeneration++;
   aiQueue.cancel();
@@ -1009,10 +1067,9 @@ async function clearData(): Promise<void> {
   metadataAttempts.clear();
   youtubeListening.clear();
   clearTimeout(recommendationTimer);
-  if (await findOffscreen()) await chrome.offscreen.closeDocument();
   nearby.clear();
   offscreenContext = undefined;
-  lastPublish = undefined;
+  resetPublish();
   await player.reset();
   await chrome.storage.local.clear();
   local = await readLocal();
@@ -1071,7 +1128,19 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
   }
 }
 
-async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashboardRequest>): Promise<void> {
+async function sendFriendCommand(command: FriendOffscreenCommand): Promise<FriendReply> {
+  const context = await findOffscreen();
+  if (!context || context.contextId !== offscreenContext?.contextId) await syncOffscreen();
+  const request: FriendOffscreenRequest = { target: "offscreen", type: "friend-command", nodeId: local.nodeId!, command };
+  const response: FriendReply | undefined = await chrome.runtime.sendMessage(request);
+  return response ?? { ok: false, error: "フレンド機能を準備しています。少し待ってからお試しください。" };
+}
+
+function friendDisplayName(): string {
+  return [...local.settings.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("") || defaultSettings.displayName;
+}
+
+async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashboardRequest>): Promise<void | FriendReply> {
   switch (message.type) {
     case "library-update": {
       const { patch, trackId } = message;
@@ -1083,6 +1152,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
           liked: disliked ? false : patch.liked ?? entry.liked,
           disliked,
           shared: patch.shared ?? entry.shared,
+          ...(typeof patch.friendHidden === "boolean" ? { friendHidden: patch.friendHidden } : {}),
           track: patch.tags ? { ...entry.track, tags: normalizeTags(patch.tags) } : entry.track,
         };
       });
@@ -1095,6 +1165,29 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
     case "play":
       await player.play(message.source, message.index, message.trackId);
       break;
+    case "friend-create-invite":
+      return sendFriendCommand({ type: "create", name: friendDisplayName() });
+    case "friend-preview-invite":
+      return sendFriendCommand({ type: "preview", inputId: message.inputId });
+    case "friend-request":
+      return sendFriendCommand({ type: "request", inputId: message.inputId, name: friendDisplayName() });
+    case "friend-revoke-invite":
+      return sendFriendCommand({ type: "revoke", id: message.id });
+    case "friend-approve":
+      return sendFriendCommand({ type: "approve", id: message.id });
+    case "friend-reject":
+      return sendFriendCommand({ type: "reject", id: message.id });
+    case "friend-remove":
+      return sendFriendCommand({ type: "remove", did: message.did });
+    case "friend-play": {
+      const state = local.friendState;
+      const track = state.friends.some(friend => friend.did === message.did)
+        ? state.libraries[message.did]?.tracks.find(item => item.track.id === message.trackId)?.track
+        : undefined;
+      if (!track) throw new Error("フレンドのプレイリストにその曲が見つかりません。");
+      await player.playFriendTrack(track);
+      break;
+    }
     case "settings-update":
       await updateSettings(message.settings);
       break;
@@ -1193,7 +1286,7 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
   const operation = request.type === "spotify-connect" || request.type === "spotify-import" ||
     request.type === "enrich" || request.type === "library-add"
     ? dashboardNetworkMessage(request) : run(() => dashboardMessage(request));
-  void operation.then(() => reply({ ok: true }), (error) => reply(errorResult(error)));
+  void operation.then(result => reply(result ?? { ok: true }), (error) => reply(errorResult(error)));
   return true;
 });
 

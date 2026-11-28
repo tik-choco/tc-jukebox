@@ -5,6 +5,7 @@ import { tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
+import { emptyFriendState } from "../src/shared/friends";
 import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, YoutubeInbound } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
@@ -182,7 +183,7 @@ it("never sends an AI request with AI disabled, including on an enrichment alarm
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
   await vi.advanceTimersByTimeAsync(100);
   expect(send).not.toHaveBeenCalled();
-  expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message.type)).toEqual(["publish"]);
+  expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message.type).filter(type => type !== "friend-publish")).toEqual(["publish"]);
   expect(data.library?.[0].aiCheckedAt).toBeUndefined();
 });
 
@@ -1181,6 +1182,15 @@ it("anonymizes cached and incoming peer names and cached recommendation reasons"
   expect(JSON.stringify(data.peers)).not.toContain("Ignored Name");
 });
 
+it("persists friend initialization errors and recovery for the dashboard", async () => {
+  const { chrome, data } = await startBackground();
+  const sender = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  chrome.runtime.onMessage.emit({ target: "background", type: "friend-status", status: "error" }, sender, () => {});
+  await vi.waitFor(() => expect(data.friendStatus).toBe("error"));
+  chrome.runtime.onMessage.emit({ target: "background", type: "friend-status", status: "ready" }, sender, () => {});
+  await vi.waitFor(() => expect(data.friendStatus).toBe("ready"));
+});
+
 it("stores only a validated public DID from the offscreen identity event", async () => {
   const identity = await createDidIdentity();
   const { chrome, data } = await startBackground();
@@ -1205,6 +1215,39 @@ it("removes a legacy persistent routing ID and publishes with a session token an
   expect(publish).not.toHaveProperty("name");
   expect(publish).not.toHaveProperty("did");
 });
+
+it("publishes friend visibility separately and keeps the GLOBAL payload anonymous", async () => {
+  const { did } = await createDidIdentity();
+  const { chrome, dashboard } = await startBackground({
+    did, library: [{ ...libraryEntry, shared: true, liked: true }],
+    settings: { ...defaultSettings, displayName: "テスト表示名" },
+  });
+  await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    type: "friend-publish", tracks: [expect.objectContaining({ liked: true, plays: 0 })],
+  })));
+  expect(await dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { friendHidden: true } })).toEqual({ ok: true });
+  await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "friend-publish", tracks: [] })));
+  const globalPublishes = chrome.runtime.sendMessage.mock.calls.map(([message]) => message).filter(message => message.type === "publish");
+  expect(globalPublishes).toHaveLength(1);
+  expect(globalPublishes[0].tracks).toHaveLength(1);
+  expect(JSON.stringify(globalPublishes)).not.toContain(did);
+  expect(JSON.stringify(globalPublishes)).not.toContain("テスト表示名");
+});
+
+it("plays a track from a saved friend library without adding it before playback", async () => {
+  const { did } = await createDidIdentity();
+  const state = emptyFriendState();
+  state.friends.push({ did, name: "テスト友人", addedAt: 1, online: false });
+  state.libraries[did] = { rev: 1, receivedAt: 1, tracks: [{ track: youtubeTrack, liked: true, plays: 2 }] };
+  const { chrome, data, dashboard } = await startBackground({ friendState: state });
+  const create = vi.fn().mockResolvedValue({ id: 17 });
+  Object.assign(chrome.tabs, { create });
+  expect(await dashboard({ type: "friend-play", did, trackId: youtubeTrack.id })).toEqual({ ok: true });
+  expect(create).toHaveBeenCalledWith({ url: `https://www.youtube.com/watch?v=${youtubeTrack.youtubeId}`, active: true });
+  expect(data.player).toEqual({ source: "friend", queue: [youtubeTrack], queueIndex: 0 });
+  expect(data.library ?? []).toHaveLength(0);
+});
+
 it("marks a cleared library migrated before a new sharing opt-out and worker restart", async () => {
   const first = await startBackground({ library: [libraryEntry] });
   expect(await first.dashboard({ type: "clear-data" })).toEqual({ ok: true });
