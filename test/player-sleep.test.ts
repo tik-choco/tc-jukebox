@@ -11,10 +11,10 @@ describe("全再生先のスリープタイマー", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-  async function setup(output: Output, repeat: "off" | "all" | "one") {
+  async function setup(output: Output, repeat: "off" | "all" | "one", trackCount = 2) {
     const session: Record<string, unknown> = {};
     const data: PlayerData = {
-      library: ["dummyVid001", "dummyVid002"].map((youtubeId, index) => ({
+      library: ["dummyVid001", "dummyVid002"].slice(0, trackCount).map((youtubeId, index) => ({
         track: output === "local"
           ? { id: `ai:${String(index + 1).repeat(64)}`, localAudioId: `ai:${String(index + 1).repeat(64)}`, title: youtubeId, artist: "ダミー", tags: [] }
           : { id: `yt:${youtubeId}`, youtubeId, title: youtubeId, artist: "ダミー", tags: [] },
@@ -89,6 +89,31 @@ describe("全再生先のスリープタイマー", () => {
     expect(data.player.queueIndex).toBe(0);
     expect(sent.some(message => message.cmd === "pause")).toBe(true);
     expect(await player.view(options)).toMatchObject({ playing: false });
+  });
+
+  function expectStopped(output: Output, sent: Record<string, unknown>[]) {
+    if (output === "tab") expect(chrome.tabs.remove).toHaveBeenCalledWith(7);
+    else expect(sent.at(-1)).toMatchObject(output === "local"
+      ? { type: "local-audio", cmd: "stop" } : { type: "embed-stop" });
+  }
+
+  it.each(["tab", "local"] as const)("%s で最後の曲を削除すると再生先を停止する", async output => {
+    const { player, sent } = await setup(output, "off", 1);
+    const { revision } = await player.queue({ type: "queue-state" });
+    await expect(player.queue({ type: "queue-remove", index: 0, revision })).resolves.toMatchObject({ queue: [], queueIndex: -1 });
+    expectStopped(output, sent);
+    expect(await player.view(options)).toMatchObject({ queueLength: 0, playing: false, position: 0 });
+  });
+
+  it.each(outputs)("%s でキューが空のときにタイマーが発火すると残存する出力を停止する", async output => {
+    const { player, timer, data, sent } = await setup(output, "off");
+    await timer.set(15);
+    data.player = { queue: [], queueIndex: -1, source: "library" };
+    vi.advanceTimersByTime(15 * 60_000);
+    await timer.alarm(SLEEP_ALARM);
+    expectStopped(output, sent);
+    expect(timer.view).toBeUndefined();
+    expect(await player.view(options)).toMatchObject({ queueLength: 0, playing: false, position: 0 });
   });
 
   it.each(outputs)("%s で手動の次曲操作は曲終了タイマーを消費しない", async output => {

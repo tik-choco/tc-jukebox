@@ -17,11 +17,12 @@ export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "sele
 export type RepeatMode = "off" | "all" | "one";
 export type QueueRequest =
   | { type: "queue-add"; tracks: Track[]; next?: boolean }
-  | { type: "queue-remove"; index: number }
-  | { type: "queue-move"; from: number; to: number }
-  | { type: "queue-clear" }
+  | { type: "queue-remove"; index: number; revision?: string }
+  | { type: "queue-select"; index: number; revision?: string }
+  | { type: "queue-move"; from: number; to: number; revision?: string }
+  | { type: "queue-clear"; revision?: string }
   | { type: "queue-state" };
-export type QueueResult = { ok: true; queue: Track[]; queueIndex: number } | Extract<DashboardResult, { ok: false }>;
+export type QueueResult = { ok: true; queue: Track[]; queueIndex: number; revision: string } | Extract<DashboardResult, { ok: false }>;
 export type OverlayVisibilityScope = "tab" | "site" | "all";
 
 export type OverlayVisibilityRequest =
@@ -39,6 +40,7 @@ export interface PlayerView {
   muted: boolean;
   queueIndex: number;
   queueLength: number;
+  queueRevision?: string;
   repeat?: RepeatMode;
   shuffled?: boolean;
   sourceName?: string;

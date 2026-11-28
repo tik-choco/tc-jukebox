@@ -94,4 +94,13 @@ describe("ローカル AI 曲の再生", () => {
     expect(data.player.queue.map(track => track.id)).toEqual([data.library[1].track.id]);
     expect(sent.at(-1)).toMatchObject({ cmd: "load", id: data.library[1].track.id });
   });
+  it("ライブラリから削除した曲がキューの最後なら音声を解放する", async () => {
+    const { track } = data.library[0];
+    await player.playLocalTrack(track);
+    await state();
+    await player.removeLocalTrack(track.id);
+    expect(sent.at(-1)).toMatchObject({ cmd: "stop" });
+    expect(data.player).toMatchObject({ queue: [], queueIndex: -1 });
+    expect(await player.view(viewOptions)).toMatchObject({ playing: false, position: 0 });
+  });
 });

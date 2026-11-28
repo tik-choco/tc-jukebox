@@ -17,18 +17,21 @@ export function openDashboardQueue() {
     const result: QueueResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "queue-state" });
     if (!active || request !== sequence) return;
     if (!result?.ok) throw new Error(result && !result.ok ? result.error : "キューを取得できませんでした。");
-    editor.update(result.queue, result.queueIndex);
+    editor.update(result.queue, result.queueIndex, result.revision);
   };
   const reload = () => { void load().catch(error => { if (active) status.textContent = error instanceof Error ? error.message : "キューを取得できませんでした。"; }); };
-  const send = async (request: QueueRequest | { type: "player-command"; cmd: "select"; value: number }) => {
+  const send = async (request: QueueRequest) => {
     status.textContent = "";
     try {
       const result = await chrome.runtime.sendMessage({ target: "background", ...request });
-      if (!result?.ok) throw new Error(result?.error ?? "キュー操作に失敗しました。");
+      if (!result?.ok) {
+        reload();
+        throw new Error(result?.error ?? "キュー操作に失敗しました。");
+      }
       await load();
     } catch (error) { if (active) status.textContent = error instanceof Error ? error.message : "キュー操作に失敗しました。"; }
   };
-  const editor = createQueueEditor({ command: (cmd, value) => { void send({ type: "player-command", cmd, value }); }, request: request => { void send(request); } });
+  const editor = createQueueEditor({ request: request => { void send(request); } });
   const close = document.createElement("button");
   close.type = "button";
   close.className = "text";

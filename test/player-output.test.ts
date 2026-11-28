@@ -60,6 +60,56 @@ describe("再生先の切り替え", () => {
     expect(messages.some(item => item.type === "embed-stop")).toBe(false);
     expect(data.library[0].skips).toBe(1);
   });
+  it("最後の曲を削除すると iframe を破棄し、停止応答後に空キューを保存する", async () => {
+    const iframeSrc = vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(() => {});
+    vi.stubGlobal("location", { origin: `chrome-extension://${"a".repeat(32)}` });
+    const container = document.body.appendChild(document.createElement("div"));
+    const player = createPanelEmbed(container, () => {});
+    const post = vi.spyOn(panel, "postMessage").mockImplementation((message: PanelOutbound) => {
+      messages.push(message);
+      if (message.type === "embed-load") {
+        player.load(message.generation, message.videoId, message.position, message.playing, message.volume, message.muted);
+      }
+    });
+    try {
+      data.library.splice(1);
+      await controller.panelReady(panel);
+      await controller.play("library");
+      const frame = container.querySelector("iframe")!;
+      vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+      await event(state());
+      const generation = session.playerGeneration as number;
+      const { revision } = await controller.queue({ type: "queue-state" });
+      const removing = controller.queue({ type: "queue-remove", index: 0, revision });
+      await vi.waitFor(() => expect(messages.at(-1)).toMatchObject({ type: "embed-stop", generation: generation + 1 }));
+      expect(await controller.view(options)).toMatchObject({ queueLength: 1, playing: true });
+      expect(session.playerGeneration).toBe(generation);
+      expect(container.querySelector("iframe")).not.toBeNull();
+
+      player.stop();
+      controller.panelStopped(panel, generation + 1);
+      expect(await removing).toMatchObject({ queue: [], queueIndex: -1 });
+      expect(container.querySelector("iframe")).toBeNull();
+      await controller.handleEmbed(panel, generation, state());
+      expect(await controller.view(options)).toMatchObject({ queueLength: 0, playing: false, position: 0 });
+    } finally {
+      player.dispose();
+      post.mockRestore();
+      iframeSrc.mockRestore();
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+  it("現在曲のないキューの消去でも読み込み済みの埋め込みを停止する", async () => {
+    await controller.panelReady(panel);
+    await controller.play("library");
+    await event(state());
+    data.player.queueIndex = -1;
+    const { revision } = await controller.queue({ type: "queue-state" });
+    await expect(controller.queue({ type: "queue-clear", revision })).resolves.toMatchObject({ queue: [], queueIndex: -1 });
+    expect(messages.at(-1)).toMatchObject({ type: "embed-stop" });
+    expect(await controller.view(options)).toMatchObject({ queueLength: 0, playing: false });
+  });
   it("埋め込みの変更を保存して反射送信せず、曲と再生先の切り替えに引き継ぐ", async () => {
     await controller.panelReady(panel);
     await controller.play("library");

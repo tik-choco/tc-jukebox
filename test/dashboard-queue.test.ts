@@ -15,7 +15,7 @@ beforeEach(() => {
   queue = [first, second];
   removeListener.mockReset();
   sendMessage.mockReset().mockImplementation(async message => {
-    if (message.type === "queue-state") return { ok: true, queue, queueIndex: 0 };
+    if (message.type === "queue-state") return { ok: true, queue, queueIndex: 0, revision: "revision-1" };
     if (message.type === "queue-remove") queue.splice(message.index, 1);
     return { ok: true };
   });
@@ -55,11 +55,11 @@ it("opens an accessible queue, preserves external titles as text, updates and re
 it("forwards queue selection, movement and removal to background", async () => {
   openDashboardQueue(); await settled();
   button("ダミー二 を再生").click(); await settled();
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd: "select", value: 1 });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-select", index: 1, revision: "revision-1" });
   button("ダミー二 を上へ").click(); await settled();
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-move", from: 1, to: 0 });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-move", from: 1, to: 0, revision: "revision-1" });
   button("ダミー二 をキューから削除").click(); await settled();
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-remove", index: 1 });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-remove", index: 1, revision: "revision-1" });
   expect(document.querySelectorAll(".queue li")).toHaveLength(1);
 });
 
@@ -69,4 +69,14 @@ it("reports a rejected operation and keeps the queue available", async () => {
   button("ダミー二 をキューから削除").click(); await settled();
   expect(document.querySelector('[role="alert"]')?.textContent).toBe("テスト拒否");
   expect(document.querySelectorAll(".queue li")).toHaveLength(2);
+});
+
+it("fetches the latest queue after a stale operation is rejected", async () => {
+  openDashboardQueue(); await settled();
+  queue = [second];
+  sendMessage.mockResolvedValueOnce({ ok: false, error: "キューの操作が不正です。" });
+  button("ダミー二 をキューから削除").click(); await settled();
+  expect(document.querySelectorAll(".queue li")).toHaveLength(1);
+  expect(document.querySelector(".queue")?.textContent).toContain(second.title);
+  expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "queue-state" });
 });

@@ -156,6 +156,7 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
       patch = { ...patch, overlayVisibilityTokens: {} };
     }
   }
+  const queueBeforeReconcile = (patch.player ?? local.player).queue;
   if (patch.playlists) {
     const current = patch.player ?? local.player;
     const next = reconcilePlaylistQueue(current, local.playlists, patch.playlists, patch.library ?? previousLibrary);
@@ -166,6 +167,7 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
     const next = reconcileSmartQueue(current, local.smartPlaylistsV1 ?? emptySmartPlaylists(), patch.smartPlaylistsV1, patch.library ?? previousLibrary);
     if (next !== current) patch = { ...patch, player: next };
   }
+  if (queueBeforeReconcile.length && patch.player?.queue.length === 0) await player.stopEmptyQueue();
   await writeLocal(patch);
   local = { ...local, ...patch };
   if (patch.aiSongs && local.consent?.global === "share") await publishGlobalAiChanges();
@@ -394,7 +396,10 @@ function connectPanel(port: chrome.runtime.Port): void {
           break;
         case "panel-hidden": await player.panelHidden(port); break;
         case "panel-event": await player.handleEmbed(port, message.generation, message.event); break;
-        case "panel-command": await player.command(message.cmd, message.value); break;
+        case "panel-command":
+          if (message.cmd === "select") throw new Error("キューの操作が不正です。");
+          await player.command(message.cmd, message.value);
+          break;
         case "sleep-timer": await sleepTimer.set(message.value); break;
       }
     }).catch(error => postPanel(port, { type: "panel-result", ...errorResult(error) }));
@@ -1775,7 +1780,7 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
     case "consent-update":
       return updateConsent(message);
     case "player-command":
-      if (["toggle", "next", "prev", "like", "volume", "mute", "repeat", "shuffle", "seek", "select"].includes(message.cmd)) return player.command(message.cmd, message.value);
+      if (["toggle", "next", "prev", "like", "volume", "mute", "repeat", "shuffle", "seek"].includes(message.cmd)) return player.command(message.cmd, message.value);
       break;
     case "play":
       if (message.source === "mix") return player.play("mix", undefined, undefined, undefined, origin);
@@ -1945,9 +1950,13 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
-  if (["queue-add", "queue-remove", "queue-move", "queue-clear", "queue-state"].includes(message.type)) {
+  if (["queue-add", "queue-remove", "queue-move", "queue-clear", "queue-state", "queue-select"].includes(message.type)) {
     if (page !== dashboardUrl && page !== panelUrl) return;
-    void run(() => player.queue(message as import("../shared/messages").QueueRequest)).then(
+    const request = message as import("../shared/messages").QueueRequest;
+    const operation = request.type === "queue-select" && page === dashboardUrl
+      ? runPlayback({}, sender, origin => player.queue(request, origin))
+      : run(() => player.queue(request));
+    void operation.then(
       result => reply(result), error => reply(errorResult(error)),
     );
     return true;

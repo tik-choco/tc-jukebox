@@ -37,7 +37,7 @@ export function shuffleQueue(player: PlayerState, enabled: boolean): PlayerState
     ...(enabled ? { queueOrder: entries.map(item => item.rank) } : {}) };
 }
 
-export function mutateQueue(player: PlayerState, request: Exclude<QueueRequest, { type: "queue-clear" | "queue-state" }> | { type: "queue-clear" }): PlayerState {
+export function mutateQueue(player: PlayerState, request: Exclude<QueueRequest, { type: "queue-clear" | "queue-state" | "queue-select" }> | { type: "queue-clear" }): PlayerState {
   const queue = [...player.queue];
   let queueIndex = player.queueIndex;
   let order = ranks(player);

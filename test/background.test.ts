@@ -263,6 +263,19 @@ it("validates queue messages at the background boundary and returns the authorit
   expect(data.player?.queue).toEqual([...push.tracks]);
 });
 
+it("serializes edits from two screens and rejects the stale position before it removes a different track", async () => {
+  const { dashboard, data } = await startBackground();
+  const tracks = [1, 2, 3].map(index => ({ ...youtubeTrack, id: `yt:dummyVid00${index}`, youtubeId: `dummyVid00${index}`, title: `曲${index}` }));
+  const added = await dashboard({ type: "queue-add", tracks }) as unknown as { revision: string };
+  const [first, stale] = await Promise.all([
+    dashboard({ type: "queue-remove", index: 0, revision: added.revision }),
+    dashboard({ type: "queue-remove", index: 1, revision: added.revision }),
+  ]);
+  expect(first).toMatchObject({ ok: true });
+  expect(stale).toMatchObject({ ok: false });
+  expect(data.player?.queue).toEqual(tracks.slice(1));
+});
+
 it("serves the dashboard's player state and applies existing transport and volume commands", async () => {
   const second = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Second track" };
   const { chrome } = await startBackground({
@@ -593,6 +606,26 @@ it("advances on YouTube end after deleting the current playlist track and an ear
 
   await vi.waitFor(() => expect(data.player).toMatchObject({ queue: [preceding, successor], queueIndex: 1 }));
   expect(update).toHaveBeenCalledWith(101, expect.objectContaining({ url: expect.stringContaining(successor.youtubeId) }));
+});
+
+it.each([false, true])("closes the playback tab when a retained playlist leaves an empty queue (earlier track: %s)", async earlier => {
+  const { chrome, data, dashboard, popup, youtubeTab } = await startBackground();
+  const [first, current] = playlistTracks;
+  await dashboard({ type: "playlist-create", name: "最後の曲", tracks: earlier ? [first, current] : [current] });
+  const [id] = Object.keys(data.playlists!.items);
+  await dashboard({ type: "play", source: `playlist:${id}`, index: earlier ? 1 : 0 });
+  const youtube = youtubeTab(101);
+  youtube({ type: "yt-state", videoId: current.youtubeId, currentTime: 10, duration: 60, paused: false, ended: false });
+  await dashboard({ type: "playlist-remove", id, index: earlier ? 1 : 0 });
+  youtube({ type: "yt-ended", videoId: current.youtubeId });
+  if (earlier) {
+    expect(await popup({ type: "popup-state" })).toMatchObject({ state: { queueIndex: -1, queueLength: 1 } });
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    await dashboard({ type: "playlist-remove", id, index: 0 });
+  }
+  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { queueLength: 0, playing: false, playerTabOpen: false } });
+  expect(data.player?.queue).toEqual([]);
+  expect(chrome.tabs.remove).toHaveBeenCalledWith(101);
 });
 
 it("keeps surviving shuffled tracks in queue order and adopts an explicitly edited order", async () => {

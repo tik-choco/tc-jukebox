@@ -1,7 +1,7 @@
 import type { Track } from "../core/types";
 import type { QueueRequest } from "./messages";
 
-export function createQueueEditor(options: { command: (cmd: "select", value: number) => void; request: (request: QueueRequest) => void }) {
+export function createQueueEditor(options: { request: (request: QueueRequest) => void }) {
   const element = document.createElement("section");
   element.className = "queue-editor";
   element.setAttribute("aria-label", "再生キュー");
@@ -10,15 +10,17 @@ export function createQueueEditor(options: { command: (cmd: "select", value: num
   clear.type = "button";
   clear.className = "text";
   clear.textContent = "現在の曲を残して消去";
-  clear.addEventListener("click", () => options.request({ type: "queue-clear" }));
+  clear.addEventListener("click", () => options.request({ type: "queue-clear", revision }));
   const list = document.createElement("ol");
   list.className = "queue";
   element.append(heading, clear, list);
   let signature = "";
+  let revision: string | undefined;
   let dragging: number | undefined;
   let movedFocus: number | undefined;
-  function update(tracks: Track[], queueIndex: number) {
-    const nextSignature = JSON.stringify([tracks, queueIndex]);
+  function update(tracks: Track[], queueIndex: number, nextRevision?: string) {
+    revision = nextRevision;
+    const nextSignature = JSON.stringify([tracks, queueIndex, revision]);
     if (nextSignature === signature) return;
     signature = nextSignature;
     dragging = undefined;
@@ -33,7 +35,7 @@ export function createQueueEditor(options: { command: (cmd: "select", value: num
       row.draggable = true;
       row.addEventListener("dragstart", event => { dragging = index; event.dataTransfer?.setData("text/plain", String(index)); });
       row.addEventListener("dragover", event => { if (dragging !== undefined) event.preventDefault(); });
-      row.addEventListener("drop", event => { event.preventDefault(); if (dragging !== undefined && dragging !== index) options.request({ type: "queue-move", from: dragging, to: index }); dragging = undefined; });
+      row.addEventListener("drop", event => { event.preventDefault(); if (dragging !== undefined && dragging !== index) options.request({ type: "queue-move", from: dragging, to: index, revision: nextRevision }); dragging = undefined; });
       row.addEventListener("dragend", () => { dragging = undefined; });
       const button = (text: string, action: string, label: string, run: () => void) => {
         const node = document.createElement("button");
@@ -47,12 +49,12 @@ export function createQueueEditor(options: { command: (cmd: "select", value: num
         row.append(node);
         return node;
       };
-      const select = button(`${track.title} — ${track.artist}`, "select", `${track.title} を再生`, () => options.command("select", index));
+      const select = button(`${track.title} — ${track.artist}`, "select", `${track.title} を再生`, () => options.request({ type: "queue-select", index, revision: nextRevision }));
       select.setAttribute("aria-current", String(index === queueIndex));
-      const move = (to: number) => { movedFocus = to; options.request({ type: "queue-move", from: index, to }); };
+      const move = (to: number) => { movedFocus = to; options.request({ type: "queue-move", from: index, to, revision: nextRevision }); };
       button("↑", "up", `${track.title} を上へ`, () => move(index - 1)).disabled = index === 0;
       button("↓", "down", `${track.title} を下へ`, () => move(index + 1)).disabled = index === tracks.length - 1;
-      button("×", "remove", `${track.title} をキューから削除`, () => options.request({ type: "queue-remove", index }));
+      button("×", "remove", `${track.title} をキューから削除`, () => options.request({ type: "queue-remove", index, revision: nextRevision }));
       return row;
     }));
     if (focusIndex !== undefined && focusAction) {

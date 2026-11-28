@@ -1,8 +1,8 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import { trackKeys } from "../core/recommender";
-import type { PlaySource, PlayerCommand, PlayerView, QueueRequest, YoutubeCommand, YoutubeInbound, YoutubeState } from "../shared/messages";
+import type { PlaySource, PlayerCommand, PlayerView, QueueRequest, QueueResult, YoutubeCommand, YoutubeInbound, YoutubeState } from "../shared/messages";
 import type { PlaylistStore } from "../shared/playlists";
-import type { LocalData, Settings } from "../shared/storage";
+import type { LocalData, PlayerState, Settings } from "../shared/storage";
 import { isVolume, VOLUME_STEP } from "../shared/volume";
 import type { EmbedEvent } from "../shared/yt-embed";
 import { createEmbedOutput } from "./embed-output";
@@ -114,7 +114,27 @@ export interface PlayerDependencies {
   onEnded?(): Promise<boolean>;
 }
 
-export function createPlayerController(dependencies: PlayerDependencies) {
+export function createPlayerController(initialDependencies: PlayerDependencies) {
+  let queueRevision = crypto.randomUUID();
+  let queueSnapshot: string | undefined;
+  const snapshot = (player: PlayerData["player"]) => JSON.stringify(player);
+  const dependencies: PlayerDependencies = {
+    ...initialDependencies,
+    async getData() {
+      const data = await initialDependencies.getData();
+      const current = snapshot(data.player);
+      if (queueSnapshot !== undefined && queueSnapshot !== current) queueRevision = crypto.randomUUID();
+      queueSnapshot = current;
+      return data;
+    },
+    async save(patch) {
+      await initialDependencies.save(patch);
+      if (patch.player) {
+        queueRevision = crypto.randomUUID();
+        queueSnapshot = snapshot(patch.player);
+      }
+    },
+  };
   let tabId: number | undefined;
   let playback: PlaybackStatus = { playing: false, position: 0, duration: 0, needsGesture: false };
   let resolvingTrackId: string | undefined;
@@ -230,6 +250,35 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     port?.disconnect?.();
     tabId = undefined;
   }
+  async function stopQueuePlayback() {
+    await tabStart.finish();
+    const token = generation + 1;
+    await embed.stop(token);
+    await stopTab();
+    if (output === "local") {
+      try { await localCommand({ target: "offscreen", type: "local-audio", generation: token, cmd: "stop" }); }
+      catch (error) {
+        const contexts = await chrome.runtime.getContexts?.({ contextTypes: ["OFFSCREEN_DOCUMENT"],
+          documentUrls: [chrome.runtime.getURL("offscreen.html")] });
+        if (contexts?.length !== 0) throw error;
+      }
+    }
+    generation = token;
+    clearTimeout(resolveTimer);
+    pendingSeek = undefined;
+    resolvingTrackId = undefined;
+    playbackVideoId = undefined;
+    resolveDeadline = 0;
+    wantsPlay = false;
+    awaitingPlayback = false;
+    loadedTrack = false;
+    playback = { playing: false, position: 0, duration: 0, needsGesture: false };
+  }
+  async function stopEmptyQueue(player?: PlayerState) {
+    await stopQueuePlayback();
+    try { if (player) await dependencies.save({ player }); }
+    finally { await persistSession(); }
+  }
   async function resolveTrack(track: Track, data: PlayerData): Promise<Track> {
     let videoId: string | undefined;
     try { videoId = await dependencies.resolveVideo?.(track); } catch { /* Continue with tab search. */ }
@@ -245,6 +294,9 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     const requestedAt = Date.now();
     await tabStart.finish();
     if (options.origin) tabOrigin = options.origin;
+    const data = await dependencies.getData();
+    let track = data.player.queue[data.player.queueIndex];
+    if (!track) return stopEmptyQueue();
     const keepCompletion = options.playing === false && completedGeneration === generation;
     const token = ++generation;
     if (keepCompletion) completedGeneration = token;
@@ -258,17 +310,14 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     clearTimeout(resolveTimer);
     resolvingTrackId = undefined;
     resolveDeadline = 0;
-    const data = await dependencies.getData();
-    let track = data.player.queue[data.player.queueIndex];
-    loadedTrack = Boolean(track);
-    if (track && !track.localAudioId && !track.youtubeId && embed.available && !options.forceTab) track = await resolveTrack(track, data);
+    loadedTrack = true;
+    if (!track.localAudioId && !track.youtubeId && embed.available && !options.forceTab) track = await resolveTrack(track, data);
     if (token !== generation) return;
-    playbackVideoId = track?.youtubeId;
-    playback = { playing: false, position: options.position ?? 0, duration: track?.durationSec ?? 0, needsGesture: false };
-    wantsPlay = Boolean(track) && options.playing !== false;
+    playbackVideoId = track.youtubeId;
+    playback = { playing: false, position: options.position ?? 0, duration: track.durationSec ?? 0, needsGesture: false };
+    wantsPlay = options.playing !== false;
     awaitingPlayback = wantsPlay;
     if (output === "local") await localCommand({ target: "offscreen", type: "local-audio", generation: token, cmd: "stop" }).catch(() => {});
-    if (!track) { await persistSession(); return; }
     if (track.localAudioId) {
       await embed.stop(token);
       await stopTab();
@@ -350,9 +399,12 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   async function next(countSkip = true) {
     if (countSkip) await record(false);
     const data = await dependencies.getData();
+    if (!data.player.queue.length) return stopEmptyQueue();
     const nextIndex = data.player.queueIndex + 1 >= data.player.queue.length && data.settings.repeat === "all"
       ? 0 : data.player.queueIndex + 1;
     if (nextIndex >= data.player.queue.length) {
+      const remaining = data.player.playlistRetained && selectQueueIndex(data.player, nextIndex);
+      if (remaining && !remaining.queue.length) return stopEmptyQueue({ ...remaining, queueIndex: -1 });
       await tabStart.finish();
       clearTimeout(resolveTimer);
       resolvingTrackId = undefined;
@@ -362,8 +414,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       wantsPlay = false;
       awaitingPlayback = false;
       await sendCommand("pause");
-      if (data.player.playlistRetained) {
-        const remaining = selectQueueIndex(data.player, nextIndex);
+      if (remaining) {
         await dependencies.save({ player: { ...remaining, queueIndex: -1 } });
         playback = { playing: false, position: 0, duration: 0, needsGesture: false };
       }
@@ -583,6 +634,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         scheduleResolveTimeout();
       }
       await tabStart.initialize(tabId, currentTabId);
+      if (!data.player.queue.length && (tabId !== undefined || output === "local")) return stopEmptyQueue();
       if (output === "local") await navigate({ position: playback.position, playing: !expired && session.playerWantsPlay === true }).catch(() => {});
     },
     async connectYoutube(port: chrome.runtime.Port) {
@@ -668,7 +720,9 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       if (queue.length === data.player.queue.length) return;
       const remainingIndex = data.player.queueIndex - before;
       const queueIndex = remainingIndex >= 0 && remainingIndex < queue.length ? remainingIndex : -1;
-      await dependencies.save({ player: { ...nextPlayer, queue, queueIndex } });
+      const player = { ...nextPlayer, queueIndex };
+      if (!queue.length) return stopEmptyQueue(player);
+      await dependencies.save({ player });
       if (current?.localAudioId === id) await navigate({ playing: playback.playing || wantsPlay }).catch(() => {});
     },
     async command(cmd: PlayerCommand, value?: number, origin?: PlaybackOrigin) {
@@ -760,7 +814,9 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await sendCommand(wantsPlay ? "play" : "pause");
       await persistSession();
     },
+    stopEmptyQueue,
     async pause() {
+      if (!preview.current && !(await dependencies.getData()).player.queue.length) return stopEmptyQueue();
       await tabStart.finish();
       clearTimeout(resolveTimer);
       resolvingTrackId = undefined;
@@ -787,9 +843,14 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       else await sendCommand("pause");
       await persistSession();
     },
-    async queue(request: QueueRequest) {
+    async queue(request: QueueRequest, origin?: PlaybackOrigin): Promise<Extract<QueueResult, { ok: true }>> {
       const data = await dependencies.getData();
-      if (request.type === "queue-state") return { ok: true as const, queue: data.player.queue, queueIndex: data.player.queueIndex };
+      if (request.type === "queue-state") return { ok: true as const, queue: data.player.queue, queueIndex: data.player.queueIndex, revision: queueRevision };
+      if (request.type !== "queue-add" && request.revision !== queueRevision) throw new Error("キューの操作が不正です。");
+      if (request.type === "queue-select") {
+        await this.command("select", request.index, origin);
+        return this.queue({ type: "queue-state" });
+      }
       let player = mutateQueue(data.player, request);
       if (request.type === "queue-add") {
         for (const track of request.tracks) {
@@ -800,13 +861,16 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         }
       }
       if (data.settings.shuffled && !player.queueOrder) player = { ...player, queueOrder: player.queue.map((_, index) => index) };
-      await dependencies.save({ player });
-      if (request.type === "queue-remove" && request.index === data.player.queueIndex && !preview.current
-        && loadedTrack && (tabId !== undefined || output === "local" || embed.available)) {
-        await navigate({ playing: playback.playing || wantsPlay });
+      if (!player.queue.length) await stopEmptyQueue(player);
+      else {
+        await dependencies.save({ player });
+        if (request.type === "queue-remove" && request.index === data.player.queueIndex && !preview.current
+          && loadedTrack && (tabId !== undefined || output === "local" || embed.available)) {
+          await navigate({ playing: playback.playing || wantsPlay });
+        }
       }
       dependencies.changed();
-      return { ok: true as const, queue: player.queue, queueIndex: player.queueIndex };
+      return { ok: true as const, queue: player.queue, queueIndex: player.queueIndex, revision: queueRevision };
     },
     async adjustVolume(direction: 1 | -1) {
       const { settings } = await dependencies.getData();
@@ -883,23 +947,9 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     },
     async reset() {
       await preview.stop();
-      await tabStart.finish();
+      await stopQueuePlayback();
       metadata.clear();
-      clearTimeout(resolveTimer);
-      ++generation;
-      pendingSeek = undefined;
-      await sendCommand("pause");
-      await embed.stop(generation);
-      if (output === "local") await localCommand({ target: "offscreen", type: "local-audio", generation, cmd: "stop" }).catch(() => {});
-      await stopTab();
       tabOrigin = undefined;
-      resolvingTrackId = undefined;
-      playbackVideoId = undefined;
-      resolveDeadline = 0;
-      wantsPlay = false;
-      awaitingPlayback = false;
-      playback = { playing: false, position: 0, duration: 0, needsGesture: false };
-      loadedTrack = false;
       await persistSession();
     },
     async view(options: { peers: Record<string, PeerState>; onlinePeerIds: ReadonlySet<string>; network: PlayerView["network"]; overlayEnabled?: boolean }) {
@@ -910,7 +960,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       const previewState = viewing && { current: undefined, preview: { ...viewing.state }, playing: viewing.state.playing,
         position: viewing.state.position, duration: viewing.state.duration, needsGesture: viewing.needsGesture,
         sourceName: undefined, playlistSource: undefined };
-      return { ...state, ...previewState, output: viewing ? "local" as const : output, panelOpen: embed.available, playerTabOpen: tabId !== undefined, playbackTarget: data.settings.playbackTarget };
+      return { ...state, ...previewState, queueRevision, output: viewing ? "local" as const : output, panelOpen: embed.available, playerTabOpen: tabId !== undefined, playbackTarget: data.settings.playbackTarget };
     },
   };
 }

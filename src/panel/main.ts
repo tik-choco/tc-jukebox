@@ -63,9 +63,13 @@ seek.value = "0";
 seek.disabled = true;
 seek.setAttribute("aria-label", "再生位置");
 const time = element("p", "0:00 / 0:00");
-const queueEditor = createQueueEditor({ command, request: request => {
-  void chrome.runtime.sendMessage({ target: "background", ...request }).then(reply => {
-    if (!reply?.ok) status.textContent = reply?.error ?? "キューを更新できませんでした。";
+const queueEditor = createQueueEditor({ request: request => {
+  void chrome.runtime.sendMessage({ target: "background", ...request }).then(async reply => {
+    if (!reply?.ok) {
+      status.textContent = reply?.error ?? "キューを更新できませんでした。";
+      const latest = await chrome.runtime.sendMessage({ target: "background", type: "queue-state" });
+      if (latest?.ok) queueEditor.update(latest.queue, latest.queueIndex, latest.revision);
+    }
   }).catch(() => { status.textContent = "キューを更新できませんでした。"; });
 } });
 const queue = queueEditor.element;
@@ -211,7 +215,7 @@ function receive(message: PanelOutbound) {
       : state.output === "tab" && state.current ? "再生先は YouTube タブです。" : "";
     queue.hidden = !!preview;
     queue.querySelector<HTMLElement>(".queue")!.hidden = !!preview;
-    queueEditor.update(message.queue, state.queueIndex);
+    queueEditor.update(message.queue, state.queueIndex, state.queueRevision);
   }
 }
 function connect() {

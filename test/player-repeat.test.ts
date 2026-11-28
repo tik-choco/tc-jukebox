@@ -84,7 +84,7 @@ describe("各再生先のリピートと曲末タイマー", () => {
   });
   it("キューの追加と未再生の選択曲の削除では出力を開始しない", async () => {
     await player.queue({ type: "queue-add", tracks: data.library.map(entry => entry.track) });
-    await player.queue({ type: "queue-remove", index: 0 });
+    await player.queue({ type: "queue-remove", index: 0, revision: (await player.queue({ type: "queue-state" })).revision });
     expect(chrome.tabs.create).not.toHaveBeenCalled();
     expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
     expect(data.player.queue[0].title).toBe("曲1");
