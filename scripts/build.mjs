@@ -26,6 +26,7 @@ const bundles = [
     offscreen: "src/offscreen/offscreen.ts",
     dashboard: "src/dashboard/main.tsx",
     player: "src/panel/main.ts",
+    "embed-frame": "src/embed-frame/main.ts",
   } },
   { ...base, format: "iife", entryPoints: {
     overlay: "src/content/overlay.ts",
@@ -75,7 +76,11 @@ async function validateDist() {
       manifest.content_security_policy?.extension_pages !== expectedCsp) {
     throw new Error("Manifest V3 の設定を確認してください。");
   }
-  const pages = [manifest.options_page, manifest.side_panel.default_path, "offscreen.html"];
+  const overlayResources = manifest.web_accessible_resources?.find(item => item.resources?.includes("embed-frame.html"));
+  if (!overlayResources?.use_dynamic_url || !overlayResources.matches?.includes("<all_urls>") || manifest.permissions.includes("tabs")) {
+    throw new Error("ページ内プレーヤーの公開設定を確認してください。");
+  }
+  const pages = [manifest.options_page, manifest.side_panel.default_path, "offscreen.html", "embed-frame.html"];
   const references = new Set([
     ...pages,
     manifest.background.service_worker,

@@ -31,6 +31,9 @@
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "options_page": "dashboard.html",
   "side_panel": { "default_path": "player.html" },
+  "web_accessible_resources": [
+    { "resources": ["embed-frame.html"], "matches": ["<all_urls>"], "use_dynamic_url": true }
+  ],
   "content_scripts": [
     { "matches": ["<all_urls>"], "js": ["overlay.js"], "all_frames": false, "run_at": "document_idle" },
     { "matches": ["https://www.youtube.com/*"], "js": ["youtube.js"], "all_frames": false, "run_at": "document_idle" },

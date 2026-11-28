@@ -203,6 +203,61 @@ it("calls sidePanel.open during the overlay click message and routes API failure
   expect(reply).toHaveBeenCalledTimes(2);
 });
 
+it("defaults to the side panel and only starts after its ready message", async () => {
+  const { chrome, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
+  const overlay = overlayTab();
+  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ inPagePlayback: "off" }));
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ type: "open-player-panel", play: true }, {
+    id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
+  }, reply);
+  expect(chrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 7 });
+  expect(reply).not.toHaveBeenCalled();
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+  const panel = {
+    name: "player-panel", sender: { id: "test", url: chrome.runtime.getURL("player.html") },
+    onMessage: event<[PanelInbound]>(), onDisconnect: event(), postMessage: vi.fn<(message: PanelOutbound) => void>(),
+  };
+  chrome.runtime.onConnect.emit(panel);
+  panel.onMessage.emit({ type: "panel-ready" });
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
+  expect(panel.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "embed-load", videoId: "dummyVid001", playing: true }));
+  expect(overlay.latestState()?.overlayPlayback).toBeUndefined();
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+});
+
+it.each(["API rejection", "no ready message"])("plays in a YouTube tab after %s", async (failure) => {
+  const { chrome } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
+  if (failure === "API rejection") chrome.sidePanel.open.mockRejectedValueOnce(new Error("panel unavailable"));
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ type: "open-player-panel", play: true }, {
+    id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
+  }, reply);
+  if (failure === "no ready message") await vi.advanceTimersByTimeAsync(2500);
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
+  expect(chrome.tabs.create).toHaveBeenCalledOnce();
+  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: true });
+});
+
+it("requires consent to start in-page playback and clears the selected frame when switched off", async () => {
+  const { chrome, data, dashboard, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
+  const overlay = overlayTab();
+  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ inPagePlayback: "off" }));
+  overlay.onMessage.emit({ type: "overlay-play" });
+  await dashboard({ type: "settings-update", settings: {} });
+  expect(overlay.latestState()?.overlayPlayback).toBeUndefined();
+  expect(data.settings?.inPagePlayback).toBe("off");
+  overlay.onMessage.emit({ type: "overlay-play", consent: true });
+  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ inPagePlayback: "on", overlayPlayback: { key: expect.any(String) } }));
+  expect(data.settings?.inPagePlayback).toBe("on");
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+  await dashboard({ type: "settings-update", settings: { inPagePlayback: "off" } });
+  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ inPagePlayback: "off", overlayPlayback: undefined }));
+  await dashboard({ type: "settings-update", settings: { inPagePlayback: "on" } });
+  expect(data.settings?.inPagePlayback).toBe("on");
+  expect(overlay.latestState()?.overlayPlayback).toBeUndefined();
+});
+
 const aiHttpSettings = { ...defaultSettings, ai: { ...defaultAiSettings, mode: "http" as const,
   baseUrl: "https://ai.example.invalid/v1", model: "dummy-model" } };
 

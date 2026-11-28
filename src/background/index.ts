@@ -120,6 +120,21 @@ const player = createPlayerController({
   resolveVideo: track => resolveYouTubeId(track.artist, track.title),
 });
 
+const panelReadyWaiters = new Set<() => void>();
+
+function waitForPlayerPanel(): Promise<void> {
+  if (player.panelAvailable) return Promise.resolve();
+  return new Promise(resolve => {
+    const ready = () => {
+      clearTimeout(timeout);
+      panelReadyWaiters.delete(ready);
+      resolve();
+    };
+    const timeout = setTimeout(ready, 2500);
+    panelReadyWaiters.add(ready);
+  });
+}
+
 const aiQueue = createAiQueue({
   run, save, getData: () => local, findCurrent: findCurrentEntry,
   getMetadataDeps: () => metadataDeps ??= metadataDependencies(),
@@ -179,7 +194,7 @@ async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<
     };
     const host = overlaySenderSite(port.sender);
     const siteHidden = host !== undefined && local.settings.overlayHiddenSites.includes(host);
-    postOverlay(port, { type: "state", state, siteHidden, overlayUi: local.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
+    postOverlay(port, { type: "state", state, siteHidden, inPagePlayback: local.settings.inPagePlayback, overlayUi: local.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, overlayPlayback: player.overlayState(tabId, port), page });
   }
 }
 
@@ -207,6 +222,7 @@ function connectPanel(port: chrome.runtime.Port): void {
           await ensureEmbedReferrer();
           if (!panels.has(port)) return;
           await player.panelReady(port);
+          for (const ready of panelReadyWaiters) ready();
           queueOverlayState();
           break;
         case "panel-hidden": await player.panelHidden(port); break;
@@ -991,8 +1007,42 @@ async function changeOverlayVisibility(port: chrome.runtime.Port, message: Overl
   }
 }
 
-async function overlayMessage(message: Exclude<OverlayInbound, OverlayAdd | OverlayVisibilityRequest>): Promise<void> {
+function canPlayInPage(port: chrome.runtime.Port): boolean {
+  const host = overlaySenderSite(port.sender);
+  return overlays.has(port) && host !== undefined && local.settings.overlayEnabled
+    && !local.settings.overlayHiddenSites.includes(host) && port.sender?.tab?.id !== player.tabId;
+}
+
+async function overlayMessage(port: chrome.runtime.Port, message: Exclude<OverlayInbound, OverlayAdd | OverlayVisibilityRequest>, observedAt: number): Promise<void> {
+  if (!overlays.has(port)) return;
+  const id = port.sender?.tab?.id;
   switch (message.type) {
+    case "overlay-play":
+      if (id !== undefined && canPlayInPage(port)) {
+        try {
+          if (local.settings.inPagePlayback === "off") {
+            if (message.consent !== true) return;
+            await save({ settings: { ...local.settings, inPagePlayback: "on" } });
+          }
+          await player.overlaySelect(id);
+        }
+        catch (error) { postOverlay(port, { type: "overlay-result", ...errorResult(error) }); }
+      }
+      break;
+    case "overlay-visibility":
+      if (typeof message.visible === "boolean") {
+        await player.overlayVisibility(port, message.visible, canPlayInPage(port) && local.settings.inPagePlayback === "on", observedAt);
+      }
+      break;
+    case "overlay-close":
+      if (id !== undefined) await player.overlayClose(id);
+      break;
+    case "overlay-pause":
+      if (id !== undefined) await player.overlayPause(id);
+      break;
+    case "overlay-unavailable":
+      if (id !== undefined && typeof message.key === "string") await player.overlayUnavailable(id, message.key);
+      break;
     case "cmd":
       await player.command(message.cmd, message.value);
       break;
@@ -1066,6 +1116,7 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
   for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground", "autoImport"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
+  if (patch.inPagePlayback === "off" || patch.inPagePlayback === "on") settings.inPagePlayback = patch.inPagePlayback;
   if (patch.ai !== undefined) {
     const ai = parseAiSettings(patch.ai);
     if (ai.mode === "http") await requireAiHost(ai.baseUrl);
@@ -1089,6 +1140,7 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
     updates.spotifyAuth = undefined;
   }
   await save(updates);
+  if (settings.inPagePlayback === "off") await player.overlayPlaybackDisabled();
   if (!settings.autoImport) youtubeListening.clear();
   enqueue(syncOffscreen);
   if (aiChanged && settings.ai.mode !== "none") aiQueue.schedule();
@@ -1299,7 +1351,13 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     // Invoke during delivery of the content script click, before awaiting anything.
     const open = windowId !== undefined && chrome.sidePanel?.open
       ? chrome.sidePanel.open({ windowId }) : Promise.reject();
-    void open.catch(() => run(() => openDashboard("#player-panel"))).then(
+    const operation = message.play === true
+      ? open.then(async () => {
+        await waitForPlayerPanel();
+        return run(() => player.startFromMiniPlayer(!player.panelAvailable));
+      }, () => run(() => player.startFromMiniPlayer(true)))
+      : open.catch(() => run(() => openDashboard("#player-panel")));
+    void operation.then(
       () => reply({ ok: true }), error => reply(errorResult(error)),
     );
     return true;
@@ -1355,18 +1413,42 @@ chrome.runtime.onConnect.addListener((port) => {
     connectPanel(port);
     return;
   }
+  if (port.name.startsWith("overlay-frame:")) {
+    port.onDisconnect.addListener(() => {
+      player.overlayFrameDisconnected(port);
+      enqueue(() => player.overlayFrameHidden(port));
+    });
+    port.onMessage.addListener((message: PanelInbound) => {
+      if (message.type === "panel-stopped") {
+        player.overlayFrameStopped(port, message.generation);
+        return;
+      }
+      enqueue(async () => {
+        if (message.type === "panel-ready") {
+          await ensureEmbedReferrer();
+          if (!await player.overlayFrameReady(port)) port.disconnect();
+        } else if (message.type === "panel-event") await player.handleEmbed(port, message.generation, message.event);
+      });
+    });
+    return;
+  }
   if (port.sender.frameId !== 0) return;
   const id = port.sender.tab?.id;
   if (id === undefined) return;
   if (port.name === "overlay") {
     overlays.add(port);
-    port.onDisconnect.addListener(() => overlays.delete(port));
+    port.onDisconnect.addListener(() => {
+      overlays.delete(port);
+      enqueue(() => player.overlayDisconnected(port));
+    });
     port.onMessage.addListener((message: OverlayInbound) => {
+      const observedAt = Date.now();
       if (message.type === "add-current" || message.type === "add-page" || message.type === "add-page-url") void addFromOverlay(port, message);
       else if (message.type === "overlay-hide" || message.type === "overlay-unhide") enqueue(() => changeOverlayVisibility(port, message));
-      else enqueue(() => overlayMessage(message));
+      else enqueue(() => overlayMessage(port, message, observedAt));
     });
     enqueue(async () => {
+      await player.overlayConnected(port);
       await prunePeers();
       await sendOverlayState([port]);
       await syncOffscreen();
