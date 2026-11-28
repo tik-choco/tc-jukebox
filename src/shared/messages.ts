@@ -27,11 +27,12 @@ export interface PlayerView {
   onlinePeers: number;
   network: NetworkStatus;
   needsGesture: boolean;
-  output?: "embed" | "tab";
+  output?: "embed" | "overlay" | "tab";
+  panelOpen?: boolean;
   overlayEnabled: boolean;
 }
 
-export type OpenPlayerPanel = { type: "open-player-panel" };
+export type OpenPlayerPanel = { type: "open-player-panel"; play?: boolean };
 
 export type PanelInbound =
   | { type: "panel-ready" | "panel-hidden" }
@@ -42,11 +43,15 @@ export type PanelInbound =
 export type PanelOutbound =
   | { type: "state"; state: PlayerView; queue: Track[] }
   | { type: "embed-load"; generation: number; videoId: string; position: number; playing?: boolean }
-  | { type: "embed-command"; generation: number; cmd: "play" | "pause" | "seek"; value?: number }
+  | { type: "embed-command"; generation: number; cmd: "play" | "pause" | "seek"; value?: number; allowHidden?: boolean }
   | { type: "embed-stop"; generation: number }
   | ({ type: "panel-result" } & DashboardResult);
 
 export type OverlayInbound =
+  | { type: "overlay-play"; consent?: boolean }
+  | { type: "overlay-close" | "overlay-pause" }
+  | { type: "overlay-visibility"; visible: boolean }
+  | { type: "overlay-unavailable"; key: string }
   | { type: "cmd"; cmd: PlayerCommand; value?: number }
   | { type: "open-dashboard" }
   | { type: "add-current" }
@@ -69,7 +74,9 @@ export interface OverlayState {
   type: "state";
   state: PlayerView;
   siteHidden: boolean;
+  inPagePlayback: Settings["inPagePlayback"];
   isPlayerTab?: boolean;
+  overlayPlayback?: { key: string; error?: boolean; ready?: boolean; wantsPlay?: boolean; playRequest?: number };
   overlayUi?: OverlayUi;
   page?: OverlayPage;
 }

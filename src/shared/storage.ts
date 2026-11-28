@@ -12,6 +12,7 @@ export interface Settings {
   shareByDefault: boolean;
   overlayEnabled: boolean;
   overlayHiddenSites: string[];
+  inPagePlayback: "off" | "on";
   openPlayerInForeground: boolean;
   autoImport: boolean;
   spotifyClientId: string;
@@ -67,6 +68,7 @@ export const defaultSettings: Settings = {
   shareByDefault: true,
   overlayEnabled: true,
   overlayHiddenSites: [],
+  inPagePlayback: "off",
   openPlayerInForeground: true,
   autoImport: true,
   spotifyClientId: "",
@@ -134,7 +136,12 @@ export async function readLocal(): Promise<LocalData> {
     mixTracks: stored.mixTracks ?? {},
     recommendations: hasLegacyNames || !stored.migrations?.anonShareV1
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
-    settings: { ...defaultSettings, ...stored.settings, overlayHiddenSites: readOverlayHiddenSites(stored.settings?.overlayHiddenSites), ai },
+    settings: {
+      ...defaultSettings, ...stored.settings,
+      overlayHiddenSites: readOverlayHiddenSites(stored.settings?.overlayHiddenSites),
+      inPagePlayback: stored.settings?.inPagePlayback === "on" ? "on" : "off",
+      ai,
+    },
     overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},
   };
 }

@@ -11,6 +11,7 @@ import { AiSettingsPanel } from "./ai-settings";
 import { FriendsPanel } from "./friends";
 import { MixesPanel } from "./mixes";
 import { emptyFriendState } from "../shared/friends";
+import { confirmInPagePlayback, inPagePlaybackExplanation } from "../shared/in-page-consent";
 import type { FriendReply } from "../shared/friends";
 import "./style.css";
 
@@ -188,7 +189,10 @@ function Empty({ children }: { children: preact.ComponentChildren }) { return <p
 function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pending, send }: { settings: Settings; did?: string; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState(settings);
   const [copyStatus, setCopyStatus] = useState("");
+  const consentHost = useRef<HTMLDivElement>(null);
+  const consentPending = useRef(false);
   useEffect(() => setDraft(settings), [settings.displayName, settings.shareByDefault, settings.autoImport, settings.overlayEnabled, settings.openPlayerInForeground, settings.spotifyClientId]);
+  useEffect(() => setDraft(previous => ({ ...previous, inPagePlayback: settings.inPagePlayback })), [settings.inPagePlayback]);
   const hiddenSites = settings.overlayHiddenSites;
   const focusHost = overlayFocus?.host;
   const focusGlobal = overlayFocus !== undefined && focusHost === undefined;
@@ -201,6 +205,18 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
   }, [overlayFocus, focusSite]);
   const redirect = chrome.identity.getRedirectURL("spotify");
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setDraft(previous => ({ ...previous, [key]: value }));
+  const setInPagePlayback = async (enabled: boolean) => {
+    if (consentPending.current) return;
+    consentPending.current = true;
+    try {
+      if (enabled) {
+        const host = consentHost.current;
+        if (!host || !await confirmInPagePlayback(host.shadowRoot ?? host.attachShadow({ mode: "open" }))) return;
+      }
+      const value = enabled ? "on" : "off";
+      if (await send({ type: "settings-update", settings: { inPagePlayback: value } })) set("inPagePlayback", value);
+    } finally { consentPending.current = false; }
+  };
   const save = () => {
     const { ai: _ai, overlayHiddenSites: _hiddenSites, ...basicSettings } = draft;
     return send({ type: "settings-update", settings: basicSettings });
@@ -211,6 +227,13 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
         <input type="checkbox" checked={draft.overlayEnabled} onChange={event => set("overlayEnabled", event.currentTarget.checked)} />
         ミニプレーヤーを表示する
       </label>
+      <label class="check"><input id="in-page-playback" type="checkbox" checked={draft.inPagePlayback === "on"} disabled={pending} onChange={event => {
+        const enabled = event.currentTarget.checked;
+        event.currentTarget.checked = draft.inPagePlayback === "on";
+        void setInPagePlayback(enabled);
+      }} />ページ内再生を有効にする</label>
+      <p class="description">{inPagePlaybackExplanation}</p>
+      <div ref={consentHost} />
       <label class="check"><input type="checkbox" checked={draft.openPlayerInForeground} onChange={event => set("openPlayerInForeground", event.currentTarget.checked)} />再生タブを前面で開く</label><button class="primary" disabled={pending}>設定を保存</button>
     </form>
     <section class="panel settings-panel" aria-labelledby="overlay-hidden-sites-heading">

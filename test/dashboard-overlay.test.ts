@@ -152,3 +152,30 @@ it("shows a shortened public DID and labels the friend name and anonymous sharin
   expect(container.textContent).toContain(`${data.did.slice(0, 18)}…${data.did.slice(-8)}`);
   expect(container.textContent).not.toContain(data.did);
 });
+
+it("requires Shadow DOM consent for enabling page playback and saves both toggle directions", async () => {
+  await mount();
+  // happy-dom の click() は isTrusted=false なので、利用者の本物のクリックとして扱う
+  vi.spyOn((await import("../src/shared/in-page-consent")).consentInput, "isTrusted").mockReturnValue(true);
+  const toggle = container.querySelector<HTMLInputElement>("#in-page-playback")!;
+  expect(toggle.checked).toBe(false);
+  expect(container.textContent).toContain("サイドパネルで再生すれば伝わりません。");
+  await act(async () => { toggle.click(); });
+  const consentRoot = [...container.querySelectorAll("div")].find(node => node.shadowRoot)?.shadowRoot;
+  expect(consentRoot?.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(toggle.checked).toBe(false);
+  expect(sendMessage.mock.calls.some(([message]) => message.settings?.inPagePlayback === "on")).toBe(false);
+  await act(async () => { consentRoot!.querySelector<HTMLButtonElement>("button")!.click(); });
+  expect(toggle.checked).toBe(false);
+  expect(sendMessage.mock.calls.some(([message]) => message.settings?.inPagePlayback === "on")).toBe(false);
+  await act(async () => { toggle.click(); });
+  await act(async () => { consentRoot!.querySelector<HTMLButtonElement>("button:last-child")!.click(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { inPagePlayback: "on" } });
+  expect(toggle.checked).toBe(true);
+  await act(async () => { toggle.click(); });
+  expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "settings-update", settings: { inPagePlayback: "off" } });
+  await act(async () => { await Promise.resolve(); });
+  expect(toggle.checked).toBe(false);
+  expect(consentRoot!.querySelector('[role="dialog"]')).toBeNull();
+});
