@@ -1,0 +1,158 @@
+import type { PanelInbound, PanelOutbound, PlayerCommand, PlayerView } from "../shared/messages";
+import { createPanelEmbed } from "./embed";
+import { guardPanelVisibility } from "./visibility";
+import "./style.css";
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+const app = document.getElementById("app")!;
+const heading = element("h1", "TC Jukebox");
+const video = element("div");
+video.className = "video";
+const sizeNotice = element("p", "サイドパネルを広げると再生できます");
+sizeNotice.className = "size-notice";
+sizeNotice.setAttribute("role", "status");
+sizeNotice.hidden = true;
+const details = element("div");
+details.className = "details";
+const title = element("h2", "曲を選んで再生してください");
+const artist = element("p");
+const status = element("p");
+status.className = "status";
+status.setAttribute("role", "status");
+const controls = element("div");
+controls.className = "controls";
+const seek = element("input");
+seek.type = "range";
+seek.min = "0";
+seek.step = "1";
+seek.max = "0";
+seek.value = "0";
+seek.setAttribute("aria-label", "再生位置");
+const time = element("p", "0:00 / 0:00");
+const queueHeading = element("h2", "再生キュー");
+const queue = element("ol");
+queue.className = "queue";
+details.append(heading, title, artist, controls, seek, time, status, queueHeading, queue);
+app.append(video, sizeNotice, details);
+let state: PlayerView | undefined;
+let queueSignature = "";
+let seeking = false;
+let generation = 0;
+let port: chrome.runtime.Port | undefined;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+function send(message: PanelInbound) {
+  try { port?.postMessage(message); } catch { disconnect(); }
+}
+const player = createPanelEmbed(video, (token, event) => {
+  embed.observe(event);
+  send({ type: "panel-event", generation: token, event });
+});
+const embed = guardPanelVisibility(video, sizeNotice, player, token => {
+  send({ type: "panel-event", generation: token, event: { type: "error", code: 5 } });
+});
+function command(cmd: PlayerCommand, value?: number) {
+  if (cmd === "toggle" && state?.output === "embed") embed.command(state.playing ? "pause" : "play");
+  send({ type: "panel-command", cmd, value });
+}
+function button(text: string, cmd: PlayerCommand) {
+  const node = element("button", text);
+  node.type = "button";
+  node.addEventListener("click", () => command(cmd));
+  controls.append(node);
+  return node;
+}
+const previous = button("前へ", "prev");
+const toggle = button("▶ 再生", "toggle");
+const next = button("次へ", "next");
+const like = button("♡ いいね", "like");
+const dashboard = element("button", "ライブラリを開く");
+dashboard.type = "button";
+dashboard.addEventListener("click", () => void chrome.runtime.openOptionsPage());
+controls.append(dashboard);
+seek.addEventListener("change", () => command("seek", Number(seek.value)));
+seek.addEventListener("pointerdown", () => { seeking = true; });
+seek.addEventListener("pointerup", () => { seeking = false; });
+seek.addEventListener("pointercancel", () => { seeking = false; });
+function clock(seconds: number) {
+  const value = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
+}
+function disconnect() {
+  port = undefined;
+  embed.stop();
+  status.textContent = chrome.runtime.id ? "再接続しています…" : "サイドパネルを開き直してください。";
+  for (const control of [previous, toggle, next, like, seek]) control.disabled = true;
+  clearTimeout(reconnectTimer);
+  if (chrome.runtime.id && !document.hidden) reconnectTimer = setTimeout(connect, 1_000);
+}
+function receive(message: PanelOutbound) {
+  if (message.type === "embed-stop") {
+    embed.stop();
+    send({ type: "panel-stopped", generation: message.generation });
+  } else if (message.type === "embed-load") {
+    if (document.hidden) { hidden(); return; }
+    generation = message.generation;
+    try { embed.load(generation, message.videoId, message.position, message.playing); }
+    catch { send({ type: "panel-event", generation, event: { type: "error", code: 5 } }); }
+  } else if (message.type === "embed-command") {
+    if (message.generation === generation) embed.command(message.cmd, message.value);
+  } else if (message.type === "panel-result") {
+    if (!message.ok) status.textContent = message.error;
+  } else if (message.type === "state") {
+    state = message.state;
+    title.textContent = state.current?.track.title ?? "曲を選んで再生してください";
+    artist.textContent = state.current?.track.artist ?? "";
+    toggle.textContent = state.playing ? "Ⅱ 一時停止" : "▶ 再生";
+    like.textContent = state.current?.liked ? "♥ いいね済み" : "♡ いいね";
+    like.setAttribute("aria-pressed", String(Boolean(state.current?.liked)));
+    for (const control of [previous, toggle, next, like]) control.disabled = false;
+    seek.max = String(state.duration);
+    if (!seeking) seek.value = String(state.position);
+    seek.disabled = !state.current || state.duration <= 0;
+    time.textContent = `${clock(state.position)} / ${clock(state.duration)}`;
+    status.textContent = state.needsGesture
+      ? state.output === "tab" ? "YouTube タブの動画をクリックしてください。" : "▶ 再生を押してください。"
+      : state.output === "tab" && state.current ? "再生先は YouTube タブです。" : "";
+    const signature = JSON.stringify([state.queueIndex, message.queue.map(track => [track.id, track.title, track.artist])]);
+    if (signature === queueSignature) return;
+    queueSignature = signature;
+    queue.replaceChildren(...message.queue.map((track, index) => {
+      const row = element("li");
+      const select = element("button", `${track.title} — ${track.artist}`);
+      select.type = "button";
+      select.setAttribute("aria-current", String(index === state?.queueIndex));
+      select.addEventListener("click", () => command("select", index));
+      row.append(select);
+      return row;
+    }));
+  }
+}
+function connect() {
+  if (port || document.hidden) return;
+  try {
+    const connection = chrome.runtime.connect({ name: "player-panel" });
+    port = connection;
+    connection.onMessage.addListener(message => { if (port === connection) receive(message); });
+    connection.onDisconnect.addListener(() => {
+      void chrome.runtime.lastError;
+      if (port === connection) disconnect();
+    });
+    send({ type: "panel-ready" });
+  } catch { disconnect(); }
+}
+function hidden() {
+  clearTimeout(reconnectTimer);
+  embed.stop();
+  send({ type: "panel-hidden" });
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hidden();
+  else if (port) send({ type: "panel-ready" });
+  else connect();
+});
+window.addEventListener("pagehide", hidden);
+connect();

@@ -1,0 +1,25 @@
+:root { color-scheme: dark; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #17171c; color: #f2f2f5; }
+body { margin: 0; }
+main { box-sizing: border-box; height: 100dvh; padding: 12px; display: flex; flex-direction: column; overflow: hidden; }
+h1 { flex: none; margin: 0; font-size: 18px; }
+h2 { margin: 14px 0 0; font-size: 17px; overflow-wrap: anywhere; }
+p { margin: 4px 0 12px; color: #bdbdc8; overflow-wrap: anywhere; }
+.video { flex: none; width: 100%; min-height: 200px; max-height: max(200px, calc(100dvh - 120px)); aspect-ratio: 16 / 9; background: #000; }
+.video.too-small { visibility: hidden; }
+.size-notice { position: fixed; inset: 12px 12px auto; z-index: 1; margin: 0; padding: 8px; background: #17171c; color: #f2f2f5; }
+.size-notice[hidden] { display: none; }
+iframe { display: block; border: 0; width: 100%; height: 100%; min-width: 200px; min-height: 200px; }
+.details { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+button { font: inherit; padding: 7px 10px; border: 1px solid #494954; border-radius: 8px; background: #30303a; color: inherit; cursor: pointer; }
+button:hover { background: #424251; }
+button:disabled { opacity: .5; cursor: default; }
+button[aria-pressed="true"] { color: #f6a5c6; border-color: #f6a5c6; }
+input[type="range"] { width: 100%; accent-color: #a89afa; }
+.queue { list-style: none; padding: 0; }
+.queue li { margin: 6px 0; }
+.queue button { text-align: left; width: 100%; overflow-wrap: anywhere; }
+.queue [aria-current="true"] { border-color: #a89afa; }
+.status { min-height: 1.5em; }
+@media (max-width: 223px) { main { padding-left: 0; padding-right: 0; } }
+@media (max-height: 223px) { main { padding-top: 0; padding-bottom: 0; } }
