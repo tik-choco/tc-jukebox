@@ -1422,7 +1422,7 @@ async function popupMessage(message: PopupRequest): Promise<PopupStateResult | v
       return updateSettings({ overlayEnabled, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled });
     }
     case "player-command":
-      if (["toggle", "next", "prev", "like"].includes(message.cmd)) return player.command(message.cmd);
+      if (["toggle", "next", "prev", "like", "volume", "mute"].includes(message.cmd)) return player.command(message.cmd, message.value);
       break;
     case "play":
       if (message.source === "mix") return player.play("mix");
@@ -1438,6 +1438,8 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
     case "playback-toggle": return player.command("toggle");
     case "playback-next": return player.command("next");
     case "playback-prev": return player.command("prev");
+    case "volume-up": return player.adjustVolume(1);
+    case "volume-down": return player.adjustVolume(-1);
     case "toggle-overlay": {
       const active = tab ?? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
       const id = active?.id;
@@ -1571,7 +1573,7 @@ chrome.runtime.onConnect.addListener((port) => {
     youtubePorts.set(id, port);
     port.onDisconnect.addListener(() => { if (youtubePorts.get(id) === port) youtubePorts.delete(id); });
     enqueue(async () => {
-      if (youtubePorts.get(id) === port) player.connectYoutube(port);
+      if (youtubePorts.get(id) === port) await player.connectYoutube(port);
     });
     port.onMessage.addListener((message: YoutubeInbound) => {
       const now = Date.now();

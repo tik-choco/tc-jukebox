@@ -33,7 +33,9 @@
     "playback-toggle": { "suggested_key": { "default": "Alt+Shift+P" }, "description": "再生・一時停止" },
     "playback-next": { "suggested_key": { "default": "Alt+Shift+Period" }, "description": "次の曲へ" },
     "playback-prev": { "suggested_key": { "default": "Alt+Shift+Comma" }, "description": "前の曲へ" },
-    "toggle-overlay": { "suggested_key": { "default": "Alt+Shift+M" }, "description": "このタブのミニプレーヤーを表示・非表示" }
+    "toggle-overlay": { "suggested_key": { "default": "Alt+Shift+M" }, "description": "このタブのミニプレーヤーを表示・非表示" },
+    "volume-up": { "description": "音量を 5 上げる" },
+    "volume-down": { "description": "音量を 5 下げる" }
   },
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "options_page": "dashboard.html",

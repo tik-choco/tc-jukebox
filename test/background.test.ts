@@ -1462,6 +1462,44 @@ it("rejects scoped popup toggles when the site is unknown or has changed", async
   expect(data.settings?.overlayHiddenSites ?? []).toEqual([]);
 });
 
+it("shares audio settings across commands, views, shortcuts and background restarts", async () => {
+  const { chrome, data, popup, overlayTab } = await startBackground();
+  const overlay = overlayTab();
+  const panel = {
+    name: "player-panel", sender: { id: "test", url: chrome.runtime.getURL("player.html") },
+    onMessage: event<[PanelInbound]>(), onDisconnect: event(), postMessage: vi.fn<(message: PanelOutbound) => void>(),
+  };
+  chrome.runtime.onConnect.emit(panel);
+  panel.onMessage.emit({ type: "panel-ready" });
+  const read = () => popup({ type: "popup-state" });
+  expect(await read()).toMatchObject({ state: { volume: 80, muted: false } });
+  for (const value of [-1, 101, NaN, Infinity, undefined]) {
+    expect(await popup({ type: "player-command", cmd: "volume", value })).toMatchObject({ ok: false });
+  }
+  expect(await read()).toMatchObject({ state: { volume: 80, muted: false } });
+  expect(await popup({ type: "player-command", cmd: "volume", value: 0 })).toEqual({ ok: true });
+  chrome.commands.onCommand.emit("volume-down");
+  expect(await read()).toMatchObject({ state: { volume: 0 } });
+  panel.onMessage.emit({ type: "panel-command", cmd: "volume", value: 100 });
+  chrome.commands.onCommand.emit("volume-up");
+  expect(await read()).toMatchObject({ state: { volume: 100 } });
+  overlay.onMessage.emit({ type: "cmd", cmd: "mute" });
+  chrome.commands.onCommand.emit("volume-down");
+  expect(await read()).toMatchObject({ state: { volume: 95, muted: true } });
+  await vi.waitFor(() => {
+    expect(overlay.latestState()).toMatchObject({ state: { volume: 95, muted: true } });
+    expect(panel.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: "state", state: expect.objectContaining({ volume: 95, muted: true }),
+    }));
+  });
+  expect(data.settings).toMatchObject({ volume: 95, muted: true });
+  vi.resetModules();
+  const restarted = await startBackground(data);
+  expect(await restarted.popup({ type: "popup-state" })).toMatchObject({ state: { volume: 95, muted: true } });
+  expect(await restarted.popup({ type: "player-command", cmd: "mute" })).toEqual({ ok: true });
+  expect(await restarted.popup({ type: "popup-state" })).toMatchObject({ state: { volume: 95, muted: false } });
+});
+
 it("routes playback and active-tab shortcuts through the existing player and overlay state", async () => {
   const { chrome, data, popup, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }, {
     ...libraryEntry, liked: true, track: { id: "second fixture", title: "Second fixture", artist: "Artist", tags: [] },
