@@ -27,6 +27,7 @@ TC Jukebox（以下「本拡張機能」）は、好みの近い利用者どう�
 | AI の接続先と API キー（設定した場合） | AI によるタグ付け・作曲など | 端末内（API キーは暗号化されずにブラウザーのプロファイル内に保存されます） |
 | AI で作った音声と曲名・プロンプト・モデル・公開範囲 | 拡張機能での再生・利用者が有効にした保管庫への同期 | 端末内。保管庫を有効にすると暗号化して同期します |
 | GLOBAL で受け取る AI 曲の曲名・形式・サイズ・長さ・一時的な公開 ID と音声 | 利用者が選んだ曲の試聴 | セッション中のメモリのみ。音声は試聴の操作時に取得します |
+| 歌詞の利用同意と取得した歌詞 | 再生中の曲の歌詞を表示 | 端末内。歌詞のキャッシュは最大 200 曲、30 日間 |
 | Spotify のアクセストークン（連携した場合） | Spotify の上位曲の取り込み | 端末内 |
 | mistvault のコード（有効にした場合） | 暗号化バックアップと同期 | 端末内 |
 
@@ -99,11 +100,18 @@ AI の接続を有効にする前に、送り先と送る内容を表示して�
 有効にした場合だけ、ライブラリ・プレイリスト・ミックス・表示の設定の一部・AI 曲の情報と音声を**端末内で暗号化してから**、利用者が登録した mistl の分散保管庫に保存し、自分の別の端末と同期します。
 DID の秘密鍵・フレンドの鍵・AI の API キー・Spotify のトークン・キャッシュは含めません。保管庫のコードを知っている人は保管庫を読み書きできるため、コードは安全に保管してください。
 
+### 3.8 歌詞（LRCLIB、任意、既定はオフ）
+
+歌詞を表示するため、設定または「再生中」で説明を確認し、さらにブラウザーで許可したときだけ、再生中の曲の曲名・アーティスト名・アルバム名・長さを LRCLIB（lrclib.net）に送ります。ライブラリ・好み・再生履歴・名前・DID は送りません。AI 曲、フレンドの AI 曲、GLOBAL の試聴は取得対象外です。
+
+ダッシュボードの「設定」→「歌詞」をオフにするか、ブラウザーで LRCLIB への権限を取り消すと送信を停止します。同意の記録と歌詞キャッシュはこの端末に保存し、mistvault では同期しません。「データの消去」で両方を削除します。
+
 ## 4. 保存期間
 
 - 端末内のデータは、利用者が削除するか拡張機能を削除するまで保存します。
 - 他の利用者から受け取った共有リストは、最後に確認してから 7 日で削除します。
 - 曲の情報の補完結果のキャッシュは 30 日で削除します。
+- 歌詞のキャッシュは最大 200 曲で、取得から 30 日で期限切れになります。
 - 同期のための削除の記録は 90 日で整理します。
 
 ## 5. 利用者が選べること
@@ -114,6 +122,7 @@ DID の秘密鍵・フレンドの鍵・AI の API キー・Spotify のトーク
 - フレンドの追加と解除、招待リンクの無効化
 - AI の接続の有無と接続先、API キーの表示と削除
 - Spotify 連携と mistvault の有効 / 無効
+- LRCLIB の歌詞表示の有効 / 無効
 - **データの消去**: ダッシュボードの設定から、端末内に保存したすべてのデータ（DID の鍵・フレンドの鍵・プレイリストなどを含む）を消去できます。消去すると通信を止め、「はじめに」から始め直します。mistvault の保管庫にあるバックアップは、保管庫の側に残ります。
 
 ## 6. 第三者への提供
@@ -142,4 +151,5 @@ If you choose "share anonymously", song metadata, ratings, and a taste vector ar
 GLOBAL publication of an AI song additionally requires consent for that song and defaults to off. Eligible self-created songs send their title, format, size, duration, audio, and a random session ID. People receiving the same audio, including friends, may recognize you. Recipients can record or save audio outside the extension, so publication cannot be recalled. Received GLOBAL AI songs are preview-only within the extension and remain in session memory without entering the library, history, listening records, recommendations, playlists, or vault sync.
 Approved friends receive your display name, DID, and library (excluding disliked or hidden songs), encrypted with AES-GCM.
 Song titles and artist names are sent to the iTunes Search API, MusicBrainz, and YouTube search to complete metadata. AI, Spotify, and mistvault backup are optional and off until you enable them.
+Lyrics from LRCLIB (lrclib.net) are off by default. With your consent and browser permission, TC Jukebox sends the current track's title, artist, album, and duration to display lyrics. AI songs and GLOBAL previews are excluded. The local lyrics cache holds up to 200 tracks for 30 days and is excluded from vault sync. You can turn lyrics off in Settings or revoke the site permission. Erasing local data removes the lyrics consent and cache.
 You can stop sharing, remove friends, and erase all local data at any time from the dashboard. Contact: https://github.com/tik-choco/tc-jukebox/issues

@@ -3,6 +3,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { until } from "./ui-cdp.mjs";
+import { captureLyricsFixtures } from "./ui-lyrics-screenshots.mjs";
 
 const artworkUrl = "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg";
 const track = { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "静かな午後 — ローカルのアートワーク", artist: "表示テストのアーティスト", tags: [], artwork: artworkUrl };
@@ -47,14 +48,27 @@ function fixtureScript(popupData, overlay, fixtureUrl) {
     const ports = new Set();
     const originalSend = chrome.runtime?.sendMessage?.bind(chrome.runtime);
     const originalConnect = chrome.runtime?.connect?.bind(chrome.runtime);
-    const send = async request => request.type === 'popup-state' ? { ...base, state }
-      : originalSend ? originalSend(request) : { ok: true, playlists: [] };
+    const queue = [state.current.track, { id: 'yt:dummyVid002', youtubeId: 'dummyVid002', title: '表示用の次の曲', artist: '表示テストのアーティスト', tags: [] }];
+    state.queueLength = queue.length;
+    const send = async request => {
+      switch (request.type) {
+        case 'popup-state': return { ...base, state };
+        case 'queue-state': return { ok: true, queue, queueIndex: 0, revision: 'fixture' };
+        case 'lyrics-state': return { enabled: true };
+        case 'lyrics-get': return globalThis.fixtureLyrics;
+        case 'player-command': globalThis.fixtureCommand = { cmd: request.cmd, value: request.value }; return { ok: true };
+        default: return originalSend ? originalSend(request) : { ok: true, playlists: [] };
+      }
+    };
     const connect = options => {
       if (!['popup', 'player-panel', 'overlay'].includes(options.name) && originalConnect) return originalConnect(options);
       const listeners = new Set();
       const notify = () => listeners.forEach(listener => listener({ type: 'state', state,
         queue: [state.current?.track].filter(Boolean), overlayUi: { x: 120, y: 110, minimized: false } }));
-      const port = { postMessage() { queueMicrotask(notify); }, disconnect() { ports.delete(notify); },
+      const port = { postMessage(message) {
+        if (message?.type === 'panel-command') globalThis.fixtureCommand = { cmd: message.cmd, value: message.value };
+        queueMicrotask(notify);
+      }, disconnect() { ports.delete(notify); },
         onMessage: { addListener(listener) { listeners.add(listener); queueMicrotask(notify); } }, onDisconnect: { addListener() {} } };
       ports.add(notify);
       return port;
@@ -73,7 +87,10 @@ function fixtureScript(popupData, overlay, fixtureUrl) {
       chrome.runtime.connect = connect;
       chrome.tabs.query = async () => [{ id: 5, windowId: 2, url: 'https://music.example.test/song' }];
     }
+    globalThis.fixtureLyrics = { status: 'ready', lyrics: { syncedLyrics:
+      '[00:03.00]ダミーの歌詞 一行目\\n[01:01.00]ダミーの歌詞 二行目\\n[02:00.00]ダミーの歌詞 三行目' } };
     globalThis.fixtureUpdate = patch => { state = { ...state, ...patch }; ports.forEach(notify => notify()); };
+    globalThis.fixtureChangeTrack = id => fixtureUpdate({ current: { ...state.current, track: { ...state.current.track, id } } });
   })()`;
 }
 
@@ -146,11 +163,13 @@ export async function capturePlaybackFixtures({ call, run, capture, screenSize, 
             if (responsiveWidth === 640) await capture(sessionId, "dashboard-player-bar-compact", scheme, true);
           }
           await screenSize(sessionId, width, 900);
+          await captureLyricsFixtures({ run, capture, screenSize, sessionId, scheme, surface: "dashboard" });
           await run(sessionId, "fixtureUpdate({ preview: { title: 'ローカルの AI 曲', playing: true, loading: false }, current: undefined })");
           await until(() => run(sessionId, "document.querySelector('.dashboard-player-bar')?.textContent.includes('試聴')"), "Preview label");
           await capture(sessionId, "dashboard-player-bar-preview", scheme, true);
         }
         if (kind === "colorful" && name !== "dashboard-player-bar") {
+          if (name === "panel") await captureLyricsFixtures({ run, capture, screenSize, sessionId, scheme, surface: "panel" });
           for (const feature of [{ name: "prefers-reduced-transparency", value: "reduce" }, { name: "prefers-contrast", value: "more" }, { name: "forced-colors", value: "active" }]) {
             await call("Emulation.setEmulatedMedia", { features: [...media, feature] }, sessionId);
             assert.equal(await run(sessionId, `getComputedStyle(${root}.querySelector('.artwork-lighting')).display`), "none", `${name}: ${feature.name} must hide ambient artwork`);
@@ -163,7 +182,7 @@ export async function capturePlaybackFixtures({ call, run, capture, screenSize, 
           await until(() => run(sessionId, `!${root}.querySelector('.artwork-lighting img')`), `${name} clears missing artwork`);
         }
       } catch (error) {
-        console.error(`${name} fixture diagnostics`, await run(sessionId, `({ text: document.body.innerText, fixture: typeof fixtureUpdate,
+        console.error(`${name} fixture diagnostics`, await run(sessionId, `({ fixture: typeof fixtureUpdate,
           images: [...${file ? "document" : "fixtureRoot"}.querySelectorAll('img')].map(img => ({ src: img.src, width: img.naturalWidth, complete: img.complete })) })`).catch(() => ({})));
         throw error;
       } finally {

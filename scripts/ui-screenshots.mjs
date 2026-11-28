@@ -285,6 +285,7 @@ try {
   console.log("Player state route, single-request artwork reuse, 48px touch playback controls, invalid/missing artwork suppression and 960/800/640/320px measured player-bar clearance verified");
   console.log("Playback queue populated through background messaging and captured at 1280px and 320px in both themes");
   console.log("Home shelves, filtered library search and smart playlist editor captured offline in both themes; 320px layouts verified");
+  console.log("Now Playing and panel lyrics captured offline in both themes; 320px, plain and missing lyrics, active line and seek verified");
   console.log(`Saved ${screenshotCount} screenshots to ${output}`);
 } finally {
   await call("Browser.close").catch(() => browser.kill());
