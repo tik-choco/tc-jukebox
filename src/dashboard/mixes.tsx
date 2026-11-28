@@ -8,13 +8,14 @@ import { hasRemovedMixMembers, MIX_COUNTS } from "../shared/mixes";
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
 type Send = (message: WithoutTarget<DashboardRequest>, success?: string) => Promise<boolean>;
 
-export function MixesPanel({ mixes, tracks, friends, selfName, pending, send }: {
+export function MixesPanel({ mixes, tracks, friends, selfName, pending, send, playlistAction }: {
   mixes: Mix[];
   tracks: MixTrackSnapshots;
   friends: FriendState;
   selfName: string;
   pending: boolean;
   send: Send;
+  playlistAction?: (track: Track) => preact.ComponentChildren;
 }) {
   const [creating, setCreating] = useState(false);
   const [members, setMembers] = useState<string[]>([]);
@@ -41,18 +42,19 @@ export function MixesPanel({ mixes, tracks, friends, selfName, pending, send }: 
       <p class="description">フレンドを 1 人以上選んでください。AI が有効な場合は選曲に利用します。ミックスはこの端末に保存されます。</p>
       <div class="actions"><button class="primary" type="submit" disabled={pending || !members.length}>作成</button><button type="button" disabled={pending} onClick={() => setCreating(false)}>キャンセル</button></div>
     </form>}
-    <div class="mix-list">{mixes.map(mix => <MixCard key={mix.id} mix={mix} tracks={tracks[mix.id]?.tracks ?? {}} friends={friends} selfName={selfName} pending={pending} send={send} />)}</div>
+    <div class="mix-list">{mixes.map(mix => <MixCard key={mix.id} mix={mix} tracks={tracks[mix.id]?.tracks ?? {}} friends={friends} selfName={selfName} pending={pending} send={send} playlistAction={playlistAction} />)}</div>
     {!mixes.length && <p class="empty panel">自分とフレンドの曲から、お互いの好みに合うミックスを作れます。</p>}
   </div>;
 }
 
-function MixCard({ mix, tracks, friends, selfName, pending, send }: {
+function MixCard({ mix, tracks, friends, selfName, pending, send, playlistAction }: {
   mix: Mix;
   tracks: Record<string, Track>;
   friends: FriendState;
   selfName: string;
   pending: boolean;
   send: Send;
+  playlistAction?: (track: Track) => preact.ComponentChildren;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(mix.name);
@@ -71,10 +73,11 @@ function MixCard({ mix, tracks, friends, selfName, pending, send }: {
     }}><label>ミックス名<input required maxLength={40} value={name} disabled={pending} onInput={event => setName(event.currentTarget.value)} /></label><button disabled={pending || !name.trim()}>保存</button><button type="button" disabled={pending} onClick={() => { setRenaming(false); setName(mix.name); }}>キャンセル</button></form>}
     <div class="actions">
       <button class="primary" disabled={pending || !mix.trackKeys.length} onClick={() => void send({ type: "play", source: `mix:${mix.id}` }, "ミックスの再生を開始しました。")}>このミックスを再生</button>
+      <button disabled={pending} onClick={() => void send({ type: "playlist-save-mix", mixId: mix.id }, "プレイリストとして保存しました。")}>プレイリストとして保存</button>
       <button disabled={pending} onClick={() => setRenaming(true)}>名前変更</button>
       <button disabled={pending || removed} title={removed ? "作り直しには全メンバーとのフレンド関係が必要です" : undefined} onClick={() => void send({ type: "mix-remake", id: mix.id }, "ミックスを作り直しました。")}>作り直し</button>
       <button class="danger subtle" disabled={pending} onClick={() => { if (confirm(`「${mix.name}」を削除しますか？`)) void send({ type: "mix-delete", id: mix.id }, "ミックスを削除しました。"); }}>削除</button>
     </div>
-    <details><summary>曲リスト</summary><ol class="mix-tracks">{mix.trackKeys.map(key => <li key={key}>{tracks[key] ? `${tracks[key].title} — ${tracks[key].artist}` : "曲情報を取得できません"}</li>)}</ol></details>
+    <details><summary>曲リスト</summary><ol class="mix-tracks">{mix.trackKeys.map(key => <li key={key}>{tracks[key] ? <>{`${tracks[key].title} — ${tracks[key].artist}`}{playlistAction?.(tracks[key])}</> : "曲情報を取得できません"}</li>)}</ol></details>
   </article>;
 }
