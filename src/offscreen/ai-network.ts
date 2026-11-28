@@ -4,7 +4,9 @@ import { DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED,
   EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import type { AiMessage, AiProvider } from "../shared/ai-config";
-import type { NodeTransport } from "./host";
+import { isTopologyRefresh, sharedRooms } from "./host";
+import type { NodeTransport, RoomManager } from "./host";
+import type { RoomLease } from "@tik-choco/mistseed";
 
 const MAX_WIRE_BYTES = 65_536;
 const MAX_RESPONSE_BYTES = 131_072;
@@ -21,6 +23,7 @@ export class AiNetwork {
   private room = "";
   private joined = false;
   private generation = 0;
+  private joinGeneration = 0;
   private readonly providers = new Map<string, AiProvider>();
   private readonly advertisements = new Map<string, { signature: string; processedAt: number; seenAt: number }>();
   private readonly consumer: ConsumerService;
@@ -29,8 +32,11 @@ export class AiNetwork {
   private announce?: ReturnType<typeof setInterval>;
   private retry?: ReturnType<typeof setTimeout>;
   private providerNotification?: ReturnType<typeof setTimeout>;
+  private lease?: RoomLease;
+  private unsubscribe?: () => void;
 
-  constructor(private readonly node: NodeTransport, private readonly changed: (roomId: string, providers: AiProvider[], status: "connecting" | "online" | "error") => void) {
+  constructor(private readonly node: NodeTransport, private readonly changed: (roomId: string, providers: AiProvider[], status: "connecting" | "online" | "error") => void,
+    private readonly rooms: RoomManager = sharedRooms) {
     this.consumer = new ConsumerService((to, message) => {
       if (message.type === "llm_request" && this.active) this.active.id = message.id;
       this.send(to, message);
@@ -45,6 +51,7 @@ export class AiNetwork {
     this.disconnect();
     if (!room || room.length > 128 || room === JUKEBOX_ROOM_ID) return;
     this.room = room;
+    this.unsubscribe = this.rooms.subscribe(room, (type, from, payload) => this.event(type, from, payload, room));
     this.changed(room, [], "connecting");
     const generation = this.generation;
     this.announce = setInterval(() => { if (this.joined) this.hello(); }, 60_000);
@@ -66,8 +73,10 @@ export class AiNetwork {
     this.nextProvider = 0;
     this.providers.clear();
     this.advertisements.clear();
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    this.releaseRoom();
     if (previous) {
-      this.node.leaveRoom(previous);
       this.changed(previous, [], "error");
     }
   }
@@ -109,9 +118,17 @@ export class AiNetwork {
   }
 
   event(type: number, from: string, payload: unknown, room: string): void {
-    if (!this.room || (room !== this.room && !(room === "" && type === EVENT_ALL_CONNECTIONS_LOST))) return;
+    if (!this.room || room !== this.room) return;
+    if (isTopologyRefresh(type, from, payload)) {
+      if (this.node.isRoomJoined?.(this.room)) {
+        if (this.joined) this.hello();
+        return;
+      }
+      type = EVENT_ALL_CONNECTIONS_LOST;
+    }
     if (type === EVENT_ALL_CONNECTIONS_LOST || type === EVENT_ROOM_JOIN_FAILED) {
       this.joined = false;
+      this.releaseRoom();
       this.providers.clear();
       this.advertisements.clear();
       clearTimeout(this.providerNotification);
@@ -132,24 +149,41 @@ export class AiNetwork {
 
   private async join(generation: number): Promise<void> {
     const room = this.room;
+    if (generation !== this.generation || !room) return;
+    this.releaseRoom();
+    const joinGeneration = ++this.joinGeneration;
+    let lease: RoomLease | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const joining = this.node.joinRoomAsync(room).then(() => {
-        if (generation !== this.generation && this.room !== room) this.node.leaveRoom(room);
-      });
+      lease = this.rooms.acquire(room);
+      if (generation !== this.generation || joinGeneration !== this.joinGeneration) {
+        lease.release();
+        return;
+      }
+      this.lease = lease;
+      const joining = lease.ready ?? Promise.resolve();
       await Promise.race([joining, new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(unavailable()), 30_000);
       })]);
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || joinGeneration !== this.joinGeneration || this.lease !== lease) return;
       this.joined = true;
       this.hello();
       if (this.joined) this.changed(room, [...this.providers.values()], "online");
     } catch {
-      if (generation === this.generation) {
+      if (generation === this.generation && joinGeneration === this.joinGeneration && this.lease === lease) {
+        this.joined = false;
+        this.releaseRoom();
         this.changed(room, [], "error");
         this.scheduleRetry(generation);
       }
     } finally { clearTimeout(timer); }
+  }
+
+  private releaseRoom(): void {
+    this.joinGeneration++;
+    const lease = this.lease;
+    this.lease = undefined;
+    lease?.release();
   }
 
   private scheduleRetry(generation: number): void {

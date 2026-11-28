@@ -118,7 +118,6 @@ export interface PublishMessage {
   target: "offscreen";
   type: "publish";
   nodeId: string;
-  name: string;
   profile: TasteProfile;
   rev: number;
   tracks: SharedTrack[];
@@ -138,11 +137,12 @@ export type AiRoomReply = { ok: true; content: string } | Extract<DashboardResul
 
 export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "net-status"; status: NetworkStatus }
-  | { type: "peer-hello"; id: string; name: string; profile: TasteProfile; rev: number; count: number }
+  | { type: "peer-hello"; id: string; profile: TasteProfile; rev: number; count: number }
   | { type: "peer-list"; id: string; rev: number; tracks: SharedTrack[] }
   | { type: "peer-aoi"; id: string; nearby: boolean }
   | { type: "peer-left"; id: string }
   | { type: "offscreen-ready" }
+  | { type: "offscreen-identity"; did: string }
   | ({ type: "ai-providers"; roomId: string } & Required<Pick<AiStatus, "providers" | "roomStatus">>)
 );
 

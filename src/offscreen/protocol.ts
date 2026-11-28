@@ -38,6 +38,7 @@ export class ProtocolHost {
     private readonly transport: ProtocolTransport,
     private readonly notify: (event: OffscreenEvent) => void,
     private readonly now = Date.now,
+    private readonly selfPeerId?: string,
   ) {}
 
   publish(message: PublishMessage): void {
@@ -55,7 +56,7 @@ export class ProtocolHost {
   hello(to = ""): void {
     const message = this.published;
     if (!message) return;
-    this.send(to, { t: "hello", v: PROTOCOL_VERSION, name: message.name, profile: message.profile,
+    this.send(to, { t: "hello", v: PROTOCOL_VERSION, profile: message.profile,
       rev: message.rev, count: message.tracks.length });
   }
 
@@ -65,10 +66,10 @@ export class ProtocolHost {
 
   receive(from: string, payload: unknown): void {
     const message = decodeWire(payload);
-    if (!message || !from || from === this.published?.nodeId) return;
+    if (!message || !from || from === this.selfPeerId) return;
     if (message.t === "hello") {
       this.announced.set(from, message);
-      this.notify({ target: "background", type: "peer-hello", id: from, name: message.name,
+      this.notify({ target: "background", type: "peer-hello", id: from,
         profile: message.profile, rev: message.rev, count: message.count });
       const cached = this.revisions.get(from);
       if (!cached || cached.rev !== message.rev || this.now() - cached.receivedAt >= PEER_TTL_MS) {

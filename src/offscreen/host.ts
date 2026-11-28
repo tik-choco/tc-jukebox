@@ -1,7 +1,8 @@
+import { acquireRoom, ensureNode, subscribeRoom } from "@tik-choco/mistseed";
+import type { RoomLease, RoomEventHandler } from "@tik-choco/mistseed";
 import {
   DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_AOI_ENTERED, EVENT_AOI_LEFT,
-  EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED,
-  EVENT_ROOM_JOINED,
+  EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED, EVENT_NEIGHBORS,
 } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import type { OffscreenEvent, PublishMessage } from "../shared/messages";
@@ -10,13 +11,22 @@ import { AiNetwork } from "./ai-network";
 import type { AiMessage } from "../shared/ai-config";
 
 export interface NodeTransport {
-  init(): Promise<void>;
-  joinRoomAsync(room: string): Promise<void>;
-  leaveRoom(room: string): void;
-  onEvent(handler: (type: number, from: string, payload: unknown, room: string) => void): void;
+  isRoomJoined?(room: string): boolean;
   sendMessage(to: string, payload: string, delivery: typeof DELIVERY_RELIABLE, room: string): void;
   updatePosition(x: number, y: number, z: number, room: string): void;
 }
+
+export interface RoomManager {
+  ensureReady(): Promise<unknown>;
+  acquire(room: string): RoomLease;
+  subscribe(room: string, handler: RoomEventHandler): () => void;
+}
+
+export const sharedRooms: RoomManager = { ensureReady: ensureNode, acquire: acquireRoom, subscribe: subscribeRoom };
+
+/** mistseed normalizes unattributed topology events into a room-local refresh. */
+export const isTopologyRefresh = (type: number, from: string, payload: unknown): boolean =>
+  type === EVENT_NEIGHBORS && from === "" && payload === null;
 
 export async function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -36,15 +46,19 @@ export class OffscreenHost {
   private joined = false;
   private stopped = false;
   private joining = false;
+  private joinGeneration = 0;
   private initialized = false;
   private attempt = 0;
   private retry?: ReturnType<typeof setTimeout>;
   private announce?: ReturnType<typeof setInterval>;
+  private lease?: RoomLease;
+  private unsubscribe?: () => void;
 
-  constructor(private readonly node: NodeTransport, private readonly notify: (event: OffscreenEvent) => void) {
+  constructor(private readonly node: NodeTransport, private readonly notify: (event: OffscreenEvent) => void,
+    private readonly rooms: RoomManager = sharedRooms, selfPeerId?: string) {
     this.ai = new AiNetwork(node, (roomId, providers, roomStatus) => {
       notify({ target: "background", type: "ai-providers", roomId, providers, roomStatus });
-    });
+    }, rooms);
     this.protocol = new ProtocolHost({
       sendMessage: (to, payload) => {
         if (this.joined) node.sendMessage(to, payload, DELIVERY_RELIABLE, JUKEBOX_ROOM_ID);
@@ -52,8 +66,7 @@ export class OffscreenHost {
       updatePosition: (x, y, z) => {
         if (this.joined) node.updatePosition(x, y, z, JUKEBOX_ROOM_ID);
       },
-    }, notify);
-    node.onEvent((type, from, payload, room) => this.event(type, from, payload, room));
+    }, notify, Date.now, selfPeerId);
   }
 
   async start(): Promise<void> {
@@ -84,7 +97,9 @@ export class OffscreenHost {
     this.ai.disconnect();
     clearTimeout(this.retry);
     clearInterval(this.announce);
-    if (this.initialized) this.node.leaveRoom(JUKEBOX_ROOM_ID);
+    this.releaseRoom();
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
   }
 
   private status(status: "offline" | "connecting" | "online" | "error"): void {
@@ -93,25 +108,39 @@ export class OffscreenHost {
 
   private async join(): Promise<void> {
     if (this.stopped || this.joining) return;
+    this.releaseRoom();
+    const generation = ++this.joinGeneration;
+    let lease: RoomLease | undefined;
     this.joining = true;
     this.status("connecting");
     try {
       if (!this.initialized) {
-        await this.node.init();
+        await this.rooms.ensureReady();
+        if (generation !== this.joinGeneration) return;
         this.initialized = true;
+        this.unsubscribe = this.rooms.subscribe(JUKEBOX_ROOM_ID, (type, from, payload) => this.event(type, from, payload));
         if (!this.stopped) this.ai.setRoom(this.aiRoomId);
       }
-      if (this.stopped) return;
-      await deadline(this.node.joinRoomAsync(JUKEBOX_ROOM_ID), 30_000);
-      if (this.stopped) return;
+      if (generation !== this.joinGeneration) return;
+      lease = this.rooms.acquire(JUKEBOX_ROOM_ID);
+      if (generation !== this.joinGeneration) {
+        lease.release();
+        return;
+      }
+      this.lease = lease;
+      await deadline(lease.ready ?? Promise.resolve(), 30_000);
+      if (generation !== this.joinGeneration || lease !== this.lease) return;
       this.onJoined();
     } catch {
+      if (generation !== this.joinGeneration || lease !== this.lease) return;
       this.joined = false;
       this.protocol.disconnect();
       this.status("error");
-      if (this.initialized) this.node.leaveRoom(JUKEBOX_ROOM_ID);
+      this.releaseRoom();
       this.scheduleRetry();
-    } finally { this.joining = false; }
+    } finally {
+      if (generation === this.joinGeneration) this.joining = false;
+    }
   }
 
   private scheduleRetry(): void {
@@ -133,10 +162,23 @@ export class OffscreenHost {
     this.protocol.hello();
   }
 
-  private event(type: number, from: string, payload: unknown, room: string): void {
+  private releaseRoom(): void {
+    this.joinGeneration++;
+    this.joining = false;
+    const lease = this.lease;
+    this.lease = undefined;
+    lease?.release();
+  }
+
+  private event(type: number, from: string, payload: unknown): void {
     if (this.stopped) return;
-    this.ai.event(type, from, payload, room);
-    if (room !== JUKEBOX_ROOM_ID && !(room === "" && type === EVENT_ALL_CONNECTIONS_LOST)) return;
+    if (isTopologyRefresh(type, from, payload)) {
+      if (this.node.isRoomJoined?.(JUKEBOX_ROOM_ID)) {
+        if (this.joined) this.protocol.hello();
+        return;
+      }
+      type = EVENT_ALL_CONNECTIONS_LOST;
+    }
     switch (type) {
       case EVENT_RAW:
         if (this.joined) this.protocol.receive(from, payload);
@@ -148,13 +190,11 @@ export class OffscreenHost {
       case EVENT_AOI_ENTERED:
       case EVENT_AOI_LEFT:
         this.notify({ target: "background", type: "peer-aoi", id: from, nearby: type === EVENT_AOI_ENTERED }); break;
-      case EVENT_ROOM_JOINED:
-        if (this.joining) this.onJoined();
-        break;
       case EVENT_ROOM_JOIN_FAILED:
       case EVENT_ALL_CONNECTIONS_LOST:
         this.joined = false;
         this.protocol.disconnect();
+        this.releaseRoom();
         this.status(type === EVENT_ROOM_JOIN_FAILED ? "error" : "offline");
         this.scheduleRetry(); break;
     }

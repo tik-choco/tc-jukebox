@@ -1,13 +1,16 @@
+import { acquireExtraRoom } from "@tik-choco/mistseed";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
 import { FEATURE_DIM, JUKEBOX_ROOM_ID, PEER_TTL_MS } from "../src/core/constants";
 import type { OffscreenEvent, PublishMessage } from "../src/shared/messages";
 import { OffscreenHost, retryDelay } from "../src/offscreen/host";
-import type { NodeTransport } from "../src/offscreen/host";
+import { deadline } from "../src/offscreen/host";
+import type { RoomManager } from "../src/offscreen/host";
+import type { RoomEventHandler } from "@tik-choco/mistseed";
 import { fitSharedTracks, ProtocolHost } from "../src/offscreen/protocol";
 
 const published: PublishMessage = {
-  target: "offscreen", type: "publish", nodeId: "local", name: "自分", rev: 3,
+  target: "offscreen", type: "publish", nodeId: "local", rev: 3,
   profile: { vector: Array(FEATURE_DIM).fill(0), position: [0.2, -0.3, 0.4] },
   tracks: [{ track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "曲", artist: "歌手", tags: ["rock"] }, rating: 1 }],
 };
@@ -18,6 +21,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("@tik-choco/mistlib");
   vi.doUnmock("@tik-choco/mistlib-web");
+  vi.doUnmock("@tik-choco/mistseed");
+  vi.doUnmock("../src/offscreen/relays");
 });
 
 describe("offscreen のプロトコル", () => {
@@ -129,19 +134,36 @@ describe("offscreen のプロトコル", () => {
 });
 
 function mockNode() {
-  let event: Parameters<NodeTransport["onEvent"]>[0] = () => {};
-  const node: NodeTransport = {
-    init: vi.fn(async () => {}), joinRoomAsync: vi.fn(async () => {}), leaveRoom: vi.fn(),
-    onEvent: handler => { event = handler; }, sendMessage: vi.fn(), updatePosition: vi.fn(),
+  const subscribers = new Map<string, Set<RoomEventHandler>>();
+  const node = {
+    init: vi.fn(async () => {}), joinRoom: vi.fn(), joinRoomAsync: vi.fn(async (_roomId: string) => {}), leaveRoom: vi.fn(),
+    sendMessage: vi.fn(), updatePosition: vi.fn(), isRoomJoined: vi.fn(() => false),
   };
-  return { node, emit: (type: number, from = "peer", payload: unknown = new Uint8Array(), room = JUKEBOX_ROOM_ID) => event(type, from, payload, room) };
+  const leasedNode = { ...node, joinRoomAsync: (roomId: string) => deadline(node.joinRoomAsync(roomId), 30_000) };
+  const rooms: RoomManager = {
+    ensureReady: () => node.init(),
+    acquire: roomId => acquireExtraRoom(leasedNode, roomId),
+    subscribe: (roomId, handler) => {
+      const handlers = subscribers.get(roomId) ?? new Set<RoomEventHandler>();
+      subscribers.set(roomId, handlers);
+      handlers.add(handler);
+      return () => { handlers.delete(handler); };
+    },
+  };
+  const emit = (type: number, from = "peer", payload: unknown = "", roomId = JUKEBOX_ROOM_ID) => {
+    if (roomId) for (const handler of subscribers.get(roomId) ?? []) handler(type, from, payload);
+    else if ([2, 3, 4, 5, 6, 8, 9].includes(type)) {
+      for (const handlers of subscribers.values()) for (const handler of handlers) handler(4, "", null);
+    }
+  };
+  return { node, rooms, emit };
 }
 
 describe("offscreen の接続管理", () => {
   it("ピア離脱と全切断後の再接続では list 返信の制限を解除する", async () => {
     vi.useFakeTimers();
-    const { node, emit } = mockNode();
-    const host = new OffscreenHost(node, vi.fn());
+    const { node, rooms, emit } = mockNode();
+    const host = new OffscreenHost(node, vi.fn(), rooms);
     host.publish(published);
     await host.start();
     const request = JSON.stringify({ t: "list-req", v: 1 });
@@ -163,9 +185,9 @@ describe("offscreen の接続管理", () => {
 
   it("参加時・相手接続時・60 秒ごと・publish 更新時に hello を送る", async () => {
     vi.useFakeTimers();
-    const { node, emit } = mockNode();
+    const { node, rooms, emit } = mockNode();
     const notify = vi.fn();
-    const host = new OffscreenHost(node, notify);
+    const host = new OffscreenHost(node, notify, rooms);
     host.publish(published);
     await host.start();
     expect(node.sendMessage).toHaveBeenCalledTimes(1);
@@ -180,9 +202,9 @@ describe("offscreen の接続管理", () => {
 
   it("別ルームを無視し、AOI と全切断イベントを background に送る", async () => {
     vi.useFakeTimers();
-    const { node, emit } = mockNode();
+    const { node, rooms, emit } = mockNode();
     const notify = vi.fn();
-    const host = new OffscreenHost(node, notify);
+    const host = new OffscreenHost(node, notify, rooms);
     await host.start();
     notify.mockClear();
     emit(EVENT_RAW, "peer", hello(), "別ルーム");
@@ -197,10 +219,10 @@ describe("offscreen の接続管理", () => {
 
   it("30 秒で参加を打ち切り、指数バックオフで同じノードを再試行する", async () => {
     vi.useFakeTimers();
-    const { node } = mockNode();
+    const { node, rooms } = mockNode();
     vi.mocked(node.joinRoomAsync).mockImplementationOnce(() => new Promise(() => {}));
     const notify = vi.fn();
-    const host = new OffscreenHost(node, notify);
+    const host = new OffscreenHost(node, notify, rooms);
     const start = host.start();
     await vi.advanceTimersByTimeAsync(30_000);
     await start;
@@ -216,13 +238,99 @@ describe("offscreen の接続管理", () => {
 
   it("初期化失敗から再初期化して復旧する", async () => {
     vi.useFakeTimers();
-    const { node } = mockNode();
+    const { node, rooms } = mockNode();
     vi.mocked(node.init).mockRejectedValueOnce(new Error("初期化失敗"));
-    const host = new OffscreenHost(node, vi.fn());
+    const host = new OffscreenHost(node, vi.fn(), rooms);
     await host.start();
     await vi.advanceTimersByTimeAsync(1000);
     expect(node.init).toHaveBeenCalledTimes(2);
     expect(node.joinRoomAsync).toHaveBeenCalledTimes(1);
+    host.stop();
+  });
+
+  it("参加待ちの全切断後に古い参加が完了しても offline と再試行を保つ", async () => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = mockNode();
+    let finish: () => void = () => {};
+    node.joinRoomAsync.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const notify = vi.fn();
+    const host = new OffscreenHost(node, notify, rooms);
+    host.publish(published);
+    const starting = host.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(1);
+
+    emit(EVENT_ALL_CONNECTIONS_LOST, "", undefined, "");
+    finish();
+    await starting;
+    expect(node.leaveRoom).toHaveBeenCalledWith(JUKEBOX_ROOM_ID);
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "offline" });
+    expect(node.sendMessage).not.toHaveBeenCalled();
+    expect(node.updatePosition).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online" });
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    host.stop();
+  });
+
+  it("全切断後は古い参加の完了を待たずに再試行し、古い失敗で現行リースを解放しない", async () => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = mockNode();
+    let fail: (error: Error) => void = () => {};
+    const ready = new Promise<void>((_resolve, reject) => { fail = reject; });
+    const currentRelease = vi.fn();
+    const acquire = vi.spyOn(rooms, "acquire")
+      .mockReturnValueOnce({ ready, release: vi.fn() })
+      .mockReturnValueOnce({ ready: Promise.resolve(), release: currentRelease });
+    const notify = vi.fn();
+    const host = new OffscreenHost(node, notify, rooms);
+    const starting = host.start();
+    await vi.advanceTimersByTimeAsync(0);
+    emit(EVENT_ALL_CONNECTIONS_LOST, "", undefined, "");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acquire).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online" });
+    notify.mockClear();
+
+    fail(new Error("古い参加失敗"));
+    await starting;
+    expect(notify).not.toHaveBeenCalled();
+    expect(currentRelease).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(acquire).toHaveBeenCalledTimes(2);
+    host.stop();
+  });
+
+  it("初期化待ちの間に停止したら購読と参加を開始しない", async () => {
+    const { node, rooms } = mockNode();
+    let finish: () => void = () => {};
+    rooms.ensureReady = () => new Promise<void>(resolve => { finish = resolve; });
+    const subscribe = vi.spyOn(rooms, "subscribe");
+    const host = new OffscreenHost(node, vi.fn(), rooms);
+    const starting = host.start();
+    host.stop();
+    finish();
+    await starting;
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(node.joinRoomAsync).not.toHaveBeenCalled();
+  });
+
+  it("参加中のルームへの無所属 topology hint は hello で更新する", async () => {
+    const { node, rooms, emit } = mockNode();
+    const notify = vi.fn();
+    const host = new OffscreenHost(node, notify, rooms);
+    host.publish(published);
+    await host.start();
+    node.isRoomJoined.mockReturnValue(true);
+    node.sendMessage.mockClear();
+    notify.mockClear();
+    emit(EVENT_PEER_CONNECTED, "", null, "");
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(node.sendMessage.mock.calls[0][1]).t).toBe("hello");
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(1);
+    expect(notify).not.toHaveBeenCalled();
     host.stop();
   });
 });
@@ -230,18 +338,29 @@ describe("offscreen の接続管理", () => {
 async function browserEntry(lockAvailable: boolean) {
   vi.resetModules();
   const order: string[] = [];
-  const { node } = mockNode();
+  const { node, rooms } = mockNode();
   const init = vi.fn(async () => { order.push("wasm"); });
-  const createNode = vi.fn(function () { order.push("node"); return node; });
+  const createNode = vi.fn(async () => { order.push("node"); return node; });
+  const configure = vi.fn();
+  const identity = vi.fn(async () => ({ did: "did:key:dummy-public", privateKey: "dummy-private-material" }));
+  let ready = false;
+  const actual = await vi.importActual<typeof import("@tik-choco/mistseed")>("@tik-choco/mistseed");
   vi.doMock("@tik-choco/mistlib", () => ({ default: init }));
-  vi.doMock("@tik-choco/mistlib-web", async importOriginal => ({
-    ...await importOriginal<object>(), MistNode: createNode,
+  vi.doMock("@tik-choco/mistseed", () => ({
+    ...actual, configureNode: configure, currentNodeId: () => "dummy-transport",
+    ensureSharedDidIdentity: identity,
+    ensureNode: async () => {
+      if (!ready) { await createNode(); ready = true; configure.mock.calls[0][0].onReady(node); }
+      return node;
+    },
+    acquireRoom: rooms.acquire, subscribeRoom: rooms.subscribe,
   }));
+  vi.doMock("../src/offscreen/relays", () => ({ resolveRelays: async () => ["wss://dummy.example"] }));
   let listener: (message: PublishMessage, sender: { id: string }, sendResponse: (value: unknown) => void) => void = () => {};
   const respond = vi.fn();
   const receive = (message: PublishMessage, sender: { id: string }) => listener(message, sender, respond);
   let close: () => void = () => {};
-  const sendMessage = vi.fn(async () => {});
+  const sendMessage = vi.fn(async (_event: OffscreenEvent) => {});
   const lock = vi.fn(async (_name: string, _options: object, callback: (lock: object | null) => Promise<void>) => {
     await callback(lockAvailable ? {} : null);
   });
@@ -251,8 +370,8 @@ async function browserEntry(lockAvailable: boolean) {
     id: "extension-id", getURL: (path: string) => `chrome-extension://extension-id/${path}`,
     sendMessage, onMessage: { addListener: (handler: typeof listener) => { listener = handler; } },
   } });
-  await import("../src/offscreen/offscreen");
-  return { receive, close: () => close(), sendMessage, lock, init, createNode, order, respond };
+  const { boundRoomJoins } = await import("../src/offscreen/offscreen");
+  return { receive, close: () => close(), sendMessage, lock, init, createNode, configure, identity, node, order, respond, boundRoomJoins };
 }
 
 describe("offscreen のブラウザー入口", () => {
@@ -268,7 +387,7 @@ describe("offscreen のブラウザー入口", () => {
     expect(browser.init).toHaveBeenCalledWith({ module_or_path: "chrome-extension://extension-id/mistlib_wasm_bg.wasm" });
     expect(browser.order).toEqual(["wasm", "node"]);
     expect(browser.lock).toHaveBeenCalledWith("tc-jukebox-mist-node", { ifAvailable: true }, expect.any(Function));
-    expect(browser.createNode).toHaveBeenCalledWith("local", expect.objectContaining({ aoiRange: 45 }));
+    expect(browser.configure).toHaveBeenCalledWith(expect.objectContaining({ app: "tc-jukebox", config: expect.objectContaining({ aoiRange: 45 }) }));
     browser.close();
   });
 
@@ -278,5 +397,61 @@ describe("offscreen のブラウザー入口", () => {
     await vi.waitFor(() => expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "net-status", status: "error", nodeId: "local" }));
     expect(browser.init).not.toHaveBeenCalled();
     expect(browser.createNode).not.toHaveBeenCalled();
+  });
+
+  it("background には公開 DID だけを通知し秘密鍵を渡さない", async () => {
+    const browser = await browserEntry(true);
+    browser.receive(published, { id: "extension-id" });
+    await vi.waitFor(() => expect(browser.sendMessage).toHaveBeenCalledWith({
+      target: "background", type: "offscreen-identity", did: "did:key:dummy-public", nodeId: "local",
+    }));
+    expect(browser.identity).toHaveBeenCalledExactlyOnceWith({ app: "tc-jukebox" });
+    expect(JSON.stringify(browser.sendMessage.mock.calls)).not.toContain("dummy-private-material");
+    expect(JSON.stringify(browser.sendMessage.mock.calls)).not.toContain("privateKey");
+    browser.close();
+  });
+
+  it("DID の生成に失敗しても GLOBAL の接続を続行する", async () => {
+    const browser = await browserEntry(true);
+    browser.identity.mockRejectedValueOnce(new Error("Ed25519 unavailable"));
+    browser.receive(published, { id: "extension-id" });
+    await vi.waitFor(() => expect(browser.sendMessage).toHaveBeenCalledWith({
+      target: "background", type: "net-status", status: "online", nodeId: "local",
+    }));
+    expect(browser.sendMessage.mock.calls.some(([event]) => event.type === "offscreen-identity")).toBe(false);
+    browser.close();
+  });
+
+  it("シグナリングの共通名前空間を保ち CSP のリレーだけを渡す", async () => {
+    const browser = await browserEntry(true);
+    browser.receive(published, { id: "extension-id" });
+    await vi.waitFor(() => expect(browser.configure).toHaveBeenCalledTimes(1));
+    const { signaling } = browser.configure.mock.calls[0][0].config;
+    expect(signaling).toEqual({ mode: "nostr", nostr: {
+      relays: ["wss://dummy.example"], discoveryKind: 25049, messageKind: 25050,
+      ttlSeconds: 600, inviteSalt: "tik-choco-v1", inviteCode: "tik-choco-public-v1",
+    } });
+    browser.close();
+  });
+
+  it("SDK の参加リースを30秒で失敗させ、遅い完了が新しい参加を破棄しない", async () => {
+    const browser = await browserEntry(true);
+    vi.useFakeTimers();
+    let finish: () => void = () => {};
+    const join = vi.fn(async (_room: string) => {});
+    join.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const node = { joinRoomAsync: join, leaveRoom: vi.fn() };
+    browser.boundRoomJoins(node);
+    browser.boundRoomJoins(node);
+    const pending = node.joinRoomAsync("dummy-room");
+    const rejected = expect(pending).rejects.toThrow("タイムアウト");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await rejected;
+    await node.joinRoomAsync("dummy-room");
+    finish();
+    await Promise.resolve();
+    expect(node.leaveRoom).not.toHaveBeenCalled();
+    expect(join).toHaveBeenCalledTimes(2);
+    browser.close();
   });
 });

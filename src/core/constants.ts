@@ -1,13 +1,6 @@
 /** 全 TC Jukebox ユーザーが参加する共通ルーム ID。拡張機能・Web 版で必ず同じ値を使う。 */
 export const JUKEBOX_ROOM_ID = "tc-jukebox";
 
-/**
- * tik-choco アプリ群が共有する Nostr シグナリング名前空間 (tc-chat / tc-news などと同じ値)。
- * 秘密情報ではない。異なる値にするとピア発見が別の島に分断される。
- */
-export const MIST_INVITE_SALT = "tik-choco-v1";
-export const MIST_INVITE_CODE = "tik-choco-public-v1";
-
 /** ワイヤプロトコルのバージョン。互換性のない変更で上げる。 */
 export const PROTOCOL_VERSION = 1;
 

@@ -143,10 +143,12 @@ describe("recommender", () => {
 describe("protocol", () => {
   const profile = tasteProfile([entry(track("a", "b", ["rock"]))]);
 
-  it("hello を往復できる", () => {
-    const msg = { t: "hello" as const, v: PROTOCOL_VERSION, name: "Alice", profile, rev: 3, count: 10 };
+  it("匿名の hello を往復でき、古い hello の名前は捨てる", () => {
+    const msg = { t: "hello" as const, v: PROTOCOL_VERSION, profile, rev: 3, count: 10 };
     expect(decodeWire(encodeWire(msg))).toEqual(msg);
     expect(decodeWire(new TextEncoder().encode(encodeWire(msg)))).toEqual(msg);
+    expect(decodeWire(encodeWire(msg))).not.toHaveProperty("did");
+    expect(decodeWire(JSON.stringify({ ...msg, name: "旧クライアントの表示名", did: "dummy-did", didSig: "dummy-proof" }))).toEqual(msg);
   });
 
   it("不正なデータ・別バージョンを捨てる", () => {

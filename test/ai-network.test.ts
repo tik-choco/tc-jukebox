@@ -1,9 +1,12 @@
+import { acquireExtraRoom } from "@tik-choco/mistseed";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../src/core/constants";
 import { AiNetwork } from "../src/offscreen/ai-network";
 import { OffscreenHost } from "../src/offscreen/host";
-import type { NodeTransport } from "../src/offscreen/host";
+import { deadline } from "../src/offscreen/host";
+import type { RoomManager } from "../src/offscreen/host";
+import type { RoomEventHandler } from "@tik-choco/mistseed";
 import type { PublishMessage } from "../src/shared/messages";
 
 const room = "dummy-ai-room";
@@ -11,12 +14,29 @@ const messages = [{ role: "user" as const, content: "ダミー曲のタグ" }];
 const wire = (data: object) => JSON.stringify({ v: 1, ...data });
 
 function fakeNode() {
-  let event: Parameters<NodeTransport["onEvent"]>[0] = () => {};
-  const node: NodeTransport = {
-    init: vi.fn(async () => {}), joinRoomAsync: vi.fn(async () => {}), leaveRoom: vi.fn(),
-    sendMessage: vi.fn(), updatePosition: vi.fn(), onEvent: handler => { event = handler; },
+  const subscribers = new Map<string, Set<RoomEventHandler>>();
+  const node = {
+    init: vi.fn(async () => {}), joinRoom: vi.fn(), joinRoomAsync: vi.fn(async (_roomId: string) => {}), leaveRoom: vi.fn(),
+    sendMessage: vi.fn(), updatePosition: vi.fn(), isRoomJoined: vi.fn(() => false),
   };
-  return { node, emit: (type: number, from = "dummy-peer", payload: unknown = "", roomId = room) => event(type, from, payload, roomId) };
+  const leasedNode = { ...node, joinRoomAsync: (roomId: string) => deadline(node.joinRoomAsync(roomId), 30_000) };
+  const rooms: RoomManager = {
+    ensureReady: () => node.init(),
+    acquire: roomId => acquireExtraRoom(leasedNode, roomId),
+    subscribe: (roomId, handler) => {
+      const handlers = subscribers.get(roomId) ?? new Set<RoomEventHandler>();
+      subscribers.set(roomId, handlers);
+      handlers.add(handler);
+      return () => { handlers.delete(handler); };
+    },
+  };
+  const emit = (type: number, from = "dummy-peer", payload: unknown = "", roomId = room) => {
+    if (roomId) for (const handler of subscribers.get(roomId) ?? []) handler(type, from, payload);
+    else if ([2, 3, 4, 5, 6, 8, 9].includes(type)) {
+      for (const handlers of subscribers.values()) for (const handler of handlers) handler(4, "", null);
+    }
+  };
+  return { node, rooms, emit };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -24,9 +44,9 @@ afterEach(() => vi.useRealTimers());
 describe("AI Network consumer", () => {
   it("ConsumerService のリクエストを送信し、順序付き chunk と done を結合する", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     await Promise.resolve();
     expect(node.sendMessage).toHaveBeenCalledWith("", wire({ type: "consumer_hello" }), 0, room);
@@ -46,9 +66,9 @@ describe("AI Network consumer", () => {
 
   it("無効時は何も送らず、提供者の型と長さを制限する", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await expect(ai.request(messages)).rejects.toThrow();
     expect(node.sendMessage).not.toHaveBeenCalled();
     await ai.setRoom(room);
@@ -63,9 +83,9 @@ describe("AI Network consumer", () => {
 
   it.each([false, true])("同一 peer の hello 1,000 件を制限し通知を集約する（変更あり %s）", async changing => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     changed.mockClear();
     for (let index = 0; index < 1_000; index++) {
@@ -86,9 +106,9 @@ describe("AI Network consumer", () => {
 
   it("正規化した models と services が同じ広告は通知せず、変更をまとめる", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     changed.mockClear();
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello", models: [" dummy-model-b ", "dummy-model-a", "dummy-model-a"], services: [" chat ", "tts"] }), room);
@@ -108,9 +128,9 @@ describe("AI Network consumer", () => {
 
   it("提供者を32件に制限して最後に見た時刻が古いものから破棄する", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     changed.mockClear();
     for (let index = 0; index < 32; index++) {
@@ -130,9 +150,9 @@ describe("AI Network consumer", () => {
 
   it("切断時は保留中の提供者通知と受信制限を破棄する", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
     ai.disconnect();
@@ -148,9 +168,9 @@ describe("AI Network consumer", () => {
 
   it("非chat広告が大量に入っても有効なchat提供者を破棄しない", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello", models: ["dummy-model"] }), room);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -177,9 +197,9 @@ describe("AI Network consumer", () => {
 
   it("models は重複除去と並べ替えの後で100件に制限する", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     const models = Array.from({ length: 105 }, (_, index) => `dummy-model-${index.toString().padStart(3, "0")}`);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello", models: [...Array(100).fill(models[0]), ...models] }), room);
@@ -195,9 +215,9 @@ describe("AI Network consumer", () => {
 
   it("上限から破棄したpeerの再広告も5秒制限し、その後は同じ広告で復帰できる", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     const changed = vi.fn();
-    const ai = new AiNetwork(node, changed);
+    const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     for (let index = 0; index < 33; index++) {
       ai.event(EVENT_RAW, `dummy-peer-${index}`, wire({ type: "provider_hello" }), room);
@@ -219,8 +239,8 @@ describe("AI Network consumer", () => {
 
   it("heartbeat chunk が続いても 200 秒で終了する", async () => {
     vi.useFakeTimers();
-    const { node } = fakeNode();
-    const ai = new AiNetwork(node, vi.fn());
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
     await ai.setRoom(room);
     await Promise.resolve();
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
@@ -235,8 +255,8 @@ describe("AI Network consumer", () => {
   });
 
   it("応答累積サイズと不正な seq のバッファを制限する", async () => {
-    const { node } = fakeNode();
-    const ai = new AiNetwork(node, vi.fn());
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
     await ai.setRoom(room);
     await Promise.resolve();
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
@@ -249,10 +269,10 @@ describe("AI Network consumer", () => {
   });
 
   it("切り替え中に古い参加処理が完了しても古いルームを離脱する", async () => {
-    const { node } = fakeNode();
+    const { node, rooms } = fakeNode();
     let joined: () => void = () => {};
-    vi.mocked(node.joinRoomAsync).mockImplementationOnce(() => new Promise(resolve => { joined = resolve; }));
-    const ai = new AiNetwork(node, vi.fn());
+    vi.mocked(node.joinRoomAsync).mockImplementationOnce(() => new Promise<void>(resolve => { joined = resolve; }));
+    const ai = new AiNetwork(node, vi.fn(), rooms);
     const joining = ai.setRoom(room);
     await ai.setRoom("next-dummy-room");
     joined();
@@ -262,9 +282,36 @@ describe("AI Network consumer", () => {
     ai.disconnect();
   });
 
+  it.each([false, true])("参加待ち中の全切断後に古い参加が完了しても online にせず再試行する（参加失敗 %s）", async failed => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = fakeNode();
+    let complete: () => void = () => {};
+    vi.mocked(node.joinRoomAsync).mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      complete = failed ? () => reject(new Error("dummy join failure")) : resolve;
+    }));
+    const changed = vi.fn();
+    const ai = new AiNetwork(node, changed, rooms);
+    const joining = ai.setRoom(room);
+    emit(EVENT_ALL_CONNECTIONS_LOST);
+    expect(changed).toHaveBeenLastCalledWith(room, [], "error");
+    changed.mockClear();
+    complete();
+    await joining;
+    expect(changed).not.toHaveBeenCalled();
+    expect(node.sendMessage).not.toHaveBeenCalled();
+    if (!failed) expect(node.leaveRoom).toHaveBeenCalledWith(room);
+    await expect(ai.request(messages)).rejects.toThrow("AI の提供者");
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenLastCalledWith(room, [], "online");
+    expect(node.sendMessage).toHaveBeenCalledWith("", wire({ type: "consumer_hello" }), 0, room);
+    ai.disconnect();
+  });
+
   it("応答の累積上限を超えると要求を終了する", async () => {
-    const { node } = fakeNode();
-    const ai = new AiNetwork(node, vi.fn());
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
     await ai.setRoom(room);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
     const response = ai.request(messages);
@@ -281,10 +328,10 @@ describe("AI Network consumer", () => {
 describe("既存ルームとの配送分離", () => {
   it("AI と jukebox の peer/raw/AOI イベントを各ルームに隔離する", async () => {
     vi.useFakeTimers();
-    const { node, emit } = fakeNode();
+    const { node, rooms, emit } = fakeNode();
     const notify = vi.fn();
-    const host = new OffscreenHost(node, notify);
-    host.publish({ target: "offscreen", type: "publish", nodeId: "dummy-local", name: "ダミー",
+    const host = new OffscreenHost(node, notify, rooms);
+    host.publish({ target: "offscreen", type: "publish", nodeId: "dummy-local",
       rev: 1, tracks: [], profile: { vector: [], position: [0, 0, 0] }, aiRoomId: room } satisfies PublishMessage);
     await host.start();
     expect(node.joinRoomAsync).toHaveBeenCalledWith(room);

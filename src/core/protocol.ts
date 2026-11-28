@@ -5,14 +5,14 @@ import type { SharedTrack, TasteProfile, Track, Vec3 } from "./types";
 /**
  * mistlib 上のワイヤプロトコル (JSON, DELIVERY_RELIABLE)。
  *
- *  hello    : 参加時・好み変化時・定期的にブロードキャスト。名前・好みプロファイル・共有リストの版番号
+ *  hello    : 参加時・好み変化時・定期的にブロードキャスト。好みプロファイル・共有リストの版番号と曲数
  *  list-req : 相手の共有リストを要求 (版番号が変わった、または未取得のとき)
  *  list     : 共有リスト本体 (宛先指定で返信)
  *
  * 受信データは常に信用せず sanitize* で型・長さ・URL を検査してから使う。
  */
 export type WireMessage =
-  | { t: "hello"; v: number; name: string; profile: TasteProfile; rev: number; count: number }
+  | { t: "hello"; v: number; profile: TasteProfile; rev: number; count: number }
   | { t: "list-req"; v: number }
   | { t: "list"; v: number; rev: number; tracks: SharedTrack[] };
 
@@ -89,7 +89,7 @@ export function decodeWire(payload: unknown): WireMessage | undefined {
     case "hello": {
       const profile = sanitizeProfile(m.profile);
       if (!profile || !finite(m.rev) || !finite(m.count)) return undefined;
-      return { t: "hello", v: PROTOCOL_VERSION, name: str(m.name, 40)?.trim() || "名無しのリスナー", profile, rev: m.rev, count: m.count };
+      return { t: "hello", v: PROTOCOL_VERSION, profile, rev: m.rev, count: m.count };
     }
     case "list-req":
       return { t: "list-req", v: PROTOCOL_VERSION };
