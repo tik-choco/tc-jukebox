@@ -73,7 +73,7 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。受信は必ず `decodeWire()`
 | `list-req` | hello の rev が手元のキャッシュと違うとき、その相手へ | — |
 | `list` | share の list-req への返信 (相手が receive でも宛先指定) | rev, tracks: {track, rating}[] (最大 150 曲) |
 
-共有する曲は `shared: true` かつ YouTube ID または Spotify ID のある曲に限定する。送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルはライブラリ全体から算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`is1-ssl.mzstatic.com`〜`is5-ssl.mzstatic.com`、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。各 CDN のホスト名を検査し、Apple Music / Amazon などの許可外画像は捨てて iTunes 補完に任せる。
+共有する曲は `shared: true` かつ YouTube ID または Spotify ID のある曲に限定する。送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルは AI 曲を除いたライブラリから算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`is1-ssl.mzstatic.com`〜`is5-ssl.mzstatic.com`、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。各 CDN のホスト名を検査し、Apple Music / Amazon などの許可外画像は捨てて iTunes 補完に任せる。
 
 GLOBAL では表示名、DID、peer proof を送らない。旧クライアントの `hello` に `name` があれば受信時に破棄する。画面には「匿名のリスナー」と短いピア ID を表示する。公開 DID の通知先は background で、鍵を含む DID レコードは拡張機能オリジンの `localStorage` に置く。mistseed の共有ストレージへ渡すと鍵も含めたレコードが書き出されるため、DID の生成と復元には mistseed のローカル保存経路を使う。
 
@@ -253,7 +253,18 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - DID の秘密鍵、フレンドのペア鍵と招待の秘密値、AI キーや接続設定、Spotify のトークン、キャッシュ、ピア情報、表示名、音量、ミニプレーヤーの位置、保管庫のコードはバックアップ対象外。mistvault はコードとルーム設定を拡張機能オリジンの `localStorage` に保存する。コードの取り込みと表示はダッシュボードと offscreen 間の同一オリジンの `BroadcastChannel` で一時的に扱い、background、ログ、`chrome.storage` に渡さない。
 - ライブラリは `trackKeys` の主キーごとの `updatedAt` と `libraryDeleted` の削除時刻を比較する。`updatedAt` はスナップショットに含む項目の変更時に進める。90 日を超えた墓標と、20,000 件を超えた分の最も古い墓標を整理すると `libraryPrunedBefore` が進む。同期時は手元に無く、境界より古い曲の復活を防ぐ。プレイリストとミックスも `items`、`deleted`、`prunedBefore` を持つ。同時刻では墓標、同時刻のレコード同士では正規化した JSON の辞書順を優先する。同期する設定も更新時刻で比較する。
 - `createMistVaultTransport` はルームごとに mistseed の単一ノードの新しい共有ハンドルを受け取る。mistlib のノードストレージを使う `storageAdd` / `storageGet` が扱う本体は暗号化済み。mistl の「Storage → 分散保管庫」で設定画面に表示されたルームを登録する (`mistl escrow rooms add <room>`)。mistl の再起動と外部接続が必要。コードの所持者は保管庫を読み書きできるため、安全に保管する。 [mistl の分散保管庫の設定](https://github.com/tik-choco/mistl/blob/main/docs/escrow.md)
-- 添付ファイルは拡張機能オリジンの IndexedDB `tc-jukebox-parts` に置く。`f:` と SHA-256 の 16 進表記を連結した ID を使い、書き込み時に内容と照合する。`put` が返す ID と実サイズをアプリデータに参照として追加すると、`list` を通じて同期対象にできる。第 1 段階では参照は 0 件。
+- 添付ファイルは拡張機能オリジンの IndexedDB `tc-jukebox-parts` に置く。`f:` と SHA-256 の 16 進表記を連結した ID を使い、書き込み時に内容と照合する。保管庫の `parts.list` はスナップショットの `aiSongs.items` から音声の添付 ID と実サイズを取得する。
+
+## AI 作曲・再生・フレンド共有
+
+- ダッシュボードは送信先、モデル、プロンプトを確認してから作曲を要求する。background と offscreen が現行の同意と接続先を確認し、offscreen が `POST /chat/completions` を 1 件ずつ最大 5 分で処理する。直接 HTTP の OpenRouter Lyria では SSE の音声断片も扱う。mistai のルームトンネルはバッファ済み応答を運び、外側の base64 に 24 MiB の上限がある。モデル候補は `/models` から名前に `lyria`、`music`、`song` を含むものを抽出する。生成のたびに接続先で課金される場合がある。
+- `message.audio.data`、`message.content` の音声要素、文字列中の音声 data URL から base64 を取り出す。MP3、WAV、OGG、FLAC、M4A をヘッダーで判別し、32 MiB 以下を受け付ける。HTTPS URL のみの応答には理由を表示し、未対応の応答にはキーと型だけを表示する。プロンプト・応答値・API キーはログに出さない。
+- 音声は SHA-256 に基づく `f:<sha256>`、曲メタデータは `ai:<sha256>` をキーとして保存する。mistvault のメインスナップショットに曲情報と墓標、添付スロットに暗号化した音声を含める。同期時は更新日時と墓標を比較し、墓標が同時刻の場合は削除を優先する。添付上限 (32 MiB から暗号化用の余裕 64 KiB を引いた値) や mistl の制限で送れない音声は IndexedDB に残る。同期済みの表示は保管庫の確認済み添付とメタデータの版に基づく。
+- `Track.localAudioId` のある曲は `local` 出力へ送り、`WEB_RTC` で作成した常駐 offscreen document の単一の `<audio>` で再生する。無音が続いても同じ document が共有と保管庫同期を維持し、サイドパネルを開閉してもこの出力を使う。ライブラリ・プレイリストは同じ音声 ID を参照する。曲の削除は参照と一覧項目を外して墓標を作る。
+- 既定の `private` と受信曲は自分の端末間の保管庫同期のみ。AI 曲は GLOBAL の曲一覧・好みプロファイル、一般のフレンドライブラリ、外部の曲情報補完・AI タグ付けから除外する。現行 AI 同意のある自作曲だけ `friends` に設定できる。
+- `friends` の音声は曲ごとの AES-GCM 256 ビット鍵で暗号化する。mistlib のノードストレージへ暗号文を置き、認証済みペアルームで曲情報・SHA-256・CID・鍵を送る。受け手は CID 取得を試み、取得できない場合はペアルームの順序付き再送で受け取る。48 KiB の論理チャンクは暗号化と base64 後も 64 KiB に収めるため 24 KiB の断片で送る。保存前に復号、サイズ、SHA-256、マジックバイトを照合する。切断で未完了の転送を破棄する。公開範囲を戻すと既知の宛先に `ai-song-revoke` を送る。相手が受信済みのデータの消去は保証できない。 [mistlib の共有ストレージとメッセージ上限](https://github.com/tik-choco-lab/mistlib#features)
+- 受信 offer の受付は送信者ごとに直列化し、同じ送信者・曲の処理中の版は一つに絞る。CID 取得中と分割受信中を合わせて全体 64 MiB、送信者ごとに 32 MiB の音声を予約し、暗号化に伴う 28 バイトも転送ごとに計上する。分割受信のバッファは最初の有効な断片を受け取ってから確保する。
+- mistlib 0.7.3-beta.6 の WASM ストレージはノード内を確認し、見つからないブロックを参加中のルームの接続経由で探す。取得には到達できるピアが対象ブロックを保持している必要がある。CID 取得は 10 秒を目安に分割転送へ切り替える。WASM 側で進行中の取得は終了まで受信枠に計上するため、空き容量によって分割転送の開始を待つ場合がある。暗号鍵は認証済みペアルームでのみ受け渡す。 [WASM のストレージリゾルバ](https://github.com/tik-choco-lab/mistlib/blob/v0.7.3-beta.6/mistlib-wasm/src/storage/resolver.rs#L14-L24) · [ローカル参照とピア取得](https://github.com/tik-choco-lab/mistlib/blob/v0.7.3-beta.6/mistlib-core/src/storage/engine.rs#L539-L565)
 
 ## AI タグ付けと動画タイトル補助
 
@@ -290,6 +301,8 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 | `aiTagCache` | `trackKeys` の `ta:` キーごとの検証済みタグと曲名候補。直近の書き込み最大 500 キー |
 | `aiRequestTimes` | 直近 1 時間の送信予約時刻。worker 再起動後もレート上限を維持 |
 | `aiStatus` | AI ルームの提供者、進行状態、最後の成功・失敗時刻 |
+| `aiSongs` | 音声ハッシュから曲情報への `items` と、削除時刻の `deleted`。曲情報は名前・プロンプト・モデル・形式・サイズ・添付参照・日時・公開範囲と受信元を保持する |
+| `aiSongBackup` | 曲ごとの確認済みバックアップ状態と曲の更新日時 |
 
 ## タブごとの表示状態 (chrome.storage.session)
 
