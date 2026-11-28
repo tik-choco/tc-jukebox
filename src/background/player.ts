@@ -12,6 +12,7 @@ import type { LocalAudioEvent, LocalAudioRequest } from "../shared/local-audio";
 import type { GlobalAiOffer } from "../shared/global-ai";
 import { createPreviewPlayer } from "./preview-player";
 import { limitQueue, MAX_QUEUE_TRACKS, mutateQueue, shuffleQueue } from "./player-queue";
+import { resolveSmartPlaylist } from "../shared/smart-playlists";
 
 export type QueueSource = PlaySource;
 type SavedQueueData = {
@@ -19,6 +20,7 @@ type SavedQueueData = {
   mixes?: readonly { id: string; name: string; trackKeys: readonly string[] }[];
   mixTracks?: Record<string, { tracks: Record<string, Track> }>;
   playlists?: PlaylistStore;
+  smartPlaylistsV1?: LocalData["smartPlaylistsV1"];
 };
 type AudioSettings = Pick<Settings, "volume" | "muted">;
 export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player" | "settings"> & SavedQueueData;
@@ -46,6 +48,11 @@ export function buildMixQueue(library: readonly LibraryEntry[], recommendations:
 }
 
 export function buildQueue(source: QueueSource, library: readonly LibraryEntry[], recommendations: readonly Recommendation[], saved: SavedQueueData = {}): Track[] {
+  if (source.startsWith("smart-playlist:")) {
+    const id = source.slice("smart-playlist:".length);
+    const items = saved.smartPlaylistsV1?.items;
+    return items && Object.hasOwn(items, id) ? resolveSmartPlaylist(items[id], library) : [];
+  }
   const playlistId = playlistSourceId(source);
   if (playlistId !== undefined) return [...(savedPlaylist(saved, playlistId)?.tracks ?? [])];
   if (source.startsWith("mix:")) {
@@ -75,7 +82,8 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
   const track = data.player.queue[data.player.queueIndex];
   const likedBy = track ? Object.values(peers).filter(peer => peer.tracks.some(item => item.rating >= 0.8 && sameTrack(item.track, track))).length : 0;
   const playlistId = playlistSourceId(data.player.source);
-  const playlist = playlistId === undefined ? undefined : savedPlaylist(data, playlistId);
+  const smartId = data.player.source.startsWith("smart-playlist:") ? data.player.source.slice("smart-playlist:".length) : undefined;
+  const playlist = playlistId === undefined ? smartId && data.smartPlaylistsV1?.items[smartId] : savedPlaylist(data, playlistId);
   return {
     current: track ? { track, liked: data.library.some(entry => entry.liked && sameTrack(entry.track, track)), likedBy } : undefined,
     ...playback,
@@ -603,7 +611,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       const offset = Math.max(0, requested - MAX_QUEUE_TRACKS + 1);
       const queue = fullQueue.slice(offset, offset + MAX_QUEUE_TRACKS);
       if (!queue.length) throw new Error("再生できる曲がありません。ライブラリに曲を追加してください。");
-      const playlist = playlistSourceId(source) !== undefined;
+      const playlist = playlistSourceId(source) !== undefined || source.startsWith("smart-playlist:");
       if (playlist && (!Number.isInteger(index) || index < 0 || index >= queue.length
         || (trackId !== undefined && (typeof trackId !== "string" || !trackId || trackId.length > 200))
         || (shuffle !== undefined && typeof shuffle !== "boolean") || (shuffle && (trackId !== undefined || index !== 0)))) {

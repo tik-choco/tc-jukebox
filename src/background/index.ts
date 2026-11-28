@@ -58,6 +58,12 @@ import type { LocalAudioEvent } from "../shared/local-audio";
 import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiPreviewEvent, type GlobalAiPreviewRequest } from "../shared/global-ai";
 import { createGlobalAiCatalog } from "./global-ai-catalog";
 import { createSleepTimer, SLEEP_ALARM } from "./sleep-timer";
+import { createSmartPlaylistManager } from "./smart-playlists";
+import { isSmartPlaylistRequest } from "../shared/smart-playlist-messages";
+import { createSmartVaultBridge } from "./smart-vault";
+import type { SmartVaultRequest, SmartVaultResult } from "./smart-vault";
+import { reconcileSmartQueue } from "./smart-playback";
+import { emptySmartPlaylists } from "../shared/smart-playlists";
 
 declare const __DEV__: boolean;
 
@@ -155,6 +161,11 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
     const next = reconcilePlaylistQueue(current, local.playlists, patch.playlists, patch.library ?? previousLibrary);
     if (next !== current) patch = { ...patch, player: next };
   }
+  if (patch.smartPlaylistsV1) {
+    const current = patch.player ?? local.player;
+    const next = reconcileSmartQueue(current, local.smartPlaylistsV1 ?? emptySmartPlaylists(), patch.smartPlaylistsV1, patch.library ?? previousLibrary);
+    if (next !== current) patch = { ...patch, player: next };
+  }
   await writeLocal(patch);
   local = { ...local, ...patch };
   if (patch.aiSongs && local.consent?.global === "share") await publishGlobalAiChanges();
@@ -165,9 +176,13 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
       }
     }
   }
-  if (!fromVault && changesVaultData(patch)) {
-    for (const port of vaultPorts) {
-      try { port.postMessage({ type: "vault-data-changed" }); } catch { vaultPorts.delete(port); }
+  if (!fromVault) {
+    const types = [
+      ...(changesVaultData(patch) ? ["vault-data-changed"] : []),
+      ...(Object.hasOwn(patch, "smartPlaylistsV1") ? ["smart-vault-data-changed"] : []),
+    ];
+    for (const type of types) for (const port of vaultPorts) {
+      try { port.postMessage({ type }); } catch { vaultPorts.delete(port); }
     }
   }
   if (patch.library) {
@@ -178,6 +193,7 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
 }
 
 const vault = createVaultBridge({ getData: () => local, save: patch => save(patch, true) });
+const smartVault = createSmartVaultBridge({ getData: () => local, save: patch => save(patch, true) });
 
 const player = createPlayerController({
   getData: async () => ({ ...local, library: structuredClone(local.library) }),
@@ -267,6 +283,7 @@ const aiQueue = createAiQueue({
 });
 const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
 const playlists = createPlaylistManager({ run, save, getData: () => local });
+const smartPlaylists = createSmartPlaylistManager({ run, save, getData: () => local });
 
 function queueOverlayState(): void {
   if (stateQueued || (!overlays.size && !panels.size && !popups.size)) return;
@@ -1476,6 +1493,7 @@ async function clearData(): Promise<void> {
   clearTimeout(recommendationTimer);
   nearby.clear();
   vault.reset();
+  smartVault.reset();
   await globalAiCatalog.clear();
   const message: FriendOffscreenRequest = { target: "offscreen", type: "friend-clear", nodeId: local.nodeId ?? "" };
   let offscreenCleared = false;
@@ -1859,7 +1877,7 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | AiSongReply | AiSongContextReply) => void) => {
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1893,6 +1911,14 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
     void run(async () => {
       if (!local.consent) throw new Error("はじめにの設定を完了してください。");
       return vault.handle(message);
+    }).then(reply, () => reply({ ok: false, error: "保管庫のデータを処理できませんでした。" }));
+    return true;
+  }
+  if (message.type === "smart-vault-snapshot" || message.type === "smart-vault-apply") {
+    if (sender.url !== offscreenUrl || sender.tab) return;
+    void run(async () => {
+      if (!local.consent) throw new Error("はじめにの設定を完了してください。");
+      return smartVault.handle(message);
     }).then(reply, () => reply({ ok: false, error: "保管庫のデータを処理できませんでした。" }));
     return true;
   }
@@ -1966,6 +1992,10 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | LocalAudioEvent 
   }
   if (isPlaylistMutation(message) && page === dashboardUrl) {
     void playlists.handle(message).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
+  if (isSmartPlaylistRequest(message) && page === dashboardUrl) {
+    void smartPlaylists.handle(message).then(reply, error => reply(errorResult(error)));
     return true;
   }
   if (message.type === "playlist-list" || message.type === "playlist-add" || message.type === "playlist-create"
