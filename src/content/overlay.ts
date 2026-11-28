@@ -181,13 +181,12 @@ let displayedPlaying: boolean | undefined;
 let seekUntil = 0;
 let siteHidden = false;
 let tabHidden = false;
-let hiddenPage: string | undefined;
 let playerVisible = false;
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let menuTrigger: HTMLButtonElement | undefined;
 let pendingVisibility: OverlayVisibilityRequest | undefined;
-let undoHide: { scope: "tab" | OverlayVisibilityScope; host?: string; undoToken?: string } | undefined;
+let undoHide: { scope: OverlayVisibilityScope; host?: string; undoToken?: string } | undefined;
 
 function animateElement(node: HTMLElement | SVGElement, frames: Keyframe[], duration = motion.duration, delay = 0, easing = motion.easeOut): void {
   animations.get(node)?.cancel();
@@ -481,18 +480,12 @@ document.addEventListener("pointerdown", event => {
   if (!event.composedPath().includes(host)) closeCloseMenu();
 });
 
-function hideOverlay(scope: "tab" | OverlayVisibilityScope): void {
+function hideOverlay(scope: OverlayVisibilityScope): void {
   if (pendingVisibility) return;
   closeCloseMenu();
   if (gesture) finishDrag();
   closeVideo();
-  if (scope === "tab") {
-    tabHidden = true;
-    hiddenPage = location.href;
-    showCloseToast({ scope });
-  } else {
-    requestVisibility({ type: "overlay-hide", scope });
-  }
+  requestVisibility({ type: "overlay-hide", scope });
   render();
 }
 
@@ -518,13 +511,6 @@ function dismissCloseToast(): void {
 
 function undoOverlayHide(): void {
   if (!undoHide || pendingVisibility) return;
-  if (undoHide.scope === "tab") {
-    tabHidden = false;
-    hiddenPage = undefined;
-    dismissCloseToast();
-    render();
-    return;
-  }
   undoButton.disabled = true;
   requestVisibility({ type: "overlay-unhide", scope: undoHide.scope, ...(undoHide.scope === "site" && undoHide.host ? { host: undoHide.host } : {}), ...(undoHide.undoToken ? { undoToken: undoHide.undoToken } : {}) });
 }
@@ -727,11 +713,6 @@ function renderVideo(): void {
 
 function render(): void {
   if (!state) return;
-  if (tabHidden && hiddenPage !== location.href) {
-    tabHidden = false;
-    hiddenPage = undefined;
-    dismissCloseToast();
-  }
   const first = player.getBoundingClientRect();
   const wasVisible = playerVisible;
   const visible = state.overlayEnabled && !siteHidden && !tabHidden && pendingVisibility?.type !== "overlay-hide";
@@ -987,10 +968,18 @@ document.addEventListener("yt-navigate-finish", render);
 window.addEventListener("popstate", render);
 window.addEventListener("pageshow", event => {
   if (!event.persisted) return;
-  tabHidden = false;
-  hiddenPage = undefined;
   dismissCloseToast();
-  render();
+  // A restored document must receive the current tab state before becoming visible.
+  state = undefined;
+  updateVisibility(false);
+  player.hidden = true;
+  host.style.setProperty("display", "none", "important");
+  const previous = port;
+  port = undefined;
+  previous?.disconnect?.();
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  connect();
 });
 window.addEventListener("pagehide", () => video.clear());
 // Content scripts have an isolated history object, so observe the shared URL for SPA navigation.
@@ -1019,7 +1008,8 @@ function receive(message: OverlayOutbound): void {
     pendingVisibility = undefined;
     const hidden = message.request === "overlay-hide";
     if (message.changed || hidden) {
-      if (message.scope === "site") siteHidden = hidden;
+      if (message.scope === "tab") tabHidden = hidden;
+      else if (message.scope === "site") siteHidden = hidden;
       else if (state) state = { ...state, overlayEnabled: !hidden };
     }
     if (hidden && message.changed) showCloseToast({ scope: message.scope, host: message.host, undoToken: message.undoToken });
@@ -1042,6 +1032,7 @@ function receive(message: OverlayOutbound): void {
   if (overlayPlayback?.playRequest !== message.overlayPlayback?.playRequest) pauseMinimized = false;
   overlayPlayback = message.overlayPlayback;
   siteHidden = message.siteHidden || false;
+  tabHidden = message.tabHidden || false;
   page = message.page;
   receivedAt = performance.now();
   isPlayerTab = message.isPlayerTab || false;
@@ -1091,16 +1082,6 @@ function connect(): void {
   } catch { scheduleReconnect(); }
 }
 
-chrome.storage.local.get("overlayUi").then(result => {
-  if (!localUiPending) acceptUi(result.overlayUi);
-  render();
-}).catch(() => undefined);
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.overlayUi) {
-    acceptUi(changes.overlayUi.newValue);
-    render();
-  }
-});
 function updateProgress(position: number): void {
   fill.style.transform = `scaleX(${state && state.duration > 0 ? position / state.duration : 0})`;
   progress.setAttribute("aria-valuemax", String(state?.duration || 0));

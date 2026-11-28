@@ -15,6 +15,7 @@ export interface Settings {
   inPagePlayback: "off" | "on";
   openPlayerInForeground: boolean;
   autoImport: boolean;
+  aiTaggingEnabled: boolean;
   spotifyClientId: string;
   ai: AiSettings;
 }
@@ -45,6 +46,8 @@ export interface LocalData {
   settings: Settings;
   overlayVisibilityTokens: Record<string, string>;
   player: PlayerState;
+  overlayUiDefault?: OverlayUi;
+  /** Legacy shared position, removed after migration. */
   overlayUi?: OverlayUi;
   nodeId?: string;
   did?: string;
@@ -71,6 +74,7 @@ export const defaultSettings: Settings = {
   inPagePlayback: "off",
   openPlayerInForeground: true,
   autoImport: true,
+  aiTaggingEnabled: true,
   spotifyClientId: "",
   ai: defaultAiSettings,
 };
@@ -118,8 +122,13 @@ function readOverlayHiddenSites(value: unknown): string[] {
   return [...sites];
 }
 
-export async function readLocal(): Promise<LocalData> {
-  const stored = await chrome.storage.local.get<Partial<LocalData>>();
+export async function readLocal({ migrateOverlayUi = false } = {}): Promise<LocalData> {
+  const { overlayUi, ...stored } = await chrome.storage.local.get<Partial<LocalData>>();
+  const overlayUiDefault = stored.overlayUiDefault ?? overlayUi;
+  if (migrateOverlayUi && overlayUi !== undefined) {
+    if (stored.overlayUiDefault === undefined) await chrome.storage.local.set({ overlayUiDefault });
+    await chrome.storage.local.remove(["overlayUi"]);
+  }
   const peers = Object.fromEntries(Object.entries(stored.peers ?? {}).map(([id, peer]) => [id, { ...peer, name: anonymousPeerName(id) }]));
   const hasLegacyNames = Object.entries(stored.peers ?? {}).some(([id, peer]) => peer.name !== peers[id].name);
   let ai = defaultAiSettings;
@@ -130,6 +139,7 @@ export async function readLocal(): Promise<LocalData> {
     onlinePeerIds: [],
     network: "offline",
     ...stored,
+    overlayUiDefault,
     peers,
     friendState: stored.friendState ?? emptyFriendState(),
     mixes: stored.mixes ?? [],
@@ -140,6 +150,7 @@ export async function readLocal(): Promise<LocalData> {
       ...defaultSettings, ...stored.settings,
       overlayHiddenSites: readOverlayHiddenSites(stored.settings?.overlayHiddenSites),
       inPagePlayback: stored.settings?.inPagePlayback === "on" ? "on" : "off",
+      aiTaggingEnabled: stored.settings?.aiTaggingEnabled !== false,
       ai,
     },
     overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},
