@@ -37,6 +37,8 @@ source.hidden = true;
 const status = element("p");
 status.className = "status";
 status.setAttribute("role", "status");
+status.id = "player-status";
+status.setAttribute("aria-live", "polite");
 const controls = element("div");
 controls.className = "controls";
 const seek = element("input");
@@ -45,6 +47,7 @@ seek.min = "0";
 seek.step = "1";
 seek.max = "0";
 seek.value = "0";
+seek.disabled = true;
 seek.setAttribute("aria-label", "再生位置");
 const time = element("p", "0:00 / 0:00");
 const queueHeading = element("h2", "再生キュー");
@@ -81,6 +84,7 @@ function button(text: string, cmd: PlayerCommand) {
 }
 const previous = button("前へ", "prev");
 const toggle = button("▶ 再生", "toggle");
+toggle.className = "primary";
 const next = button("次へ", "next");
 const like = button("♡ いいね", "like");
 const playlistAdd = element("button", "＋ プレイリストに追加");
@@ -90,6 +94,12 @@ playlistAdd.addEventListener("click", () => {
   if (state?.current && !state.preview) void openPlaylistPicker(app, [state.current.track], { notify: message => { status.textContent = message; } });
 });
 controls.append(playlistAdd);
+const noTrackHelp = "曲を選ぶとプレイリストへの追加と再生位置の変更ができます。";
+const unavailable = element("p", noTrackHelp);
+unavailable.id = "player-unavailable";
+unavailable.className = "description";
+details.insertBefore(unavailable, seek);
+for (const control of [previous, toggle, next, like, seek, playlistAdd]) control.setAttribute("aria-describedby", "player-unavailable player-status");
 const volume = createVolumeControl(command);
 controls.append(volume.element);
 const dashboard = element("button", "ライブラリを開く");
@@ -145,6 +155,11 @@ function receive(message: PanelOutbound) {
     for (const control of [previous, toggle, next, like]) control.disabled = false;
     for (const control of [previous, next, like]) control.disabled = !!preview;
     toggle.disabled = preview?.loading === true;
+    unavailable.textContent = preview?.loading ? "試聴の音声を取得しています。取得後に再生できます。" : preview
+      ? "試聴中はキューの操作とプレイリストへの追加はできません。" : !state.current
+        ? noTrackHelp : state.duration <= 0
+          ? "再生時間を取得すると再生位置を変更できます。" : "";
+    unavailable.hidden = !unavailable.textContent;
     seek.max = String(state.duration);
     if (!seeking) seek.value = String(state.position);
     seek.disabled = (!state.current && !preview) || preview?.loading === true || state.duration <= 0;

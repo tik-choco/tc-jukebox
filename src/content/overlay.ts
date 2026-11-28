@@ -1,3 +1,5 @@
+import uiCss from "../shared/ui.css?raw";
+import { fixedRem } from "../shared/fixed-rem";
 import { sanitizeArtwork } from "../core/protocol";
 import type { OverlayInbound, OverlayOutbound, OverlayState, OverlayVisibilityRequest, OverlayVisibilityScope, PlayerView } from "../shared/messages";
 import { parseSpotifyUrl } from "../shared/spotify-embed";
@@ -24,65 +26,75 @@ for (const [property, value] of Object.entries({ position: "fixed", "z-index": "
 }
 const root = host.attachShadow({ mode: "closed" });
 const style = new CSSStyleSheet();
-style.replaceSync(`
-  :host { all: initial; position: fixed; z-index: 2147483646; display: none; --ease-out: ${motion.easeOut}; --ease-in-out: ${motion.easeInOut}; --dur-fast: ${motion.fast}ms; --dur: ${motion.duration}ms; --dur-slow: ${motion.slow}ms; }
+style.replaceSync(fixedRem(`
+  :host { all: initial; position: fixed; z-index: 2147483646; display: none; }
+  ${uiCss.replaceAll(":root, :host", ":where(.player, .close-menu, .close-toast, .playlist-picker)")}
+  :where(.player, .close-menu, .close-toast, .playlist-picker) { direction: ltr; --ease-out: ${motion.easeOut}; --ease-in-out: ${motion.easeInOut}; --dur-fast: ${motion.fast}ms; --dur: ${motion.duration}ms; --dur-slow: ${motion.slow}ms; }
   * { box-sizing: border-box; }
   ${volumeControlStyles}
-  .player { width: min(318px, calc(100vw - 32px)); max-height: calc(100vh - 24px); color: #f2f2f5; background: rgb(28 28 33 / 96%); border: 1px solid #3a3a44; border-radius: 16px; box-shadow: 0 8px 32px #0003; font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; overflow: auto; }
-  button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: 8px; }
-  button { position: relative; transition: transform var(--dur-fast) var(--ease-out); }
-  button::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: #ffffff18; opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
-  button:hover::after { opacity: 1; }
-  button:active:not(:disabled) { transform: scale(.94); }
-  button:focus-visible, .progress:focus-visible, .pill:focus-visible { outline: 2px solid #b7a3ff; outline-offset: -3px; }
-  button:disabled { opacity: .45; cursor: default; }
+  .player { width: min(318px, calc(100vw - 32px)); max-height: calc(100vh - 24px); color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: 0 8px 32px var(--shadow); font: var(--font-body)/var(--line-height) var(--font-system); overflow: auto; }
+  button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: var(--radius-control); }
+  button { position: relative; min-width: var(--target-size); min-height: var(--target-size); transition: background var(--dur-fast) var(--ease-out); }
+  button:hover:not(:disabled) { background: var(--surface-hover); }
+  button:active:not(:disabled) { background: var(--surface-active); }
+  button.primary { background: var(--accent); color: var(--on-accent); }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.primary:active:not(:disabled) { background: var(--accent-active); }
+  button:focus-visible, .progress:focus-visible, .pill:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+  button:is(.primary, .toggle):focus-visible, .pill > button:first-child:focus-visible { outline-color: var(--on-accent); }
+  button:disabled { background: transparent; color: var(--text-secondary); cursor: default; }
   svg { width: 20px; height: 20px; flex-shrink: 0; }
-  .header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px; font-size: 16px; font-weight: 700; cursor: grab; touch-action: none; user-select: none; }
-  .header > svg { color: #b7a3ff; }
+  .header { display: flex; align-items: center; gap: var(--space-controls); padding: 12px 12px 10px; font-size: var(--font-heading); font-weight: var(--weight-bold); cursor: grab; touch-action: none; user-select: none; }
+  .header > svg { color: var(--accent-text); }
   .header span { flex: 1; }
-  .header button { font-size: 18px; font-weight: 400; width: 28px; height: 28px; }
+  .header button { font-size: 1.125rem; font-weight: 400; width: 28px; height: 28px; }
   .body { padding: 0 13px; }
-  .track { display: flex; align-items: center; gap: 10px; margin: 2px 0 14px; }
-  .art { position: relative; flex: 0 0 64px; height: 64px; border-radius: 15px; background: linear-gradient(140deg, #b7a3ff, #67458a 48%, #222033); overflow: hidden; }
+  .track { display: flex; align-items: center; gap: .75rem; margin: 2px 0 14px; }
+  .art { position: relative; flex: 0 0 64px; height: 64px; border-radius: 15px; background: var(--accent-soft); overflow: hidden; }
   .art img { width: 100%; height: 100%; object-fit: cover; }
   .details { position: relative; min-width: 0; flex: 1; }
-  .title { position: relative; font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .artist { color: #b8b8c4; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .likes { color: #b8b8c4; font-size: 13px; }
-  .heart { color: #b7a3ff; padding: 3px; }
-  .page-label { color: #b7a3ff; font-size: 12px; margin-bottom: 3px; }
-  .mix-source { color: #b7a3ff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .page-row { display: flex; align-items: center; gap: 5px; margin-bottom: 10px; font-size: 12px; }
+  .title { position: relative; font-size: var(--font-title); font-weight: var(--weight-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .artist { color: var(--text-secondary); font-size: var(--font-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .likes { color: var(--text-secondary); font-size: var(--font-body); }
+  .heart { color: var(--accent-text); padding: 3px; }
+  .page-label { color: var(--accent-text); font-size: var(--font-caption); margin-bottom: 3px; }
+  .mix-source { color: var(--accent-text); font-size: var(--font-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-row { display: flex; align-items: center; gap: .75rem; margin-bottom: 10px; font-size: var(--font-caption); }
   .page-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .page-row button { flex-shrink: 0; padding: 4px; color: #b7a3ff; }
-  .progress { height: 12px; width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
-  .rail { width: 100%; height: 3px; border-radius: 4px; background: #3a3a44; overflow: hidden; }
-  .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: #b7a3ff; border-radius: inherit; transition: transform 1s linear; }
+  .page-row button { flex-shrink: 0; padding: 4px; color: var(--accent-text); }
+  .progress { height: var(--target-size); width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
+  .rail { width: 100%; height: 3px; border-radius: 4px; background: var(--border); overflow: hidden; }
+  .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--accent-text); border-radius: inherit; transition: transform 1s linear; }
   .fill.seeking { transition: none; }
-  .controls { display: flex; gap: 10px; justify-content: center; align-items: center; padding: 9px 0 21px; }
+  .controls { display: flex; gap: .75rem; justify-content: center; align-items: center; padding: 9px 0 21px; }
   .controls button { width: 34px; height: 34px; }
-  .controls .toggle { width: 44px; height: 44px; background: #b7a3ff; color: #201735; border-radius: 50%; }
-  .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid #3a3a44; display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .controls .toggle { width: 34px; height: 34px; background: var(--accent); color: var(--on-accent); border-radius: 50%; }
+  .controls .toggle:hover:not(:disabled), .pill button:hover:not(:disabled) { background: var(--accent-hover); }
+  .controls .toggle:active:not(:disabled), .pill button:active:not(:disabled) { background: var(--accent-active); }
+  .controls .toggle:disabled, .pill button:disabled { background: var(--surface-raised); color: var(--text-secondary); }
+  .footer { margin: 0 13px; padding: 13px 0 15px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .footer .peer-info { flex: 1; display: inline-flex; align-items: center; gap: 8px; }
   .footer .peer-info[hidden] { display: none; }
-  .footer .peer-info > svg { color: #a7dcc6; }
+  .footer .peer-info > svg { color: var(--success); }
   .footer .peer-info span { flex: 1; }
   .footer > button:only-of-type { margin-left: auto; }
   .footer button { padding: 3px; }
-  .open-tab { font-size: 12px; color: #b7a3ff; display: flex; margin: 0 auto 10px; }
-  .notice { color: #b8b8c4; font-size: 12px; margin: 0 0 12px; }
-  .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
+  .open-tab { font-size: var(--font-caption); color: var(--accent-text); display: flex; margin: 0 auto 10px; }
+  .notice { color: var(--text-secondary); font-size: var(--font-caption); margin: 0 0 12px; }
+  .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add { display: flex; width: 100%; color: var(--accent-text); border: 1px solid var(--border); margin: 8px 0 14px; padding: 9px; }
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
-  .pill button { width: 32px; height: 32px; border-radius: 50%; background: #b7a3ff; color: #201735; flex-shrink: 0; }
+  .pill button { width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--on-accent); flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
   .pill-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pill .pill-close { width: 24px; height: 24px; background: transparent; color: inherit; font-size: 18px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+  .pill .pill-close { width: var(--target-size); height: var(--target-size); background: transparent; color: inherit; font-size: 1.125rem; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+  .pill .pill-close:hover:not(:disabled) { background: var(--surface-hover); }
+  .pill .pill-close:active:not(:disabled) { background: var(--surface-active); }
   .pill:hover .pill-close, .pill:focus-within .pill-close { opacity: 1; }
-  .close-menu, .close-toast { position: fixed; color: #f2f2f5; background: #24242b; border: 1px solid #484852; border-radius: 12px; box-shadow: 0 8px 32px #0003; font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  .close-menu, .close-toast { position: fixed; color: var(--text); background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: 0 8px 32px var(--shadow); font: var(--font-body)/var(--line-height) var(--font-system); }
   .close-menu { z-index: 2; width: min(250px, calc(100vw - 24px)); padding: 5px; }
   .close-menu button { display: flex; justify-content: flex-start; width: 100%; padding: 10px; text-align: left; }
   .close-toast { right: 16px; bottom: 16px; max-width: calc(100vw - 32px); padding: 8px 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
-  .close-toast button { color: #b7a3ff; flex-shrink: 0; }
+  .close-toast button { color: var(--accent-text); flex-shrink: 0; }
   @media (any-hover: none), (pointer: coarse) { .pill .pill-close { opacity: 1; } }
   .player.minimized { border-radius: 28px; }
   .minimized .header, .minimized .body, .minimized .footer { display: none; }
@@ -97,8 +109,9 @@ style.replaceSync(`
     button::after { transition-duration: 60ms; }
     .fill { transition: none; }
   }
+  @media (pointer: coarse) { button, .progress { min-width: 44px; min-height: 44px; } .controls { flex-wrap: wrap; } .pill { flex-wrap: wrap; } }
   [hidden] { display: none !important; }
-`);
+`));
 root.adoptedStyleSheets = [style];
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
@@ -305,6 +318,9 @@ controls.append(previous, toggle, next);
 const volumeControl = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { collapsible: true });
 controls.append(volumeControl.element);
 const notice = element("p", "notice");
+notice.id = "playback-notice";
+notice.setAttribute("aria-live", "polite");
+for (const control of [previous, toggle, next, progress]) control.setAttribute("aria-describedby", notice.id);
 function requestPlayback(): void {
   void chrome.runtime.sendMessage({ target: "background", type: "start-playback", playbackTarget: state?.playbackTarget }).then(reply => {
     if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : "再生を開始できませんでした。");
@@ -341,6 +357,8 @@ pill.setAttribute("aria-label", "ミニプレーヤーを展開");
 const pillToggle = button("再生", togglePlayback, "play");
 pillToggle.addEventListener("click", event => event.stopPropagation());
 const pillTitle = element("span", "pill-title");
+pillTitle.id = "minimized-track-title";
+pillToggle.setAttribute("aria-describedby", pillTitle.id);
 const pillClose = button("閉じる", () => openCloseMenu(pillClose), undefined, "pill-close");
 pillClose.textContent = "×";
 pillClose.addEventListener("click", event => event.stopPropagation());
@@ -656,9 +674,9 @@ function render(): void {
   progress.hidden = (!current && !globalPreview) || preview;
   controls.hidden = !current && !globalPreview;
   empty.hidden = !!current || preview || !!globalPreview;
-  notice.hidden = !state.needsGesture || preview;
+  notice.hidden = (!state.needsGesture || preview) && !globalPreview;
   openPlayerTab.hidden = !state.playerTabOpen;
-  notice.textContent = state.output === "local" ? "▶ 再生を押してください" : state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
+  notice.textContent = globalPreview ? globalPreview.loading ? "試聴の音声を取得しています…" : "試聴中は前後の曲へ移動できません。" : state.output === "local" ? "▶ 再生を押してください" : state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
     : "プレーヤーのタブを開いて ▶ 再生を押してください";
   const displayed = globalPreview ? { title: globalPreview.title, artist: "近くの人の AI 曲 (試聴)", artwork: undefined } : preview ? visiblePage : current?.track;
   const trackKey = JSON.stringify([displayed?.title, displayed?.artist, displayed?.artwork]);
@@ -745,7 +763,7 @@ function render(): void {
   }
   displayedPlaying = state.playing;
   pillToggle.disabled = (!current && !globalPreview) || globalPreview?.loading === true;
-  pillTitle.textContent = globalPreview ? `${globalPreview.title} · 近くの人の AI 曲 (試聴)` : displayed && "localAudioId" in displayed && displayed.localAudioId
+  pillTitle.textContent = globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? "音声を取得しています…" : "近くの人の AI 曲 (試聴)"}` : displayed && "localAudioId" in displayed && displayed.localAudioId
     ? `${displayed.title} · ${AI_SONG_LABEL}` : displayed?.title || "ダッシュボードで曲を追加";
   peerInfo.hidden = state.showDeveloperInfo !== true;
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";

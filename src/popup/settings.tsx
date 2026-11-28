@@ -31,10 +31,14 @@ export function QuickSettings({ data, tabId, host, pending, send }: Props) {
         <option value="panel">サイドパネル</option>
       </select></label>
       <p class="hint">どちらの再生方法も、閲覧中のサイトを YouTube に伝えません。</p>
-      <Toggle label="新しい曲を匿名で共有する" disabled={data.state.consentPending || settings.consent?.global !== "share"} checked={settings.shareByDefault} change={value => { void update({ shareByDefault: value }); }} />
-      {settings.aiConfigured && <Toggle label="AI タグ付け" disabled={data.state.consentPending} checked={settings.aiTaggingEnabled} change={value => { void update({ aiTaggingEnabled: value }); }} />}
+      <Toggle label="新しい曲を匿名で共有する" describedBy={data.state.consentPending || settings.consent?.global !== "share" ? "sharing-unavailable" : undefined} disabled={data.state.consentPending || settings.consent?.global !== "share"} checked={settings.shareByDefault} change={value => { void update({ shareByDefault: value }); }} />
+      {(data.state.consentPending || settings.consent?.global !== "share") && <p id="sharing-unavailable" class="hint">匿名での共有を設定すると変更できます。</p>}
+      {settings.aiConfigured && <><Toggle label="AI タグ付け" describedBy={data.state.consentPending ? "ai-tagging-unavailable" : undefined} disabled={data.state.consentPending} checked={settings.aiTaggingEnabled} change={value => { void update({ aiTaggingEnabled: value }); }} />{data.state.consentPending && <p id="ai-tagging-unavailable" class="hint">はじめにでネットワーク機能を設定すると変更できます。</p>}</>}
     </fieldset>
-    <ConsentPanel consent={settings.consent} pending={pending} compact send={request => send({ target: "background", ...request })} />
+    <details class="privacy-settings" open={!settings.consent}>
+      <summary>共有とプライバシー</summary>
+      <ConsentPanel consent={settings.consent} pending={pending} compact send={request => send({ target: "background", ...request })} />
+    </details>
   </section>;
 }
 
