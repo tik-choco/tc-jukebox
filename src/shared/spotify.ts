@@ -5,6 +5,32 @@ import type { SpotifyAuth } from "./storage";
 const ACCOUNTS = "https://accounts.spotify.com";
 const API = "https://api.spotify.com/v1";
 const SPOTIFY_ID = /^[A-Za-z0-9]{22}$/;
+export const SPOTIFY_TRIAL_ERROR = "このアプリは現在 Spotify の試験モードのため、登録された利用者だけが使えます。";
+const safeLoginErrors = new Set([
+  SPOTIFY_TRIAL_ERROR,
+  "設定で Spotify Client ID を保存してください。",
+  "Spotify の認証を更新できませんでした。設定から再接続してください。",
+  "Spotify から認証に必要な情報を受け取れませんでした。",
+  "Spotify の接続を完了できませんでした。Client ID とリダイレクト URI を確認してください。",
+  "Spotify の接続がキャンセルされました。",
+  "Spotify の認証応答を確認できませんでした。",
+  "Spotify への接続が承認されませんでした。",
+  "Spotify の設定が変更されました。再度接続してください。",
+]);
+
+export function spotifyLoginError(error: unknown): string {
+  if (error instanceof SpotifyApiError || (error instanceof Error && safeLoginErrors.has(error.message))) return error.message;
+  return "Spotify の接続を完了できませんでした。時間をおいて再度お試しください。";
+}
+
+function isUnregisteredError(message: string): boolean {
+  return /user.{0,40}(?:not|may not be) (?:registered|allowlisted|authorized)|user.{0,40}not (?:on|in).{0,20}(?:allowlist|whitelist)|(?:development|trial) mode.{0,60}user/i.test(message);
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  const text = await response.text().catch(() => "");
+  return text.slice(0, 4096);
+}
 
 function base64url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -26,13 +52,16 @@ async function tokenRequest(params: Record<string, string>, oldRefreshToken?: st
     body: new URLSearchParams(params),
     signal: AbortSignal.timeout(10000),
   });
-  if (!response.ok) throw new Error("Spotify の認証を更新できませんでした。設定から再接続してください。");
+  if (!response.ok) {
+    if (isUnregisteredError(await errorMessage(response))) throw new Error(SPOTIFY_TRIAL_ERROR);
+    throw new Error("Spotify の認証を更新できませんでした。設定から再接続してください。");
+  }
   const data = await response.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
   const refreshToken = data.refresh_token || oldRefreshToken;
   if (!data.access_token || !refreshToken || !data.expires_in || !Number.isFinite(data.expires_in)) {
     throw new Error("Spotify から認証に必要な情報を受け取れませんでした。");
   }
-  return { accessToken: data.access_token, refreshToken, expiresAt: Date.now() + data.expires_in * 1000 };
+  return { clientId: params.client_id, accessToken: data.access_token, refreshToken, expiresAt: Date.now() + data.expires_in * 1000 };
 }
 
 export async function connectSpotify(clientId: string): Promise<SpotifyAuth> {
@@ -52,7 +81,8 @@ export async function connectSpotify(clientId: string): Promise<SpotifyAuth> {
   let result: string | undefined;
   try {
     result = await chrome.identity.launchWebAuthFlow({ url: `${ACCOUNTS}/authorize?${query}`, interactive: true });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && isUnregisteredError(error.message)) throw new Error(SPOTIFY_TRIAL_ERROR);
     throw new Error("Spotify の接続を完了できませんでした。Client ID とリダイレクト URI を確認してください。");
   }
   if (!result) throw new Error("Spotify の接続がキャンセルされました。");
@@ -63,14 +93,28 @@ export async function connectSpotify(clientId: string): Promise<SpotifyAuth> {
     throw new Error("Spotify の認証応答を確認できませんでした。");
   }
   const code = redirect.searchParams.get("code");
+  if (isUnregisteredError(`${redirect.searchParams.get("error") ?? ""} ${redirect.searchParams.get("error_description") ?? ""}`)) {
+    throw new Error(SPOTIFY_TRIAL_ERROR);
+  }
   if (!code) throw new Error("Spotify への接続が承認されませんでした。");
-  return tokenRequest({
+  const auth = await tokenRequest({
     client_id: clientId,
     grant_type: "authorization_code",
     code,
     redirect_uri: redirectUri,
     code_verifier: verifier,
   });
+  try {
+    const profile = await get<{ display_name?: string | null }>("/me", auth.accessToken);
+    if (typeof profile.display_name === "string" && profile.display_name.trim()) auth.displayName = profile.display_name.trim().slice(0, 100);
+  } catch (error) {
+    if (error instanceof Error && error.message === SPOTIFY_TRIAL_ERROR) throw error;
+    // Profile fields are optional with the existing user-top-read scope.
+    if (error instanceof SpotifyApiError && error.status === 403) {
+      await get("/me/top/tracks?limit=1", auth.accessToken);
+    }
+  }
+  return auth;
 }
 
 export function refreshSpotify(clientId: string, refreshToken: string): Promise<SpotifyAuth> {
@@ -94,7 +138,10 @@ async function get<T>(path: string, token: string): Promise<T> {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(10000),
   });
-  if (!response.ok) throw new SpotifyApiError(response.status);
+  if (!response.ok) {
+    if (isUnregisteredError(await errorMessage(response))) throw new Error(SPOTIFY_TRIAL_ERROR);
+    throw new SpotifyApiError(response.status);
+  }
   return await response.json() as T;
 }
 
