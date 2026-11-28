@@ -3,11 +3,12 @@ import type { OverlayUi, Settings } from "./storage";
 import type { AiMessage, AiStatus } from "./ai-config";
 import type { FriendOffscreenCommand, FriendState, FriendTrack } from "./friends";
 import type { MixCount } from "./mixes";
+import type { Playlist } from "./playlists";
 import type { EmbedEvent } from "./yt-embed";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
-export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}`;
+export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}` | `playlist:${string}`;
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select" | "volume" | "mute";
 export type OverlayVisibilityScope = "tab" | "site" | "all";
 
@@ -25,6 +26,7 @@ export interface PlayerView {
   queueIndex: number;
   queueLength: number;
   sourceName?: string;
+  playlistSource?: true;
   nearbyPeers: number;
   onlinePeers: number;
   network: NetworkStatus;
@@ -65,6 +67,7 @@ export type OverlayInbound =
   | { type: "overlay-ui"; overlayUi: OverlayUi };
 
 export interface OverlayPage {
+  trackId?: string;
   site: string;
   title: string;
   artist: string;
@@ -218,15 +221,38 @@ export type MixDashboardRequest =
   | { type: "mix-delete"; id: string }
   | { type: "mix-rename"; id: string; name: string };
 
+export type PlaylistRequest =
+  | { type: "playlist-create"; name: string; tracks?: Track[] }
+  | { type: "playlist-update"; id: string; name?: string; description?: string }
+  | { type: "playlist-delete"; id: string }
+  | { type: "playlist-restore"; playlist: Playlist; deletedAt: number }
+  | { type: "playlist-add"; id: string; tracks: Track[] }
+  | { type: "playlist-remove"; id: string; index: number }
+  | { type: "playlist-reorder"; id: string; from: number; to: number }
+  | { type: "playlist-save-mix"; mixId: string }
+  | { type: "playlist-duplicate"; id: string };
+
+export type PlaylistPickerRequest =
+  | { type: "playlist-list"; track?: Track; page?: false }
+  | { type: "playlist-list"; page: true; trackId: string }
+  | { type: "playlist-add-page"; id: string; trackId: string }
+  | { type: "playlist-create-page"; name: string; trackId: string }
+  | Extract<PlaylistRequest, { type: "playlist-create" | "playlist-add" }>;
+
+export type PlaylistMutationResult = { ok: true; id: string; deletedAt?: number; playlist?: Playlist };
+export type PlaylistListResult = { ok: true; playlists: { id: string; name: string; containsTrack: boolean }[] }
+  | Extract<DashboardResult, { ok: false }>;
+
 export type DashboardRequest = { target: "background" } & (
   | FriendDashboardRequest
   | MixDashboardRequest
+  | PlaylistRequest
   | { type: "friend-play"; did: string; trackId: string }
   | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean }
   | { type: "library-update"; trackId: string; patch: LibraryPatch }
   | { type: "library-remove"; trackId: string }
   | { type: "enrich"; trackId: string }
-  | { type: "play"; source: PlaySource; index?: number; trackId?: string }
+  | { type: "play"; source: PlaySource; index?: number; trackId?: string; shuffle?: boolean }
   | { type: "settings-update"; settings: Partial<Settings> }
   | { type: "overlay-hide" | "overlay-unhide"; scope: "site"; host: string }
   | { type: "ai-probe-mistl" }

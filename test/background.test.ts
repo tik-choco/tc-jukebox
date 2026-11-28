@@ -7,10 +7,13 @@ import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { emptyFriendState } from "../src/shared/friends";
 import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
+import type { PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
-import { defaultSettings } from "../src/shared/storage";
+import { defaultSettings, readLocal } from "../src/shared/storage";
 import type { LocalData, SpotifyAuth } from "../src/shared/storage";
+import { PLAYLIST_TOMBSTONE_TTL } from "../src/shared/playlists";
+import { externalTrackId } from "../src/shared/playlist-track";
 import { fetchYouTubeTrack, youtubeThumbnail } from "../src/shared/youtube";
 import { resolveYouTubeId } from "../src/shared/youtube-search";
 
@@ -70,7 +73,7 @@ async function startBackground(
       getURL: (path: string) => `chrome-extension://test/${path}`,
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | OpenPlayerPanel, chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult) => void]>(),
+      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | OpenPlayerPanel | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event(),
     },
     storage: {
@@ -109,6 +112,9 @@ async function startBackground(
       { id: "test", url: chrome.runtime.getURL("popup.html") },
       (result) => resolve(result as DashboardResult | PopupStateResult),
     ));
+  }
+  function playlistPicker(request: PlaylistPickerRequest, sender: chrome.runtime.MessageSender) {
+    return new Promise(resolve => chrome.runtime.onMessage.emit({ ...request, target: "background" }, sender, resolve));
   }
   function listen(message: Partial<NowPlayingListened> = {}, url = "https://open.spotify.com/", id = "test"): Promise<NowPlayingResult> {
     return new Promise((resolve) => chrome.runtime.onMessage.emit(
@@ -162,7 +168,7 @@ async function startBackground(
     chrome.runtime.onConnect.emit(port);
     return port.onMessage.emit;
   }
-  return { chrome, data, dashboard, popup, listen, pageState, overlayTab, youtubeTab };
+  return { chrome, data, dashboard, popup, playlistPicker, listen, pageState, overlayTab, youtubeTab };
 }
 
 beforeEach(() => {
@@ -325,6 +331,122 @@ it("stores multiple local mixes, retains snapshots after friend removal, and del
   expect(await dashboard({ type: "mix-delete", id: second.id })).toEqual({ ok: true });
   expect(data.mixes).toEqual([first]);
   expect(Object.keys(data.mixTracks!)).toEqual([first.id]);
+});
+
+const playlistTracks = [1, 2, 3, 4].map(number => {
+  const youtubeId = `dummyVid00${number}`;
+  return { id: `yt:${youtubeId}`, youtubeId, title: `Playlist Track ${number}`, artist: "Test Artist", tags: [] };
+});
+
+it("plays playlist snapshots in order, shuffles a copy, and can start at a selected song", async () => {
+  const { chrome, data, dashboard } = await startBackground();
+  Object.assign(chrome.tabs, { update: vi.fn().mockResolvedValue({ id: 101 }) });
+  const tracks = playlistTracks.slice(0, 3);
+  expect(await dashboard({ type: "playlist-create", name: "テスト用", tracks })).toMatchObject({ ok: true });
+  const [id] = Object.keys(data.playlists!.items);
+  expect(await dashboard({ type: "play", source: `playlist:${id}` })).toEqual({ ok: true });
+  expect(data.player).toEqual({ source: `playlist:${id}`, queue: tracks, queueIndex: 0 });
+  expect(await dashboard({ type: "play", source: `playlist:${id}`, trackId: tracks[1].id })).toEqual({ ok: true });
+  expect(data.player?.queueIndex).toBe(1);
+  expect(await dashboard({ type: "play", source: `playlist:${id}`, index: 2 })).toEqual({ ok: true });
+  expect(data.player?.queueIndex).toBe(2);
+  expect(await dashboard({ type: "play", source: `playlist:${id}`, index: 3 })).toMatchObject({ ok: false });
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  try {
+    expect(await dashboard({ type: "play", source: `playlist:${id}`, shuffle: true })).toEqual({ ok: true });
+  } finally { random.mockRestore(); }
+  expect(data.player).toMatchObject({ queue: [tracks[1], tracks[2], tracks[0]], queueIndex: 0, playlistShuffled: true });
+  expect(data.playlists!.items[id].tracks).toEqual(tracks);
+  expect(data.library ?? []).toEqual([]);
+});
+
+it("reconciles live edits atomically and continues playing the same song after deletion", async () => {
+  const { chrome, data, dashboard, popup, youtubeTab } = await startBackground();
+  const update = vi.fn().mockResolvedValue({ id: 101 });
+  Object.assign(chrome.tabs, { update });
+  const [first, current, third, added] = playlistTracks;
+  await dashboard({ type: "playlist-create", name: "最初の名前", tracks: [first, current, third] });
+  const [id] = Object.keys(data.playlists!.items);
+  await dashboard({ type: "play", source: `playlist:${id}`, index: 1 });
+  youtubeTab(101)({
+    type: "yt-state", videoId: current.youtubeId, currentTime: 12, duration: 100, paused: false, ended: false,
+    meta: { title: current.title, channel: current.artist, keywords: [] },
+  });
+  const popupState = () => popup({ type: "popup-state" });
+  const playing = { current: { track: current }, position: 12, playing: true };
+  expect(await popupState()).toMatchObject({ ok: true, state: { ...playing, sourceName: "最初の名前" } });
+  expect(await dashboard({ type: "playlist-update", id, name: "更新後" })).toMatchObject({ ok: true });
+  expect(await dashboard({ type: "playlist-reorder", id, from: 2, to: 0 })).toMatchObject({ ok: true });
+  expect(data.player).toMatchObject({ queue: [third, first, current], queueIndex: 2 });
+  expect(await dashboard({ type: "playlist-add", id, tracks: [added] })).toMatchObject({ ok: true });
+  expect(data.player?.queue).toEqual([third, first, current, added]);
+  expect(await dashboard({ type: "playlist-remove", id, index: 2 })).toMatchObject({ ok: true });
+  expect(data.player).toMatchObject({ queue: [third, first, current, added], queueIndex: 2, playlistRetained: true });
+  expect(data.playlists!.items[id].tracks).toEqual([third, first, added]);
+  expect(await popupState()).toMatchObject({ state: { ...playing, sourceName: "更新後" } });
+  expect(await dashboard({ type: "playlist-delete", id })).toMatchObject({ ok: true, deletedAt: expect.any(Number) });
+  expect(chrome.storage.local.set.mock.lastCall?.[0]).toMatchObject({
+    playlists: { items: {}, deleted: { [id]: expect.any(Number) } },
+    player: { source: "mix", queue: [third, first, current, added] },
+  });
+  expect(await popupState()).toMatchObject({ state: { ...playing, sourceName: undefined } });
+  expect(update).not.toHaveBeenCalled();
+  await popup({ type: "player-command", cmd: "next" });
+  expect(data.player).toEqual({ source: "mix", queue: [third, first, added], queueIndex: 2 });
+  expect(update).toHaveBeenCalledWith(101, expect.objectContaining({ url: expect.stringContaining(added.youtubeId) }));
+});
+
+it("advances on YouTube end after deleting the current playlist track and an earlier track", async () => {
+  const { chrome, data, dashboard, youtubeTab } = await startBackground();
+  const update = vi.fn().mockResolvedValue({ id: 101 });
+  Object.assign(chrome.tabs, { update });
+  const [, preceding, current, successor] = playlistTracks;
+  await dashboard({ type: "playlist-create", name: "連続削除", tracks: playlistTracks });
+  const [id] = Object.keys(data.playlists!.items);
+  await dashboard({ type: "play", source: `playlist:${id}`, index: 2 });
+  await dashboard({ type: "playlist-remove", id, index: 2 });
+  await dashboard({ type: "playlist-remove", id, index: 0 });
+
+  youtubeTab(101)({ type: "yt-ended", videoId: current.youtubeId });
+
+  await vi.waitFor(() => expect(data.player).toMatchObject({ queue: [preceding, successor], queueIndex: 1 }));
+  expect(update).toHaveBeenCalledWith(101, expect.objectContaining({ url: expect.stringContaining(successor.youtubeId) }));
+});
+
+it("keeps surviving shuffled tracks in queue order and adopts an explicitly edited order", async () => {
+  const { data, dashboard } = await startBackground();
+  const [first, current, third, added] = playlistTracks;
+  await dashboard({ type: "playlist-create", name: "シャッフル", tracks: [first, current, third] });
+  const [id] = Object.keys(data.playlists!.items);
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  try { await dashboard({ type: "play", source: `playlist:${id}`, shuffle: true }); }
+  finally { random.mockRestore(); }
+  await dashboard({ type: "playlist-add", id, tracks: [added] });
+  expect(data.player).toMatchObject({ queue: [current, third, first, added], queueIndex: 0, playlistShuffled: true });
+  await dashboard({ type: "playlist-remove", id, index: 2 });
+  expect(data.player).toMatchObject({ queue: [current, first, added], queueIndex: 0, playlistShuffled: true });
+  await dashboard({ type: "playlist-reorder", id, from: 2, to: 0 });
+  expect(data.player).toEqual({ source: `playlist:${id}`, queue: [added, first, current], queueIndex: 2 });
+});
+
+it("defaults the prune boundary when reading a legacy playlist store", async () => {
+  const legacy = { items: {}, deleted: { "dummy-legacy": 100 } };
+  vi.stubGlobal("chrome", { storage: { local: { get: async () => ({ playlists: legacy }) } } });
+  expect((await readLocal()).playlists).toEqual({ ...legacy, prunedBefore: 0 });
+});
+
+it("persists the playlist prune boundary at worker startup and during the existing expiry alarm", async () => {
+  const now = Date.now();
+  const expired = now - PLAYLIST_TOMBSTONE_TTL;
+  const recent = expired + 60_000;
+  const { chrome, data, popup } = await startBackground({
+    playlists: { items: {}, deleted: { "dummy-expired": expired, "dummy-keep": recent }, prunedBefore: 0 },
+  });
+  expect(data.playlists).toEqual({ items: {}, deleted: { "dummy-keep": recent }, prunedBefore: expired + 1 });
+  vi.setSystemTime(now + 60_000);
+  chrome.alarms.onAlarm.emit({ name: "peer-expiry" });
+  await popup({ type: "popup-state" });
+  expect(data.playlists).toEqual({ items: {}, deleted: {}, prunedBefore: recent + 1 });
 });
 
 it("uses validated AI choices, fills a partial order, and shares only the permitted music fields", async () => {
@@ -922,6 +1044,57 @@ it("rejects now-playing messages from other extensions, unrelated hosts and with
 const dummySpotifyTrackId = "DummySpotifyTrackId001";
 const spotifyPageTrack = { title: "Page Track", artist: "Page Artist", spotifyId: dummySpotifyTrackId, playing: true };
 
+it("adds a provider page snapshot only from the matching tab and document", async () => {
+  const { chrome, data, dashboard, playlistPicker, pageState } = await startBackground();
+  const url = "https://open.spotify.com/";
+  const sender = { id: chrome.runtime.id, url, tab: { id: 95, url } as chrome.tabs.Tab, frameId: 0, documentId: "dummy-document" };
+  await pageState(spotifyPageTrack, 95, url, { documentId: sender.documentId });
+  await dashboard({ type: "playlist-create", name: "ページ曲" });
+  const [id] = Object.keys(data.playlists!.items);
+  const trackId = `sp:${dummySpotifyTrackId}`;
+  const add = { type: "playlist-add-page", id, trackId } as const;
+  expect(await playlistPicker(add, { ...sender, documentId: "dummy-other-document" })).toMatchObject({ ok: false });
+  expect(await playlistPicker(add, sender)).toMatchObject({ ok: true, id });
+  expect(await playlistPicker({ type: "playlist-list", page: true, trackId }, sender)).toEqual({
+    ok: true, playlists: [{ id, name: "ページ曲", containsTrack: true }],
+  });
+  expect(data.playlists!.items[id].tracks).toMatchObject([{ id: trackId, title: spotifyPageTrack.title, artist: spotifyPageTrack.artist }]);
+  expect(data.library ?? []).toEqual([]);
+  await pageState({ cleared: true }, 95, url, { documentId: sender.documentId });
+  expect(await playlistPicker(add, sender)).toMatchObject({ ok: false, error: expect.stringContaining("変わりました") });
+});
+
+it("adds a YouTube page track before playback and rejects a stale page selection", async () => {
+  const { chrome, data, playlistPicker } = await startBackground();
+  const url = "https://www.youtube.com/watch?v=dummyVid001";
+  const sender = { id: chrome.runtime.id, url, tab: { id: 95, url } as chrome.tabs.Tab, frameId: 0 };
+  vi.mocked(fetchYouTubeTrack).mockResolvedValue(youtubeTrack);
+  const create = { type: "playlist-create-page", name: "ページ曲", trackId: youtubeTrack.id } as const;
+  expect(await playlistPicker(create, sender)).toMatchObject({ ok: true });
+  expect(fetchYouTubeTrack).toHaveBeenCalledWith(youtubeTrack.youtubeId);
+  const [playlist] = Object.values(data.playlists!.items);
+  expect(playlist.tracks).toMatchObject([youtubeTrack]);
+  chrome.tabs.get.mockResolvedValue({ url: "https://www.youtube.com/watch?v=dummyVid002" });
+  expect(await playlistPicker(create, sender)).toMatchObject({ ok: false });
+  expect(fetchYouTubeTrack).toHaveBeenCalledTimes(1);
+});
+
+it("uses the provider ID for page snapshots of legacy library tracks", async () => {
+  const { artist, title, spotifyId } = spotifyPageTrack;
+  const legacyId = externalTrackId(artist, title);
+  const track = { id: legacyId, title, artist, spotifyId, tags: [] };
+  const { chrome, data, playlistPicker } = await startBackground({
+    library: [{ ...libraryEntry, track, youtubeLookup: "not-found" }],
+  });
+  const url = `https://open.spotify.com/track/${spotifyId}`;
+  chrome.tabs.get.mockResolvedValue({ url });
+  const sender = { id: chrome.runtime.id, url, tab: { id: 95, url } as chrome.tabs.Tab, frameId: 0 };
+  const trackId = `sp:${spotifyId}`;
+  expect(await playlistPicker({ type: "playlist-create-page", name: "ページ曲", trackId }, sender)).toMatchObject({ ok: true });
+  expect(Object.values(data.playlists!.items)[0].tracks).toEqual([{ ...track, id: trackId }]);
+  expect(data.library?.[0].track.id).toBe(legacyId);
+});
+
 it("keeps page snapshots tab-local and clears them on disappearance, tab close and navigation", async () => {
   const { chrome, overlayTab, pageState } = await startBackground();
   const spotify = overlayTab();
@@ -932,7 +1105,7 @@ it("keeps page snapshots tab-local and clears them on disappearance, tab close a
 
   expect(await pageState({ ...spotifyPageTrack, artwork: "https://untrusted.example/art.jpg" })).toEqual({ accepted: true });
   expect(spotify.latestState()?.page).toEqual({
-    site: "Spotify", title: "Page Track", artist: "Page Artist", playing: true, inLibrary: false, liked: false,
+    trackId: `sp:${dummySpotifyTrackId}`, site: "Spotify", title: "Page Track", artist: "Page Artist", playing: true, inLibrary: false, liked: false,
   });
   expect(apple.postMessage).not.toHaveBeenCalled();
   expect(await pageState({ ...spotifyPageTrack, title: "Apple Track", playing: false }, 96, appleUrl)).toEqual({ accepted: true });

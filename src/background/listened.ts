@@ -1,7 +1,8 @@
-import { fnv1a, normalizeTag, normalizeTags } from "../core/features";
+import { normalizeTag, normalizeTags } from "../core/features";
 import { sanitizeArtwork } from "../core/protocol";
 import type { Track } from "../core/types";
 import type { NowPlayingListened } from "../shared/messages";
+import { externalTrackId } from "../shared/playlist-track";
 import { VIDEO_ID, youtubeThumbnail } from "../shared/youtube";
 
 const sources = new Map([
@@ -34,8 +35,7 @@ export function toListenedTrack(input: ListenedTrack): Track | undefined {
   if (!normalizeTag(title) || !normalizeTag(artist)) return;
   const youtubeId = typeof input.youtubeId === "string" && VIDEO_ID.test(input.youtubeId) ? input.youtubeId : undefined;
   const spotifyId = typeof input.spotifyId === "string" && /^[A-Za-z0-9]{22}$/.test(input.spotifyId) ? input.spotifyId : undefined;
-  const key = JSON.stringify([normalizeTag(artist), normalizeTag(title)]);
-  const id = youtubeId ? `yt:${youtubeId}` : spotifyId ? `sp:${spotifyId}` : `ext:${fnv1a(key).toString(16)}`;
+  const id = youtubeId ? `yt:${youtubeId}` : spotifyId ? `sp:${spotifyId}` : externalTrackId(artist, title);
   const duration = input.durationSec ?? 0;
   return {
     id, title, artist, youtubeId, spotifyId,

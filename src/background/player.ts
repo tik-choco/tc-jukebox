@@ -1,16 +1,22 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import { trackKeys } from "../core/recommender";
 import type { PlaySource, PlayerCommand, PlayerView, YoutubeCommand, YoutubeInbound, YoutubeState } from "../shared/messages";
+import type { PlaylistStore } from "../shared/playlists";
 import type { LocalData, Settings } from "../shared/storage";
 import { isVolume, VOLUME_STEP } from "../shared/volume";
 import type { EmbedEvent } from "../shared/yt-embed";
 import { createEmbedOutput } from "./embed-output";
 import { createOverlayOutput } from "./overlay-output";
+import { playlistSourceId, selectQueueIndex, shufflePlaylist } from "./playlist-playback";
 
 export type QueueSource = PlaySource;
-type SavedMixData = { mixes?: readonly { id: string; name: string; trackKeys: readonly string[] }[]; mixTracks?: Record<string, { tracks: Record<string, Track> }> };
+type SavedQueueData = {
+  mixes?: readonly { id: string; name: string; trackKeys: readonly string[] }[];
+  mixTracks?: Record<string, { tracks: Record<string, Track> }>;
+  playlists?: PlaylistStore;
+};
 type AudioSettings = Pick<Settings, "volume" | "muted">;
-export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player" | "settings"> & SavedMixData;
+export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player" | "settings"> & SavedQueueData;
 export type YoutubeMessage = YoutubeInbound;
 export type { YoutubeState } from "../shared/messages";
 
@@ -33,7 +39,9 @@ export function buildMixQueue(library: readonly LibraryEntry[], recommendations:
   return result.filter((track, index) => result.findIndex(other => sameTrack(track, other)) === index);
 }
 
-export function buildQueue(source: QueueSource, library: readonly LibraryEntry[], recommendations: readonly Recommendation[], saved: SavedMixData = {}): Track[] {
+export function buildQueue(source: QueueSource, library: readonly LibraryEntry[], recommendations: readonly Recommendation[], saved: SavedQueueData = {}): Track[] {
+  const playlistId = playlistSourceId(source);
+  if (playlistId !== undefined) return [...(savedPlaylist(saved, playlistId)?.tracks ?? [])];
   if (source.startsWith("mix:")) {
     const id = source.slice(4);
     const mix = saved.mixes?.find(item => item.id === id);
@@ -47,6 +55,11 @@ export function buildQueue(source: QueueSource, library: readonly LibraryEntry[]
   return recommendations.map(item => item.track);
 }
 
+function savedPlaylist(data: SavedQueueData, id: string) {
+  const items = data.playlists?.items;
+  return items && Object.hasOwn(items, id) ? items[id] : undefined;
+}
+
 export function isSkip(position: number, duration: number): boolean {
   return Number.isFinite(position) && Number.isFinite(duration) && duration > 0 && position / duration < 0.8;
 }
@@ -55,6 +68,8 @@ export interface PlaybackStatus { playing: boolean; position: number; duration: 
 export function createPlayerView(data: PlayerData, playback: PlaybackStatus, peers: Record<string, PeerState>, onlinePeerIds: ReadonlySet<string>, network: PlayerView["network"]): PlayerView {
   const track = data.player.queue[data.player.queueIndex];
   const likedBy = track ? Object.values(peers).filter(peer => peer.tracks.some(item => item.rating >= 0.8 && sameTrack(item.track, track))).length : 0;
+  const playlistId = playlistSourceId(data.player.source);
+  const playlist = playlistId === undefined ? undefined : savedPlaylist(data, playlistId);
   return {
     current: track ? { track, liked: data.library.some(entry => entry.liked && sameTrack(entry.track, track)), likedBy } : undefined,
     ...playback,
@@ -62,7 +77,9 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
     muted: data.settings.muted,
     queueIndex: data.player.queueIndex,
     queueLength: data.player.queue.length,
-    sourceName: data.player.source.startsWith("mix:") ? data.mixes?.find(mix => mix.id === data.player.source.slice(4))?.name : undefined,
+    sourceName: playlist ? (playlist.name || "無題のプレイリスト")
+      : data.player.source.startsWith("mix:") ? data.mixes?.find(mix => mix.id === data.player.source.slice(4))?.name : undefined,
+    ...(playlist ? { playlistSource: true } : {}),
     nearbyPeers: Object.values(peers).filter(peer => peer.nearby && onlinePeerIds.has(peer.id)).length,
     onlinePeers: onlinePeerIds.size,
     network,
@@ -296,10 +313,15 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       wantsPlay = false;
       awaitingPlayback = false;
       await sendCommand("pause");
+      if (data.player.playlistRetained) {
+        const remaining = selectQueueIndex(data.player, nextIndex);
+        await dependencies.save({ player: { ...remaining, queueIndex: -1 } });
+        playback = { playing: false, position: 0, duration: 0, needsGesture: false };
+      }
       await persistSession();
       return;
     }
-    await dependencies.save({ player: { ...data.player, queueIndex: nextIndex } });
+    await dependencies.save({ player: selectQueueIndex(data.player, nextIndex) });
     await navigate();
   }
   async function handlePlayback(message: YoutubeState | Extract<YoutubeInbound, { type: "yt-ended" }>, track: Track, id?: number) {
@@ -567,21 +589,29 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       applyTabAudio(settings);
       postTab({ type: "yt-cmd", cmd: wantsPlay ? "play" : "pause" });
     },
-    async play(source: QueueSource = "mix", index = 0, trackId?: string, forceTab = false) {
+    async play(source: QueueSource = "mix", index = 0, trackId?: string, forceTab = false, shuffle?: boolean) {
       const data = await dependencies.getData();
       const queue = buildQueue(source, data.library, data.recommendations, data);
       if (!queue.length) throw new Error("再生できる曲がありません。ライブラリに曲を追加してください。");
+      const playlist = playlistSourceId(source) !== undefined;
+      if (playlist && (!Number.isInteger(index) || index < 0 || index >= queue.length
+        || (trackId !== undefined && (typeof trackId !== "string" || !trackId || trackId.length > 200))
+        || (shuffle !== undefined && typeof shuffle !== "boolean") || (shuffle && (trackId !== undefined || index !== 0)))) {
+        throw new Error("プレイリストの再生位置が不正です。");
+      }
+      const playlistShuffled = playlist && shuffle === true;
+      if (playlistShuffled) shufflePlaylist(queue);
       const found = trackId ? queue.findIndex(track => track.id === trackId) : index;
       if (trackId && found < 0) throw new Error("再生する曲が見つかりません。");
       const queueIndex = Math.max(0, Math.min(found, queue.length - 1));
-      await dependencies.save({ player: { queue, queueIndex, source } });
+      await dependencies.save({ player: { queue, queueIndex, source, ...(playlistShuffled ? { playlistShuffled: true } : {}) } });
       await navigate({ forceTab });
     },
     async startFromMiniPlayer(forceTab: boolean) {
       if ((playback.playing || wantsPlay) && (!forceTab || output === "tab")) return;
       if (!forceTab) return this.command("toggle");
       const { player } = await dependencies.getData();
-      if (!player.queue.length) return this.play(player.source === "friend" ? "mix" : player.source, 0, undefined, true);
+      if (!player.queue.length || player.queueIndex < 0) return this.play(player.source === "friend" ? "mix" : player.source, 0, undefined, true);
       await navigate({ position: completedGeneration === generation ? 0 : playback.position, forceTab: true });
     },
     async overlayPlaybackDisabled() {
@@ -601,13 +631,13 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       if (cmd === "select") {
         if (value === undefined || !Number.isInteger(value) || value < 0 || value >= data.player.queue.length) return;
         if (value !== data.player.queueIndex) await record(false);
-        await dependencies.save({ player: { ...data.player, queueIndex: value } });
+        await dependencies.save({ player: selectQueueIndex(data.player, value) });
         return navigate();
       }
       if (cmd === "next") return next();
       if (cmd === "prev") {
         if (playback.position >= 5) { await sendCommand("seek", 0); playback.position = 0; return persistSession(); }
-        await dependencies.save({ player: { ...data.player, queueIndex: Math.max(0, data.player.queueIndex - 1) } });
+        await dependencies.save({ player: selectQueueIndex(data.player, Math.max(0, data.player.queueIndex - 1)) });
         return navigate();
       }
       if (cmd === "seek") {
@@ -635,7 +665,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         return;
       }
       if (cmd !== "toggle") return;
-      if (!data.player.queue.length) return this.play(data.player.source === "friend" ? "mix" : data.player.source);
+      if (!data.player.queue.length || data.player.queueIndex < 0) return this.play(data.player.source === "friend" ? "mix" : data.player.source);
       if ((output === "overlay" || output === "embed" && embed.available) && completedGeneration !== generation) {
         const wasPlaying = hiddenOverlay ? wantsPlay : playback.playing;
         const allowHidden = hiddenOverlay?.waiting === false;

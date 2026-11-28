@@ -7,6 +7,7 @@ import type { LibraryEntry, Track } from "../core/types";
 import type {
   AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
   FriendOffscreenRequest, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
+  PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest, PlaylistRequest,
   PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound, YoutubeState,
 } from "../shared/messages";
 import type { FriendOffscreenCommand, FriendReply } from "../shared/friends";
@@ -20,6 +21,9 @@ import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError } from
 import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
 import { anonymousPeerName, anonymousShareMigration, defaultSettings, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
 import type { LocalData, Settings, SpotifyAuth } from "../shared/storage";
+import { playlistTrackIdentity, prunePlaylistTombstones } from "../shared/playlists";
+import { playlistPageTrackId } from "../shared/playlist-page";
+import { playlistTrackSnapshot } from "../shared/playlist-track";
 import { fetchYouTubeTrack, parseYouTubeUrl, VIDEO_ID, youtubeThumbnail } from "../shared/youtube";
 import { resolveYouTubeId } from "../shared/youtube-search";
 import { nowPlayingSource, toListenedTrack } from "./listened";
@@ -30,6 +34,9 @@ import { startDevReload } from "./dev-reload";
 import { createAiQueue, requireAiHost } from "./ai-queue";
 import { friendShare, recommendationsWithFriends } from "./friends";
 import { createMixManager } from "./mixes";
+import { createPlaylistManager } from "./playlists";
+import { validatePlaylistTrack } from "./playlist-validation";
+import { reconcilePlaylistQueue } from "./playlist-playback";
 import { createOverlayTabs } from "./overlay-tabs";
 
 declare const __DEV__: boolean;
@@ -107,6 +114,11 @@ function errorResult(error: unknown): Extract<DashboardResult, { ok: false }> {
 
 async function save(patch: Partial<LocalData>): Promise<void> {
   const previousLibrary = local.library;
+  if (patch.playlists) {
+    const current = patch.player ?? local.player;
+    const next = reconcilePlaylistQueue(current, local.playlists, patch.playlists, patch.library ?? previousLibrary);
+    if (next !== current) patch = { ...patch, player: next };
+  }
   await writeLocal(patch);
   local = { ...local, ...patch };
   if (patch.library) {
@@ -149,6 +161,7 @@ const aiQueue = createAiQueue({
   }, false, undefined, undefined, result),
 });
 const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
+const playlists = createPlaylistManager({ run, save, getData: () => local });
 
 function queueOverlayState(): void {
   if (stateQueued || (!overlays.size && !panels.size && !popups.size)) return;
@@ -183,8 +196,7 @@ function postOverlay(port: chrome.runtime.Port, message: OverlayOutbound): void 
   try { port.postMessage(message); } catch { overlays.delete(port); }
 }
 
-function pagePlaybackForOverlay(port: chrome.runtime.Port, tabId: number | undefined): PagePlayback | undefined {
-  const { sender } = port;
+function pagePlaybackForOverlay(sender: chrome.runtime.MessageSender | undefined, tabId: number | undefined): PagePlayback | undefined {
   const url = sender?.tab?.url;
   if (tabId === undefined || tabId === player.tabId || !sender || !url || !nowPlayingSource(sender)) return;
   const page = pagePlaybackByTab[tabId];
@@ -215,10 +227,10 @@ async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<
   for (const port of ports ?? overlays) {
     if (!overlays.has(port)) continue;
     const tabId = port.sender?.tab?.id;
-    const playback = pagePlaybackForOverlay(port, tabId);
+    const playback = pagePlaybackForOverlay(port.sender, tabId);
     const entry = playback && findListenedEntry(playback.track);
     const page = playback && {
-      site: playback.site, title: playback.track.title, artist: playback.track.artist,
+      trackId: playback.track.id, site: playback.site, title: playback.track.title, artist: playback.track.artist,
       artwork: playback.track.artwork, playing: playback.playing, inLibrary: Boolean(entry), liked: entry?.liked ?? false,
     };
     const host = overlaySenderSite(port.sender);
@@ -389,6 +401,7 @@ async function publishFriends(force = false): Promise<void> {
 
 async function initialize(): Promise<void> {
   local = await readLocal({ migrateOverlayUi: true });
+  await expirePlaylistTombstones();
   await overlayTabs.load();
   const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string }>(["pagePlaybackByTab", "nodeId"]);
   local.nodeId = session.nodeId;
@@ -407,6 +420,11 @@ async function initialize(): Promise<void> {
   await syncOffscreen();
   scheduleRecommendations();
   scheduleMetadataBatch(true);
+}
+
+async function expirePlaylistTombstones(): Promise<void> {
+  const pruned = prunePlaylistTombstones(local.playlists);
+  if (pruned !== local.playlists) await save({ playlists: pruned });
 }
 
 function metadataDependencies() {
@@ -803,7 +821,7 @@ function newListenedEntry(track: Track, source: string, now: number): LibraryEnt
 }
 
 async function addPageTrack(port: chrome.runtime.Port, tabId: number, liked?: boolean): Promise<void> {
-  const page = pagePlaybackForOverlay(port, tabId);
+  const page = pagePlaybackForOverlay(port.sender, tabId);
   if (!page) throw new Error("このページの曲情報を取得できませんでした。曲を再生してからお試しください。");
   const existing = findListenedEntry(page.track);
   if (!existing) {
@@ -1304,7 +1322,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       await save({ library: local.library.filter((entry) => entry.track.id !== message.trackId) });
       break;
     case "play":
-      await player.play(message.source, message.index, message.trackId);
+      await player.play(message.source, message.index, message.trackId, false, message.shuffle);
       break;
     case "friend-create-invite":
       return sendFriendCommand({ type: "create", name: friendDisplayName() });
@@ -1433,6 +1451,79 @@ async function popupMessage(message: PopupRequest): Promise<PopupStateResult | v
   throw new Error("ポップアップの操作を確認できませんでした。");
 }
 
+function isPlaylistMutation(request: { type: string }): request is PlaylistRequest {
+  return [
+    "playlist-create", "playlist-update", "playlist-delete", "playlist-restore", "playlist-add",
+    "playlist-remove", "playlist-reorder", "playlist-save-mix", "playlist-duplicate",
+  ].includes(request.type);
+}
+
+async function preparePlaylistPageTrack(sender: chrome.runtime.MessageSender, trackId: string) {
+  const unavailable = () => new Error("このページの曲が変わりました。もう一度お試しください。");
+  const id = sender.tab?.id;
+  const host = overlaySenderSite(sender);
+  if (!host || id === undefined || typeof trackId !== "string" || trackId.length > 200) throw unavailable();
+  const pageTrack = () => pagePlaybackForOverlay(sender, id)?.track;
+  const requireUrl = async () => {
+    if (id === player.tabId) throw unavailable();
+    const url = (await chrome.tabs.get(id)).url;
+    if (!url || overlaySiteFromUrl(url) !== host || playlistPageTrackId(url) !== trackId) throw unavailable();
+    return url;
+  };
+  const plan = await run(async () => {
+    const track = pageTrack();
+    if (track?.id === trackId) return { track, generation: dataGeneration };
+    const url = await requireUrl();
+    const stored = local.library.find(entry => trackKeys(entry.track).includes(trackId))?.track;
+    return { track: stored, url, generation: dataGeneration };
+  });
+  let track = plan.track;
+  if (!track && plan.url) {
+    track = trackId.startsWith("sp:") ? (await importSpotifyUrl(plan.url)).find(item => item.spotifyId === trackId.slice(3))
+      : sanitizeTrack(await fetchYouTubeTrack(trackId.slice(3)));
+  }
+  if (!track) throw new Error("このページの曲情報を取得できませんでした。");
+  return async () => {
+    if (plan.generation !== dataGeneration) throw unavailable();
+    if (plan.url) await requireUrl();
+    else if (pageTrack()?.id !== trackId) throw unavailable();
+    return playlistTrackSnapshot(track);
+  };
+}
+
+async function playlistPickerMessage(
+  request: PlaylistPickerRequest, sender: chrome.runtime.MessageSender,
+): Promise<PlaylistListResult | PlaylistMutationResult> {
+  switch (request.type) {
+    case "playlist-list": {
+      const getTrack = request.page === true ? await preparePlaylistPageTrack(sender, request.trackId)
+        : () => request.track !== undefined ? validatePlaylistTrack(request.track) : undefined;
+      return run(async () => {
+        const track = await getTrack();
+        const identity = playlistTrackIdentity(local.library);
+        const keys = track && identity(track);
+        return {
+          ok: true,
+          playlists: Object.values(local.playlists.items).map(({ id, name, tracks }) => ({
+            id, name, containsTrack: keys !== undefined && tracks.some(item => [...identity(item)].some(key => keys.has(key))),
+          })),
+        };
+      });
+    }
+    case "playlist-add-page":
+    case "playlist-create-page": {
+      const getTrack = await preparePlaylistPageTrack(sender, request.trackId);
+      return playlists.handle(async () => {
+        const tracks = [await getTrack()];
+        return request.type === "playlist-add-page" ? { type: "playlist-add", id: request.id, tracks }
+          : { type: "playlist-create", name: request.name, tracks };
+      });
+    }
+    default:
+      return playlists.handle(request);
+  }
+}
+
 async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   switch (command) {
     case "playback-toggle": return player.command("toggle");
@@ -1451,7 +1542,7 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OpenPlayerPanel, sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult) => void) => {
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OpenPlayerPanel | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult) => void) => {
   if (message?.type === "open-player-panel") {
     if (!overlaySenderSite(sender)) return;
     const windowId = sender.tab?.windowId;
@@ -1497,6 +1588,17 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (isPlaylistMutation(message) && page === dashboardUrl) {
+    void playlists.handle(message).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
+  if (message.type === "playlist-list" || message.type === "playlist-add" || message.type === "playlist-create"
+    || message.type === "playlist-add-page" || message.type === "playlist-create-page") {
+    const overlay = overlaySenderSite(sender) !== undefined;
+    if (!overlay && page !== dashboardUrl && page !== popupUrl && page !== panelUrl) return;
+    void playlistPickerMessage(message, sender).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
   if (page === popupUrl) {
     void run(() => popupMessage(message as PopupRequest)).then(result => reply(result ?? { ok: true }), error => reply(errorResult(error)));
     return true;
@@ -1610,7 +1712,10 @@ chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
   });
 });
 chrome.alarms.onAlarm.addListener(({ name }) => {
-  if (name === peerExpiryAlarm) enqueue(prunePeers);
+  if (name === peerExpiryAlarm) {
+    enqueue(prunePeers);
+    enqueue(expirePlaylistTombstones);
+  }
   if (name === metadataAlarm) scheduleMetadataBatch(true);
 });
 chrome.commands.onCommand.addListener((command, tab) => enqueue(() => shortcut(command, tab)));
