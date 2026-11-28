@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 import { getBuiltInSpotifyClientId } from "./spotify-config";
 
 type SpotifyCommand =
@@ -20,6 +20,7 @@ export function SpotifySettings({ clientId, connected, displayName, error, pendi
   const [custom, setCustom] = useState(Boolean(clientId) || !builtIn);
   const [draft, setDraft] = useState(clientId);
   const [copyStatus, setCopyStatus] = useState("");
+  const helpId = useId();
   useEffect(() => {
     setDraft(clientId);
     setCustom(Boolean(clientId) || !builtIn);
@@ -28,6 +29,7 @@ export function SpotifySettings({ clientId, connected, displayName, error, pendi
   const selected = custom ? draft.trim() : "";
   const valid = custom ? /^[0-9a-f]{32}$/i.test(selected) : Boolean(builtIn);
   const canSave = selected === "" || valid;
+  const unavailable = pending ? "Spotify の操作を処理中です。" : consentPending ? "先に共有とプライバシーの設定を保存してください。" : !connected && !valid ? "詳細設定で Spotify Client ID を入力してください。" : "";
   const save = () => send({ type: "settings-update", settings: { spotifyClientId: selected } }, "Spotify の設定を保存しました。");
   const login = async () => {
     if (selected !== clientId && !await save()) return;
@@ -40,14 +42,15 @@ export function SpotifySettings({ clientId, connected, displayName, error, pendi
       <p role="status">ログイン中{displayName ? ` (${displayName})` : ""}</p>
       <div class="actions">
         <button disabled={pending} onClick={() => void send({ type: "spotify-disconnect" }, "Spotify からログアウトしました。")}>ログアウト</button>
-        <button disabled={pending || consentPending} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>
+        <button class="primary" disabled={pending || consentPending} aria-describedby={unavailable ? helpId : undefined} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>
       </div>
-    </> : <button class="primary" disabled={pending || consentPending || !valid} onClick={() => void login()}>Spotify でログイン</button>}
+    </> : <button class="primary" disabled={pending || consentPending || !valid} aria-describedby={unavailable ? helpId : undefined} onClick={() => void login()}>Spotify でログイン</button>}
+    {unavailable && <p id={helpId} class="description">{unavailable}</p>}
     {error && <p role="alert">{error}</p>}
     <p class="description">試験モードでは登録された利用者だけが利用できます。一般公開には Extended Quota の承認が必要です。</p>
     <details class="spotify-details">
       <summary>詳細設定 (自分の Spotify アプリを使う)</summary>
-      {builtIn && <label class="check"><input type="checkbox" checked={custom} disabled={pending} onChange={event => {
+      {builtIn && <label class="toggle-row"><input type="checkbox" role="switch" checked={custom} disabled={pending} onChange={event => {
         const checked = event.currentTarget.checked;
         if (checked) setCustom(true);
         else {

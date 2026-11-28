@@ -19,6 +19,9 @@ describe("shared volume controls", () => {
     const control = mount();
     expect(control.slider?.value).toBe("80");
     expect(control.slider?.getAttribute("aria-label")).toBe("音量");
+    const ends = control.element.querySelectorAll(".volume-end");
+    expect(ends).toHaveLength(2);
+    expect([...ends].every(icon => icon.getAttribute("aria-hidden") === "true")).toBe(true);
     control.update(35, true);
     expect(control.slider?.getAttribute("aria-valuetext")).toBe("35%");
     expect(control.mute.getAttribute("aria-pressed")).toBe("true");

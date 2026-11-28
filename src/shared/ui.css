@@ -1,0 +1,200 @@
+:root, :host {
+  color-scheme: light;
+  --background: #f5f4f8;
+  --surface: #ffffff;
+  --surface-raised: #edebf3;
+  --surface-hover: #e8e4f0;
+  --surface-active: #dfd8ee;
+  --border: #ccc7d5;
+  --border-control: #868092;
+  --text: #241e2c;
+  --text-secondary: #5b5266;
+  --accent: #5e3ab0;
+  --accent-text: #513092;
+  --on-accent: #ffffff;
+  --accent-hover: #513092;
+  --accent-active: #422477;
+  --accent-soft: #ece5fa;
+  --danger: #a3293b;
+  --danger-hover: #8c1d2f;
+  --danger-active: #751525;
+  --on-danger: #ffffff;
+  --success: #17664b;
+  --warning: #815000;
+  --focus: var(--accent);
+  --chart-peer: #465a92;
+  --overlay: rgb(24 18 35 / 52%);
+  --shadow: rgb(29 19 51 / 19%);
+  --video-background: #000000;
+  --font-system: system-ui, -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Segoe UI", "Meiryo", sans-serif;
+  --font-caption: .6875rem;
+  --font-small: .75rem;
+  --font-body: .875rem;
+  --font-heading: 1rem;
+  --font-title: 1.125rem;
+  --font-page: 1.75rem;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --line-height: 1.6;
+  --radius-control: .5rem;
+  --radius-card: .875rem;
+  --space-controls: .75rem;
+  --space-card: 1.25rem;
+  --target-size: max(28px, 1.75rem);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root, :host {
+    color-scheme: dark;
+    --background: #18151e;
+    --surface: #211d28;
+    --surface-raised: #2d2737;
+    --surface-hover: #372f43;
+    --surface-active: #433653;
+    --border: #4f475b;
+    --border-control: #90859d;
+    --text: #f4eff9;
+    --text-secondary: #c4bacf;
+    --accent: #c4acff;
+    --accent-text: #dccaff;
+    --on-accent: #281b3f;
+    --accent-hover: #d3bfff;
+    --accent-active: #b599ff;
+    --accent-soft: #382a4e;
+    --danger: #ffb1bd;
+    --danger-hover: #ffc5ce;
+    --danger-active: #f499ac;
+    --on-danger: #471222;
+    --success: #a4dec7;
+    --warning: #f3ca8c;
+    --chart-peer: #acbaf5;
+    --overlay: rgb(7 5 11 / 70%);
+    --shadow: rgb(0 0 0 / 44%);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root, :host {
+    --border: var(--text);
+    --border-control: var(--text);
+    --text-secondary: var(--text);
+  }
+}
+
+@media (pointer: coarse) {
+  :root, :host { --target-size: max(44px, 2.75rem); }
+}
+
+:where(:root) {
+  background: var(--background);
+  color: var(--text);
+  font: 100%/var(--line-height) var(--font-system);
+}
+:where(body) { font-size: var(--font-body); }
+:where(*, *::before, *::after) { box-sizing: border-box; }
+:where(button, input, select, textarea) { font: inherit; }
+:where(button, select, summary, input:not([type="hidden"])) { min-block-size: var(--target-size); }
+:where(button, summary) { min-inline-size: var(--target-size); }
+:where(button) {
+  appearance: none;
+  padding: .375rem .75rem;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text);
+  cursor: pointer;
+}
+:where(button:not(:disabled):hover) { background: var(--surface-hover); }
+:where(button:not(:disabled):active) { background: var(--surface-active); }
+:where(button[aria-pressed="true"], button[aria-current="true"], button.selected) {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+:where(button:is([aria-pressed="true"], [aria-current="true"], .selected):not(:disabled):hover) { background: var(--surface-hover); }
+:where(button:is([aria-pressed="true"], [aria-current="true"], .selected):not(:disabled):active) { background: var(--surface-active); }
+:where(button.primary) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--weight-semibold);
+}
+:where(button.primary:not(:disabled):hover) { background: var(--accent-hover); }
+:where(button.primary:not(:disabled):active) { background: var(--accent-active); }
+:where(button.danger) { color: var(--danger); border-color: var(--danger); }
+:where(button.danger.primary) { background: var(--danger); color: var(--on-danger); }
+:where(button.danger.primary:not(:disabled):hover) { background: var(--danger-hover); }
+:where(button.danger.primary:not(:disabled):active) { background: var(--danger-active); }
+:where(button:disabled) {
+  background: transparent;
+  color: var(--text-secondary);
+  border-color: var(--border);
+  cursor: default;
+}
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+:where(a) { color: var(--accent-text); }
+:where(summary) { cursor: pointer; }
+:where(input[type="checkbox"], input[type="radio"], input[type="range"], progress) { accent-color: var(--accent); }
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-controls);
+  min-block-size: var(--target-size);
+  cursor: pointer;
+}
+.toggle-row > input:first-child { order: 1; }
+.toggle-row:has(:disabled) { cursor: default; }
+input[role="switch"] {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  flex: none;
+  inline-size: max(2.5rem, var(--target-size));
+  min-block-size: var(--target-size);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  position: relative;
+  cursor: inherit;
+  background: none;
+}
+input[role="switch"]::before {
+  content: "";
+  grid-area: 1 / 1;
+  block-size: 1.375rem;
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  background: var(--surface-raised);
+}
+input[role="switch"]::after {
+  content: "";
+  grid-area: 1 / 1;
+  block-size: .875rem;
+  inline-size: .875rem;
+  margin-inline: .25rem;
+  border-radius: 50%;
+  background: var(--text-secondary);
+}
+input[role="switch"]:checked::before { background: var(--accent); border-color: var(--accent); }
+input[role="switch"]:checked::after { justify-self: end; background: var(--on-accent); }
+input[role="switch"]:disabled::before { border-style: dashed; }
+.toggle-row:hover input[role="switch"]:enabled:not(:checked)::before { background: var(--surface-hover); }
+.toggle-row:active input[role="switch"]:enabled:not(:checked)::before { background: var(--surface-active); }
+.toggle-row:hover input[role="switch"]:enabled:checked::before { background: var(--accent-hover); }
+.toggle-row:active input[role="switch"]:enabled:checked::before { background: var(--accent-active); }
+
+@media (forced-colors: active) {
+  input[role="switch"]::before { border-color: ButtonText; }
+  input[role="switch"]::after { background: ButtonText; }
+  input[role="switch"]:checked::before { background: Highlight; border-color: Highlight; forced-color-adjust: none; }
+  input[role="switch"]:checked::after { background: HighlightText; forced-color-adjust: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

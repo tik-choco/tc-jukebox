@@ -7,3 +7,4 @@ dist-dev/
 .env
 release/
 .env.cws
+ui-screenshots/

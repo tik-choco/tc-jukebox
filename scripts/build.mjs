@@ -24,6 +24,17 @@ const base = {
   absWorkingDir: root, outdir: dist, bundle: true, target: "chrome120", logLevel: "info",
   define: { __DEV__: String(dev), __SPOTIFY_CLIENT_ID__: JSON.stringify(spotifyClientId) },
 };
+const rawCss = {
+  name: "raw-css",
+  setup(plugin) {
+    plugin.onResolve({ filter: /\.css\?raw$/ }, args => ({
+      path: resolve(args.resolveDir, args.path.slice(0, -4)), namespace: "raw-css",
+    }));
+    plugin.onLoad({ filter: /\.css$/, namespace: "raw-css" }, async args => ({
+      contents: await readFile(args.path, "utf8"), loader: "text", watchFiles: [args.path],
+    }));
+  },
+};
 const bundles = [
   { ...base, format: "esm", entryPoints: {
     background: "src/background/index.ts",
@@ -32,7 +43,7 @@ const bundles = [
     popup: "src/popup/main.tsx",
     player: "src/panel/main.ts",
   } },
-  { ...base, format: "iife", entryPoints: {
+  { ...base, plugins: [rawCss], format: "iife", entryPoints: {
     overlay: "src/content/overlay.ts",
     youtube: "src/content/youtube.ts",
     nowplaying: "src/content/nowplaying.ts",

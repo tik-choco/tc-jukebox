@@ -18,17 +18,18 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   const previous = root instanceof ShadowRoot ? root.activeElement : document.activeElement;
   const backdrop = document.createElement("div");
   backdrop.className = "playlist-picker";
-  backdrop.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;background:#0006;box-sizing:border-box;color:#f2f2f5;font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
+  backdrop.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--overlay);box-sizing:border-box;color:var(--text);font:var(--font-body)/var(--line-height) var(--font-system)";
   const dialog = document.createElement("section");
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
   dialog.setAttribute("aria-label", "プレイリストに追加");
-  dialog.style.cssText = "width:290px;max-width:100%;max-height:80vh;overflow:auto;padding:14px;background:#24242b;border:1px solid #484852;border-radius:12px;box-sizing:border-box";
+  dialog.style.cssText = "width:290px;max-width:100%;max-height:80vh;overflow:auto;padding:14px;background:var(--surface-raised);border:1px solid var(--border);border-radius:var(--radius-card);box-sizing:border-box";
   const heading = document.createElement("strong");
   heading.textContent = "プレイリストに追加";
   const list = document.createElement("div");
   const status = document.createElement("p");
   status.setAttribute("role", "status");
+  status.id = "playlist-picker-status";
   status.textContent = "読み込み中…";
   const form = document.createElement("form");
   const name = document.createElement("input");
@@ -36,14 +37,16 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   name.maxLength = 80;
   name.placeholder = "名前（空でも作成できます）";
   name.setAttribute("aria-label", "新しいプレイリストの名前");
-  name.style.cssText = "width:100%;box-sizing:border-box;padding:8px;margin:8px 0;color:inherit;background:#30303a;border:1px solid #686875;border-radius:6px;font:inherit";
+  name.style.cssText = "width:100%;box-sizing:border-box;padding:8px;margin:8px 0;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-control);font:inherit";
   const create = document.createElement("button");
   create.type = "submit";
-  create.textContent = "新しいプレイリスト";
+  create.className = "primary";
+  create.setAttribute("aria-describedby", status.id);
+  create.textContent = "新しいプレイリストを作成";
   const close = document.createElement("button");
   close.type = "button";
   close.textContent = "閉じる";
-  for (const button of [create, close]) button.style.cssText = "padding:7px 9px;margin:4px 4px 0 0;color:inherit;background:#34343e;border:1px solid #686875;border-radius:7px;font:inherit;cursor:pointer";
+  for (const button of [create, close]) button.style.cssText = "padding:7px 9px;margin:12px 12px 0 0;font:inherit";
   const finish = () => {
     backdrop.remove();
     if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
@@ -68,11 +71,13 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   form.addEventListener("submit", event => {
     event.preventDefault();
     create.disabled = true;
+    create.textContent = "作成しています…";
+    status.textContent = "プレイリストを作成しています…";
     void request(page ? { type: "playlist-create-page", name: name.value, trackId: page.trackId }
       : { type: "playlist-create", name: name.value, tracks }).then(() => {
       report("プレイリストを作成しました。");
       finish();
-    }).catch(error => { report(error instanceof Error ? error.message : "作成に失敗しました。"); create.disabled = false; });
+    }).catch(error => { report(error instanceof Error ? error.message : "作成に失敗しました。"); create.disabled = false; create.textContent = "新しいプレイリストを作成"; });
   });
   form.append(name, create);
   dialog.append(heading, list, form, close, status);
@@ -87,7 +92,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
     status.textContent = playlists.length ? "" : "プレイリストを作成してください。";
     for (const playlist of playlists) {
       const label = document.createElement("label");
-      label.style.cssText = "display:flex;align-items:center;gap:8px;padding:8px 0;overflow-wrap:anywhere";
+      label.style.cssText = "display:flex;align-items:center;gap:12px;padding:8px 0;min-height:var(--target-size);overflow-wrap:anywhere";
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
       checkbox.checked = playlist.containsTrack;

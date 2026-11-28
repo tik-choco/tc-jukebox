@@ -2,16 +2,22 @@ import type { PlayerCommand } from "./messages";
 import { DEFAULT_VOLUME, VOLUME_STEP } from "./volume";
 
 export const volumeControlStyles = `
-  .volume-control { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
-  .volume-control .volume-mute { appearance: none; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 34px; height: 34px; padding: 6px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+  .volume-control { display: inline-flex; align-items: center; gap: .375rem; flex-shrink: 0; }
+  .volume-control .volume-mute { appearance: none; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 2.125rem; height: 2.125rem; min-width: var(--target-size, 28px); min-height: var(--target-size, 28px); padding: .375rem; border: 0; border-radius: var(--radius-control); background: transparent; color: inherit; cursor: pointer; }
+  .volume-mute:hover:enabled { background: var(--surface-hover); }
+  .volume-mute:active:enabled { background: var(--surface-active); }
+  .volume-mute:disabled { color: var(--text-secondary); cursor: default; }
   .volume-mute svg { width: 20px; height: 20px; }
-  .volume-slider { width: 76px; min-width: 0; margin: 0; accent-color: #b7a3ff; cursor: pointer; }
-  .volume-control :focus-visible { outline: 2px solid #b7a3ff; outline-offset: 2px; }
+  .volume-range { display: inline-flex; align-items: center; gap: .25rem; }
+  .volume-end { width: .875rem; height: .875rem; flex-shrink: 0; color: var(--text-secondary); }
+  .volume-slider { width: 4.75rem; min-width: 0; min-height: var(--target-size, 28px); margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .volume-control :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .volume-collapsible { gap: 0; }
-  .volume-collapsible .volume-slider { width: 0; opacity: 0; visibility: hidden; transition: width var(--dur, 220ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--dur-fast, 120ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), visibility var(--dur, 220ms); }
-  .volume-collapsible:hover .volume-slider, .volume-collapsible:focus-within .volume-slider { width: 76px; opacity: 1; visibility: visible; }
-  @media (any-hover: none), (pointer: coarse) { .volume-collapsible .volume-slider { width: 76px; opacity: 1; visibility: visible; } }
-  @media (prefers-reduced-motion: reduce) { .volume-collapsible .volume-slider { transition: none; } }
+  .volume-collapsible .volume-range { width: 0; overflow: hidden; opacity: 0; visibility: hidden; transition: width var(--dur, 220ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), opacity var(--dur-fast, 120ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); }
+  .volume-collapsible:hover .volume-range, .volume-collapsible:focus-within .volume-range { width: 7rem; opacity: 1; visibility: visible; }
+  @media (any-hover: none), (pointer: coarse) { .volume-collapsible .volume-range { width: 7rem; opacity: 1; visibility: visible; } }
+  @media (pointer: coarse) { .volume-control .volume-mute, .volume-slider { min-width: 44px; min-height: 44px; } }
+  @media (prefers-reduced-motion: reduce) { .volume-collapsible .volume-range { transition: none; } }
 `;
 
 /** Shared controls keep keyboard, pointer and accessibility behavior identical. */
@@ -45,7 +51,18 @@ export function createVolumeControl(
   slider.step = "1";
   slider.setAttribute("aria-label", "音量");
   element.append(mute);
-  if (!options.iconOnly) element.append(slider);
+  if (!options.iconOnly) {
+    const range = document.createElement("span");
+    range.className = "volume-range";
+    const ends = ["M11 5 6 9H3v6h3l5 4Z M15 9a4 4 0 0 1 0 6", "M11 5 6 9H3v6h3l5 4Z M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"].map(d => {
+      const end = svg.cloneNode(true) as SVGSVGElement;
+      end.classList.add("volume-end");
+      end.querySelector("path")!.setAttribute("d", d);
+      return end;
+    });
+    range.append(ends[0], slider, ends[1]);
+    element.append(range);
+  }
 
   let volume = DEFAULT_VOLUME;
   let muted = false;
