@@ -1,6 +1,7 @@
 import type { PanelInbound, PanelOutbound, PlayerCommand, PlayerView } from "../shared/messages";
 import { createPanelEmbed } from "./embed";
 import { guardPanelVisibility } from "./visibility";
+import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import "./style.css";
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -9,6 +10,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   return node;
 }
 const app = document.getElementById("app")!;
+const volumeStyle = element("style", volumeControlStyles);
+app.append(volumeStyle);
 const heading = element("h1", "TC Jukebox");
 const video = element("div");
 video.className = "video";
@@ -69,6 +72,8 @@ const previous = button("前へ", "prev");
 const toggle = button("▶ 再生", "toggle");
 const next = button("次へ", "next");
 const like = button("♡ いいね", "like");
+const volume = createVolumeControl(command);
+controls.append(volume.element);
 const dashboard = element("button", "ライブラリを開く");
 dashboard.type = "button";
 dashboard.addEventListener("click", () => void chrome.runtime.openOptionsPage());
@@ -96,7 +101,7 @@ function receive(message: PanelOutbound) {
   } else if (message.type === "embed-load") {
     if (document.hidden) { hidden(); return; }
     generation = message.generation;
-    try { embed.load(generation, message.videoId, message.position, message.playing); }
+    try { embed.load(generation, message.videoId, message.position, message.playing, message.volume, message.muted); }
     catch { send({ type: "panel-event", generation, event: { type: "error", code: 5 } }); }
   } else if (message.type === "embed-command") {
     if (message.generation === generation) embed.command(message.cmd, message.value);
@@ -104,6 +109,7 @@ function receive(message: PanelOutbound) {
     if (!message.ok) status.textContent = message.error;
   } else if (message.type === "state") {
     state = message.state;
+    volume.update(state.volume, state.muted);
     title.textContent = state.current?.track.title ?? "曲を選んで再生してください";
     artist.textContent = state.current?.track.artist ?? "";
     toggle.textContent = state.playing ? "Ⅱ 一時停止" : "▶ 再生";

@@ -16,6 +16,7 @@ button:hover { background: #424251; }
 button:disabled { opacity: .5; cursor: default; }
 button[aria-pressed="true"] { color: #f6a5c6; border-color: #f6a5c6; }
 input[type="range"] { width: 100%; accent-color: #a89afa; }
+.volume-control .volume-slider { width: 76px; }
 .queue { list-style: none; padding: 0; }
 .queue li { margin: 6px 0; }
 .queue button { text-align: left; width: 100%; overflow-wrap: anywhere; }

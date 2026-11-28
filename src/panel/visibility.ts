@@ -1,5 +1,6 @@
 import type { createPanelEmbed } from "./embed";
 import type { EmbedEvent } from "../shared/yt-embed";
+import { DEFAULT_VOLUME, isVolume } from "../shared/volume";
 
 /** Keep playback inside the part of the video region that is actually visible. */
 export function guardPanelVisibility(
@@ -10,10 +11,12 @@ export function guardPanelVisibility(
   let wantsPlay = false;
   let awaitingPlayback = false;
   let pending: { generation: number; videoId: string; position: number } | undefined;
+  let volume = DEFAULT_VOLUME;
+  let muted = false;
 
   function start(generation: number, videoId: string, position: number) {
     loaded = true;
-    try { embed.load(generation, videoId, position, wantsPlay); }
+    try { embed.load(generation, videoId, position, wantsPlay, volume, muted); }
     catch {
       loaded = false;
       wantsPlay = false;
@@ -47,12 +50,14 @@ export function guardPanelVisibility(
   measure();
 
   return {
-    load(generation: number, videoId: string, position: number, playing = true) {
+    load(generation: number, videoId: string, position: number, playing = true, nextVolume = volume, nextMuted = muted) {
       // Measuring this new request must not revive the preceding video.
       pending = undefined;
       loaded = false;
       measure();
       wantsPlay = playing;
+      volume = nextVolume;
+      muted = nextMuted;
       awaitingPlayback = playing;
       if (available) {
         start(generation, videoId, position);
@@ -62,7 +67,14 @@ export function guardPanelVisibility(
         pending = { generation, videoId, position };
       }
     },
-    command(cmd: "play" | "pause" | "seek", value?: number) {
+    command(cmd: "play" | "pause" | "seek" | "volume" | "mute", value?: number) {
+      if (cmd === "volume" || cmd === "mute") {
+        if (cmd === "volume" && isVolume(value)) volume = value;
+        else if (cmd === "mute" && (value === 0 || value === 1)) muted = value === 1;
+        else return;
+        if (loaded) embed.command(cmd, value);
+        return;
+      }
       if (cmd === "seek") {
         if (pending && typeof value === "number" && Number.isFinite(value)) pending.position = Math.max(0, value);
         else if (loaded) embed.command(cmd, value);

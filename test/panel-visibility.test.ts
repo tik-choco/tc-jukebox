@@ -70,7 +70,19 @@ describe("visible panel playback", () => {
     expect(notice.hidden).toBe(false);
     panelRect = new DOMRect(0, 0, 400, 500);
     resize();
-    expect(embed.load).toHaveBeenCalledExactlyOnceWith(2, "dummyVid002", 30, true);
+    expect(embed.load).toHaveBeenCalledExactlyOnceWith(2, "dummyVid002", 30, true, 80, false);
+  });
+
+  it("retains changed audio while waiting for sufficient visible space", () => {
+    frameRect = new DOMRect(0, 0, 199, 200);
+    resize();
+    guard.load(1, "dummyVid001", 0, true, 30, false);
+    guard.command("volume", 55);
+    guard.command("mute", 1);
+    expect(embed.command).not.toHaveBeenCalled();
+    frameRect = new DOMRect(0, 0, 200, 200);
+    resize();
+    expect(embed.load).toHaveBeenCalledExactlyOnceWith(1, "dummyVid001", 0, true, 55, true);
   });
 
   it("accepts exactly 200 by 200 visible pixels", () => {
@@ -78,7 +90,7 @@ describe("visible panel playback", () => {
     panelRect = new DOMRect(0, 0, 200, 200);
     resize();
     guard.load(1, "dummyVid001", 0);
-    expect(embed.load).toHaveBeenCalledWith(1, "dummyVid001", 0, true);
+    expect(embed.load).toHaveBeenCalledWith(1, "dummyVid001", 0, true, 80, false);
     expect(notice.hidden).toBe(true);
   });
 
@@ -88,7 +100,7 @@ describe("visible panel playback", () => {
     guard.load(1, "dummyVid001", 0, false);
     frameRect = new DOMRect(0, 0, 200, 200);
     resize();
-    expect(embed.load).toHaveBeenLastCalledWith(1, "dummyVid001", 0, false);
+    expect(embed.load).toHaveBeenLastCalledWith(1, "dummyVid001", 0, false, 80, false);
     guard.command("play");
     guard.observe(playback(false));
     frameRect = new DOMRect(0, 0, 199, 200);
@@ -147,7 +159,7 @@ describe("visible panel playback", () => {
     frameRect = new DOMRect(0, 0, 200, 200);
     // The new request arrives before the ResizeObserver callback.
     guard.load(2, "dummyVid002", 15);
-    expect(embed.load).toHaveBeenCalledExactlyOnceWith(2, "dummyVid002", 15, true);
+    expect(embed.load).toHaveBeenCalledExactlyOnceWith(2, "dummyVid002", 15, true, 80, false);
     expect(embed.command).not.toHaveBeenCalled();
   });
 
