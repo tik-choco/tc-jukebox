@@ -31,12 +31,12 @@ beforeEach(async () => {
     identity: { getRedirectURL: () => "https://dummy.example.test/spotify" },
     storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
   });
-  vi.stubGlobal("confirm", vi.fn(() => true));
 });
 
 afterEach(() => {
   render(null, container);
   container.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -103,7 +103,11 @@ it("shows saved tracks and sends play, rename, remake and deletion commands", as
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "mix-rename", id: "dummy-mix", name: "新しい名前" });
   await click("作り直し");
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "mix-remake", id: "dummy-mix" });
+  vi.useFakeTimers();
   await click("削除");
+  expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "mix-delete" }));
+  expect(button("元に戻す")).toBeDefined();
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "mix-delete", id: "dummy-mix" });
 });
 
@@ -119,10 +123,34 @@ it("shows the removed-member notice while retaining saved tracks and playback", 
   expect(button("作成").disabled).toBe(true);
 });
 
-it("preserves a mix when its deletion confirmation is cancelled", async () => {
+it("restores the original mix when deletion is undone", async () => {
   savedMix();
-  vi.mocked(confirm).mockReturnValue(false);
   await mount();
   await click("削除");
+  expect(container.querySelector(".mix-card")).toBeNull();
+  await click("元に戻す");
+  expect(container.querySelector(".mix-card h2")?.textContent).toBe("保存済みミックス");
   expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("saves a staged deletion once when the dashboard unmounts before the deadline", async () => {
+  savedMix();
+  await mount();
+  vi.useFakeTimers();
+  await click("削除");
+  await act(async () => { render(null, container); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "mix-delete", id: "dummy-mix" });
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+});
+
+it("restores the row and reports an error if committing the deletion fails", async () => {
+  savedMix();
+  await mount();
+  vi.useFakeTimers();
+  sendMessage.mockResolvedValue({ ok: false, error: "削除できませんでした。再試行してください。" });
+  await click("削除");
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(container.querySelector(".mix-card h2")?.textContent).toBe("保存済みミックス");
+  expect(container.textContent).toContain("削除できませんでした。再試行してください。");
 });

@@ -25,7 +25,8 @@ export function PlaylistsPanel({ playlists, pending, send }: {
     return () => clearTimeout(timer);
   }, [undo]);
   return <div class="playlists-page">
-    <div class="section-toolbar"><span>{items.length} 件のプレイリスト</span><button class="primary" disabled={pending || items.length >= 200} onClick={() => setCreating(true)}>新しいプレイリスト</button></div>
+    <div class="section-toolbar"><span>{items.length} 件のプレイリスト</span>{!creating && <button class={playlist ? undefined : "primary"} disabled={pending || items.length >= 200} aria-describedby={items.length >= 200 ? "playlist-limit" : undefined} onClick={() => setCreating(true)}>新しいプレイリスト</button>}</div>
+    {items.length >= 200 && <p class="description" id="playlist-limit">プレイリストは 200 件まで作成できます。</p>}
     {undo && <div class="playlist-undo panel" role="status">「{displayName(undo.playlist)}」を削除しました。<button disabled={pending || (undo.deletedAt ?? playlists.deleted[undo.playlist.id]) === undefined} onClick={async () => {
       if (await send({ type: "playlist-restore", playlist: undo.playlist, deletedAt: undo.deletedAt ?? playlists.deleted[undo.playlist.id] }, "プレイリストを元に戻しました。")) setUndo(undefined);
     }}>元に戻す</button></div>}
@@ -79,12 +80,13 @@ function PlaylistDetail({ playlist, pending, send, back, deleted }: {
       <button disabled={pending}>名前と説明を保存</button>
     </form>
     <div class="actions">
-      <button class="primary" disabled={pending || !playlist.tracks.length} onClick={() => void send({ type: "play", source: `playlist:${playlist.id}` }, "プレイリストの再生を開始しました。")}>プレイリストを再生</button>
-      <button disabled={pending || !playlist.tracks.length} onClick={() => void send({ type: "play", source: `playlist:${playlist.id}`, shuffle: true }, "シャッフル再生を開始しました。")}>シャッフル再生</button>
+      <button class="primary" disabled={pending || !playlist.tracks.length} aria-describedby={!playlist.tracks.length ? "playlist-play-help" : undefined} onClick={() => void send({ type: "play", source: `playlist:${playlist.id}` }, "プレイリストの再生を開始しました。")}>プレイリストを再生</button>
+      <button disabled={pending || !playlist.tracks.length} aria-describedby={!playlist.tracks.length ? "playlist-play-help" : undefined} onClick={() => void send({ type: "play", source: `playlist:${playlist.id}`, shuffle: true }, "シャッフル再生を開始しました。")}>シャッフル再生</button>
       <button disabled={pending} onClick={() => void send({ type: "playlist-duplicate", id: playlist.id }, "プレイリストを複製しました。")}>複製</button>
       <button class="danger subtle" disabled={pending} onClick={() => void send({ type: "playlist-delete", id: playlist.id }, "プレイリストを削除しました。", result => deleted(result.playlist ?? playlist, result.deletedAt))}>プレイリストを削除</button>
     </div>
-    <p class="description">曲順はドラッグ、または曲の「並べ替え」で Alt + ↑ / ↓ を押して変更できます。</p>
+    {playlist.tracks.length ? <p class="description">曲順はドラッグ、または曲の「並べ替え」で Alt + ↑ / ↓ を押して変更できます。</p>
+      : <p class="description" id="playlist-play-help">ライブラリなどから曲を追加すると再生できます。</p>}
     <p role="status" aria-live="polite">{announcement}</p>
     <ol class="playlist-tracks" ref={list}>{playlist.tracks.map((track, index) => <li class="panel" key={track.id} draggable={!pending}
       onDragStart={event => { dragging.current = index; event.dataTransfer?.setData("text/plain", String(index)); }}
