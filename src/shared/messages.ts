@@ -8,7 +8,7 @@ import type { EmbedEvent } from "./yt-embed";
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
 export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}`;
-export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select";
+export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select" | "volume" | "mute";
 export type OverlayVisibilityScope = "tab" | "site" | "all";
 
 export type OverlayVisibilityRequest =
@@ -20,6 +20,8 @@ export interface PlayerView {
   playing: boolean;
   position: number;
   duration: number;
+  volume: number;
+  muted: boolean;
   queueIndex: number;
   queueLength: number;
   sourceName?: string;
@@ -42,8 +44,8 @@ export type PanelInbound =
 
 export type PanelOutbound =
   | { type: "state"; state: PlayerView; queue: Track[] }
-  | { type: "embed-load"; generation: number; videoId: string; position: number; playing?: boolean }
-  | { type: "embed-command"; generation: number; cmd: "play" | "pause" | "seek"; value?: number; allowHidden?: boolean }
+  | { type: "embed-load"; generation: number; videoId: string; position: number; playing?: boolean; volume?: number; muted?: boolean }
+  | { type: "embed-command"; generation: number; cmd: "play" | "pause" | "seek" | "volume" | "mute"; value?: number; allowHidden?: boolean }
   | { type: "embed-stop"; generation: number }
   | ({ type: "panel-result" } & DashboardResult);
 
@@ -91,7 +93,7 @@ export type PopupRequest = { target: "background" } & (
   | { type: "popup-state"; tabId?: number }
   | ({ type: "popup-overlay"; tabId: number; visible: boolean } & ({ scope: "tab" } | { scope: "site"; host: string }))
   | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured">> }
-  | { type: "player-command"; cmd: "toggle" | "next" | "prev" | "like" }
+  | { type: "player-command"; cmd: Exclude<PlayerCommand, "seek" | "select">; value?: number }
   | { type: "play"; source: "mix" }
   | { type: "open-dashboard"; settings?: boolean }
 );
@@ -149,11 +151,10 @@ export interface NowPlayingResult {
   accepted: boolean;
 }
 
-export interface YoutubeCommand {
-  type: "yt-cmd";
-  cmd: "play" | "pause" | "seek";
-  value?: number;
-}
+export type YoutubeCommand = { type: "yt-cmd" } & (
+  | { cmd: "play" | "pause" | "seek"; value?: number }
+  | { cmd: "audio"; volume: number; muted: boolean }
+);
 
 export interface PublishMessage {
   target: "offscreen";

@@ -6,6 +6,7 @@ import type { AiSettings, AiStatus, AiTagCache } from "./ai-config";
 import { emptyFriendState } from "./friends";
 import type { FriendState } from "./friends";
 import type { Mix, MixTrackSnapshots } from "./mixes";
+import { DEFAULT_VOLUME, isVolume } from "./volume";
 
 export interface Settings {
   displayName: string;
@@ -14,6 +15,8 @@ export interface Settings {
   overlayHiddenSites: string[];
   inPagePlayback: "off" | "on";
   openPlayerInForeground: boolean;
+  volume: number;
+  muted: boolean;
   autoImport: boolean;
   aiTaggingEnabled: boolean;
   spotifyClientId: string;
@@ -73,6 +76,8 @@ export const defaultSettings: Settings = {
   overlayHiddenSites: [],
   inPagePlayback: "off",
   openPlayerInForeground: true,
+  volume: DEFAULT_VOLUME,
+  muted: false,
   autoImport: true,
   aiTaggingEnabled: true,
   spotifyClientId: "",
@@ -150,6 +155,8 @@ export async function readLocal({ migrateOverlayUi = false } = {}): Promise<Loca
       ...defaultSettings, ...stored.settings,
       overlayHiddenSites: readOverlayHiddenSites(stored.settings?.overlayHiddenSites),
       inPagePlayback: stored.settings?.inPagePlayback === "on" ? "on" : "off",
+      volume: isVolume(stored.settings?.volume) ? stored.settings.volume : DEFAULT_VOLUME,
+      muted: stored.settings?.muted === true,
       aiTaggingEnabled: stored.settings?.aiTaggingEnabled !== false,
       ai,
     },
