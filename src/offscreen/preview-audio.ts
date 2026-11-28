@@ -28,6 +28,7 @@ export function createPreviewAudio(source: () => PreviewSource | undefined, noti
   }
 
   return {
+    get media() { return active && audio.media; },
     reset,
     async command(message: GlobalAiPreviewRequest) {
       if (message.cmd === "stop") {

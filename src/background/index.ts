@@ -1,3 +1,4 @@
+import { createVisualizerRouter } from "./visualizer";
 import { MAX_SHARED_TRACKS } from "../core/constants";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
@@ -215,6 +216,7 @@ const player = createPlayerController({
   resolveVideo: track => resolveYouTubeId(track.artist, track.title),
   onEnded: () => sleepTimer.ended(),
 });
+const visualizer = createVisualizerRouter(chrome.runtime.id, () => player.analysisTarget);
 const sleepTimer = createSleepTimer({ pause: () => player.pause(), changed: queueOverlayState });
 
 const aiSongs = createAiSongManager({
@@ -297,6 +299,7 @@ const playlists = createPlaylistManager({ run, save, getData: () => local });
 const smartPlaylists = createSmartPlaylistManager({ run, save, getData: () => local });
 
 function queueOverlayState(): void {
+  visualizer.sync();
   if (stateQueued || (!overlays.size && !panels.size && !popups.size)) return;
   stateQueued = true;
   enqueue(async () => {
@@ -2086,6 +2089,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
 });
 
 chrome.runtime.onConnect.addListener((port) => {
+  if (visualizer.connect(port)) { enqueue(async () => { visualizer.sync(); }); return; }
   if (port.sender?.id !== chrome.runtime.id) return;
   if (port.name === "global-ai-catalog" && port.sender.url?.split(/[?#]/, 1)[0] === dashboardUrl) {
     globalAiCatalog.connect(port);

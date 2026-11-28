@@ -28,6 +28,7 @@ it("plays the verified preview Blob through local audio and releases its URL on 
   const preview = result();
   source.preview.mockResolvedValueOnce(preview);
   await controller.command(request);
+  expect(controller.media).toBe(element);
   expect(source.preview).toHaveBeenCalledExactlyOnceWith(offer.peer, offer.gid);
   expect(makeUrl).toHaveBeenCalledExactlyOnceWith(preview.audio);
   expect(element.volume).toBe(0.5);
@@ -35,6 +36,7 @@ it("plays the verified preview Blob through local audio and releases its URL on 
   expect(play).toHaveBeenCalledOnce();
   Object.defineProperty(element, "ended", { value: true });
   element.dispatchEvent(new Event("ended"));
+  expect(controller.media).toBeUndefined();
   expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:global-preview-fixture");
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ token: request.token, event: "state", ended: true }));
   expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ token: request.token, event: "stopped" }));

@@ -1,3 +1,4 @@
+import { connectVisualizerSource } from "../content/visualizer-source";
 import init from "@tik-choco/mistlib";
 import { configureNode, currentNodeId, ensureNode, mistSignalingConfig, ensureSharedDidIdentity, setNetworkEnabled } from "@tik-choco/mistseed";
 import type { MistNode } from "@tik-choco/mistlib-web";
@@ -39,6 +40,8 @@ const notify = (event: OffscreenEvent): void => {
 let host: OffscreenHost | undefined;
 const previewAudio = createPreviewAudio(() => host?.globalAi,
   event => { void chrome.runtime.sendMessage(event).catch(() => {}); });
+const stopVisualizer = connectVisualizerSource(() => previewAudio.media ?? localAudio.media);
+window.addEventListener("pagehide", stopVisualizer, { once: true });
 let friends: FriendNetwork | undefined;
 let resolveFriends: (network: FriendNetwork) => void;
 let rejectFriends: (error: Error) => void;

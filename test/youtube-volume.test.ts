@@ -14,11 +14,12 @@ beforeEach(async () => {
     observe() {}
     disconnect() {}
   });
-  vi.stubGlobal("chrome", { runtime: { connect: () => ({
-    onMessage: { addListener: (listener: typeof command) => { command = listener; } },
+  vi.stubGlobal("chrome", { runtime: { connect: vi.fn(({ name }: { name: string }) => ({
+    onMessage: { addListener: (listener: typeof command) => { if (name === "yt") command = listener; } },
     onDisconnect: { addListener: vi.fn() },
     postMessage: vi.fn(),
-  }) } });
+    disconnect: vi.fn(),
+  })) } });
   video = document.body.appendChild(document.createElement("video"));
   await import("../src/content/youtube");
 });
@@ -52,6 +53,14 @@ it("applies the owned tab settings and restores them at playback and metadata ev
   video.dispatchEvent(new Event("loadedmetadata"));
   expect(video.volume).toBe(0.6);
   expect(video.muted).toBe(false);
+});
+
+it("starts visualizer source connections only after the managed-tab handshake", () => {
+  expect(chrome.runtime.connect).toHaveBeenCalledTimes(1);
+  expect(chrome.runtime.connect).toHaveBeenCalledWith({ name: "yt" });
+  command({ type: "yt-observe", active: true });
+  expect(chrome.runtime.connect).toHaveBeenCalledWith({ name: "visualizer-source" });
+  command({ type: "yt-observe", active: false });
 });
 
 it("reapplies audio when YouTube replaces the video element and ignores invalid values", () => {

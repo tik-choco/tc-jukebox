@@ -48,6 +48,7 @@ export function createLocalAudio(
     }
   }
   return {
+    get media() { return audio; },
     stop,
     async command(message: LocalAudioRequest, readAudio = read): Promise<void> {
       if (!Number.isSafeInteger(message.generation) || message.generation < generation) return;

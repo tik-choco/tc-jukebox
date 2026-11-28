@@ -459,6 +459,9 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   }
   return {
     get tabId() { return tabId; },
+    get analysisTarget() {
+      return preview.current ? { output: "local" as const, playing: preview.current.state.playing } : { output, tabId, playing: playback.playing };
+    },
     get panelAvailable() { return embed.available; },
     preview,
     async prepareGlobalPreview(offer: GlobalAiOffer) {

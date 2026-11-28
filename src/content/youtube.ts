@@ -1,6 +1,7 @@
 import type { YoutubeCommand, YoutubeInbound } from "../shared/messages";
 import { isVolume } from "../shared/volume";
 import { isYoutubeAd, shouldReportEnded } from "./playback";
+import { connectVisualizerSource } from "./visualizer-source";
 
 const STARTUP_AUDIO_WINDOW_MS = 5_000;
 let port: chrome.runtime.Port | undefined;
@@ -15,6 +16,14 @@ let playingVideoId = "";
 let started = false;
 let startupAudioDeadline = 0;
 let managed = false;
+let disposeVisualizer: (() => void) | undefined;
+function stopVisualizer() { disposeVisualizer?.(); disposeVisualizer = undefined; }
+function setManaged(active: boolean) {
+  managed = active;
+  if (active) disposeVisualizer ??= connectVisualizerSource(() => video);
+  else stopVisualizer();
+}
+window.addEventListener("pagehide", stopVisualizer, { once: true });
 
 function videoId(): string {
   return new URL(location.href).searchParams.get("v") ?? "";
@@ -138,12 +147,12 @@ function connect() {
     port = chrome.runtime.connect({ name: "yt" });
     port.onMessage.addListener((message: YoutubeCommand) => {
       if (message.type === "yt-observe") {
-        managed = message.active;
+        setManaged(message.active);
         if (managed) { attachVideo(); report(); resolveSearch(); }
         return;
       }
       if (message.type !== "yt-cmd") return;
-      managed = true;
+      setManaged(true);
       attachVideo();
       if (message.cmd === "audio" && isVolume(message.volume) && typeof message.muted === "boolean") {
         audio = { volume: message.volume, muted: message.muted };
@@ -156,7 +165,7 @@ function connect() {
     port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
       port = undefined;
-      managed = false;
+      stopVisualizer();
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connect, 1_000);
     });
