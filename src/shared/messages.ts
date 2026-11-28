@@ -31,14 +31,17 @@ export interface PlayerView {
   onlinePeers: number;
   network: NetworkStatus;
   needsGesture: boolean;
-  output?: "embed" | "overlay" | "tab";
+  output?: "embed" | "tab";
+  playbackTarget?: Settings["playbackTarget"];
+  playerTabOpen?: boolean;
   panelOpen?: boolean;
   overlayEnabled: boolean;
   /** 開発者向けの情報 (近くのピアの数など) を出すか。 */
   showDeveloperInfo?: boolean;
 }
 
-export type OpenPlayerPanel = { type: "open-player-panel"; play?: boolean };
+export type PlaybackRequestContext = { playbackTarget?: Settings["playbackTarget"]; windowId?: number };
+export type PlaybackRequest = ({ type: "start-playback" } & PlaybackRequestContext) | { type: "open-player-tab" };
 
 export type PanelInbound =
   | { type: "panel-ready" | "panel-hidden" }
@@ -49,15 +52,11 @@ export type PanelInbound =
 export type PanelOutbound =
   | { type: "state"; state: PlayerView; queue: Track[] }
   | { type: "embed-load"; generation: number; videoId: string; position: number; playing?: boolean; volume?: number; muted?: boolean }
-  | { type: "embed-command"; generation: number; cmd: "play" | "pause" | "seek" | "volume" | "mute"; value?: number; allowHidden?: boolean }
+  | { type: "embed-command"; generation: number; cmd: "play" | "pause" | "seek" | "volume" | "mute"; value?: number }
   | { type: "embed-stop"; generation: number }
   | ({ type: "panel-result" } & DashboardResult);
 
 export type OverlayInbound =
-  | { type: "overlay-play"; consent?: boolean }
-  | { type: "overlay-close" | "overlay-pause" }
-  | { type: "overlay-visibility"; visible: boolean }
-  | { type: "overlay-unavailable"; key: string }
   | { type: "cmd"; cmd: PlayerCommand; value?: number }
   | { type: "open-dashboard" }
   | { type: "add-current" }
@@ -82,24 +81,23 @@ export interface OverlayState {
   state: PlayerView;
   siteHidden: boolean;
   tabHidden?: boolean;
-  inPagePlayback: Settings["inPagePlayback"];
   isPlayerTab?: boolean;
-  overlayPlayback?: { key: string; error?: boolean; ready?: boolean; wantsPlay?: boolean; playRequest?: number };
   overlayUi?: OverlayUi;
   page?: OverlayPage;
 }
 
 export type DashboardResult = { ok: true } | { ok: false; error: string };
-export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "inPagePlayback" |
+export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "playbackTarget" |
   "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean };
 export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean } |
   Extract<DashboardResult, { ok: false }>;
 export type PopupRequest = { target: "background" } & (
+  | PlaybackRequest
   | { type: "popup-state"; tabId?: number }
   | ({ type: "popup-overlay"; tabId: number; visible: boolean } & ({ scope: "tab" } | { scope: "site"; host: string }))
   | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured">> }
   | { type: "player-command"; cmd: Exclude<PlayerCommand, "seek" | "select">; value?: number }
-  | { type: "play"; source: "mix" }
+  | ({ type: "play"; source: "mix" } & PlaybackRequestContext)
   | { type: "open-dashboard"; settings?: boolean }
 );
 export type AiModelsResult = { ok: true; models: string[] } | Extract<DashboardResult, { ok: false }>;
@@ -125,6 +123,8 @@ export interface YoutubeState {
   duration: number;
   paused: boolean;
   ended: boolean;
+  /** YouTube tab confirms playback has begun, even when paused was already false. */
+  playing?: boolean;
   ad?: boolean;
   meta: VideoMetadata;
 }
@@ -244,15 +244,16 @@ export type PlaylistListResult = { ok: true; playlists: { id: string; name: stri
   | Extract<DashboardResult, { ok: false }>;
 
 export type DashboardRequest = { target: "background" } & (
+  | PlaybackRequest
   | FriendDashboardRequest
   | MixDashboardRequest
   | PlaylistRequest
-  | { type: "friend-play"; did: string; trackId: string }
+  | ({ type: "friend-play"; did: string; trackId: string } & PlaybackRequestContext)
   | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean }
   | { type: "library-update"; trackId: string; patch: LibraryPatch }
   | { type: "library-remove"; trackId: string }
   | { type: "enrich"; trackId: string }
-  | { type: "play"; source: PlaySource; index?: number; trackId?: string; shuffle?: boolean }
+  | ({ type: "play"; source: PlaySource; index?: number; trackId?: string; shuffle?: boolean } & PlaybackRequestContext)
   | { type: "settings-update"; settings: Partial<Settings> }
   | { type: "overlay-hide" | "overlay-unhide"; scope: "site"; host: string }
   | { type: "ai-probe-mistl" }

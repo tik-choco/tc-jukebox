@@ -15,8 +15,7 @@ export interface Settings {
   shareByDefault: boolean;
   overlayEnabled: boolean;
   overlayHiddenSites: string[];
-  inPagePlayback: "off" | "on";
-  openPlayerInForeground: boolean;
+  playbackTarget: "panel" | "tab";
   volume: number;
   muted: boolean;
   autoImport: boolean;
@@ -81,8 +80,7 @@ export const defaultSettings: Settings = {
   shareByDefault: true,
   overlayEnabled: true,
   overlayHiddenSites: [],
-  inPagePlayback: "off",
-  openPlayerInForeground: true,
+  playbackTarget: "tab",
   volume: DEFAULT_VOLUME,
   muted: false,
   autoImport: true,
@@ -135,7 +133,7 @@ function readOverlayHiddenSites(value: unknown): string[] {
   return [...sites];
 }
 
-export async function readLocal({ migrateOverlayUi = false } = {}): Promise<LocalData> {
+export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false } = {}): Promise<LocalData> {
   const { overlayUi, ...stored } = await chrome.storage.local.get<Partial<LocalData>>();
   const overlayUiDefault = stored.overlayUiDefault ?? overlayUi;
   const playlists = stored.playlists
@@ -147,8 +145,22 @@ export async function readLocal({ migrateOverlayUi = false } = {}): Promise<Loca
   }
   const peers = Object.fromEntries(Object.entries(stored.peers ?? {}).map(([id, peer]) => [id, { ...peer, name: anonymousPeerName(id) }]));
   const hasLegacyNames = Object.entries(stored.peers ?? {}).some(([id, peer]) => peer.name !== peers[id].name);
+  const legacySettings = (stored.settings ?? {}) as Partial<Settings> & { inPagePlayback?: unknown; openPlayerInForeground?: unknown };
+  const { inPagePlayback: _inPagePlayback, openPlayerInForeground: _openPlayerInForeground, ...savedSettings } = legacySettings;
   let ai = defaultAiSettings;
   try { if (stored.settings?.ai) ai = parseAiSettings(stored.settings.ai); } catch { /* Use the disabled default. */ }
+  const settings: Settings = {
+    ...defaultSettings, ...savedSettings,
+    overlayHiddenSites: readOverlayHiddenSites(savedSettings.overlayHiddenSites),
+    playbackTarget: savedSettings.playbackTarget === "panel" ? "panel" : "tab",
+    volume: isVolume(savedSettings.volume) ? savedSettings.volume : DEFAULT_VOLUME,
+    muted: savedSettings.muted === true,
+    aiTaggingEnabled: savedSettings.aiTaggingEnabled !== false,
+    ai,
+  };
+  if (migratePlaybackTarget && (Object.hasOwn(legacySettings, "inPagePlayback") || Object.hasOwn(legacySettings, "openPlayerInForeground"))) {
+    await chrome.storage.local.set({ settings });
+  }
   return {
     library: [],
     player: defaultPlayer,
@@ -163,15 +175,7 @@ export async function readLocal({ migrateOverlayUi = false } = {}): Promise<Loca
     playlists,
     recommendations: hasLegacyNames || !stored.migrations?.anonShareV1
       ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
-    settings: {
-      ...defaultSettings, ...stored.settings,
-      overlayHiddenSites: readOverlayHiddenSites(stored.settings?.overlayHiddenSites),
-      inPagePlayback: stored.settings?.inPagePlayback === "on" ? "on" : "off",
-      volume: isVolume(stored.settings?.volume) ? stored.settings.volume : DEFAULT_VOLUME,
-      muted: stored.settings?.muted === true,
-      aiTaggingEnabled: stored.settings?.aiTaggingEnabled !== false,
-      ai,
-    },
+    settings,
     overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},
   };
 }

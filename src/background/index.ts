@@ -6,7 +6,7 @@ import { trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type {
   AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
-  FriendOffscreenRequest, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
+  FriendOffscreenRequest, OffscreenEvent, PlaybackRequest, PlaybackRequestContext, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
   PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest, PlaylistRequest,
   PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound, YoutubeState,
 } from "../shared/messages";
@@ -38,6 +38,7 @@ import { createPlaylistManager } from "./playlists";
 import { validatePlaylistTrack } from "./playlist-validation";
 import { reconcilePlaylistQueue } from "./playlist-playback";
 import { createOverlayTabs } from "./overlay-tabs";
+import type { PlaybackOrigin } from "./tab-start";
 
 declare const __DEV__: boolean;
 
@@ -138,6 +139,7 @@ const player = createPlayerController({
 });
 
 const panelReadyWaiters = new Set<() => void>();
+let pendingPanelStarts = 0;
 
 function waitForPlayerPanel(): Promise<void> {
   if (player.panelAvailable) return Promise.resolve();
@@ -150,6 +152,30 @@ function waitForPlayerPanel(): Promise<void> {
     const timeout = setTimeout(ready, 2500);
     panelReadyWaiters.add(ready);
   });
+}
+
+function playbackOrigin(tab: chrome.tabs.Tab | undefined): PlaybackOrigin | undefined {
+  return isTabId(tab?.id) ? { id: tab.id, windowId: tab.windowId } : undefined;
+}
+
+async function runPlayback<T>(request: PlaybackRequestContext, sender: chrome.runtime.MessageSender, play: (origin?: PlaybackOrigin) => Promise<T>): Promise<T> {
+  const windowId = sender.tab?.windowId ?? request.windowId;
+  const source = playbackOrigin(sender.tab);
+  const origin = source ? Promise.resolve(source) : chrome.tabs.query({
+    active: true, ...(isTabId(windowId) ? { windowId } : { lastFocusedWindow: true }),
+  }).then(([tab]) => playbackOrigin(tab), () => undefined);
+  const target = local?.settings.playbackTarget ?? request.playbackTarget;
+  // Open synchronously on the click message so Chrome sees the extension user gesture.
+  const open = target === "panel" && !player.panelAvailable && isTabId(windowId) && chrome.sidePanel?.open
+    ? chrome.sidePanel.open({ windowId }).then(() => true, () => false) : undefined;
+  if (open) pendingPanelStarts++;
+  try {
+    if (await open) await waitForPlayerPanel();
+    const returnTo = await origin;
+    return await run(() => play(returnTo));
+  } finally {
+    if (open) pendingPanelStarts--;
+  }
 }
 
 const aiQueue = createAiQueue({
@@ -236,7 +262,7 @@ async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<
     const host = overlaySenderSite(port.sender);
     const siteHidden = host !== undefined && local.settings.overlayHiddenSites.includes(host);
     const tab = tabId === undefined ? undefined : await overlayTabs.ensure(tabId, local.overlayUiDefault);
-    postOverlay(port, { type: "state", state, siteHidden, tabHidden: tab?.hidden ?? false, inPagePlayback: local.settings.inPagePlayback, overlayUi: tab?.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, overlayPlayback: player.overlayState(tabId, port), page });
+    postOverlay(port, { type: "state", state, siteHidden, tabHidden: tab?.hidden ?? false, overlayUi: tab?.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
   }
 }
 
@@ -263,7 +289,7 @@ function connectPanel(port: chrome.runtime.Port): void {
         case "panel-ready":
           await ensureEmbedReferrer();
           if (!panels.has(port)) return;
-          await player.panelReady(port);
+          await player.panelReady(port, pendingPanelStarts > 0);
           for (const ready of panelReadyWaiters) ready();
           queueOverlayState();
           break;
@@ -400,7 +426,7 @@ async function publishFriends(force = false): Promise<void> {
 }
 
 async function initialize(): Promise<void> {
-  local = await readLocal({ migrateOverlayUi: true });
+  local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true });
   await expirePlaylistTombstones();
   await overlayTabs.load();
   const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string }>(["pagePlaybackByTab", "nodeId"]);
@@ -1007,7 +1033,6 @@ async function setOverlaySiteVisibility(host: string, hidden: boolean): Promise<
 async function setOverlayTabHidden(tabId: number, hidden: boolean): Promise<boolean> {
   await overlayTabs.ensure(tabId, local.overlayUiDefault);
   const changed = await overlayTabs.setHidden(tabId, hidden);
-  if (hidden) await player.overlayClose(tabId);
   await sendOverlayState([...overlays].filter(port => port.sender?.tab?.id === tabId));
   notifyPopupState(tabId);
   return changed;
@@ -1063,46 +1088,12 @@ async function changeOverlayVisibility(port: chrome.runtime.Port, message: Overl
   }
 }
 
-function canPlayInPage(port: chrome.runtime.Port): boolean {
-  const host = overlaySenderSite(port.sender);
-  const tabId = port.sender?.tab?.id;
-  return overlays.has(port) && host !== undefined && local.settings.overlayEnabled
-    && !local.settings.overlayHiddenSites.includes(host) && tabId !== undefined && !overlayTabs.get(tabId).hidden
-    && tabId !== player.tabId;
-}
-
-async function overlayMessage(port: chrome.runtime.Port, message: Exclude<OverlayInbound, OverlayAdd | OverlayVisibilityRequest>, observedAt: number): Promise<void> {
+async function overlayMessage(port: chrome.runtime.Port, message: Exclude<OverlayInbound, OverlayAdd | OverlayVisibilityRequest>): Promise<void> {
   if (!overlays.has(port)) return;
   const id = port.sender?.tab?.id;
   switch (message.type) {
-    case "overlay-play":
-      if (id !== undefined && canPlayInPage(port)) {
-        try {
-          if (local.settings.inPagePlayback === "off") {
-            if (message.consent !== true) return;
-            await save({ settings: { ...local.settings, inPagePlayback: "on" } });
-          }
-          await player.overlaySelect(id);
-        }
-        catch (error) { postOverlay(port, { type: "overlay-result", ...errorResult(error) }); }
-      }
-      break;
-    case "overlay-visibility":
-      if (typeof message.visible === "boolean") {
-        await player.overlayVisibility(port, message.visible, canPlayInPage(port) && local.settings.inPagePlayback === "on", observedAt);
-      }
-      break;
-    case "overlay-close":
-      if (id !== undefined) await player.overlayClose(id);
-      break;
-    case "overlay-pause":
-      if (id !== undefined) await player.overlayPause(id);
-      break;
-    case "overlay-unavailable":
-      if (id !== undefined && typeof message.key === "string") await player.overlayUnavailable(id, message.key);
-      break;
     case "cmd":
-      await player.command(message.cmd, message.value);
+      await player.command(message.cmd, message.value, playbackOrigin(port.sender?.tab));
       break;
     case "open-dashboard":
       await openDashboard();
@@ -1175,10 +1166,10 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
   const settings = { ...local.settings };
   if (typeof patch.displayName === "string") settings.displayName = patch.displayName.trim().slice(0, 40) || defaultSettings.displayName;
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
-  for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground", "autoImport", "aiTaggingEnabled", "showDeveloperInfo"] as const) {
+  for (const key of ["shareByDefault", "overlayEnabled", "autoImport", "aiTaggingEnabled", "showDeveloperInfo"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
-  if (patch.inPagePlayback === "off" || patch.inPagePlayback === "on") settings.inPagePlayback = patch.inPagePlayback;
+  if (patch.playbackTarget === "panel" || patch.playbackTarget === "tab") settings.playbackTarget = patch.playbackTarget;
   if (patch.ai !== undefined) {
     const ai = parseAiSettings(patch.ai);
     if (ai.mode === "http") await requireAiHost(ai.baseUrl);
@@ -1204,7 +1195,6 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
   }
   await save(updates);
   if (taggingChanged && !settings.aiTaggingEnabled) aiQueue.stopTagging();
-  if (settings.inPagePlayback === "off") await player.overlayPlaybackDisabled();
   if (!settings.autoImport) youtubeListening.clear();
   enqueue(syncOffscreen);
   if ((aiChanged || taggingChanged) && settings.aiTaggingEnabled && settings.ai.mode !== "none") aiQueue.schedule();
@@ -1299,7 +1289,7 @@ function friendDisplayName(): string {
   return [...local.settings.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("") || defaultSettings.displayName;
 }
 
-async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashboardRequest>): Promise<void | FriendReply> {
+async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashboardRequest>, origin?: PlaybackOrigin): Promise<void | FriendReply> {
   switch (message.type) {
     case "library-update": {
       const { patch, trackId } = message;
@@ -1322,7 +1312,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       await save({ library: local.library.filter((entry) => entry.track.id !== message.trackId) });
       break;
     case "play":
-      await player.play(message.source, message.index, message.trackId, false, message.shuffle);
+      await player.play(message.source, message.index, message.trackId, message.shuffle, origin);
       break;
     case "friend-create-invite":
       return sendFriendCommand({ type: "create", name: friendDisplayName() });
@@ -1344,7 +1334,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
         ? state.libraries[message.did]?.tracks.find(item => item.track.id === message.trackId)?.track
         : undefined;
       if (!track) throw new Error("フレンドのプレイリストにその曲が見つかりません。");
-      await player.playFriendTrack(track);
+      await player.playFriendTrack(track, origin);
       break;
     }
     case "settings-update":
@@ -1410,15 +1400,15 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
   });
 }
 
-async function popupMessage(message: PopupRequest): Promise<PopupStateResult | void> {
+async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Promise<PopupStateResult | void> {
   switch (message.type) {
     case "popup-state": {
-      const { overlayEnabled, overlayHiddenSites, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled, ai } = local.settings;
+      const { overlayEnabled, overlayHiddenSites, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled, ai } = local.settings;
       return {
         ok: true,
         state: await playerView(),
         tabHidden: isTabId(message.tabId) && overlayTabs.get(message.tabId).hidden,
-        settings: { overlayEnabled, overlayHiddenSites, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled, aiConfigured: ai.mode !== "none" },
+        settings: { overlayEnabled, overlayHiddenSites, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled, aiConfigured: ai.mode !== "none" },
       };
     }
     case "popup-overlay": {
@@ -1436,14 +1426,14 @@ async function popupMessage(message: PopupRequest): Promise<PopupStateResult | v
     }
     case "settings-update": {
       if (!message.settings || typeof message.settings !== "object") break;
-      const { overlayEnabled, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled } = message.settings;
-      return updateSettings({ overlayEnabled, inPagePlayback, autoImport, shareByDefault, aiTaggingEnabled });
+      const { overlayEnabled, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled } = message.settings;
+      return updateSettings({ overlayEnabled, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled });
     }
     case "player-command":
       if (["toggle", "next", "prev", "like", "volume", "mute"].includes(message.cmd)) return player.command(message.cmd, message.value);
       break;
     case "play":
-      if (message.source === "mix") return player.play("mix");
+      if (message.source === "mix") return player.play("mix", undefined, undefined, undefined, origin);
       break;
     case "open-dashboard":
       return openDashboard(message.settings === true ? "#settings-overlay" : "");
@@ -1526,7 +1516,7 @@ async function playlistPickerMessage(
 
 async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   switch (command) {
-    case "playback-toggle": return player.command("toggle");
+    case "playback-toggle": return player.command("toggle", undefined, playbackOrigin(tab));
     case "playback-next": return player.command("next");
     case "playback-prev": return player.command("prev");
     case "volume-up": return player.adjustVolume(1);
@@ -1542,24 +1532,7 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OpenPlayerPanel | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult) => void) => {
-  if (message?.type === "open-player-panel") {
-    if (!overlaySenderSite(sender)) return;
-    const windowId = sender.tab?.windowId;
-    // Invoke during delivery of the content script click, before awaiting anything.
-    const open = windowId !== undefined && chrome.sidePanel?.open
-      ? chrome.sidePanel.open({ windowId }) : Promise.reject();
-    const operation = message.play === true
-      ? open.then(async () => {
-        await waitForPlayerPanel();
-        return run(() => player.startFromMiniPlayer(!player.panelAvailable));
-      }, () => run(() => player.startFromMiniPlayer(true)))
-      : open.catch(() => run(() => openDashboard("#player-panel")));
-    void operation.then(
-      () => reply({ ok: true }), error => reply(errorResult(error)),
-    );
-    return true;
-  }
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1588,6 +1561,14 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (message.type === "start-playback" || message.type === "open-player-tab") {
+    if (page !== dashboardUrl && page !== popupUrl && page !== panelUrl && !overlaySenderSite(sender)) return;
+    const operation = message.type === "start-playback"
+      ? runPlayback(message, sender, origin => player.start(origin))
+      : run(() => player.openTab());
+    void operation.then(() => reply({ ok: true }), error => reply(errorResult(error)));
+    return true;
+  }
   if (isPlaylistMutation(message) && page === dashboardUrl) {
     void playlists.handle(message).then(reply, error => reply(errorResult(error)));
     return true;
@@ -1600,7 +1581,11 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     return true;
   }
   if (page === popupUrl) {
-    void run(() => popupMessage(message as PopupRequest)).then(result => reply(result ?? { ok: true }), error => reply(errorResult(error)));
+    const request = message as PopupRequest;
+    const operation = request.type === "play"
+      ? runPlayback(request, sender, origin => popupMessage(request, origin))
+      : run(() => popupMessage(request));
+    void operation.then(result => reply(result ?? { ok: true }), error => reply(errorResult(error)));
     return true;
   }
   if (page !== dashboardUrl) return;
@@ -1613,7 +1598,9 @@ chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest
     void mixes.handle(request).then(() => reply({ ok: true }), error => reply(errorResult(error)));
     return true;
   }
-  const operation = request.type === "spotify-connect" || request.type === "spotify-import" ||
+  const operation = request.type === "play" || request.type === "friend-play"
+    ? runPlayback(request, sender, origin => dashboardMessage(request, origin))
+    : request.type === "spotify-connect" || request.type === "spotify-import" ||
     request.type === "enrich" || request.type === "library-add"
     ? dashboardNetworkMessage(request) : run(() => dashboardMessage(request));
   void operation.then(result => reply(result ?? { ok: true }), (error) => reply(errorResult(error)));
@@ -1631,25 +1618,6 @@ chrome.runtime.onConnect.addListener((port) => {
     connectPanel(port);
     return;
   }
-  if (port.name.startsWith("overlay-frame:")) {
-    port.onDisconnect.addListener(() => {
-      player.overlayFrameDisconnected(port);
-      enqueue(() => player.overlayFrameHidden(port));
-    });
-    port.onMessage.addListener((message: PanelInbound) => {
-      if (message.type === "panel-stopped") {
-        player.overlayFrameStopped(port, message.generation);
-        return;
-      }
-      enqueue(async () => {
-        if (message.type === "panel-ready") {
-          await ensureEmbedReferrer();
-          if (!await player.overlayFrameReady(port)) port.disconnect();
-        } else if (message.type === "panel-event") await player.handleEmbed(port, message.generation, message.event);
-      });
-    });
-    return;
-  }
   if (port.sender.frameId !== 0) return;
   const id = port.sender.tab?.id;
   if (id === undefined) return;
@@ -1657,16 +1625,13 @@ chrome.runtime.onConnect.addListener((port) => {
     overlays.add(port);
     port.onDisconnect.addListener(() => {
       overlays.delete(port);
-      enqueue(() => player.overlayDisconnected(port));
     });
     port.onMessage.addListener((message: OverlayInbound) => {
-      const observedAt = Date.now();
       if (message.type === "add-current" || message.type === "add-page" || message.type === "add-page-url") void addFromOverlay(port, message);
       else if (message.type === "overlay-hide" || message.type === "overlay-unhide") enqueue(() => changeOverlayVisibility(port, message));
-      else enqueue(() => overlayMessage(port, message, observedAt));
+      else enqueue(() => overlayMessage(port, message));
     });
     enqueue(async () => {
-      await player.overlayConnected(port);
       await prunePeers();
       await sendOverlayState([port]);
       await syncOffscreen();
@@ -1685,7 +1650,15 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 // プリレンダリング等でタブが置き換わっても、タブごとのミニプレーヤーの状態を引き継ぐ (tabs 権限は不要)
 chrome.tabs.onReplaced?.addListener((addedTabId, removedTabId) => {
-  enqueue(() => overlayTabs.replace(removedTabId, addedTabId));
+  player.noteTabReplacement(removedTabId, addedTabId);
+  enqueue(async () => {
+    await player.tabReplaced(removedTabId, addedTabId);
+    await overlayTabs.replace(removedTabId, addedTabId);
+  });
+});
+chrome.tabs.onActivated.addListener((info) => {
+  player.noteTabActivation(info);
+  enqueue(() => player.tabActivated(info));
 });
 chrome.tabs.onRemoved.addListener((id) => {
   youtubePorts.delete(id);

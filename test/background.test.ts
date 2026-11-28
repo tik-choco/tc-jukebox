@@ -6,7 +6,7 @@ import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { emptyFriendState } from "../src/shared/friends";
-import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OpenPlayerPanel, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
+import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
 import type { PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
@@ -57,8 +57,10 @@ function deferred<T>() {
 
 async function startBackground(
   initial: Partial<LocalData> = {}, alarms: Record<string, number> = {}, session: Record<string, unknown> = {},
+  replacementAtStartup?: { addedId: number; removedId: number },
 ) {
   const data = structuredClone({ migrations: { anonShareV1: true }, ...initial });
+  const startup = deferred<void>();
   session.nodeId ??= "self";
   const chrome = {
     alarms: {
@@ -73,7 +75,7 @@ async function startBackground(
       getURL: (path: string) => `chrome-extension://test/${path}`,
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | OpenPlayerPanel | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult) => void]>(),
+      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event(),
     },
     storage: {
@@ -84,7 +86,10 @@ async function startBackground(
         remove: async (keys: (keyof LocalData)[]) => { for (const key of keys) delete data[key]; },
       },
       session: {
-        get: async () => structuredClone(session),
+        get: async () => {
+          if (replacementAtStartup) await startup.promise;
+          return structuredClone(session);
+        },
         set: vi.fn(async (patch: Record<string, unknown>) => { Object.assign(session, structuredClone(patch)); }),
       },
     },
@@ -92,12 +97,22 @@ async function startBackground(
       get: vi.fn().mockResolvedValue({ url: "https://www.youtube.com/watch?v=dummyVid001" }),
       query: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockResolvedValue({ id: 101 }),
+      update: vi.fn().mockResolvedValue({ id: 101 }), remove: vi.fn().mockResolvedValue(undefined),
       onRemoved: event<[number]>(), onUpdated: event<[number, { url?: string; status?: string }, { url?: string }?]>(),
+      onReplaced: event<[number, number]>(), onActivated: event<[{ tabId: number; windowId: number }]>(),
     },
     sidePanel: { open: vi.fn().mockResolvedValue(undefined) },
   };
   vi.stubGlobal("chrome", chrome);
+  if (replacementAtStartup) chrome.tabs.get.mockImplementation(async (id?: number) => {
+    if (id === replacementAtStartup.removedId) throw new Error("replaced tab");
+    return { url: "https://www.youtube.com/watch?v=dummyVid001" };
+  });
   await import("../src/background/index");
+  if (replacementAtStartup) {
+    chrome.tabs.onReplaced.emit(replacementAtStartup.addedId, replacementAtStartup.removedId);
+    startup.resolve();
+  }
   await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalled());
   function dashboard(request: DashboardInput): Promise<DashboardResult> {
     return new Promise((resolve) => chrome.runtime.onMessage.emit(
@@ -205,25 +220,68 @@ it("registers a side panel port without a tab or frame sender and stops on disco
   await vi.waitFor(() => expect(session.playback).toMatchObject({ position: 12, playing: false }));
 });
 
-it("calls sidePanel.open during the overlay click message and routes API failure to the dashboard", async () => {
-  const { chrome } = await startBackground();
-  const sender = { id: "test", frameId: 0, tab: { id: 4, windowId: 7 } as chrome.tabs.Tab, url: "https://example.org/" };
+it("starts the mini-player in one pinned background tab by default", async () => {
+  const { chrome } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
   const reply = vi.fn();
-  chrome.runtime.onMessage.emit({ type: "open-player-panel" }, sender, reply);
-  expect(chrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 7 });
+  chrome.runtime.onMessage.emit({ target: "background", type: "start-playback" } as DashboardRequest, {
+    id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
+  }, reply);
   await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
-  chrome.sidePanel.open.mockRejectedValueOnce(new Error("user gesture unavailable"));
-  chrome.runtime.onMessage.emit({ type: "open-player-panel" }, sender, reply);
-  await vi.waitFor(() => expect(chrome.tabs.create).toHaveBeenCalledWith({ url: chrome.runtime.getURL("dashboard.html#player-panel") }));
-  expect(reply).toHaveBeenCalledTimes(2);
+  expect(chrome.sidePanel.open).not.toHaveBeenCalled();
+  expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: false, pinned: true, windowId: 7 });
 });
 
-it("defaults to the side panel and only starts after its ready message", async () => {
-  const { chrome, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
-  const overlay = overlayTab();
-  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ inPagePlayback: "off" }));
+it.each([false, true])("reuses the replacement player tab through the Chrome listener (cold worker %s)", async cold => {
+  const session: Record<string, unknown> = { playerTabId: 101, playerOutput: "tab", playerWantsPlay: true };
+  const second = { ...libraryEntry, track: { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002" } };
+  const browser = await startBackground({
+    library: [libraryEntry, second],
+    player: { queue: [youtubeTrack, second.track], queueIndex: 0, source: "library" },
+  }, {}, session, cold ? { addedId: 102, removedId: 101 } : undefined);
+  if (!cold) browser.chrome.tabs.onReplaced.emit(102, 101);
+  await vi.waitFor(() => expect(session.playerTabId).toBe(102));
+  browser.youtubeTab(102)({ type: "yt-state", videoId: "dummyVid001", currentTime: 4, duration: 100,
+    playing: true, paused: false, ended: false, meta: { title: "", channel: "", keywords: [] } });
+  await vi.waitFor(() => expect(session.playback).toMatchObject({ playing: true, position: 4 }));
+  await browser.popup({ type: "player-command", cmd: "next" });
+  expect(browser.chrome.tabs.create).not.toHaveBeenCalled();
+  expect(browser.chrome.tabs.update).toHaveBeenLastCalledWith(102, { url: "https://www.youtube.com/watch?v=dummyVid002", pinned: true });
+});
+
+it("cancels automatic return through onActivated after the user leaves and reselects the player", async () => {
+  const session: Record<string, unknown> = {};
+  const browser = await startBackground({ library: [{ ...libraryEntry, liked: true }] }, {}, session);
+  let activeId = 95;
+  browser.chrome.tabs.get.mockImplementation(async (id?: number) => ({
+    id, active: id === activeId, windowId: 7, url: "https://www.youtube.com/watch?v=dummyVid001",
+  }));
+  browser.chrome.tabs.update.mockImplementation(async (id?: number, properties?: chrome.tabs.UpdateProperties) => {
+    if (properties?.active) activeId = id!;
+    return { id: id! };
+  });
   const reply = vi.fn();
-  chrome.runtime.onMessage.emit({ type: "open-player-panel", play: true }, {
+  browser.chrome.runtime.onMessage.emit({ target: "background", type: "start-playback" } as DashboardRequest, {
+    id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
+  }, reply);
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
+  await vi.advanceTimersByTimeAsync(2_500);
+  await vi.waitFor(() => expect(browser.chrome.tabs.update).toHaveBeenCalledWith(101, { active: true }));
+  activeId = 95;
+  browser.chrome.tabs.onActivated.emit({ tabId: 95, windowId: 7 });
+  activeId = 101;
+  browser.chrome.tabs.onActivated.emit({ tabId: 101, windowId: 7 });
+  browser.youtubeTab(101)({ type: "yt-state", videoId: "dummyVid001", currentTime: 4, duration: 100,
+    playing: true, paused: false, ended: false, meta: { title: "", channel: "", keywords: [] } });
+  await vi.waitFor(() => expect(session.playback).toMatchObject({ playing: true }));
+  expect(browser.chrome.tabs.update.mock.calls).toEqual([[101, { active: true }]]);
+});
+
+it("starts in the side panel when the panel target is selected and waits for readiness", async () => {
+  const { chrome, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }], settings: { ...defaultSettings, playbackTarget: "panel" } });
+  const overlay = overlayTab();
+  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ type: "state" }));
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ target: "background", type: "start-playback", playbackTarget: "panel" }, {
     id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
   }, reply);
   expect(chrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 7 });
@@ -237,7 +295,7 @@ it("defaults to the side panel and only starts after its ready message", async (
   panel.onMessage.emit({ type: "panel-ready" });
   await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
   expect(panel.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "embed-load", videoId: "dummyVid001", playing: true }));
-  expect(overlay.latestState()?.overlayPlayback).toBeUndefined();
+  expect(overlay.latestState()).not.toHaveProperty("overlayPlayback");
   expect(chrome.tabs.create).not.toHaveBeenCalled();
 });
 
@@ -245,32 +303,13 @@ it.each(["API rejection", "no ready message"])("plays in a YouTube tab after %s"
   const { chrome } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
   if (failure === "API rejection") chrome.sidePanel.open.mockRejectedValueOnce(new Error("panel unavailable"));
   const reply = vi.fn();
-  chrome.runtime.onMessage.emit({ type: "open-player-panel", play: true }, {
+  chrome.runtime.onMessage.emit({ target: "background", type: "start-playback", playbackTarget: "panel" }, {
     id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
   }, reply);
   if (failure === "no ready message") await vi.advanceTimersByTimeAsync(2500);
   await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
   expect(chrome.tabs.create).toHaveBeenCalledOnce();
-  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: true });
-});
-
-it("requires consent to start in-page playback and clears the selected frame when switched off", async () => {
-  const { chrome, data, dashboard, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
-  const overlay = overlayTab();
-  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ inPagePlayback: "off" }));
-  overlay.onMessage.emit({ type: "overlay-play" });
-  await dashboard({ type: "settings-update", settings: {} });
-  expect(overlay.latestState()?.overlayPlayback).toBeUndefined();
-  expect(data.settings?.inPagePlayback).toBe("off");
-  overlay.onMessage.emit({ type: "overlay-play", consent: true });
-  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ inPagePlayback: "on", overlayPlayback: { key: expect.any(String) } }));
-  expect(data.settings?.inPagePlayback).toBe("on");
-  expect(chrome.tabs.create).not.toHaveBeenCalled();
-  await dashboard({ type: "settings-update", settings: { inPagePlayback: "off" } });
-  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ inPagePlayback: "off", overlayPlayback: undefined }));
-  await dashboard({ type: "settings-update", settings: { inPagePlayback: "on" } });
-  expect(data.settings?.inPagePlayback).toBe("on");
-  expect(overlay.latestState()?.overlayPlayback).toBeUndefined();
+  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: false, pinned: true, windowId: 7 });
 });
 
 const aiHttpSettings = { ...defaultSettings, ai: { ...defaultAiSettings, mode: "http" as const,
@@ -1603,7 +1642,7 @@ it("saves popup settings centrally and keeps dashboard and overlay views in sync
     expect(second.latestState()).toMatchObject({ siteHidden: true, tabHidden: false });
     expect(different.latestState()).toMatchObject({ siteHidden: false, tabHidden: false });
   });
-  const quick = { overlayEnabled: false, inPagePlayback: "on", autoImport: false, shareByDefault: false, aiTaggingEnabled: false } as const;
+  const quick = { overlayEnabled: false, playbackTarget: "panel", autoImport: false, shareByDefault: false, aiTaggingEnabled: false } as const;
   for (const [key, value] of Object.entries(quick)) {
     expect(await popup({ type: "settings-update", settings: { [key]: value } })).toEqual({ ok: true });
   }
@@ -1613,7 +1652,7 @@ it("saves popup settings centrally and keeps dashboard and overlay views in sync
   if (state.ok && "settings" in state) expect(state.settings).not.toHaveProperty("ai");
   await vi.waitFor(() => {
     for (const tab of [first, second, different]) {
-      expect(tab.latestState()).toMatchObject({ inPagePlayback: "on", state: { overlayEnabled: false } });
+      expect(tab.latestState()).toMatchObject({ state: { overlayEnabled: false } });
     }
   });
   expect(await dashboard({ type: "overlay-unhide", scope: "site", host: "music.example.test" })).toEqual({ ok: true });
@@ -1791,7 +1830,7 @@ it("plays a track from a saved friend library without adding it before playback"
   const create = vi.fn().mockResolvedValue({ id: 17 });
   Object.assign(chrome.tabs, { create });
   expect(await dashboard({ type: "friend-play", did, trackId: youtubeTrack.id })).toEqual({ ok: true });
-  expect(create).toHaveBeenCalledWith({ url: `https://www.youtube.com/watch?v=${youtubeTrack.youtubeId}`, active: true });
+  expect(create).toHaveBeenCalledWith({ url: `https://www.youtube.com/watch?v=${youtubeTrack.youtubeId}`, active: false, pinned: true });
   expect(data.player).toEqual({ source: "friend", queue: [youtubeTrack], queueIndex: 0 });
   expect(data.library ?? []).toHaveLength(0);
 });
