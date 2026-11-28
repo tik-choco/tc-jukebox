@@ -28,7 +28,7 @@
 - MV3 の service worker では WebRTC が使えないため、WASM の初期化と mistseed の単一ノードは offscreen document に置く。Web Locks で多重起動を防ぎ、GLOBAL と AI の参加と購読はそれぞれ `acquireRoom` と `subscribeRoom` で管理する。
 - シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間をそのまま使う (招待用の値は誰でも知っている公開値で、資格情報ではない。具体的な値は mistseed の定義に従う)。モードは明示的に `nostr` とし、`relays.json` の `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` だけを渡す。CSP の WebSocket 許可範囲も同じで、取得失敗時は既定の 3 件を使う。
 - 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
-- `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ライブラリ・おすすめ・フレンド・ミックス・ピア・好みマップ・詳細設定を扱う。すでに開いているダッシュボードは再利用する。
+- `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ライブラリ・おすすめ・フレンド・ミックス・プレイリスト・ピア・好みマップ・詳細設定を扱う。すでに開いているダッシュボードは再利用する。
 
 ## 定数 (src/core/constants.ts)
 
@@ -208,6 +208,30 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 - AI 有効時はタグ付けと同じ直列キュー、送信枠、タイムアウトで選曲案を取得する。送信内容は候補番号と曲名・アーティスト・タグ・持ち主の表示名、メンバーごとの上位タグ。応答の番号が範囲外、重複、指定数超過、または JSON が不正な場合は端末内で選曲する。有効な短い順序は保持し、残りを端末内で選ぶ。AI の名前・説明には制御文字除去と 40・120 文字の上限を適用する。
 - `mix:<id>` は保存順の曲スナップショットをプレーヤーに読み込む。YouTube ID が未解決の曲は既存の再生時検索を使う。フレンド解除後も保存順と曲を保持し、解除されたメンバーが一覧に表示される。作成・変更・削除はローカル保存に適用する。
 
+## ローカルプレイリスト
+
+`playlists` は `{ items: Record<string, Playlist>, deleted: Record<string, number>, prunedBefore: number }`。各 `Playlist` は `{ id, name, description?, tracks: Track[], createdAt, updatedAt, visibility?: "private" }`。ID は UUID、時刻は Unix ミリ秒。曲順は `tracks` の配列順で、各要素は作成・追加時の曲情報を保持する。上限は 200 件、各 500 曲、名前 80 文字、説明 300 文字。曲の追加は `trackKeys` とライブラリの `aliasKeys` で同一性を確認し、重複を含む要求は変更せずにエラーを返す。YouTube / Spotify 曲の ID は `sanitizeTrack`、外部曲の `ext:` ID は自動取り込みの `toListenedTrack` の生成規則で照合する。
+
+background が更新を直列化し、更新時刻は前回より進める。削除では `items` からレコードを除き、`deleted[id]` に墓標時刻を記録する。墓標は 90 日で失効し、worker 起動時・更新時・既存の定期アラームで掃除する。期限切れの墓標を実際に掃除した時は、掃除時刻の 90 日前に 1 ミリ秒を足した値まで `prunedBefore` を進める。旧形式で境界が無い場合は 0 とする。復元は返却したスナップショットと墓標時刻が必要で、同じ ID を復元して `updatedAt` を墓標より進める。
+
+将来の mistvault 同期で使う `mergePlaylists(local, remote)` は、手元の `items` に無く、`updatedAt < local.prunedBefore` の受信項目を除外する。同じ ID では時刻が新しいものを採用し、同時刻なら墓標を優先する。同時刻の項目同士はキー順を正規化した JSON の辞書順で決める。結果は両方の境界の最大値を保持する。現在のプレイリスト機能はローカルで動作する。
+
+| メッセージ (`target: "background"`) | ペイロード |
+|---|---|
+| `playlist-create` | `name`、初期曲 `tracks?` |
+| `playlist-update` | `id`、`name?`、`description?`。少なくとも片方を指定 |
+| `playlist-delete` / `playlist-restore` | 削除は `id`、復元は `playlist` と `deletedAt` |
+| `playlist-add` / `playlist-remove` | `id` と `tracks`、または `id` と `index` |
+| `playlist-reorder` | `id`、移動前の `from`、移動後の `to` |
+| `playlist-duplicate` / `playlist-save-mix` | `id`、または `mixId` |
+| `playlist-list` | `track?`、またはミニプレーヤーの `page: true` と `trackId` |
+| `playlist-add-page` / `playlist-create-page` | ミニプレーヤーの `trackId` と、追加は `id`、作成は `name` |
+| `play` | `source: "playlist:<id>"`、開始位置 `index?` または `trackId?`、シャッフルは `shuffle: true` |
+
+添字は 0 始まり。操作成功は `{ ok: true, id }`、削除では取り消し用の `deletedAt` と `playlist` も返す。一覧成功は `{ ok: true, playlists: { id, name, containsTrack }[] }`、失敗は `{ ok: false, error }`。各プレーヤーの一覧・追加・作成要求を受け付け、ページ曲は送信元タブと曲 ID を照合する。
+
+`playlist:<id>` は現在の再生先にスナップショットのキューを渡す。プレーヤーに再生元の名前を配信し、曲の編集はプレイリストとキューに同時に保存する。削除された再生中の曲は、変更前のキューで最初に残っている後続曲の直前に保持する。後続曲が全て消えた場合は末尾に保持する。シャッフル中の追加・削除は残った曲の再生順を保ち、明示的な並べ替えは新しい曲順を適用する。プレイリスト自体を削除した場合はキューと再生位置を保持し、名前の表示を解除する。
+
 ## AI タグ付けと動画タイトル補助
 
 - `background/ai-queue.ts` はメタ情報補完済み (`metaCheckedAt`) の曲を最大 10 曲ずつ、1 リクエストずつ処理する。タグが 3 個未満か、`lookupGenre` で引けるタグがない曲が対象。新規追加、定期補完、AI の設定、手動操作で処理を再開する。直近 1 時間に最大 60 リクエストとし、再試行も送信前に記録する。
@@ -226,10 +250,11 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 | `friendState` | 表示用のフレンド・招待・申請・解除・受信ライブラリ。秘密値とペア鍵は offscreen のオリジン `localStorage` に保存する |
 | `mixes` | ミックス ID、表示名、任意の説明、参加メンバー、再生順の曲キー、作成日時、AI 選曲の有無 |
 | `mixTracks` | ミックス ID ごとの指定曲数と、曲キーから保存時の再生用メタデータへの対応 |
+| `playlists` | UUID ごとのプレイリスト本体 `items`、削除時刻 `deleted`、墓標掃除の境界 `prunedBefore` |
 | `recommendations` | `Recommendation[]` |
 | `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, inPagePlayback, openPlayerInForeground, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `aiTaggingEnabled` の既定は `true`、`inPagePlayback` の既定は `off`。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
-| `player` | `{ queue: Track[], queueIndex, source }` |
+| `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>` |
 | `overlayUiDefault` | `{ x, y, minimized }`。最後に確定した位置・最小化。状態のないタブの初期値に使う。旧 `overlayUi` から移行する |
 | `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない |
 | `migrations.anonShareV1` | 既存ライブラリの低評価以外の曲を `shared: true` にし、`settings.shareByDefault` を `true` にする一度限りの移行の適用済みフラグ |
