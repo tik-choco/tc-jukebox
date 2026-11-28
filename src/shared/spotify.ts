@@ -1,4 +1,3 @@
-import { normalizeTag, normalizeTags } from "../core/features";
 import { sanitizeArtwork } from "../core/protocol";
 import type { Track } from "../core/types";
 import type { SpotifyAuth } from "./storage";
@@ -99,16 +98,10 @@ async function get<T>(path: string, token: string): Promise<T> {
   return await response.json() as T;
 }
 
-interface SpotifyArtist {
-  id: string;
-  name: string;
-  genres?: string[];
-}
-
 interface SpotifyTrack {
   id: string;
   name: string;
-  artists: SpotifyArtist[];
+  artists: { name: string }[];
   album: { images?: { url: string }[] };
   duration_ms: number;
 }
@@ -119,41 +112,6 @@ function artwork(item: SpotifyTrack): string | undefined {
 
 function duration(item: SpotifyTrack): number | undefined {
   return item.duration_ms > 0 ? Math.round(item.duration_ms / 1000) : undefined;
-}
-
-async function artistGenres(artists: SpotifyArtist[], token: string): Promise<string[]> {
-  const ids = [...new Set(artists.map((artist) => artist.id).filter((id) => SPOTIFY_ID.test(id)))];
-  if (!ids.length) return [];
-  let details: (SpotifyArtist | null)[];
-  try {
-    const query = new URLSearchParams({ ids: ids.join(",") });
-    details = (await get<{ artists: (SpotifyArtist | null)[] }>(`/artists?${query}`, token)).artists;
-  } catch (error) {
-    // Development Mode supports individual artist lookups.
-    if (!(error instanceof SpotifyApiError) || ![403, 404].includes(error.status)) throw error;
-    details = await Promise.all(ids.map((id) => get<SpotifyArtist>(`/artists/${id}`, token)));
-  }
-  return details.flatMap((artist) => artist?.genres ?? []);
-}
-
-export async function enrichTrack(track: Track, token: string): Promise<Track> {
-  const q = [track.title, track.artist].filter(Boolean).join(" ");
-  const query = new URLSearchParams({ q, type: "track", limit: "5" });
-  const { tracks } = await get<{ tracks: { items: SpotifyTrack[] } }>(`/search?${query}`, token);
-  const item = tracks.items.find((candidate) => candidate.id === track.spotifyId)
-    ?? tracks.items.find((candidate) =>
-      normalizeTag(candidate.name) === normalizeTag(track.title) &&
-      (!track.artist || candidate.artists.some((artist) => normalizeTag(track.artist).includes(normalizeTag(artist.name)))))
-    ?? tracks.items[0];
-  if (!item || !SPOTIFY_ID.test(item.id)) throw new Error("Spotify に該当する曲が見つかりませんでした。");
-  const genres = await artistGenres(item.artists, token);
-  return {
-    ...track,
-    spotifyId: item.id,
-    artwork: artwork(item) ?? track.artwork,
-    durationSec: duration(item) ?? track.durationSec,
-    tags: normalizeTags([...track.tags, ...genres]),
-  };
 }
 
 export async function importTopTracks(token: string): Promise<Track[]> {

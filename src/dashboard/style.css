@@ -43,6 +43,7 @@ main { width: 100%; max-width: 1340px; padding: 38px 48px 80px; }
 .track-content { min-width: 0; flex: 1; }
 .track-content h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .artist { font-size: 13px; margin-top: 5px; margin-bottom: 13px; color: #b8b8c4; }
+.track-source { font-size: 11px; margin-top: -7px; margin-bottom: 13px; color: #93909f; }
 .selected { color: #d6caff; border-color: #9c87df; background: #b7a3ff16; }
 .danger { color: #ffb3bc; border-color: #914650; }
 .subtle { border-color: transparent; background: transparent; }
@@ -67,6 +68,8 @@ main { width: 100%; max-width: 1340px; padding: 38px 48px 80px; }
 .settings-panel > label { width: 100%; }
 .settings-panel .check { display: flex; align-items: center; font-size: 14px; gap: 11px; }
 .check input { width: 17px; height: 17px; margin: 0; accent-color: #b7a3ff; }
+.spotify-details > summary { cursor: pointer; padding: 24px 26px; font-size: 14px; color: #c5c3cf; }
+.spotify-details[open] > summary { padding-bottom: 0; }
 .danger-zone { border-color: #5b353d; }
 .map-panel { padding: 0 24px 24px; }
 .map-panel canvas { display: block; width: 100%; height: min(58vh, 560px); min-height: 300px; touch-action: none; cursor: grab; }

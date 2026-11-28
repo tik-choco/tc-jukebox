@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { pkceChallenge } from "../src/shared/spotify";
-import { parseYouTubeUrl, youtubeThumbnail } from "../src/shared/youtube";
+import { fetchYouTubeTrack, parseYouTubeUrl, youtubeThumbnail } from "../src/shared/youtube";
 
-const id = "dQw4w9WgXcQ";
+const id = "dummyVid001";
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("YouTube URL", () => {
   it.each([
@@ -29,6 +31,11 @@ describe("YouTube URL", () => {
 
   it("uses the official thumbnail CDN", () => {
     expect(youtubeThumbnail(id)).toBe(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`);
+  });
+
+  it("parses raw oEmbed titles before returning song metadata", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ title: "Artist - Song - Part Two [MV]", author_name: "Channel" }))));
+    expect(await fetchYouTubeTrack(id)).toMatchObject({ title: "Song - Part Two", artist: "Artist", youtubeId: id });
   });
 });
 

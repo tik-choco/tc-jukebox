@@ -14,7 +14,7 @@
  ┌──────────────── background/index.ts (service worker) ────────────────┐
  │ 単一の書き込み主体。chrome.storage.local に状態を保存                  │
  │  library / peers / recommendations / settings / player                │
- │  player.ts: キュー・YouTube タブ制御   spotify.ts: メタデータ           │
+ │  player.ts: キュー・YouTube タブ制御   shared/metadata.ts: 自動補完    │
  │  core/recommender.ts: 推薦計算 (ピア/ライブラリ変化時に debounce 1s)    │
  └───────────────┬───────────────────────────────────────────────────────┘
                  │ chrome.runtime.sendMessage (target: "offscreen"/"background")
@@ -58,7 +58,7 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。受信は必ず `decodeWire()`
 | `list-req` | hello の rev が手元のキャッシュと違うとき、その相手へ | — |
 | `list` | list-req への返信 (宛先指定) | rev, tracks: {track, rating}[] (最大 150 曲) |
 
-共有するのは `shared: true` の曲だけ。再生履歴・日時は送らない。アートワーク URL は YouTube / Spotify CDN のみ許可。
+共有するのは `shared: true` かつ YouTube ID または Spotify ID のある曲だけ。再生履歴・日時・取り込み元は送らない。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`is1-ssl.mzstatic.com`〜`is5-ssl.mzstatic.com`、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。各 CDN のホスト名を検査し、Apple Music / Amazon などの許可外画像は捨てて iTunes 補完に任せる。
 
 ## 拡張機能内メッセージ (src/shared/messages.ts)
 
@@ -86,7 +86,14 @@ interface PlayerView {
 - yt → bg: `{ type: "yt-state", videoId, currentTime, duration, paused, ended, meta: { title, channel, keywords: string[], genre?: string } }` (1 秒ごと + play/pause/ended イベント時)
 - yt → bg: `{ type: "yt-ended", videoId }`、`{ type: "yt-blocked" }` (play() が NotAllowedError)、`{ type: "yt-resolved", videoId }` (検索結果ページで 1 件目を選んだ)
 - bg → yt: `{ type: "yt-cmd", cmd: "play" | "pause" | "seek", value?: number }`
-- background は自分が開いた「再生タブ」(tabId を chrome.storage.session に保存) からの状態だけを再生状態として扱う。他の YouTube タブの状態は「この曲を追加」のメタデータ取得にのみ使う。
+- background は自分が開いた「再生タブ」(tabId を chrome.storage.session に保存) からの状態だけを再生状態として扱う。他の YouTube タブでは「この曲を追加」のメタデータ取得に加え、`meta.genre === "Music"` の動画を累計 30 秒再生すると自動取り込みする。再生タブはこの集計から除外し、通常の再生回数記録と二重に数えない。
+
+### nowplaying → background (`chrome.runtime.sendMessage`)
+
+- `content/nowplaying.ts` を Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music の指定ホストに注入する。`navigator.mediaSession.metadata` の曲名・アーティスト・アルバム・画像と、`playbackState` または audio/video 要素の再生状態を 1 秒ごとに読み取る。
+- 同じ曲を累計 30 秒再生すると `{ type: "np-listened", title, artist, album?, artwork?, spotifyId? }` を 1 回送る。曲変更時にカウンターをリセットし、一時停止中は加算しない。title は 200 文字、artist は 120 文字、album は 200 文字に制限する。Spotify ID は now-playing ウィジェットの曲リンクから取得できる場合だけ付ける。
+- background は `sender.id === chrome.runtime.id` と `sender.tab.url` の HTTPS ホスト完全一致を検査し、`settings.autoImport` が有効な場合だけ受理する。対象ホストへの host_permissions は送信元タブ URL の検証にも使う。
+- `trackKeys` の正規化された曲名・アーティストキー、YouTube ID、Spotify ID で既存曲を探す。一致時は `plays` と `lastPlayedAt` を更新する。新規時は liked=false、plays=1、shared=settings.shareByDefault として追加し、`source` にサイト名を保存する。推薦再計算と publish は既存の更新経路を使う。
 
 ### background ⇄ offscreen (`chrome.runtime.sendMessage`、`target` で宛先を区別)
 - bg → off: `{ target: "offscreen", type: "publish", nodeId, name, profile, rev, tracks }`
@@ -100,28 +107,42 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 - キューの種類: `mix` (既定。ライブラリのいいね曲 2 曲ごとにおすすめ 1 曲を挟む)、`library`、`recommendations`。
 - 再生: 再生タブがなければ `chrome.tabs.create({ url: https://www.youtube.com/watch?v=ID, active: settings.openPlayerInForeground })`、あれば `chrome.tabs.update`。
-- youtubeId が無い曲 (Spotify から取り込んだ曲) は `https://www.youtube.com/results?search_query=<artist> <title>&tcjb=resolve` を開き、youtube.ts が 1 件目の動画を選んで `yt-resolved` を返す → ライブラリの曲に youtubeId を保存して視聴ページへ。10 秒で解決しなければ次の曲へ。
+- メタ情報補完後も youtubeId が無い曲は `https://www.youtube.com/results?search_query=<artist> <title>&tcjb=resolve` を開き、youtube.ts が 1 件目の動画を選んで `yt-resolved` を返す → ライブラリの曲に youtubeId を保存して視聴ページへ。10 秒で解決しなければ次の曲へ。
 - `yt-ended` で再生回数 +1 → 次の曲。再生位置 80% 未満で「次へ」ならスキップ +1。「前へ」は 5 秒以上再生済みなら頭出し。
 - おすすめ曲を最後まで再生したら、ライブラリに追加 (plays=1, liked=false, shared=settings.shareByDefault)。
 - 自動再生がブロックされたら `needsGesture=true` にし、再生タブを前面化する。
 
 ## Spotify (src/shared/spotify.ts)
 
-設定画面で Spotify アプリの Client ID を入力した場合だけ有効 (未設定でも全機能が YouTube だけで動く)。
+アカウント連携は「詳細: Spotify アカウント連携 (任意)」内で設定する。通常の URL 取り込み・自動取り込み・メタ情報補完は登録不要。
 - 認可: Authorization Code + PKCE を `chrome.identity.launchWebAuthFlow` で実行。redirect URI は `chrome.identity.getRedirectURL("spotify")` (設定画面に表示して Spotify Dashboard に登録してもらう)。scope: `user-top-read`。
-- `enrichTrack`: `/v1/search?type=track` で曲を特定 → spotifyId・アートワーク・長さ、`/v1/artists?ids=` のジャンルをタグに追加。
-- `importTopTracks`: `/v1/me/top/tracks?limit=50` をいいね曲としてライブラリへ (youtubeId は再生時に解決)。
+- `importTopTracks`: `/v1/me/top/tracks?limit=50` をいいね曲としてライブラリへ追加し、メタ情報補完に回す。
 - audio-features API は新規アプリで使えないため使わない。
+
+### Spotify URL の登録不要取り込み
+
+`open.spotify.com/track/<id>`、`album/<id>`、`playlist/<id>` と `/intl-ja/` などの国コード付き URL を受け付ける。`/embed/<type>/<id>` を取得し、`__NEXT_DATA__` script の JSON から entity または trackList を読む。曲名、artists または subtitle、長さ、`spotify:track:<id>` を Track に変換する。プレイリストは最大 100 曲。構造変更時は日本語エラーを返す。JSON のパーサは DOM 書き込みを行わない純粋関数にする。
+
+## 登録不要のメタ情報補完 (src/shared/metadata.ts)
+
+1. 手動追加・自動取り込みした曲は `LibraryEntry.metaCheckedAt` 未設定の補完待ちとして保存する。起動時、追加時、および 1 分ごとの chrome.alarms で数件ずつ直列処理し、service worker が終了しても未完了の曲から再開する。「情報を補完」は同じ処理を即時実行する。
+2. YouTube タイトルの典型的な装飾やチャンネルの Topic / VEVO / Official / 公式を整理し、アーティスト名と曲名を抽出する。iTunes Search API (`country=JP`, entity=song, limit=5) の候補を正規化した曲名とアーティストで照合する。信頼できる一致から正式表記、600px アートワーク、長さ、ジャンルを補う。
+3. MusicBrainz の artist 検索でタグを取得し、count の高いタグを最大 6 件、既存タグとジャンルに `normalizeTags` で合成する。iTunes の一致がない場合もタグ補完を行う。
+4. YouTube ID がない曲は YouTube 検索 HTML の `ytInitialData` から通常の `videoRenderer.videoId` を探す。11 文字の ID を検証し、解決時は ID を `yt:<id>` に統一して library と player.queue の参照を更新する。取得できない場合は既存の再生時検索で解決する。
+5. 成功・一致なしは `metaCheckedAt` を保存する。ネットワークや 503 の失敗では取得済みの情報を反映し、未完了の取得先を次回再試行する。iTunes は 3.5 秒、MusicBrainz は 1.2 秒の呼び出し間隔を保つ直列キューを使う。時計とスリープはテストで注入できる。
+
+検索結果を `metaCache` に保存する。キーは正規化済みの `ta:<artist>|<title>`、TTL は 30 日、上限は 500 件の LRU。曲名・アーティスト名は iTunes Search API と YouTube 検索へ、アーティスト名は MusicBrainz へ送る。再生時間の計測と取り込み元の記録はローカルで行う。
 
 ## データ (chrome.storage.local)
 
 | キー | 型 |
 |---|---|
-| `library` | `LibraryEntry[]` |
+| `library` | `LibraryEntry[]`。`metaCheckedAt?: number` は補完完了時刻、`source?: string` は自動取り込み元のサイト名 |
 | `peers` | `Record<string, PeerState>` (7 日で失効) |
 | `recommendations` | `Recommendation[]` |
-| `settings` | `{ displayName, shareByDefault, overlayEnabled, openPlayerInForeground, spotifyClientId }` |
+| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, openPlayerInForeground, spotifyClientId }`。`autoImport` は既定 true |
 | `player` | `{ queue: Track[], queueIndex, source }` |
 | `overlayUi` | `{ x, y, minimized }` |
 | `nodeId` | string (mistlib のノード ID、初回に crypto.randomUUID) |
 | `spotifyAuth` | `{ accessToken, refreshToken, expiresAt }` |
+| `metaCache` | 正規化された曲キーごとの補完結果。TTL 30 日、最大 500 件 LRU |

@@ -24,7 +24,11 @@ const bundles = [
     offscreen: "src/offscreen/offscreen.ts",
     dashboard: "src/dashboard/main.tsx",
   } },
-  { ...base, format: "iife", entryPoints: { overlay: "src/content/overlay.ts", youtube: "src/content/youtube.ts" } },
+  { ...base, format: "iife", entryPoints: {
+    overlay: "src/content/overlay.ts",
+    youtube: "src/content/youtube.ts",
+    nowplaying: "src/content/nowplaying.ts",
+  } },
 ];
 
 async function copyAssets() {

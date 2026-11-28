@@ -1,6 +1,7 @@
 import { normalizeTags } from "../core/features";
 import { sanitizeArtwork } from "../core/protocol";
 import type { Track } from "../core/types";
+import { parseVideoTitle } from "./metadata";
 
 export const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const YOUTUBE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]);
@@ -45,8 +46,7 @@ export async function fetchYouTubeTrack(videoId: string, tags: string[] = []): P
   return {
     id: `yt:${videoId}`,
     youtubeId: videoId,
-    title: data.title.trim(),
-    artist: data.author_name?.trim() ?? "",
+    ...parseVideoTitle(data.title.trim(), data.author_name?.trim() ?? ""),
     artwork: sanitizeArtwork(data.thumbnail_url) ?? youtubeThumbnail(videoId),
     tags: normalizeTags(tags),
   };

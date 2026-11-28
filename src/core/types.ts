@@ -21,6 +21,12 @@ export interface LibraryEntry {
   skips: number;
   addedAt: number;
   lastPlayedAt?: number;
+  /** 登録不要のメタ情報補完を完了した日時。未設定なら補完待ち。 */
+  metaCheckedAt?: number;
+  /** YouTube 検索の該当なし、または一時失敗後の再試行状態。 */
+  youtubeLookup?: "not-found" | { failures: number; retryAt: number };
+  /** 自動取り込み元の音楽サイト名。 */
+  source?: string;
   /** P2P で他のピアへ共有するか。 */
   shared: boolean;
 }

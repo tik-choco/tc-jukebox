@@ -159,9 +159,9 @@ describe("protocol", () => {
     const raw = {
       t: "list", v: PROTOCOL_VERSION, rev: 1,
       tracks: [
-        { track: { youtubeId: "dQw4w9WgXcQ", title: "ok", artist: "a", tags: ["J-POP"], artwork: "https://evil.example/p.png" }, rating: 5 },
+        { track: { youtubeId: "dummyVid001", title: "ok", artist: "a", tags: ["J-POP"], artwork: "https://evil.example/p.png" }, rating: 5 },
         { track: { youtubeId: "bad id", title: "ng", artist: "a", tags: [] }, rating: 1 },
-        { track: { youtubeId: "dQw4w9WgXcQ", title: "", artist: "a", tags: [] }, rating: 1 },
+        { track: { youtubeId: "dummyVid001", title: "", artist: "a", tags: [] }, rating: 1 },
       ],
     };
     const m = decodeWire(JSON.stringify(raw));
@@ -169,7 +169,7 @@ describe("protocol", () => {
     if (m?.t !== "list") return;
     expect(m.tracks).toHaveLength(1);
     expect(m.tracks[0].rating).toBe(1);
-    expect(m.tracks[0].track).toMatchObject({ id: "yt:dQw4w9WgXcQ", tags: ["j-pop"], artwork: undefined });
+    expect(m.tracks[0].track).toMatchObject({ id: "yt:dummyVid001", tags: ["j-pop"], artwork: undefined });
   });
 
   it("アートワークは公式 CDN の https のみ許可", () => {

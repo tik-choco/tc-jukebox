@@ -9,6 +9,14 @@
     "https://www.youtube.com/*",
     "https://api.spotify.com/*",
     "https://accounts.spotify.com/*",
+    "https://itunes.apple.com/*",
+    "https://musicbrainz.org/*",
+    "https://open.spotify.com/*",
+    "https://music.youtube.com/*",
+    "https://music.apple.com/*",
+    "https://soundcloud.com/*",
+    "https://music.amazon.co.jp/*",
+    "https://music.amazon.com/*",
     "https://data.tik-choco.com/*"
   ],
   "background": { "service_worker": "background.js", "type": "module" },
@@ -20,7 +28,20 @@
   "options_page": "dashboard.html",
   "content_scripts": [
     { "matches": ["<all_urls>"], "js": ["overlay.js"], "all_frames": false, "run_at": "document_idle" },
-    { "matches": ["https://www.youtube.com/*"], "js": ["youtube.js"], "all_frames": false, "run_at": "document_idle" }
+    { "matches": ["https://www.youtube.com/*"], "js": ["youtube.js"], "all_frames": false, "run_at": "document_idle" },
+    {
+      "matches": [
+        "https://open.spotify.com/*",
+        "https://music.youtube.com/*",
+        "https://music.apple.com/*",
+        "https://soundcloud.com/*",
+        "https://music.amazon.co.jp/*",
+        "https://music.amazon.com/*"
+      ],
+      "js": ["nowplaying.js"],
+      "all_frames": false,
+      "run_at": "document_idle"
+    }
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; connect-src 'self' https: wss: ws://localhost:* ws://127.0.0.1:*"

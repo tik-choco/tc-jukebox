@@ -1,15 +1,20 @@
 import { MAX_SHARED_TRACKS } from "../core/constants";
-import { entryRating, normalizeTags, tasteProfile } from "../core/features";
-import { sanitizeTrack, toWireTrack } from "../core/protocol";
+import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
+import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
 import { recommend, trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type {
-  DashboardRequest, DashboardResult, OffscreenEvent, OverlayInbound, OverlayOutbound, PublishMessage, YoutubeInbound,
+  DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, OffscreenEvent, OverlayInbound, OverlayOutbound, PublishMessage, YoutubeInbound, YoutubeState,
 } from "../shared/messages";
-import { connectSpotify, enrichTrack, importTopTracks, refreshSpotify, SpotifyApiError } from "../shared/spotify";
+import { ListeningTracker } from "../shared/listening";
+import { createMetadataDeps, enrichKeyless, MetadataError, parseVideoTitle } from "../shared/metadata";
+import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError } from "../shared/spotify";
+import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
 import { defaultSettings, readLocal, writeLocal } from "../shared/storage";
 import type { LocalData, Settings, SpotifyAuth } from "../shared/storage";
-import { fetchYouTubeTrack, parseYouTubeUrl, youtubeThumbnail } from "../shared/youtube";
+import { fetchYouTubeTrack, parseYouTubeUrl, VIDEO_ID, youtubeThumbnail } from "../shared/youtube";
+import { resolveYouTubeId } from "../shared/youtube-search";
+import { nowPlayingSource, toListenedTrack } from "./listened";
 import { expirePeers } from "./peers";
 import { createPlayerController } from "./player";
 import { startDevReload } from "./dev-reload";
@@ -21,8 +26,16 @@ typeof __DEV__ !== "undefined" && __DEV__ && startDevReload();
 const dashboardUrl = chrome.runtime.getURL("dashboard.html");
 const offscreenUrl = chrome.runtime.getURL("offscreen.html");
 const peerExpiryAlarm = "peer-expiry";
+const metadataAlarm = "metadata-enrichment";
+const metadataBatchSize = 3;
+const nowPlayingHistorySize = 200;
+const nowPlayingEventPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const overlays = new Set<chrome.runtime.Port>();
 const youtubePorts = new Map<number, chrome.runtime.Port>();
+const youtubeListening = new Map<number, {
+  tracker: ListeningTracker; videoId?: string; position?: number;
+  title?: string; channel?: string; parsed?: ReturnType<typeof parseVideoTitle>;
+}>();
 const nearby = new Set<string>();
 let local: LocalData;
 let offscreenContext: chrome.runtime.ExtensionContext | undefined;
@@ -35,6 +48,13 @@ let spotifyGeneration = 0;
 let spotifyRefresh: { auth: SpotifyAuth; promise: Promise<SpotifyAuth> } | undefined;
 let dataGeneration = 0;
 let stateQueued = false;
+let metadataDeps: ReturnType<typeof createMetadataDeps> | undefined;
+let metadataPending = Promise.resolve();
+const metadataJobs = new Map<string, Promise<void>>();
+const metadataAttempts = new Map<string, number>();
+let metadataBatchRunning = false;
+let metadataBatchRequested = false;
+let metadataRetryRequested = false;
 
 function run<T>(task: () => Promise<T>): Promise<T> {
   const operation = pending.then(async () => {
@@ -58,11 +78,13 @@ function errorResult(error: unknown): DashboardResult {
 }
 
 async function save(patch: Partial<LocalData>): Promise<void> {
+  const previousLibrary = local.library;
   await writeLocal(patch);
   local = { ...local, ...patch };
   if (patch.library) {
     scheduleRecommendations();
     enqueue(syncOffscreen);
+    if (patch.library.length > previousLibrary.length) scheduleMetadataBatch();
   }
   queueOverlayState();
 }
@@ -160,7 +182,7 @@ async function syncOffscreen(): Promise<void> {
 
 async function publish(force = false): Promise<void> {
   if (!local.nodeId) await save({ nodeId: crypto.randomUUID() });
-  const tracks = local.library.filter((entry) => entry.shared).slice(0, MAX_SHARED_TRACKS)
+  const tracks = local.library.filter(({ shared, track }) => shared && (track.youtubeId || track.spotifyId)).slice(0, MAX_SHARED_TRACKS)
     .map((entry) => ({ track: toWireTrack(entry.track), rating: entryRating(entry) }));
   const digestBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(tracks)));
   const digest = [...new Uint8Array(digestBytes)].map((value) => value.toString(16).padStart(2, "0")).join("");
@@ -183,11 +205,213 @@ async function initialize(): Promise<void> {
   local = await readLocal();
   const alarm = await chrome.alarms.get(peerExpiryAlarm);
   if (alarm?.periodInMinutes !== 60) await chrome.alarms.create(peerExpiryAlarm, { periodInMinutes: 60 });
+  const metadataTick = await chrome.alarms.get(metadataAlarm);
+  if (metadataTick?.periodInMinutes !== 1) await chrome.alarms.create(metadataAlarm, { periodInMinutes: 1 });
   for (const peer of Object.values(local.peers)) if (peer.nearby && local.onlinePeerIds.includes(peer.id)) nearby.add(peer.id);
   await prunePeers();
   await player.initialize();
   await syncOffscreen();
   scheduleRecommendations();
+  scheduleMetadataBatch(true);
+}
+
+function metadataDependencies() {
+  const generation = dataGeneration;
+  return createMetadataDeps({
+    storage: {
+      get: (key) => chrome.storage.local.get(key),
+      set: async (values) => {
+        if (generation === dataGeneration) await chrome.storage.local.set(values);
+      },
+    },
+  });
+}
+
+function entryJobKey(entry: LibraryEntry): string {
+  return JSON.stringify([entry.addedAt, entry.track.id]);
+}
+
+function findCurrentEntry(entry: LibraryEntry): LibraryEntry | undefined {
+  const exact = local.library.find((item) => item.addedAt === entry.addedAt && item.track.id === entry.track.id);
+  if (exact) return exact;
+  const keys = new Set(trackKeys(entry.track));
+  return local.library.find((item) => item.addedAt === entry.addedAt
+    && trackKeys(item.track).some((key) => !key.startsWith("ext:") && keys.has(key)));
+}
+
+function metadataDuplicates(current: LibraryEntry, track: Track): LibraryEntry[] {
+  const keys = new Set(trackKeys(track));
+  const matches = new Set<LibraryEntry>();
+  const candidates = local.library.filter((item) => item !== current)
+    .map((item) => ({ item, keys: trackKeys(item.track) }));
+  let size: number;
+  do {
+    size = matches.size;
+    for (const candidate of candidates) {
+      if (matches.has(candidate.item) || !candidate.keys.some((key) => keys.has(key))) continue;
+      matches.add(candidate.item);
+      for (const key of candidate.keys) keys.add(key);
+    }
+  } while (matches.size !== size);
+  return candidates.map(({ item }) => item).filter((item) => matches.has(item)).sort((a, b) => a.addedAt - b.addedAt);
+}
+
+async function applyMetadata(
+  entry: LibraryEntry, enriched: Track, complete: boolean,
+  youtubeId?: string, youtubeLookup?: LibraryEntry["youtubeLookup"],
+): Promise<void> {
+  const current = findCurrentEntry(entry);
+  if (!current) return;
+  const tags = enriched.tags.filter((tag) => !entry.track.tags.includes(tag));
+  const resolved = current.track.youtubeId ?? youtubeId;
+  const track: Track = {
+    ...current.track,
+    id: resolved ? `yt:${resolved}` : current.track.id,
+    youtubeId: resolved,
+    title: enriched.title !== entry.track.title ? enriched.title.trim().slice(0, 200) || current.track.title : current.track.title,
+    artist: enriched.artist !== entry.track.artist ? enriched.artist.trim().slice(0, 120) || current.track.artist : current.track.artist,
+    artwork: (enriched.artwork !== entry.track.artwork ? sanitizeArtwork(enriched.artwork) : undefined)
+      ?? current.track.artwork ?? (resolved && !current.track.youtubeId ? youtubeThumbnail(resolved) : undefined),
+    durationSec: enriched.durationSec !== entry.track.durationSec ? enriched.durationSec : current.track.durationSec,
+    tags: normalizeTags([...current.track.tags, ...tags], Math.max(24, current.track.tags.length)),
+  };
+  const duplicates = metadataDuplicates(current, track);
+  const removed = new Set([current, ...duplicates]);
+  const first = local.library.filter((item) => removed.has(item))
+    .reduce((earlier, item) => earlier.addedAt <= item.addedAt ? earlier : item);
+  const updated: LibraryEntry = {
+    ...current, track,
+    metaCheckedAt: complete ? Date.now() : current.metaCheckedAt,
+    youtubeLookup: youtubeLookup ?? current.youtubeLookup,
+  };
+  const existingVideo = duplicates.length
+    ? [first, ...duplicates, current].find((item) => item.track.youtubeId)
+    : undefined;
+  if (existingVideo?.track.youtubeId) {
+    track.youtubeId = existingVideo.track.youtubeId;
+    track.id = `yt:${track.youtubeId}`;
+    if (!track.artwork || (resolved && track.artwork === youtubeThumbnail(resolved))) {
+      track.artwork = existingVideo.track.artwork ?? youtubeThumbnail(track.youtubeId);
+    }
+  }
+  for (const duplicate of duplicates) {
+    updated.liked ||= duplicate.liked;
+    updated.disliked ||= duplicate.disliked;
+    updated.shared ||= duplicate.shared;
+    updated.plays += duplicate.plays;
+    updated.skips += duplicate.skips;
+    if (duplicate.lastPlayedAt !== undefined) {
+      updated.lastPlayedAt = Math.max(updated.lastPlayedAt ?? duplicate.lastPlayedAt, duplicate.lastPlayedAt);
+    }
+    track.spotifyId ??= duplicate.track.spotifyId;
+    track.artwork ??= duplicate.track.artwork;
+    track.durationSec ??= duplicate.track.durationSec;
+    updated.youtubeLookup ??= duplicate.youtubeLookup;
+  }
+  const identityChanged = [current, ...duplicates].some((item) =>
+    item.track.title !== track.title || item.track.artist !== track.artist);
+  if (track.youtubeId || (updated.youtubeLookup === "not-found"
+    && (updated.metaCheckedAt === undefined || (identityChanged && youtubeLookup !== "not-found")))) {
+    delete updated.youtubeLookup;
+  }
+  if (duplicates.length) {
+    updated.disliked &&= !updated.liked;
+    updated.addedAt = first.addedAt;
+    updated.source = first.source;
+    if (!track.youtubeId) track.id = first.track.id;
+    track.tags = normalizeTags([...current.track.tags, ...tags, ...duplicates.flatMap((item) => item.track.tags)], Infinity);
+  }
+  const library = local.library.flatMap((item) => item === first ? [updated] : removed.has(item) ? [] : [item]);
+  await player.updateLibraryTrack(library, current.track, track, duplicates.map((item) => item.track));
+}
+
+function needsYouTubeLookup(entry: LibraryEntry): boolean {
+  return !entry.track.youtubeId && (entry.youtubeLookup !== "not-found" || entry.metaCheckedAt === undefined);
+}
+
+function youtubeLookupIsDue(entry: LibraryEntry, now: number): boolean {
+  return needsYouTubeLookup(entry) && (typeof entry.youtubeLookup !== "object" || entry.youtubeLookup.retryAt <= now);
+}
+
+function enrichEntry(entry: LibraryEntry, generation: number, force = false): Promise<void> {
+  const key = `${generation}:${entryJobKey(entry)}`;
+  const existing = metadataJobs.get(key);
+  if (existing) return existing;
+  const job = metadataPending.then(async () => {
+    const current = await run(async () => generation === dataGeneration ? findCurrentEntry(entry) : undefined);
+    if (!current) return;
+    const now = Date.now();
+    const checkMetadata = force || current.metaCheckedAt === undefined;
+    const lookupDue = youtubeLookupIsDue(current, now);
+    if (!checkMetadata && !lookupDue) return;
+    metadataAttempts.set(entryJobKey(current), now);
+    const { track } = current;
+    let enriched = track;
+    let failure: MetadataError | undefined;
+    if (checkMetadata) {
+      try {
+        enriched = await enrichKeyless(track, metadataDeps ??= metadataDependencies());
+      } catch (error) {
+        if (!(error instanceof MetadataError)) throw error;
+        failure = error;
+        enriched = error.partial ?? track;
+      }
+    }
+    let youtubeId: string | undefined;
+    let youtubeLookup: LibraryEntry["youtubeLookup"];
+    const identityChanged = enriched.title !== track.title || enriched.artist !== track.artist;
+    const checkYouTube = lookupDue || (!track.youtubeId && current.youtubeLookup === "not-found" && identityChanged);
+    if (checkYouTube) {
+      try {
+        youtubeId = await resolveYouTubeId(enriched.artist, enriched.title);
+        if (!youtubeId && !failure && (checkMetadata || current.metaCheckedAt !== undefined)) youtubeLookup = "not-found";
+      } catch {
+        const previousFailures = typeof current.youtubeLookup === "object" ? current.youtubeLookup.failures : 0;
+        const failures = Math.min(previousFailures + 1, 6);
+        const delay = Math.min(30_000 * 2 ** (failures - 1), 15 * 60_000);
+        youtubeLookup = { failures, retryAt: Date.now() + delay };
+      }
+    }
+    if (!failure || enriched !== track || checkYouTube) {
+      await run(async () => {
+        if (generation === dataGeneration) await applyMetadata(current, enriched, checkMetadata && !failure, youtubeId, youtubeLookup);
+      });
+    }
+    if (failure) throw failure;
+    if (typeof youtubeLookup === "object") throw new Error("YouTube の検索に失敗しました。時間をおいて自動で再試行します。");
+  }).finally(() => metadataJobs.delete(key));
+  metadataJobs.set(key, job);
+  metadataPending = job.catch(() => undefined);
+  return job;
+}
+
+function scheduleMetadataBatch(retry = false): void {
+  metadataBatchRequested = true;
+  metadataRetryRequested ||= retry;
+  if (metadataBatchRunning) return;
+  metadataBatchRunning = true;
+  void (async () => {
+    while (metadataBatchRequested) {
+      metadataBatchRequested = false;
+      const retryFailed = metadataRetryRequested;
+      metadataRetryRequested = false;
+      const { entries, generation } = await run(async () => {
+        const unchecked = local.library.filter((entry) => entry.metaCheckedAt === undefined || needsYouTubeLookup(entry));
+        const keys = new Set(unchecked.map(entryJobKey));
+        for (const key of metadataAttempts.keys()) if (!keys.has(key)) metadataAttempts.delete(key);
+        const attempt = (entry: LibraryEntry) => metadataAttempts.get(entryJobKey(entry)) ?? -1;
+        const now = Date.now();
+        const entries = unchecked.filter((entry) => (retryFailed || attempt(entry) === -1)
+          && (entry.metaCheckedAt === undefined || youtubeLookupIsDue(entry, now)))
+          .sort((a, b) => attempt(a) - attempt(b)).slice(0, metadataBatchSize);
+        return { entries, generation: dataGeneration };
+      });
+      for (const entry of entries) await enrichEntry(entry, generation).catch(() => {});
+    }
+  })().catch(() => {}).finally(() => {
+    metadataBatchRunning = false;
+    if (metadataBatchRequested) scheduleMetadataBatch();
+  });
 }
 
 async function handleOffscreen(event: OffscreenEvent, documentId?: string): Promise<void> {
@@ -274,7 +498,7 @@ async function addCurrent(tabId: number): Promise<void> {
   const meta = state?.videoId === videoId && !state.ad ? state.meta : undefined;
   const tags = normalizeTags([...(meta?.keywords ?? []), ...(meta?.genre ? [meta.genre] : [])]);
   const track = meta?.title ? sanitizeTrack({
-    title: meta.title, artist: meta.channel, youtubeId: videoId,
+    ...parseVideoTitle(meta.title, meta.channel ?? ""), youtubeId: videoId,
     artwork: youtubeThumbnail(videoId), durationSec: state?.duration, tags,
   }) : await fetchYouTubeTrack(videoId, tags);
   if (!track) throw new Error("動画の情報を取得できませんでした。");
@@ -282,10 +506,104 @@ async function addCurrent(tabId: number): Promise<void> {
 }
 
 async function saveAddedTrack(track: Track, generation: number, liked = false): Promise<void> {
+  await saveAddedTracks([track], generation, liked);
+}
+
+async function saveAddedTracks(tracks: Track[], generation: number, liked = false): Promise<void> {
   await run(async () => {
     if (generation !== dataGeneration) throw new Error("ライブラリが初期化されました。再度追加してください。");
-    await save({ library: addEntries([track], liked) });
+    await save({ library: addEntries(tracks, liked) });
   });
+}
+
+async function recordListened(track: Track, source: string, eventId?: string): Promise<void> {
+  // Commit the receipt with the play count so an interrupted session write can be retried.
+  const persist = eventId ? (patch: Partial<LocalData>) => save({ ...patch, pendingNowPlayingEventId: eventId }) : save;
+  const identity = local.library.find(({ track: candidate }) =>
+    (track.youtubeId && candidate.youtubeId === track.youtubeId) || (track.spotifyId && candidate.spotifyId === track.spotifyId));
+  const titleArtistKey = trackKeys(track).find((key) => key.startsWith("ta:"));
+  const existing = identity ?? local.library.find((entry) => (titleArtistKey && trackKeys(entry.track).includes(titleArtistKey))
+    || (normalizeTag(track.title) === normalizeTag(entry.track.title) && normalizeTag(track.artist) === normalizeTag(entry.track.artist)));
+  const now = Date.now();
+  if (existing) {
+    const youtubeId = existing.track.youtubeId ?? track.youtubeId;
+    const updated = {
+      ...existing.track,
+      id: youtubeId ? `yt:${youtubeId}` : existing.track.id,
+      youtubeId,
+      spotifyId: existing.track.spotifyId ?? track.spotifyId,
+      artwork: existing.track.artwork ?? track.artwork,
+      durationSec: existing.track.durationSec ?? track.durationSec,
+      tags: normalizeTags([...existing.track.tags, ...track.tags]),
+    };
+    const library = local.library.map((entry) => entry === existing
+      ? { ...entry, track: updated, plays: entry.plays + 1, lastPlayedAt: now }
+      : entry);
+    await player.updateLibraryTrack(library, existing.track, updated, [], persist);
+    return;
+  }
+  const usedIds = new Set(local.library.map(({ track }) => track.id));
+  let id = track.id;
+  for (let suffix = 2; usedIds.has(id); suffix++) id = `${track.id}:${suffix}`;
+  await persist({
+    library: [...local.library, {
+      track: { ...track, id }, source, liked: false, disliked: false, plays: 1, skips: 0,
+      shared: local.settings.shareByDefault, addedAt: now, lastPlayedAt: now,
+    }],
+  });
+}
+
+async function finishNowPlayingEvent(eventId: string, recent: string[]): Promise<string[]> {
+  if (!recent.includes(eventId)) {
+    recent = [...recent, eventId].slice(-nowPlayingHistorySize);
+    await chrome.storage.session.set({ nowPlayingEventIds: recent });
+  }
+  await writeLocal({ pendingNowPlayingEventId: undefined });
+  local.pendingNowPlayingEventId = undefined;
+  return recent;
+}
+
+async function acceptNowPlaying(track: Track, source: string, eventId: string): Promise<boolean> {
+  const { nowPlayingEventIds = [] } = await chrome.storage.session.get<{ nowPlayingEventIds?: string[] }>("nowPlayingEventIds");
+  if (nowPlayingEventIds.includes(eventId)) return true;
+  const unfinished = local.pendingNowPlayingEventId;
+  const recent = unfinished ? await finishNowPlayingEvent(unfinished, nowPlayingEventIds) : nowPlayingEventIds;
+  if (recent.includes(eventId)) return true;
+  if (!local.settings.autoImport) return false;
+  await recordListened(track, source, eventId);
+  await finishNowPlayingEvent(eventId, recent);
+  return true;
+}
+
+async function trackYouTubeListening(tabId: number, state: YoutubeState, now: number): Promise<void> {
+  if (!local.settings.autoImport || tabId === player.tabId || !VIDEO_ID.test(state.videoId)) {
+    youtubeListening.delete(tabId);
+    return;
+  }
+  let listening = youtubeListening.get(tabId);
+  if (!listening) {
+    listening = { tracker: new ListeningTracker() };
+    youtubeListening.set(tabId, listening);
+  }
+  const music = state.meta?.genre === "Music";
+  const active = music && !state.paused && !state.ended && !state.ad && Number.isFinite(state.currentTime);
+  const advanced = listening.videoId !== state.videoId || listening.position === undefined || state.currentTime > listening.position;
+  if (listening.videoId !== state.videoId) listening.parsed = undefined;
+  listening.videoId = state.videoId;
+  listening.position = active ? state.currentTime : undefined;
+  if (active && (!listening.parsed || listening.title !== state.meta.title || listening.channel !== state.meta.channel)) {
+    listening.title = state.meta.title;
+    listening.channel = state.meta.channel;
+    listening.parsed = parseVideoTitle(state.meta.title ?? "", state.meta.channel ?? "");
+  }
+  const track = active && listening.parsed && toListenedTrack({
+    ...listening.parsed,
+    youtubeId: state.videoId, durationSec: state.duration,
+    tags: [...(state.meta.keywords ?? []), state.meta.genre!],
+  });
+  if (listening.tracker.sample(state.videoId, Boolean(track && advanced), now) && track) {
+    await recordListened(track, "YouTube");
+  }
 }
 
 async function openDashboard(): Promise<void> {
@@ -293,7 +611,7 @@ async function openDashboard(): Promise<void> {
   await chrome.tabs.create({ url: dashboardUrl });
 }
 
-async function youtubeMessage(id: number, port: chrome.runtime.Port, message: YoutubeInbound): Promise<void> {
+async function youtubeMessage(id: number, port: chrome.runtime.Port, message: YoutubeInbound, now: number): Promise<void> {
   if (youtubePorts.get(id) !== port) return;
   if (message.type === "yt-resolved") {
     if (id !== player.tabId) return;
@@ -302,6 +620,7 @@ async function youtubeMessage(id: number, port: chrome.runtime.Port, message: Yo
     if (url?.pathname !== "/results" || url.searchParams.get("tcjb") !== "resolve") return;
   }
   await player.handleYoutube(id, message, port);
+  if (message.type === "yt-state") await trackYouTubeListening(id, message, now);
 }
 
 async function addCurrentFromOverlay(port: chrome.runtime.Port): Promise<void> {
@@ -387,19 +706,23 @@ async function updateSettings(patch: Partial<Settings>): Promise<void> {
   const settings = { ...local.settings };
   if (typeof patch.displayName === "string") settings.displayName = patch.displayName.trim().slice(0, 40) || defaultSettings.displayName;
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
-  for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground"] as const) {
+  for (const key of ["shareByDefault", "overlayEnabled", "openPlayerInForeground", "autoImport"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
   if (settings.spotifyClientId !== local.settings.spotifyClientId) {
     spotifyGeneration++;
     await save({ settings, spotifyAuth: undefined });
   } else await save({ settings });
+  if (!settings.autoImport) youtubeListening.clear();
   enqueue(syncOffscreen);
 }
 
 async function clearData(): Promise<void> {
   spotifyGeneration++;
   dataGeneration++;
+  metadataDeps = undefined;
+  metadataAttempts.clear();
+  youtubeListening.clear();
   clearTimeout(recommendationTimer);
   if (await findOffscreen()) await chrome.offscreen.closeDocument();
   nearby.clear();
@@ -425,8 +748,14 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
         break;
       }
       const id = parseYouTubeUrl(message.url);
-      if (!id) throw new Error("YouTube の動画 URL を入力してください。");
+      if (!id && !parseSpotifyUrl(message.url)) throw new Error("YouTube の動画、または Spotify の曲・アルバム・プレイリストの URL を入力してください。");
       const generation = await run(async () => dataGeneration);
+      if (!id) {
+        const tracks = await importSpotifyUrl(message.url);
+        const tags = normalizeTags(message.tags ?? []);
+        await saveAddedTracks(tracks.map((track) => ({ ...track, tags: normalizeTags([...track.tags, ...tags]) })), generation, message.liked === true);
+        break;
+      }
       const track = sanitizeTrack(await fetchYouTubeTrack(id, message.tags));
       if (!track) throw new Error("追加する曲を確認できませんでした。");
       await saveAddedTrack(track, generation, message.liked === true);
@@ -444,26 +773,11 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       break;
     }
     case "enrich": {
-      const entry = await run(async () => local.library.find(({ track }) => track.id === message.trackId));
+      const { entry, generation } = await run(async () => ({
+        entry: local.library.find(({ track }) => track.id === message.trackId), generation: dataGeneration,
+      }));
       if (!entry) throw new Error("ライブラリに曲が見つかりませんでした。");
-      const { result, generation } = await spotifyCall((token) => enrichTrack(entry.track, token));
-      await run(async () => {
-        verifySpotifyGeneration(generation);
-        const keys = trackKeys(entry.track);
-        const current = local.library.find((item) => item.addedAt === entry.addedAt && (
-          item.track.id === entry.track.id || trackKeys(item.track).some((key) => keys.includes(key))
-        ));
-        if (!current) return;
-        const addedTags = result.tags.filter((tag) => !entry.track.tags.includes(tag));
-        const track = {
-          ...current.track,
-          spotifyId: result.spotifyId,
-          artwork: result.artwork !== entry.track.artwork ? result.artwork : current.track.artwork,
-          durationSec: result.durationSec !== entry.track.durationSec ? result.durationSec : current.track.durationSec,
-          tags: normalizeTags([...current.track.tags, ...addedTags]),
-        };
-        await save({ library: local.library.map((item) => item === current ? { ...item, track } : item) });
-      });
+      await enrichEntry(entry, generation, true);
       break;
     }
   }
@@ -506,7 +820,23 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
   }
 }
 
-chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest, sender, reply: (result: DashboardResult) => void) => {
+chrome.runtime.onMessage.addListener((message: OffscreenEvent | DashboardRequest | NowPlayingListened, sender, reply: (result: DashboardResult | NowPlayingResult) => void) => {
+  if (message?.type === "np-listened") {
+    const source = nowPlayingSource(sender);
+    const track = source && toListenedTrack({
+      title: message.title, artist: message.artist, artwork: message.artwork,
+      spotifyId: source === "Spotify" ? message.spotifyId : undefined,
+    });
+    const { eventId } = message;
+    if (!source || !track || typeof eventId !== "string" || !nowPlayingEventPattern.test(eventId)) {
+      reply({ accepted: false });
+      return;
+    }
+    void run(() => acceptNowPlaying(track, source, eventId)).then(
+      (accepted) => reply({ accepted }), () => reply({ accepted: false }),
+    );
+    return true;
+  }
   if (sender.id !== chrome.runtime.id || message?.target !== "background") return;
   if (sender.url === offscreenUrl) {
     enqueue(() => handleOffscreen(message as OffscreenEvent, sender.documentId));
@@ -543,22 +873,28 @@ chrome.runtime.onConnect.addListener((port) => {
     enqueue(async () => {
       if (youtubePorts.get(id) === port) player.connectYoutube(port);
     });
-    port.onMessage.addListener((message: YoutubeInbound) => enqueue(() => youtubeMessage(id, port, message)));
+    port.onMessage.addListener((message: YoutubeInbound) => {
+      const now = Date.now();
+      enqueue(() => youtubeMessage(id, port, message, now));
+    });
   }
 });
 chrome.tabs.onRemoved.addListener((id) => {
   youtubePorts.delete(id);
+  youtubeListening.delete(id);
   enqueue(() => player.tabRemoved(id));
 });
 // "tabs" 権限は付けない (閲覧履歴の警告が出るため)。youtube.com のホスト権限だけで、
 // YouTube 内の URL は見え、YouTube 外へ出ると tab.url が undefined になる。それを「離脱」とみなす。
 chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
   if (url === undefined && status !== "loading") return;
+  if (status === "loading") youtubeListening.delete(id);
   const visible = url ?? tab.url;
   enqueue(() => player.tabUpdated(id, visible ?? "about:blank"));
 });
 chrome.alarms.onAlarm.addListener(({ name }) => {
   if (name === peerExpiryAlarm) enqueue(prunePeers);
+  if (name === metadataAlarm) scheduleMetadataBatch(true);
 });
 chrome.action.onClicked.addListener(() => enqueue(openDashboard));
 chrome.runtime.onStartup.addListener(() => enqueue(syncOffscreen));

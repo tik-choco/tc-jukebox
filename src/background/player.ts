@@ -64,6 +64,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   let tabId: number | undefined;
   let playback: PlaybackStatus = { playing: false, position: 0, duration: 0, needsGesture: false };
   let resolvingTrackId: string | undefined;
+  let playbackVideoId: string | undefined;
   let resolveTimer: ReturnType<typeof setTimeout> | undefined;
   const ports = new Map<number, chrome.runtime.Port>();
   const metadata = new Map<number, YoutubeState>();
@@ -84,7 +85,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   }
 
   async function persistSession() {
-    await chrome.storage.session.set({ playerTabId: tabId ?? null, playback, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
+    await chrome.storage.session.set({ playerTabId: tabId ?? null, playback, playbackVideoId: playbackVideoId ?? null, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
     dependencies.changed();
   }
   async function sendCommand(cmd: "play" | "pause" | "seek", value?: number) {
@@ -108,6 +109,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     resolveDeadline = 0;
     const data = await dependencies.getData();
     const track = data.player.queue[data.player.queueIndex];
+    playbackVideoId = track?.youtubeId;
     playback = { playing: false, position: 0, duration: track?.durationSec ?? 0, needsGesture: false };
     wantsPlay = Boolean(track);
     awaitingPlayback = wantsPlay;
@@ -160,14 +162,43 @@ export function createPlayerController(dependencies: PlayerDependencies) {
   return {
     get tabId() { return tabId; },
     metadataForTab(id: number) { return metadata.get(id); },
+    async updateLibraryTrack(
+      library: LibraryEntry[], previous: Track, updated: Track, duplicates: readonly Track[] = [], persist = dependencies.save,
+    ) {
+      const { player } = await dependencies.getData();
+      const originals = [previous, ...duplicates];
+      const matches = (track: Track) => (updated.youtubeId !== undefined && track.youtubeId === updated.youtubeId)
+        || (duplicates.length > 0 && originals.some((original) => track.id === original.id
+          || (track.youtubeId !== undefined && track.youtubeId === original.youtubeId)))
+        || ((!track.youtubeId || track.youtubeId === updated.youtubeId) && originals.some((original) => sameTrack(track, original)));
+      const current = player.queue[player.queueIndex];
+      const currentMatches = current && matches(current);
+      const resolving = currentMatches && current.id === resolvingTrackId;
+      if (tabId !== undefined && currentMatches && current.youtubeId && current.youtubeId !== updated.youtubeId) {
+        playbackVideoId ??= current.youtubeId;
+        await persistSession();
+      }
+      const queue = player.queue.map((track) => matches(track) ? updated : track);
+      await persist(queue.some((track, index) => track !== player.queue[index])
+        ? { library, player: { ...player, queue } }
+        : { library });
+      if (resolving && updated.youtubeId) await navigate();
+      else if (resolving && updated.id !== resolvingTrackId) {
+        resolvingTrackId = updated.id;
+        await persistSession();
+      }
+    },
     async initialize() {
-      const session = await chrome.storage.session.get(["playerTabId", "playback", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration"]);
+      const session = await chrome.storage.session.get(["playerTabId", "playback", "playbackVideoId", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration"]);
       if (typeof session.playerGeneration === "number" && Number.isSafeInteger(session.playerGeneration) && session.playerGeneration >= 0) generation = session.playerGeneration;
       if (typeof session.playerCompletedGeneration === "number" && Number.isSafeInteger(session.playerCompletedGeneration) && session.playerCompletedGeneration >= 0) completedGeneration = session.playerCompletedGeneration;
       if (typeof session.playerTabId === "number") {
         try { await chrome.tabs.get(session.playerTabId); tabId = session.playerTabId; } catch { tabId = undefined; }
       }
       if (tabId !== undefined && session.playback) playback = session.playback as PlaybackStatus;
+      const data = await dependencies.getData();
+      playbackVideoId = typeof session.playbackVideoId === "string" && /^[\w-]{11}$/.test(session.playbackVideoId)
+        ? session.playbackVideoId : data.player.queue[data.player.queueIndex]?.youtubeId;
       wantsPlay = tabId !== undefined && session.playerWantsPlay === true;
       awaitingPlayback = wantsPlay;
       if (tabId !== undefined && typeof session.resolvingTrackId === "string") {
@@ -262,7 +293,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
         if (tab?.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
         return persistSession();
       }
-      if (message.videoId !== track.youtubeId) return;
+      if (message.videoId !== (playbackVideoId ?? track.youtubeId)) return;
       if (message.ad || (message.type === "yt-ended" && metadata.get(id)?.ad)) return;
       if (message.type === "yt-ended") {
         if (completedGeneration === generation) return;
@@ -291,6 +322,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       if (id !== tabId) return;
       clearTimeout(resolveTimer); tabId = undefined; resolvingTrackId = undefined;
       pendingSeek = undefined;
+      playbackVideoId = undefined;
       resolveDeadline = 0;
       playback.playing = false; playback.needsGesture = false;
       wantsPlay = false;
@@ -312,6 +344,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await sendCommand("pause");
       tabId = undefined;
       resolvingTrackId = undefined;
+      playbackVideoId = undefined;
       resolveDeadline = 0;
       wantsPlay = false;
       awaitingPlayback = false;

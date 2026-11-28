@@ -9,7 +9,7 @@ import { fitSharedTracks, ProtocolHost } from "../src/offscreen/protocol";
 const published: PublishMessage = {
   target: "offscreen", type: "publish", nodeId: "local", name: "自分", rev: 3,
   profile: { vector: Array(FEATURE_DIM).fill(0), position: [0.2, -0.3, 0.4] },
-  tracks: [{ track: { id: "yt:dQw4w9WgXcQ", youtubeId: "dQw4w9WgXcQ", title: "曲", artist: "歌手", tags: ["rock"] }, rating: 1 }],
+  tracks: [{ track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "曲", artist: "歌手", tags: ["rock"] }, rating: 1 }],
 };
 const hello = (rev = 5) => JSON.stringify({ t: "hello", v: 1, name: "相手", profile: published.profile, rev, count: 1 });
 

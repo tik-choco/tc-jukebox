@@ -6,6 +6,7 @@ export interface Settings {
   shareByDefault: boolean;
   overlayEnabled: boolean;
   openPlayerInForeground: boolean;
+  autoImport: boolean;
   spotifyClientId: string;
 }
 
@@ -29,6 +30,7 @@ export interface SpotifyAuth {
 
 export interface LocalData {
   library: LibraryEntry[];
+  pendingNowPlayingEventId?: string;
   peers: Record<string, PeerState>;
   recommendations: Recommendation[];
   settings: Settings;
@@ -46,6 +48,7 @@ export const defaultSettings: Settings = {
   shareByDefault: false,
   overlayEnabled: true,
   openPlayerInForeground: true,
+  autoImport: true,
   spotifyClientId: "",
 };
 

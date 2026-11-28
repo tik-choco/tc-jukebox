@@ -59,6 +59,20 @@ export type YoutubeInbound =
   | { type: "yt-resolved"; videoId: string }
   | { type: "yt-blocked" };
 
+export interface NowPlayingListened {
+  type: "np-listened";
+  eventId: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artwork?: string;
+  spotifyId?: string;
+}
+
+export interface NowPlayingResult {
+  accepted: boolean;
+}
+
 export interface YoutubeCommand {
   type: "yt-cmd";
   cmd: "play" | "pause" | "seek";
