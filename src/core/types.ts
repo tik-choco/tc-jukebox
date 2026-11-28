@@ -41,6 +41,8 @@ export interface LibraryEntry {
   source?: string;
   /** P2P で他のピアへ共有するか。 */
   shared: boolean;
+  /** フレンド用ライブラリの共有から除外する。 */
+  friendHidden?: boolean;
 }
 
 export type Vec3 = [number, number, number];

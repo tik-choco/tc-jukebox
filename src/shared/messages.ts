@@ -1,8 +1,10 @@
 import type { SharedTrack, TasteProfile, Track } from "../core/types";
 import type { OverlayUi, Settings } from "./storage";
 import type { AiMessage, AiStatus } from "./ai-config";
+import type { FriendOffscreenCommand, FriendState, FriendTrack } from "./friends";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
+export type FriendStatus = "starting" | "ready" | "error";
 export type PlaySource = "mix" | "library" | "recommendations";
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek";
 export type OverlayVisibilityScope = "site" | "all";
@@ -135,6 +137,12 @@ export interface AiRoomRequest {
 
 export type AiRoomReply = { ok: true; content: string } | Extract<DashboardResult, { ok: false }>;
 
+export type FriendOffscreenRequest = { target: "offscreen"; nodeId: string } & (
+  | { type: "friend-command"; command: FriendOffscreenCommand }
+  | { type: "friend-publish"; tracks: FriendTrack[]; rev: number }
+  | { type: "friend-clear" }
+);
+
 export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "net-status"; status: NetworkStatus }
   | { type: "peer-hello"; id: string; profile: TasteProfile; rev: number; count: number }
@@ -143,6 +151,8 @@ export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "peer-left"; id: string }
   | { type: "offscreen-ready" }
   | { type: "offscreen-identity"; did: string }
+  | { type: "friend-state"; state: FriendState }
+  | { type: "friend-status"; status: FriendStatus }
   | ({ type: "ai-providers"; roomId: string } & Required<Pick<AiStatus, "providers" | "roomStatus">>)
 );
 
@@ -150,10 +160,19 @@ export interface LibraryPatch {
   liked?: boolean;
   disliked?: boolean;
   shared?: boolean;
+  friendHidden?: boolean;
   tags?: string[];
 }
 
+export type FriendDashboardRequest =
+  | { type: "friend-create-invite" }
+  | { type: "friend-preview-invite" | "friend-request"; inputId: string }
+  | { type: "friend-revoke-invite" | "friend-approve" | "friend-reject"; id: string }
+  | { type: "friend-remove"; did: string };
+
 export type DashboardRequest = { target: "background" } & (
+  | FriendDashboardRequest
+  | { type: "friend-play"; did: string; trackId: string }
   | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean }
   | { type: "library-update"; trackId: string; patch: LibraryPatch }
   | { type: "library-remove"; trackId: string }

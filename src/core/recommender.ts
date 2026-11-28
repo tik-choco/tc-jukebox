@@ -86,6 +86,7 @@ export function peerSimilarities(library: readonly LibraryEntry[], peers: readon
 
 export interface RecommendOptions {
   limit?: number;
+  similarities?: readonly PeerSimilarity[];
 }
 
 export function recommend(
@@ -98,7 +99,7 @@ export function recommend(
   const known = new Set<string>();
   for (const e of library) for (const k of trackKeys(e.track)) known.add(k);
 
-  const sims = peerSimilarities(library, peers).filter((s) => s.sim > 0);
+  const sims = (opts.similarities ?? peerSimilarities(library, peers)).filter((s) => s.sim > 0);
 
   interface Cand {
     track: Track;
