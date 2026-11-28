@@ -151,146 +151,33 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node('.player').classList.contains('dragging')).toBe(false);
   });
 
-  it("requests opening the side panel immediately from the content click", async () => {
+  it("guides blocked side panel playback to its play button", async () => {
     await mount();
     update({ current, output: "embed", needsGesture: true }, null);
-    node<HTMLButtonElement>(".open-panel").click();
-    expect(sendMessage).toHaveBeenCalledWith({ type: "open-player-panel" });
     expect(node(".notice").textContent).toContain("サイドパネルの ▶ 再生");
   });
 
-  it("ignores synthetic clicks on the consent button (page scripts cannot enable in-page playback)", async () => {
+  it("starts playback through the background and keeps the page free of video frames", async () => {
     await mount("https://example.test/");
-    update({ current }, null, { inPagePlayback: "off" });
-    node<HTMLButtonElement>(".enable-in-page").click();
-    node<HTMLButtonElement>('[role="dialog"] button:last-child').click();
-    node<HTMLButtonElement>('[role="dialog"] button:last-child').dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await Promise.resolve();
-    expect(postMessage.mock.calls.some(([message]) => message.type === "overlay-play")).toBe(false);
-    expect(root.querySelector('[role="dialog"]')).not.toBeNull();
-  });
-
-  it("defaults to panel playback and waits for explicit consent before requesting page playback", async () => {
-    await mount("https://example.test/");
-    // happy-dom の click() は isTrusted=false なので、利用者の本物のクリックとして扱う
-    vi.spyOn((await import("../src/shared/in-page-consent")).consentInput, "isTrusted").mockReturnValue(true);
-    update({ current }, null, { inPagePlayback: "off" });
-    expect(node<HTMLElement>(".play-here").hidden).toBe(true);
+    update({ current }, null);
     node<HTMLButtonElement>(".toggle").click();
-    expect(sendMessage).toHaveBeenCalledWith({ type: "open-player-panel", play: true });
-    expect(postMessage.mock.calls.some(([message]) => message.type === "overlay-play")).toBe(false);
-    node<HTMLButtonElement>(".enable-in-page").click();
-    expect(node('[role="dialog"]').textContent).toContain("見ているページのドメイン (例: example.com) が YouTube に伝わる場合があります。");
-    expect(postMessage.mock.calls.some(([message]) => message.type === "overlay-play")).toBe(false);
-    node<HTMLButtonElement>('[role="dialog"] button').click();
-    await Promise.resolve();
-    expect(root.querySelector('[role="dialog"]')).toBeNull();
-    expect(postMessage.mock.calls.some(([message]) => message.type === "overlay-play")).toBe(false);
-    node<HTMLButtonElement>(".enable-in-page").click();
-    node<HTMLButtonElement>('[role="dialog"] button:last-child').click();
-    await Promise.resolve();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-play", consent: true });
-    update({ current }, null, { inPagePlayback: "on" });
-    expect(node<HTMLElement>(".play-here").hidden).toBe(false);
-    expect(node<HTMLElement>(".enable-in-page").hidden).toBe(true);
-    update({ current }, null, { inPagePlayback: "off" });
-    expect(node<HTMLElement>(".play-here").hidden).toBe(true);
-  });
-
-  it("reports initial and changed document visibility through the overlay port", async () => {
-    await mount();
-    expect(postMessage).toHaveBeenCalledWith({ type: "overlay-visibility", visible: document.visibilityState === "visible" });
-    update();
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-    document.dispatchEvent(new Event("visibilitychange"));
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-visibility", visible: false });
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-    document.dispatchEvent(new Event("visibilitychange"));
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-visibility", visible: true });
-  });
-
-  it("keeps other tabs as remotes and only mounts the extension frame in the selected tab", async () => {
-    await mount("https://example.test/");
-    update({ current, playing: true, output: "overlay" }, null);
-    expect(root.querySelector("iframe")).toBeNull();
-    node<HTMLButtonElement>(".play-here").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-play" });
-    update({ current, playing: true, output: "overlay" }, null, { overlayPlayback: { key: "fixture", ready: true } });
-    const frame = node<HTMLIFrameElement>(".overlay-video iframe");
-    expect(frame.dataset.testSrc).toBe("chrome-extension://dummy-extension/embed-frame.html#fixture");
-    expect(frame.referrerPolicy).toBe("no-referrer");
-    expect(node<HTMLElement>(".play-here").hidden).toBe(true);
-    update({ current, playing: true, output: "embed", panelOpen: true }, null);
-    expect(node<HTMLElement>(".play-here").hidden).toBe(true);
-    expect(root.querySelector("iframe")).toBeNull();
-    update({ current, output: "embed", panelOpen: false }, null);
-    expect(node<HTMLElement>(".play-here").hidden).toBe(false);
-  });
-
-  it("keeps the same 200×200 tile during minimized playback and disables frame input during drag", async () => {
-    await mount();
-    update({ current, playing: true, output: "overlay" }, null, { overlayPlayback: { key: "fixture", ready: true } });
-    const region = node(".overlay-video");
-    const frame = node<HTMLIFrameElement>(".overlay-video iframe");
-    expect(getComputedStyle(region).minWidth).toBe("240px");
-    expect(getComputedStyle(region).height).toBe("200px");
+    expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: undefined });
+    expect(root.querySelector("iframe, .overlay-video, .enable-in-page, .play-here, [role=dialog]")).toBeNull();
     node<HTMLButtonElement>('.header button[aria-label="最小化"]').click();
-    expect(root.querySelector(".minimized iframe")).toBe(frame);
-    expect(getComputedStyle(region).width).toBe("200px");
-    expect(getComputedStyle(region).height).toBe("200px");
-    const pill = node(".pill");
-    pointer(pill, "pointerdown", 560, 430);
-    pointer(pill, "pointermove", 530, 400);
-    flushFrame();
-    expect(getComputedStyle(frame).pointerEvents).toBe("none");
-    pointer(pill, "pointerup", 530, 400);
-    expect(getComputedStyle(frame).pointerEvents).not.toBe("none");
+    expect(root.querySelector("iframe, .overlay-video")).toBeNull();
   });
 
-  it("pauses and hides the tile on request, then shows it when playback resumes", async () => {
-    await mount();
-    const overlayPlayback = { key: "fixture", ready: true, wantsPlay: true, playRequest: 1 };
-    update({ current, playing: true, output: "overlay" }, null, { overlayPlayback });
-    node<HTMLButtonElement>(".pause-minimize").click();
-    expect(postMessage).toHaveBeenCalledWith({ type: "overlay-pause" });
-    expect(node<HTMLElement>(".overlay-video").hidden).toBe(true);
-    update({ current, output: "overlay" }, null, { overlayPlayback: { ...overlayPlayback, wantsPlay: false } });
-    expect(node<HTMLElement>(".overlay-video").hidden).toBe(true);
-    update({ current, playing: true, output: "overlay" }, null, { overlayPlayback });
-    expect(node<HTMLElement>(".overlay-video").hidden).toBe(true);
-    update({ current, output: "overlay" }, null, { overlayPlayback: { ...overlayPlayback, playRequest: 2 } });
-    expect(node<HTMLElement>(".overlay-video").hidden).toBe(false);
-  });
-
-  it("requires the extension's ready acknowledgement and offers the side panel when CSP blocks the frame", async () => {
-    await mount();
-    update({ current, output: "overlay" }, null, { overlayPlayback: { key: "fixture" } });
-    node(".overlay-video iframe").dispatchEvent(new Event("load"));
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-unavailable", key: "fixture" });
-    expect(root.querySelector("iframe")).toBeNull();
-    expect(node<HTMLElement>(".video-actions").hidden).toBe(false);
-    expect(node(".video-notice").textContent).toBe("このページでは再生できません。");
-    node<HTMLButtonElement>(".video-panel").click();
-    expect(sendMessage).toHaveBeenCalledWith({ type: "open-player-panel" });
-  });
-
-  it("offers a resume control and stops the owned frame when closing the mini-player", async () => {
-    await mount();
-    update({ current, output: "overlay", needsGesture: true }, null, { overlayPlayback: { key: "fixture", ready: true } });
-    expect(node<HTMLElement>(".video-resume").hidden).toBe(false);
-    node<HTMLButtonElement>(".video-resume").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "toggle", value: undefined });
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice("このタブで閉じる").click();
-    receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true });
-    expect(postMessage).toHaveBeenCalledWith({ type: "overlay-close" });
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-hide", scope: "tab" });
-    expect(root.querySelector("iframe")).toBeNull();
+  it("opens the owned player tab from its remote control", async () => {
+    await mount("https://example.test/");
+    update({ current, output: "tab", playerTabOpen: true, needsGesture: true }, null);
+    const open = [...root.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "プレーヤーのタブを開く")!;
+    open.click();
+    expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-player-tab" });
+    expect(node(".notice").textContent).toContain("▶ 再生");
   });
 
   function update(state: Partial<PlayerView> = {}, pageState: OverlayState["page"] | null = page, extra: Partial<OverlayState> = {}): void {
-    receive({ type: "state", state: { ...baseState, ...state }, siteHidden: false, inPagePlayback: "on", page: pageState ?? undefined, ...extra });
+    receive({ type: "state", state: { ...baseState, ...state }, siteHidden: false, page: pageState ?? undefined, ...extra });
   }
 
   function node<T extends Element = HTMLElement>(selector: string): T {
@@ -570,7 +457,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".page-label").textContent).toBe("Spotify で一時停止中");
     expect(node<HTMLElement>(".controls").hidden).toBe(false);
     node<HTMLButtonElement>(".controls .toggle").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "toggle", value: undefined });
+    expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "start-playback", playbackTarget: undefined });
     update({ current }, null);
     expect(node(".title").textContent).toBe("ライブラリの曲");
   });

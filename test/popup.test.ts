@@ -16,17 +16,19 @@ it("queries the active tab without broad tabs access and subscribes to its state
 it("starts the recommended mix and opens reused dashboard routes", async () => {
   await popup.mount();
   await popup.click("おすすめミックスを再生");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", source: "mix" });
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 });
   await popup.click("ダッシュボードを開く");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard" });
   await popup.click("ダッシュボードの設定を開く");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", settings: true });
 });
 
-it("opens the side panel immediately inside the click handler", async () => {
+it("opens the existing player tab from the popup", async () => {
+  popup.data.state.playerTabOpen = true;
   await popup.mount();
-  [...popup.container.querySelectorAll("button")].find(button => button.textContent === "サイドパネルで再生")!.click();
-  expect(popup.open).toHaveBeenCalledWith({ windowId: 2 });
+  await popup.click("プレーヤーのタブを開く");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-player-tab" });
+  expect(popup.open).not.toHaveBeenCalled();
 });
 
 it("shows track metadata as text and routes all playback buttons", async () => {
@@ -36,7 +38,7 @@ it("shows track metadata as text and routes all playback buttons", async () => {
   expect(popup.container.querySelector(".metadata img, .metadata script, .art img")).toBeNull();
   for (const [label, cmd] of [["前へ", "prev"], ["再生", "toggle"], ["次へ", "next"], ["いいね", "like"]]) {
     await popup.click(label);
-    expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd });
+    expect(popup.sendMessage).toHaveBeenCalledWith(cmd === "toggle" ? { target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 } : { target: "background", type: "player-command", cmd });
   }
   popup.data.state.playing = true;
   popup.data.state.current.liked = true;
@@ -65,11 +67,11 @@ it("saves each scoped and global toggle immediately and reflects committed value
 it("reflects settings updated by the dashboard through local storage changes", async () => {
   await popup.mount();
   popup.data.settings.autoImport = false;
-  popup.data.settings.inPagePlayback = "on";
+  popup.data.settings.playbackTarget = "panel";
   popup.data.settings.overlayHiddenSites = ["music.example.test"];
   await popup.storage();
   expect(popup.checkbox("聴いた曲を自動で取り込む").checked).toBe(false);
-  expect(popup.checkbox("ページ内で再生").checked).toBe(true);
+  expect(popup.container.querySelector<HTMLSelectElement>("select")?.value).toBe("panel");
   expect(popup.checkbox("このサイトで表示").checked).toBe(false);
 });
 
@@ -99,4 +101,19 @@ it("keeps keyboard focus on a committed setting and exposes saving failures", as
   await popup.toggle("聴いた曲を自動で取り込む");
   expect(popup.container.querySelector('[role="status"]')?.textContent).toContain("fixture save failure");
   expect(setting.checked).toBe(false);
+});
+
+it("saves playback target immediately and exposes only the two private output choices", async () => {
+  await popup.mount();
+  const select = popup.container.querySelector<HTMLSelectElement>("select")!;
+  expect(select.value).toBe("tab");
+  expect([...select.options].map(option => option.textContent)).toEqual(["裏の YouTube タブ (ミニプレーヤーから操作)", "サイドパネル"]);
+  await popup.act(async () => {
+    select.value = "panel";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await popup.flush();
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } });
+  expect(select.value).toBe("panel");
+  expect(popup.container.querySelector('[role="dialog"]')).toBeNull();
 });

@@ -1,13 +1,9 @@
-import { useRef, useState } from "preact/hooks";
 import type { PopupRequest, PopupSettings, PopupStateResult } from "../shared/messages";
-import { confirmInPagePlayback } from "../shared/in-page-consent";
 
 type State = Extract<PopupStateResult, { ok: true }>;
 type Props = { data: State; tabId?: number; host?: string; pending: boolean; send: (request: PopupRequest) => Promise<boolean> };
 
 export function QuickSettings({ data, tabId, host, pending, send }: Props) {
-  const consent = useRef<HTMLDivElement>(null);
-  const [confirming, setConfirming] = useState(false);
   const settings = data.settings;
   const unavailable = !host || tabId === undefined;
   const update = (patch: Partial<PopupSettings>) => send({ target: "background", type: "settings-update", settings: patch });
@@ -16,17 +12,7 @@ export function QuickSettings({ data, tabId, host, pending, send }: Props) {
     const request = { target: "background", type: "popup-overlay", tabId, visible } as const;
     void send(scope === "site" ? { ...request, scope, host } : { ...request, scope });
   };
-  const inPage = async (value: boolean) => {
-    setConfirming(true);
-    try {
-      if (value) {
-        const node = consent.current;
-        if (!node || !await confirmInPagePlayback(node.shadowRoot ?? node.attachShadow({ mode: "open" }))) return;
-      }
-      await update({ inPagePlayback: value ? "on" : "off" });
-    } finally { setConfirming(false); }
-  };
-  return <section aria-labelledby="quick-settings" aria-busy={pending || confirming}>
+  return <section aria-labelledby="quick-settings" aria-busy={pending}>
     <h2 id="quick-settings">クイック設定</h2>
     <fieldset disabled={pending}>
       <legend>ミニプレーヤー</legend>
@@ -35,12 +21,19 @@ export function QuickSettings({ data, tabId, host, pending, send }: Props) {
       <Toggle label="このサイトで表示" checked={Boolean(host && !settings.overlayHiddenSites.includes(host))} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("site", value)} />
       {unavailable && <p class="hint" id="site-unavailable">このページではサイトを確認できないため、タブ・サイトの表示設定を変更できません。</p>}
       <Toggle label="すべてのサイトで表示" checked={settings.overlayEnabled} change={value => { void update({ overlayEnabled: value }); }} />
-      <Toggle label="ページ内で再生" checked={settings.inPagePlayback === "on"} change={value => { void inPage(value); }} />
+      <label class="playback-setting">再生のしかた<select value={settings.playbackTarget} onChange={event => {
+        const playbackTarget = event.currentTarget.value === "panel" ? "panel" : "tab";
+        event.currentTarget.value = settings.playbackTarget;
+        void update({ playbackTarget });
+      }}>
+        <option value="tab">裏の YouTube タブ (ミニプレーヤーから操作)</option>
+        <option value="panel">サイドパネル</option>
+      </select></label>
+      <p class="hint">どちらの再生方法も、閲覧中のサイトを YouTube に伝えません。</p>
       <Toggle label="聴いた曲を自動で取り込む" checked={settings.autoImport} change={value => { void update({ autoImport: value }); }} />
       <Toggle label="新しい曲を匿名で共有する" checked={settings.shareByDefault} change={value => { void update({ shareByDefault: value }); }} />
       {settings.aiConfigured && <Toggle label="AI タグ付け" checked={settings.aiTaggingEnabled} change={value => { void update({ aiTaggingEnabled: value }); }} />}
     </fieldset>
-    <div ref={consent} />
   </section>;
 }
 

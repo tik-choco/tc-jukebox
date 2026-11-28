@@ -71,11 +71,11 @@ it("edits metadata, plays normally, shuffled and from a selected track, and dupl
   await click("名前と説明を保存");
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-update", id: playlist.id, name: "夜の曲", description: "説明" });
   await click("プレイリストを再生");
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", source: `playlist:${playlist.id}` });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", playbackTarget: "tab", source: `playlist:${playlist.id}` });
   await click("シャッフル再生");
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", source: `playlist:${playlist.id}`, shuffle: true });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", playbackTarget: "tab", source: `playlist:${playlist.id}`, shuffle: true });
   await act(async () => { container.querySelectorAll<HTMLButtonElement>(".playlist-tracks .actions button")[2].click(); });
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", source: `playlist:${playlist.id}`, index: 1 });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", playbackTarget: "tab", source: `playlist:${playlist.id}`, index: 1 });
   await click("複製");
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-duplicate", id: playlist.id });
 });

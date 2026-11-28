@@ -66,19 +66,18 @@ async function replaceSites(hosts: string[]): Promise<void> {
   await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
 }
 
-it("opens the side panel directly during the dashboard click without starting a second queue", async () => {
+it("starts playback through the configured background output", async () => {
   await mount();
-  button("サイドパネルで再生").click();
-  expect(openPanel).toHaveBeenCalledWith({ windowId: 12 });
-  expect(sendMessage.mock.calls.some(([message]) => message.type === "play")).toBe(false);
-  await act(async () => { await Promise.resolve(); });
+  await click("再生");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab" });
+  expect(openPanel).not.toHaveBeenCalled();
 });
 
-it("shows a recoverable error when side panel opening is rejected", async () => {
-  openPanel.mockRejectedValue(new Error("gesture expired"));
+it("shows a recoverable error when starting playback fails", async () => {
   await mount();
-  await click("サイドパネルで再生");
-  expect(container.querySelector('[role="status"]')?.textContent).toContain("もう一度ボタンを押してください");
+  sendMessage.mockResolvedValueOnce({ ok: false, error: "fixture playback failure" });
+  await click("再生");
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("fixture playback failure");
 });
 
 it("lists each hidden site with a re-show button", async () => {
@@ -161,7 +160,7 @@ it("reflects popup preference changes while preserving an unsaved name and exclu
     name.value = "編集中の名前";
     name.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  data.settings = { ...data.settings!, shareByDefault: false, autoImport: false, overlayEnabled: false, inPagePlayback: "on", aiTaggingEnabled: false };
+  data.settings = { ...data.settings!, shareByDefault: false, autoImport: false, overlayEnabled: false, playbackTarget: "panel", aiTaggingEnabled: false };
   await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
   await act(async () => { await Promise.resolve(); });
   expect(name.value).toBe("編集中の名前");
@@ -169,10 +168,10 @@ it("reflects popup preference changes while preserving an unsaved name and exclu
     const input = [...container.querySelectorAll("label")].find(node => node.textContent?.includes(label))!.querySelector<HTMLInputElement>("input")!;
     expect(input.checked).toBe(false);
   }
-  expect(container.querySelector<HTMLInputElement>("#in-page-playback")!.checked).toBe(true);
+  expect(container.querySelector<HTMLSelectElement>("select")?.value).toBe("panel");
   await click("設定を保存");
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "settings-update", settings: {
-    displayName: "編集中の名前", spotifyClientId: "", openPlayerInForeground: true,
+    displayName: "編集中の名前", spotifyClientId: "",
   } });
 });
 
@@ -214,29 +213,15 @@ it("shows a shortened public DID and labels the friend name and anonymous sharin
   expect(container.textContent).not.toContain(data.did);
 });
 
-it("requires Shadow DOM consent for enabling page playback and saves both toggle directions", async () => {
+it("saves the selected playback target immediately without consent UI", async () => {
   await mount();
-  // happy-dom の click() は isTrusted=false なので、利用者の本物のクリックとして扱う
-  vi.spyOn((await import("../src/shared/in-page-consent")).consentInput, "isTrusted").mockReturnValue(true);
-  const toggle = container.querySelector<HTMLInputElement>("#in-page-playback")!;
-  expect(toggle.checked).toBe(false);
-  expect(container.textContent).toContain("サイドパネルで再生すれば伝わりません。");
-  await act(async () => { toggle.click(); });
-  const consentRoot = [...container.querySelectorAll("div")].find(node => node.shadowRoot)?.shadowRoot;
-  expect(consentRoot?.querySelector('[role="dialog"]')).not.toBeNull();
-  expect(toggle.checked).toBe(false);
-  expect(sendMessage.mock.calls.some(([message]) => message.settings?.inPagePlayback === "on")).toBe(false);
-  await act(async () => { consentRoot!.querySelector<HTMLButtonElement>("button")!.click(); });
-  expect(toggle.checked).toBe(false);
-  expect(sendMessage.mock.calls.some(([message]) => message.settings?.inPagePlayback === "on")).toBe(false);
-  await act(async () => { toggle.click(); });
-  await act(async () => { consentRoot!.querySelector<HTMLButtonElement>("button:last-child")!.click(); });
-  await act(async () => { await Promise.resolve(); });
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { inPagePlayback: "on" } });
-  expect(toggle.checked).toBe(true);
-  await act(async () => { toggle.click(); });
-  expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "settings-update", settings: { inPagePlayback: "off" } });
-  await act(async () => { await Promise.resolve(); });
-  expect(toggle.checked).toBe(false);
-  expect(consentRoot!.querySelector('[role="dialog"]')).toBeNull();
+  const select = container.querySelector<HTMLSelectElement>("select")!;
+  expect(select.value).toBe("tab");
+  expect([...select.options].map(option => option.textContent)).toEqual(["裏の YouTube タブ (ミニプレーヤーから操作)", "サイドパネル"]);
+  await act(async () => {
+    select.value = "panel";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } });
+  expect(container.querySelector("#in-page-playback, [role=dialog]")).toBeNull();
 });

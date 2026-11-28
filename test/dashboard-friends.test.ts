@@ -187,8 +187,11 @@ it("shows cached offline playlists with liked tracks first and provides add and 
   expect([...container.querySelectorAll(".friend-library h2")].map(item => item.textContent)).toEqual(["ダミー曲", "未いいね"]);
   await click("ライブラリに追加");
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "library-add", track, liked: false });
-  await click("再生");
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-play", did, trackId: track.id });
+  await act(async () => {
+    const play = [...container.querySelectorAll<HTMLButtonElement>(".friend-library button")].find(button => button.textContent === "再生")!;
+    play.click();
+  });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-play", playbackTarget: "tab", did, trackId: track.id });
 });
 
 it("lets each local track be hidden from friends independently of anonymous sharing", async () => {

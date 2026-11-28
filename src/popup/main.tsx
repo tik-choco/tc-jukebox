@@ -70,15 +70,10 @@ function App() {
       return false;
     } finally { setPending(false); }
   };
-  const command = (cmd: "toggle" | "next" | "prev" | "like") => { void send({ target: "background", type: "player-command", cmd }); };
-  const openPanel = () => {
-    if (tab?.windowId === undefined || !chrome.sidePanel?.open) {
-      setStatus("サイドパネルを開けませんでした。ポップアップを開き直してください。");
-      return;
-    }
-    try {
-      void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => setStatus("サイドパネルを開けませんでした。もう一度ボタンを押してください。"));
-    } catch { setStatus("サイドパネルを開けませんでした。もう一度ボタンを押してください。"); }
+  const command = (cmd: "toggle" | "next" | "prev" | "like") => {
+    void send(cmd === "toggle" && !data?.state.playing
+      ? { target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }
+      : { target: "background", type: "player-command", cmd });
   };
   const current = data?.state.current;
   const artwork = sanitizeArtwork(current?.track.artwork);
@@ -98,7 +93,7 @@ function App() {
           <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
         </div>
         <button class="wide" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: setStatus }); }}>＋ プレイリストに追加</button>
-      </section> : <button class="wide primary" disabled={pending} onClick={() => { void send({ target: "background", type: "play", source: "mix" }); }}>おすすめミックスを再生</button>}
+      </section> : <button class="wide primary" disabled={pending} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>}
       <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
         try {
           const reply = await chrome.runtime.sendMessage({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
@@ -106,8 +101,9 @@ function App() {
           await refresh.current();
         } catch (error) { setStatus(error instanceof Error ? error.message : "音量の変更に失敗しました。"); }
       }} />
+      {data.state.needsGesture && <p class="hint">{data.state.output === "embed" ? "サイドパネルの ▶ 再生を押してください。" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
       <div class="destinations">
-        <button onClick={openPanel}>サイドパネルで再生</button>
+        {data.state.playerTabOpen && <button class="player-tab" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>プレーヤーのタブを開く</button>}
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>
       </div>
       <QuickSettings data={data} tabId={tab?.id} host={host} pending={pending} send={send} />

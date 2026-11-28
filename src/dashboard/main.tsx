@@ -13,7 +13,6 @@ import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
 import { PlaylistPicker } from "./playlist-picker";
 import { emptyFriendState } from "../shared/friends";
-import { confirmInPagePlayback, inPagePlaybackExplanation } from "../shared/in-page-consent";
 import type { FriendReply } from "../shared/friends";
 import { emptyPlaylists } from "../shared/playlists";
 import "./style.css";
@@ -47,30 +46,6 @@ function App() {
   const [pending, setPending] = useState(0);
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
-  const windowId = useRef<number>();
-
-  useEffect(() => {
-    let active = true;
-    if (chrome.windows?.getCurrent) void chrome.windows.getCurrent().then(window => {
-      if (active) windowId.current = window.id;
-    }).catch(() => undefined);
-    return () => { active = false; };
-  }, []);
-
-  const openPlayerPanel = () => {
-    if (!chrome.sidePanel?.open || windowId.current === undefined) {
-      setStatus("サイドパネルを開けませんでした。ブラウザーを更新して、もう一度お試しください。");
-      return;
-    }
-    try {
-      void chrome.sidePanel.open({ windowId: windowId.current }).then(() => {
-        setStatus("サイドパネルで曲を選んで再生できます。");
-      }).catch(() => setStatus("サイドパネルを開けませんでした。もう一度ボタンを押してください。"));
-    } catch {
-      setStatus("サイドパネルを開けませんでした。もう一度ボタンを押してください。");
-    }
-  };
-
   useEffect(() => {
     const focusSettings = (host?: string) => {
       setOverlayFocus(previous => ({ host, request: (previous?.request ?? 0) + 1 }));
@@ -87,7 +62,7 @@ function App() {
     setPending(value => value + 1);
     setStatus("");
     try {
-      const reply: FriendReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...message });
+      const reply: FriendReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error("応答がありませんでした。拡張機能を再読み込みしてください。");
       if (!reply.ok) throw new Error(reply.error);
       setStatus("処理しました。");
@@ -95,7 +70,7 @@ function App() {
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "処理に失敗しました。");
     } finally { setPending(value => value - 1); }
-  }, []);
+  }, [data.settings.playbackTarget]);
 
   useEffect(() => {
     let active = true;
@@ -115,7 +90,7 @@ function App() {
     setPending(value => value + 1);
     setStatus("");
     try {
-      const reply: (DashboardResult | PlaylistMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message });
+      const reply: (DashboardResult | PlaylistMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error("応答がありませんでした。拡張機能を再読み込みしてください。");
       if (!reply.ok) throw new Error(reply.error);
       setStatus(success);
@@ -125,7 +100,7 @@ function App() {
       setStatus(error instanceof Error ? error.message : "処理に失敗しました。");
       return false;
     } finally { setPending(value => value - 1); }
-  }, []);
+  }, [data.settings.playbackTarget]);
   const peers = Object.values(data.peers);
   const play = (source: "library" | "recommendations" | "mix", trackId?: string) => void send({ type: "play", source, trackId }, "再生を開始しました。");
   const update = (trackId: string, patch: LibraryPatch) => void send({ type: "library-update", trackId, patch });
@@ -139,7 +114,7 @@ function App() {
       <div class="sidebar-summary"><span class={`connection-dot ${data.network}`} />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
     </aside>
     <main>
-      <header class="page-header"><h1>{tab}</h1><button onClick={openPlayerPanel}>サイドパネルで再生</button><span class="user-name">{data.settings.displayName}</span></header>
+      <header class="page-header"><h1>{tab}</h1><button disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><span class="user-name">{data.settings.displayName}</span></header>
       <div role="status" aria-live="polite" class={status || pending ? "status visible" : "status"}>{pending ? "処理中…" : status}</div>
 
       {tab === "ライブラリ" && <>
@@ -198,13 +173,10 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
   const [draft, setDraft] = useState(settings);
   const [copyStatus, setCopyStatus] = useState("");
   const [siteInput, setSiteInput] = useState("");
-  const consentHost = useRef<HTMLDivElement>(null);
-  const consentPending = useRef(false);
   useEffect(() => setDraft(previous => ({ ...previous, displayName: settings.displayName })), [settings.displayName]);
   useEffect(() => setDraft(previous => ({ ...previous, spotifyClientId: settings.spotifyClientId })), [settings.spotifyClientId]);
-  useEffect(() => setDraft(previous => ({ ...previous, openPlayerInForeground: settings.openPlayerInForeground })), [settings.openPlayerInForeground]);
   useEffect(() => setDraft(previous => ({ ...previous, shareByDefault: settings.shareByDefault, autoImport: settings.autoImport, overlayEnabled: settings.overlayEnabled, showDeveloperInfo: settings.showDeveloperInfo })), [settings.shareByDefault, settings.autoImport, settings.overlayEnabled, settings.showDeveloperInfo]);
-  useEffect(() => setDraft(previous => ({ ...previous, inPagePlayback: settings.inPagePlayback })), [settings.inPagePlayback]);
+  useEffect(() => setDraft(previous => ({ ...previous, playbackTarget: settings.playbackTarget })), [settings.playbackTarget]);
   const hiddenSites = settings.overlayHiddenSites;
   const siteToHide = normalizeOverlaySite(siteInput.trim());
   const focusHost = overlayFocus?.host;
@@ -221,21 +193,9 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
   const setQuickSetting = async (key: "shareByDefault" | "autoImport" | "overlayEnabled" | "showDeveloperInfo", value: boolean) => {
     if (await send({ type: "settings-update", settings: { [key]: value } })) set(key, value);
   };
-  const setInPagePlayback = async (enabled: boolean) => {
-    if (consentPending.current) return;
-    consentPending.current = true;
-    try {
-      if (enabled) {
-        const host = consentHost.current;
-        if (!host || !await confirmInPagePlayback(host.shadowRoot ?? host.attachShadow({ mode: "open" }))) return;
-      }
-      const value = enabled ? "on" : "off";
-      if (await send({ type: "settings-update", settings: { inPagePlayback: value } })) set("inPagePlayback", value);
-    } finally { consentPending.current = false; }
-  };
   const save = () => {
-    const { displayName, spotifyClientId, openPlayerInForeground } = draft;
-    return send({ type: "settings-update", settings: { displayName, spotifyClientId, openPlayerInForeground } });
+    const { displayName, spotifyClientId } = draft;
+    return send({ type: "settings-update", settings: { displayName, spotifyClientId } });
   };
   return <div class="settings-layout">
     <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}><h2>基本設定</h2><p class="description">自分の DID {did ? `${did.slice(0, 18)}…${did.slice(-8)}` : "未生成"}</p>{!did && <p class="description">DID の生成には Chrome または Edge 137 以降が必要です。</p>}<label>フレンドに表示する名前<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label><label class="check"><input type="checkbox" checked={draft.shareByDefault} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.shareByDefault; void setQuickSetting("shareByDefault", value); }} />新しく追加する曲を匿名で共有する</label><label class="check"><input type="checkbox" checked={draft.autoImport} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.autoImport; void setQuickSetting("autoImport", value); }} />聴いた曲を自動で取り込む (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画)</label>
@@ -243,14 +203,15 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
         <input type="checkbox" checked={draft.overlayEnabled} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.overlayEnabled; void setQuickSetting("overlayEnabled", value); }} />
         ミニプレーヤーを表示する
       </label>
-      <label class="check"><input id="in-page-playback" type="checkbox" checked={draft.inPagePlayback === "on"} disabled={pending} onChange={event => {
-        const enabled = event.currentTarget.checked;
-        event.currentTarget.checked = draft.inPagePlayback === "on";
-        void setInPagePlayback(enabled);
-      }} />ページ内再生を有効にする</label>
-      <p class="description">{inPagePlaybackExplanation}</p>
-      <div ref={consentHost} />
-      <label class="check"><input type="checkbox" checked={draft.openPlayerInForeground} onChange={event => set("openPlayerInForeground", event.currentTarget.checked)} />再生タブを前面で開く</label>
+      <label>再生のしかた<select value={draft.playbackTarget} disabled={pending} onChange={event => {
+        const playbackTarget = event.currentTarget.value === "panel" ? "panel" : "tab";
+        event.currentTarget.value = draft.playbackTarget;
+        void send({ type: "settings-update", settings: { playbackTarget } }).then(saved => { if (saved) set("playbackTarget", playbackTarget); });
+      }}>
+        <option value="tab">裏の YouTube タブ (ミニプレーヤーから操作)</option>
+        <option value="panel">サイドパネル</option>
+      </select></label>
+      <p class="description">どちらの再生方法も、閲覧中のサイトを YouTube に伝えません。</p>
       <label class="check"><input id="show-developer-info" type="checkbox" checked={draft.showDeveloperInfo === true} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.showDeveloperInfo === true; void setQuickSetting("showDeveloperInfo", value); }} />開発者向けの情報を表示する (近くのピアの数など)</label>
       <button class="primary" disabled={pending}>設定を保存</button>
     </form>

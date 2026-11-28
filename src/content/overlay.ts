@@ -1,9 +1,7 @@
 import { sanitizeArtwork } from "../core/protocol";
-import type { OverlayOutbound, OverlayState, OverlayVisibilityRequest, OverlayVisibilityScope, PlayerView } from "../shared/messages";
+import type { OverlayInbound, OverlayOutbound, OverlayState, OverlayVisibilityRequest, OverlayVisibilityScope, PlayerView } from "../shared/messages";
 import { parseSpotifyUrl } from "../shared/spotify-embed";
 import type { OverlayUi } from "../shared/storage";
-import { createOverlayVideo } from "./overlay-video";
-import { confirmInPagePlayback } from "../shared/in-page-consent";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import { openPlaylistPicker } from "../shared/playlist-picker";
 import { playlistPageTrackId } from "../shared/playlist-page";
@@ -42,22 +40,7 @@ style.replaceSync(`
   .header > svg { color: #b7a3ff; }
   .header span { flex: 1; }
   .header button { font-size: 18px; font-weight: 400; width: 28px; height: 28px; }
-  .header .pause-minimize { width: auto; font-size: 13px; white-space: nowrap; }
   .body { padding: 0 13px; }
-  .player.has-video { display: flex; flex-direction: column; overflow: hidden; }
-  .has-video :is(.header, .pill, .footer) { flex: none; }
-  .has-video .body { min-height: 0; overflow: auto; }
-  .overlay-video { flex: none; height: 200px; min-width: 240px; background: #000; overflow: hidden;
-    opacity: 1; transition: opacity var(--dur) var(--ease-out), display var(--dur) allow-discrete; }
-  .overlay-video[hidden] { opacity: 0; }
-  @starting-style { .overlay-video:not([hidden]) { opacity: .8; } }
-  .overlay-video iframe { display: block; width: 100%; height: 100%; border: 0; }
-  .minimized .overlay-video { width: 200px; min-width: 200px; margin: 0 auto; }
-  .video-actions { padding: 0 13px; }
-  .video-actions .video-panel { margin: 6px 0; }
-  .video-notice { color: #b8b8c4; font-size: 12px; margin: 8px 0; }
-  .video-resume { color: #b7a3ff; }
-  @media (max-height: 360px) { .has-video .footer { display: none; } }
   .track { display: flex; align-items: center; gap: 10px; margin: 2px 0 14px; }
   .art { position: relative; flex: 0 0 64px; height: 64px; border-radius: 15px; background: linear-gradient(140deg, #b7a3ff, #67458a 48%, #222033); overflow: hidden; }
   .art img { width: 100%; height: 100%; object-fit: cover; }
@@ -85,8 +68,9 @@ style.replaceSync(`
   .footer .peer-info span { flex: 1; }
   .footer > button:only-of-type { margin-left: auto; }
   .footer button { padding: 3px; }
+  .open-tab { font-size: 12px; color: #b7a3ff; display: flex; margin: 0 auto 10px; }
   .notice { color: #b8b8c4; font-size: 12px; margin: 0 0 12px; }
-  .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add, .open-panel, .play-here, .enable-in-page, .video-panel { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
+  .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add { display: flex; width: 100%; color: #b7a3ff; border: 1px solid #3a3a44; margin: 8px 0 14px; padding: 9px; }
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
   .pill button { width: 32px; height: 32px; border-radius: 50%; background: #b7a3ff; color: #201735; flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
@@ -103,7 +87,6 @@ style.replaceSync(`
   .minimized .header, .minimized .body, .minimized .footer { display: none; }
   .minimized .pill { display: flex; }
   .dragging .header, .dragging .pill { cursor: grabbing; }
-  .dragging .overlay-video iframe { pointer-events: none; }
   .crossfade-old { position: absolute; inset: 0; pointer-events: none; }
   .icon-old { position: absolute; }
   .drag-shield { position: absolute; width: 100vw; height: 100vh; z-index: 1; background: transparent; cursor: grabbing; touch-action: none; }
@@ -112,7 +95,6 @@ style.replaceSync(`
     button:active:not(:disabled) { transform: none; }
     button::after { transition-duration: 60ms; }
     .fill { transition: none; }
-    .overlay-video { transition-duration: 60ms; }
   }
   [hidden] { display: none !important; }
 `);
@@ -163,11 +145,6 @@ function button(label: string, action: () => void, name?: keyof typeof paths, cl
 
 let port: chrome.runtime.Port | undefined;
 let state: PlayerView | undefined;
-let overlayPlayback: OverlayState["overlayPlayback"];
-let inPagePlayback: OverlayState["inPagePlayback"] = "off";
-let pauseMinimized = false;
-let closedVideoKey: string | undefined;
-let smallVideo = false;
 let page: OverlayState["page"];
 let preview = false;
 let failedArtwork: string | undefined;
@@ -219,7 +196,7 @@ motionPreference.addEventListener("change", () => {
   if (dragging) paintDrag();
 });
 
-function send(message: object): boolean {
+function send(message: OverlayInbound): boolean {
   try {
     if (!port) return false;
     port.postMessage(message);
@@ -228,10 +205,6 @@ function send(message: object): boolean {
     scheduleReconnect();
     return false;
   }
-}
-
-function reportVisibility(): void {
-  send({ type: "overlay-visibility", visible: document.visibilityState === "visible" && (!state || playerVisible) });
 }
 
 function command(cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number): void {
@@ -244,15 +217,8 @@ function command(cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: numb
 }
 
 function togglePlayback(): void {
-  if (inPagePlayback !== "on" && !state?.playing && !state?.panelOpen && !overlayPlayback) {
-    requestPanel(true);
-    return;
-  }
-  if (pauseMinimized && overlayPlayback) {
-    pauseMinimized = false;
-    render();
-  }
-  command("toggle");
+  if (state?.playing) command("toggle");
+  else requestPlayback();
 }
 
 const player = element("section", "player");
@@ -261,13 +227,6 @@ player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
 const header = element("div", "header");
 header.append(icon("wave"), element("span", "", "TC Jukebox"), button("−", () => setMinimized(true)));
 header.lastElementChild?.setAttribute("aria-label", "最小化");
-const pauseMinimize = button("一時停止して最小化", () => {
-  pauseMinimized = true;
-  send({ type: "overlay-pause" });
-  setMinimized(true);
-}, undefined, "pause-minimize");
-pauseMinimize.textContent = "⏸−";
-header.insertBefore(pauseMinimize, header.lastElementChild);
 const headerClose = button("閉じる", () => openCloseMenu(headerClose), undefined, "close");
 headerClose.textContent = "×";
 header.append(headerClose);
@@ -341,24 +300,17 @@ const toggle = button("再生", togglePlayback, "play", "toggle");
 controls.append(button("前へ", () => command("prev"), "prev"), toggle, button("次へ", () => command("next"), "next"));
 const volumeControl = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { collapsible: true });
 controls.append(volumeControl.element);
-const notice = element("p", "notice", "再生タブをクリックして開始してください");
-function requestPanel(play = false): void {
-  const failed = () => showResult("サイドパネルを開けませんでした。ダッシュボードから開いてください。");
-  try {
-    void chrome.runtime.sendMessage({ type: "open-player-panel", ...(play ? { play: true } : {}) }).then(reply => {
-      if (reply?.ok) return;
-      if (play && typeof reply?.error === "string") showResult(reply.error);
-      else failed();
-    }, failed);
-  } catch { failed(); }
+const notice = element("p", "notice");
+function requestPlayback(): void {
+  void chrome.runtime.sendMessage({ target: "background", type: "start-playback", playbackTarget: state?.playbackTarget }).then(reply => {
+    if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : "再生を開始できませんでした。");
+  }).catch(() => showResult("再生を開始できませんでした。"));
 }
-const openPanel = button("サイドパネルで再生", () => requestPanel(), undefined, "open-panel");
-const playHere = button("このタブで再生", () => send({ type: "overlay-play" }), undefined, "play-here");
-const enableInPage = button("ページ内再生を有効にする", () => {
-  void confirmInPagePlayback(root).then(accepted => {
-    if (accepted) send({ type: "overlay-play", consent: true });
-  });
-}, undefined, "enable-in-page");
+const openPlayerTab = button("プレーヤーのタブを開く", () => {
+  void chrome.runtime.sendMessage({ target: "background", type: "open-player-tab" }).then(reply => {
+    if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : "プレーヤーのタブを開けませんでした。");
+  }).catch(() => showResult("プレーヤーのタブを開けませんでした。"));
+}, undefined, "open-tab");
 const empty = button("ダッシュボードで曲を追加", () => send({ type: "open-dashboard" }), undefined, "empty");
 const result = element("p", "notice");
 result.hidden = true;
@@ -367,7 +319,7 @@ const add = button("＋ この曲を追加", () => {
   showResult("追加しています…");
   send({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" });
 }, undefined, "add");
-body.append(pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, controls, notice, playHere, enableInPage, openPanel, empty, add, urlPlaylistAdd, result);
+body.append(pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, controls, notice, openPlayerTab, empty, add, urlPlaylistAdd, result);
 const footer = element("div", "footer");
 const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
@@ -402,20 +354,7 @@ pill.addEventListener("keydown", event => {
   positionHost(false, true);
   saveUi();
 });
-const videoRegion = element("div", "overlay-video");
-videoRegion.hidden = true;
-const video = createOverlayVideo(videoRegion, key => {
-  send({ type: "overlay-unavailable", key });
-  render();
-});
-const videoActions = element("div", "video-actions");
-videoActions.hidden = true;
-const videoNotice = element("p", "video-notice");
-videoNotice.setAttribute("aria-live", "polite");
-const videoPanel = button("サイドパネルで再生", () => requestPanel(), undefined, "video-panel");
-const videoResume = button("▶ 続きから再生", togglePlayback, undefined, "video-resume");
-videoActions.append(videoNotice, videoPanel, videoResume);
-player.append(header, pill, videoRegion, videoActions, body, footer);
+player.append(header, pill, body, footer);
 const dragShield = element("div", "drag-shield");
 dragShield.hidden = true;
 dragShield.setAttribute("aria-hidden", "true");
@@ -451,17 +390,10 @@ function openCloseMenu(trigger: HTMLButtonElement): void {
   trigger.setAttribute("aria-expanded", "true");
   closeMenu.hidden = false;
   const bounds = trigger.getBoundingClientRect();
-  const videoBounds = videoRegion.hidden ? undefined : videoRegion.getBoundingClientRect();
   const menuWidth = closeMenu.offsetWidth;
   const menuHeight = closeMenu.offsetHeight;
   let left = bounds.right - menuWidth;
   let top = bounds.bottom + 6;
-  if (videoBounds) {
-    if (videoBounds.left >= menuWidth + 18) left = videoBounds.left - menuWidth - 6;
-    else if (innerWidth - videoBounds.right >= menuWidth + 18) left = videoBounds.right + 6;
-    else if (videoBounds.top >= menuHeight + 18) top = videoBounds.top - menuHeight - 6;
-    else top = videoBounds.bottom + 6;
-  }
   closeMenu.style.left = `${Math.max(12, Math.min(innerWidth - menuWidth - 12, left))}px`;
   closeMenu.style.top = `${Math.max(12, Math.min(innerHeight - menuHeight - 12, top))}px`;
   closeMenu.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
@@ -511,7 +443,6 @@ function hideOverlay(scope: OverlayVisibilityScope): void {
   if (pendingVisibility) return;
   closeCloseMenu();
   if (gesture) finishDrag();
-  closeVideo();
   requestVisibility({ type: "overlay-hide", scope });
   render();
 }
@@ -639,9 +570,7 @@ function setMinimized(minimized: boolean): void {
   animations.get(player)?.cancel();
   animations.delete(player);
   ui = { ...ui, minimized };
-  if (!minimized) pauseMinimized = false;
   player.classList.toggle("minimized", minimized);
-  renderVideo();
   const last = player.getBoundingClientRect();
   ui = { ...ui, x: ui.x + (right ? previousWidth - last.width : 0), y: ui.y + (bottom ? previousHeight - last.height : 0) };
   positionHost(false, true, { x: right ? first.right - last.width : first.left, y: bottom ? first.bottom - last.height : first.top });
@@ -656,10 +585,6 @@ function setMinimized(minimized: boolean): void {
 function flipPlayer(first: DOMRect, right = false, bottom = false): void {
   animations.get(player)?.cancel();
   animations.delete(player);
-  if (!videoRegion.hidden) {
-    animateElement(player, [{ opacity: .8 }, { opacity: 1 }], motion.duration, 0, motion.easeInOut);
-    return;
-  }
   const last = player.getBoundingClientRect();
   player.style.transformOrigin = `${right ? "right" : "left"} ${bottom ? "bottom" : "top"}`;
   const scaleX = last.width ? first.width / last.width : 1;
@@ -704,40 +629,6 @@ function addPage(liked?: boolean): void {
   send(liked === undefined ? { type: "add-page" } : { type: "add-page", liked });
 }
 
-function closeVideo(): void {
-  if (overlayPlayback && closedVideoKey !== overlayPlayback.key) {
-    if (send({ type: "overlay-close" })) closedVideoKey = overlayPlayback.key;
-  }
-  video.clear();
-}
-
-function fitsVideo(): boolean {
-  return innerWidth >= (ui?.minimized ? 234 : 274) && innerHeight >= 280;
-}
-
-function renderVideo(): void {
-  const fits = fitsVideo();
-  const owner = overlayPlayback?.key !== closedVideoKey ? overlayPlayback : undefined;
-  const unavailable = video.failed(owner);
-  const tooSmall = Boolean(owner && !unavailable && !fits);
-  if (tooSmall && !smallVideo) send({ type: "overlay-pause" });
-  smallVideo = tooSmall;
-  const visible = !ui?.minimized || !pauseMinimized;
-  video.render(owner, fits && visible);
-  const resume = Boolean(owner && !unavailable && fits && visible && state?.needsGesture);
-  videoActions.hidden = !(unavailable || tooSmall || resume);
-  videoNotice.hidden = videoPanel.hidden = !(unavailable || tooSmall);
-  videoNotice.textContent = unavailable ? "このページでは再生できません。" : "動画を表示できる幅または高さが足りません。";
-  videoResume.hidden = !resume;
-  pauseMinimize.hidden = !owner || unavailable || tooSmall;
-  player.classList.toggle("has-video", !videoRegion.hidden);
-  playHere.hidden = inPagePlayback !== "on" || Boolean(owner) || isPlayerTab || !!state?.panelOpen;
-  playHere.disabled = !fits;
-  enableInPage.hidden = inPagePlayback === "on" || Boolean(owner) || isPlayerTab || !!state?.panelOpen;
-  enableInPage.disabled = !fits;
-  openPanel.hidden = unavailable || tooSmall;
-}
-
 function render(): void {
   volumeControl.update(state?.volume, state?.muted);
   pillVolume.update(state?.volume, state?.muted);
@@ -745,20 +636,19 @@ function render(): void {
   const first = player.getBoundingClientRect();
   const wasVisible = playerVisible;
   const visible = state.overlayEnabled && !siteHidden && !tabHidden && pendingVisibility?.type !== "overlay-hide";
-  if (!visible) closeVideo();
   updateVisibility(visible);
-  if (!wasVisible && visible) reportVisibility();
   if (!visible) return;
   const current = state.current;
   const visiblePage = isPlayerTab ? undefined : page;
-  preview = !!visiblePage && !state.playing && !overlayPlayback;
+  preview = !!visiblePage && !state.playing;
   track.hidden = !current && !preview;
   progress.hidden = !current || preview;
   controls.hidden = !current;
   empty.hidden = !!current || preview;
-  notice.hidden = !state.needsGesture || preview || Boolean(overlayPlayback);
+  notice.hidden = !state.needsGesture || preview;
+  openPlayerTab.hidden = !state.playerTabOpen;
   notice.textContent = state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
-    : state.output === "overlay" ? "再生中のタブで ▶ 続きから再生を押してください" : "再生タブをクリックして開始してください";
+    : "プレーヤーのタブを開いて ▶ 再生を押してください";
   const displayed = preview ? visiblePage : current?.track;
   const trackKey = JSON.stringify([displayed?.title, displayed?.artist, displayed?.artwork]);
   const trackChanged = displayedTrack !== trackKey;
@@ -853,7 +743,6 @@ function render(): void {
   add.title = addLabel;
   add.setAttribute("aria-label", addLabel);
   player.classList.toggle("minimized", ui?.minimized || false);
-  renderVideo();
   if (!ui) {
     const bounds = player.getBoundingClientRect();
     ui = { x: innerWidth - bounds.width - 16, y: innerHeight - bounds.height - 16, minimized: false };
@@ -926,12 +815,6 @@ function moveDrag(event: PointerEvent): void {
     if (!motionPreference.matches) host.style.willChange = "transform";
   }
   ui = { ...ui, x: gesture.originX + x, y: gesture.originY + y };
-  if (!videoRegion.hidden) {
-    ui.x = Math.max(12, Math.min(Math.max(12, innerWidth - player.offsetWidth - 12), ui.x));
-    ui.y = Math.max(12, Math.min(Math.max(12, innerHeight - player.offsetHeight - 12), ui.y));
-    gesture.x = gesture.startX + ui.x - gesture.originX;
-    gesture.y = gesture.startY + ui.y - gesture.originY;
-  }
   if (!dragFrame) dragFrame = requestAnimationFrame(paintDrag);
 }
 
@@ -995,7 +878,6 @@ for (const handle of [header, pill]) {
 }
 window.addEventListener("resize", () => {
   if (gesture) finishDrag();
-  if (playerVisible) renderVideo();
   positionHost(true, true);
 });
 document.addEventListener("yt-navigate-finish", render);
@@ -1015,7 +897,6 @@ window.addEventListener("pageshow", event => {
   reconnectTimer = undefined;
   connect();
 });
-window.addEventListener("pagehide", () => video.clear());
 // Content scripts have an isolated history object, so observe the shared URL for SPA navigation.
 {
   let previousUrl = location.href;
@@ -1057,14 +938,6 @@ function receive(message: OverlayOutbound): void {
   }
   if (message.type !== "state" || !message.state) return;
   state = message.state;
-  inPagePlayback = message.inPagePlayback ?? "off";
-  if (overlayPlayback?.key !== message.overlayPlayback?.key) {
-    pauseMinimized = false;
-    closedVideoKey = undefined;
-  }
-  // A queued playing event can arrive after pause. Reopen the video only on a new request.
-  if (overlayPlayback?.playRequest !== message.overlayPlayback?.playRequest) pauseMinimized = false;
-  overlayPlayback = message.overlayPlayback;
   siteHidden = message.siteHidden || false;
   tabHidden = message.tabHidden || false;
   page = message.page;
@@ -1097,7 +970,6 @@ function connect(): void {
     if (!chrome.runtime.id) return;
     const connection = chrome.runtime.connect({ name: "overlay" });
     port = connection;
-    reportVisibility();
     if (localUiPending) send({ type: "overlay-ui", overlayUi: { ...localUiPending } });
     connection.onMessage.addListener((message: OverlayOutbound) => {
       if (port !== connection) return;
@@ -1108,8 +980,6 @@ function connect(): void {
       void chrome.runtime.lastError;
       if (port !== connection) return;
       port = undefined;
-      overlayPlayback = undefined;
-      video.clear();
       failVisibility();
       scheduleReconnect();
     });
@@ -1130,6 +1000,5 @@ function animate(): void {
   }
 }
 connect();
-document.addEventListener("visibilitychange", reportVisibility);
 setInterval(animate, 1000);
 animate();

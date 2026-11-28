@@ -17,7 +17,7 @@ const page: NonNullable<OverlayState["page"]> = {
   trackId: "sp:dummyPage", site: "Spotify", title: "ページ曲", artist: "歌手", playing: true, inLibrary: false, liked: false,
 };
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); };
-const update = (player: PlayerView, pageTrack?: typeof page) => receive({ type: "state", state: player, page: pageTrack, siteHidden: false, inPagePlayback: "off" });
+const update = (player: PlayerView, pageTrack?: typeof page) => receive({ type: "state", state: player, page: pageTrack, siteHidden: false });
 beforeEach(async () => {
   vi.resetModules();
   vi.useFakeTimers();

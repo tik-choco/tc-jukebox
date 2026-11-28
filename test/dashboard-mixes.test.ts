@@ -94,7 +94,7 @@ it("shows saved tracks and sends play, rename, remake and deletion commands", as
   expect(container.querySelector(".mix-card h2")?.textContent).toBe("保存済みミックス");
   expect(container.querySelector(".mix-tracks")?.textContent).toContain("ダミー曲 — ダミーアーティスト");
   await click("このミックスを再生");
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", source: "mix:dummy-mix" });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", playbackTarget: "tab", source: "mix:dummy-mix" });
   await click("名前変更");
   const name = container.querySelector<HTMLInputElement>(".mix-rename input")!;
   expect(name.maxLength).toBe(40);

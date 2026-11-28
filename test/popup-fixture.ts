@@ -11,7 +11,7 @@ export async function popupFixture() {
   const data: Extract<PopupStateResult, { ok: true }> = {
     ok: true, tabHidden: false,
     state: { playing: false, volume: 80, muted: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true },
-    settings: { overlayEnabled: true, overlayHiddenSites: [], inPagePlayback: "off", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
+    settings: { overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "tab", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
   };
   let update: () => void = () => undefined;
   let storageChanged: (changes: object, area: string) => void = () => undefined;

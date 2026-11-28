@@ -35,3 +35,8 @@ a { color: #b7a3ff; display: inline-block; margin-top: 12px; }
 .status { color: #edc7a1; margin-top: 8px; overflow-wrap: anywhere; }
 .status:empty { margin: 0; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+
+.playback-setting { display: grid; gap: 6px; margin: 10px 0; }
+.playback-setting select { width: 100%; padding: 7px; border: 1px solid #454550; border-radius: 8px; background: #2b2b33; color: inherit; font: inherit; }
+.player-tab { font-size: 12px; }
+select:focus-visible { outline: 2px solid #b7a3ff; outline-offset: 3px; }
