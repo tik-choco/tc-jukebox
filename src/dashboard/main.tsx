@@ -5,7 +5,7 @@ import { AXIS_LABELS } from "../core/lexicon";
 import { peerSimilarities } from "../core/recommender";
 import type { LibraryEntry, PeerState, Track, Vec3 } from "../core/types";
 import type { DashboardRequest, DashboardResult, LibraryPatch } from "../shared/messages";
-import { anonymousPeerName, defaultSettings, readLocal } from "../shared/storage";
+import { anonymousPeerName, defaultSettings, normalizeOverlaySite, readLocal } from "../shared/storage";
 import type { LocalData, Settings } from "../shared/storage";
 import { AiSettingsPanel } from "./ai-settings";
 import { FriendsPanel } from "./friends";
@@ -189,11 +189,16 @@ function Empty({ children }: { children: preact.ComponentChildren }) { return <p
 function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pending, send }: { settings: Settings; did?: string; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState(settings);
   const [copyStatus, setCopyStatus] = useState("");
+  const [siteInput, setSiteInput] = useState("");
   const consentHost = useRef<HTMLDivElement>(null);
   const consentPending = useRef(false);
-  useEffect(() => setDraft(settings), [settings.displayName, settings.shareByDefault, settings.autoImport, settings.overlayEnabled, settings.openPlayerInForeground, settings.spotifyClientId]);
+  useEffect(() => setDraft(previous => ({ ...previous, displayName: settings.displayName })), [settings.displayName]);
+  useEffect(() => setDraft(previous => ({ ...previous, spotifyClientId: settings.spotifyClientId })), [settings.spotifyClientId]);
+  useEffect(() => setDraft(previous => ({ ...previous, openPlayerInForeground: settings.openPlayerInForeground })), [settings.openPlayerInForeground]);
+  useEffect(() => setDraft(previous => ({ ...previous, shareByDefault: settings.shareByDefault, autoImport: settings.autoImport, overlayEnabled: settings.overlayEnabled })), [settings.shareByDefault, settings.autoImport, settings.overlayEnabled]);
   useEffect(() => setDraft(previous => ({ ...previous, inPagePlayback: settings.inPagePlayback })), [settings.inPagePlayback]);
   const hiddenSites = settings.overlayHiddenSites;
+  const siteToHide = normalizeOverlaySite(siteInput.trim());
   const focusHost = overlayFocus?.host;
   const focusGlobal = overlayFocus !== undefined && focusHost === undefined;
   const focusSite = focusHost !== undefined && hiddenSites.includes(focusHost);
@@ -205,6 +210,9 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
   }, [overlayFocus, focusSite]);
   const redirect = chrome.identity.getRedirectURL("spotify");
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setDraft(previous => ({ ...previous, [key]: value }));
+  const setQuickSetting = async (key: "shareByDefault" | "autoImport" | "overlayEnabled", value: boolean) => {
+    if (await send({ type: "settings-update", settings: { [key]: value } })) set(key, value);
+  };
   const setInPagePlayback = async (enabled: boolean) => {
     if (consentPending.current) return;
     consentPending.current = true;
@@ -218,13 +226,13 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
     } finally { consentPending.current = false; }
   };
   const save = () => {
-    const { ai: _ai, overlayHiddenSites: _hiddenSites, ...basicSettings } = draft;
-    return send({ type: "settings-update", settings: basicSettings });
+    const { displayName, spotifyClientId, openPlayerInForeground } = draft;
+    return send({ type: "settings-update", settings: { displayName, spotifyClientId, openPlayerInForeground } });
   };
   return <div class="settings-layout">
-    <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}><h2>基本設定</h2><p class="description">自分の DID {did ? `${did.slice(0, 18)}…${did.slice(-8)}` : "未生成"}</p>{!did && <p class="description">DID の生成には Chrome または Edge 137 以降が必要です。</p>}<label>フレンドに表示する名前<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label><label class="check"><input type="checkbox" checked={draft.shareByDefault} onChange={event => set("shareByDefault", event.currentTarget.checked)} />新しく追加する曲を匿名で共有する</label><label class="check"><input type="checkbox" checked={draft.autoImport} onChange={event => set("autoImport", event.currentTarget.checked)} />聴いた曲を自動で取り込む (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画)</label>
+    <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}><h2>基本設定</h2><p class="description">自分の DID {did ? `${did.slice(0, 18)}…${did.slice(-8)}` : "未生成"}</p>{!did && <p class="description">DID の生成には Chrome または Edge 137 以降が必要です。</p>}<label>フレンドに表示する名前<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label><label class="check"><input type="checkbox" checked={draft.shareByDefault} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.shareByDefault; void setQuickSetting("shareByDefault", value); }} />新しく追加する曲を匿名で共有する</label><label class="check"><input type="checkbox" checked={draft.autoImport} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.autoImport; void setQuickSetting("autoImport", value); }} />聴いた曲を自動で取り込む (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画)</label>
       <label id="overlay-enabled" class={`check overlay-setting${focusGlobal ? " overlay-highlight" : ""}`}>
-        <input type="checkbox" checked={draft.overlayEnabled} onChange={event => set("overlayEnabled", event.currentTarget.checked)} />
+        <input type="checkbox" checked={draft.overlayEnabled} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.overlayEnabled; void setQuickSetting("overlayEnabled", value); }} />
         ミニプレーヤーを表示する
       </label>
       <label class="check"><input id="in-page-playback" type="checkbox" checked={draft.inPagePlayback === "on"} disabled={pending} onChange={event => {
@@ -238,6 +246,15 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
     </form>
     <section class="panel settings-panel" aria-labelledby="overlay-hidden-sites-heading">
       <h2 id="overlay-hidden-sites-heading">表示しないサイト</h2>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (!siteToHide || pending) return;
+        void send({ type: "overlay-hide", scope: "site", host: siteToHide }, "このサイトのミニプレーヤーを非表示にしました。").then(saved => { if (saved) setSiteInput(""); });
+      }}>
+        <label>サイト名<input value={siteInput} onInput={event => setSiteInput(event.currentTarget.value)} placeholder="example.com" autoComplete="off" spellcheck={false} aria-describedby="overlay-site-input-help" /></label>
+        <p id="overlay-site-input-help" class="description">ドメイン名を入力してください。{siteInput && !siteToHide ? "URL やパスを含めずに入力してください。" : ""}</p>
+        <button disabled={pending || !siteToHide || hiddenSites.includes(siteToHide)}>このサイトでは表示しない</button>
+      </form>
       {hiddenSites.length ? <ul class="overlay-hidden-sites">{hiddenSites.map((host, index) => {
         const nameId = `overlay-hidden-site-name-${index}`;
         return <li key={host} class={focusHost === host ? "overlay-highlight" : ""}>
@@ -250,7 +267,7 @@ function SettingsForm({ settings, did, overlayFocus, aiStatus, connected, pendin
       })}</ul> : <p class="description">表示しないサイトはありません。</p>}
     </section>
     <details class="panel spotify-details"><summary>詳細: Spotify アカウント連携 (任意)</summary><div class="settings-panel"><p class="description">通常は不要。Spotify の再生履歴の上位曲をまとめて取り込みたい場合だけ</p><label>Spotify Client ID<input value={draft.spotifyClientId} onInput={event => set("spotifyClientId", event.currentTarget.value.trim())} autoComplete="off" spellcheck={false} /></label><label>リダイレクト URI<input readOnly value={redirect} onFocus={event => event.currentTarget.select()} /></label><div class="actions"><button onClick={() => { void navigator.clipboard.writeText(redirect).then(() => setCopyStatus("コピーしました。"), () => setCopyStatus("URI を選択してコピーしてください。")); }}>URI をコピー</button>{connected ? <button disabled={pending} onClick={() => void send({ type: "spotify-disconnect" }, "Spotify の接続を解除しました。")}>接続を解除</button> : <button class="primary" disabled={pending || !draft.spotifyClientId} onClick={async () => { if (await save()) await send({ type: "spotify-connect" }, "Spotify に接続しました。"); }}>保存して接続</button>}</div><p role="status" class="description">{copyStatus || (connected ? "接続済み" : "未接続")}</p>{connected && <button disabled={pending} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>}</div></details>
-    <AiSettingsPanel settings={settings.ai} status={aiStatus} pending={pending} send={send} />
+    <AiSettingsPanel settings={settings.ai} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} />
     <section class="panel settings-panel danger-zone"><h2>データの消去</h2><p class="description">ライブラリ、ピア、フレンド、招待リンク、ミックス、設定、Spotify の接続情報をこのブラウザーから消去します。</p><button class="danger" disabled={pending} onClick={() => { if (confirm("ライブラリ・ピア・フレンド・招待リンク・ミックス・設定・Spotify の接続情報をすべて消去しますか？ この操作は元に戻せません。")) void send({ type: "clear-data" }, "すべてのデータを消去しました。"); }}>すべてのデータを消去</button></section>
   </div>;
 }

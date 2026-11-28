@@ -94,6 +94,32 @@ it("requests re-show for the selected site", async () => {
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "overlay-unhide", scope: "site", host: "first.example.test" });
 });
 
+it("can hide a normalized site from dashboard settings", async () => {
+  await mount();
+  const input = container.querySelector<HTMLInputElement>('input[placeholder="example.com"]')!;
+  await act(async () => {
+    input.value = "NEW.EXAMPLE.TEST";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("このサイトでは表示しない");
+  await act(async () => { await Promise.resolve(); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "overlay-hide", scope: "site", host: "new.example.test" });
+  expect(input.value).toBe("");
+});
+
+it("disables site hiding for invalid input and already hidden sites", async () => {
+  await mount();
+  const input = container.querySelector<HTMLInputElement>('input[placeholder="example.com"]')!;
+  for (const value of ["", "https://new.example.test/path", "first.example.test"]) {
+    await act(async () => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(button("このサイトでは表示しない").disabled).toBe(true);
+  }
+  expect(sendMessage.mock.calls.some(([message]) => message.type === "overlay-hide")).toBe(false);
+});
+
 it("removes a restored site from the list when storage changes", async () => {
   await mount();
   await replaceSites(["second.example.test"]);
@@ -113,6 +139,41 @@ it("preserves an unsaved basic setting when the hidden site list changes", async
   const request = sendMessage.mock.calls.map(([message]) => message).find(message => message.type === "settings-update");
   expect(request.settings.displayName).toBe("編集中の名前");
   expect(request.settings).not.toHaveProperty("overlayHiddenSites");
+});
+
+it.each([
+  ["shareByDefault", "新しく追加する曲を匿名で共有する"],
+  ["autoImport", "聴いた曲を自動で取り込む"],
+  ["overlayEnabled", "ミニプレーヤーを表示する"],
+] as const)("immediately saves the %s toggle without submitting stale settings", async (key, label) => {
+  await mount();
+  const input = [...container.querySelectorAll("label")].find(node => node.textContent?.includes(label))!.querySelector<HTMLInputElement>("input")!;
+  await act(async () => { input.click(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { [key]: false } });
+  expect(input.checked).toBe(false);
+});
+
+it("reflects popup preference changes while preserving an unsaved name and excluding quick settings from form saves", async () => {
+  await mount();
+  const name = container.querySelector<HTMLInputElement>('input[maxlength="80"]')!;
+  await act(async () => {
+    name.value = "編集中の名前";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  data.settings = { ...data.settings!, shareByDefault: false, autoImport: false, overlayEnabled: false, inPagePlayback: "on", aiTaggingEnabled: false };
+  await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
+  await act(async () => { await Promise.resolve(); });
+  expect(name.value).toBe("編集中の名前");
+  for (const label of ["新しく追加する曲を匿名で共有する", "聴いた曲を自動で取り込む", "ミニプレーヤーを表示する"]) {
+    const input = [...container.querySelectorAll("label")].find(node => node.textContent?.includes(label))!.querySelector<HTMLInputElement>("input")!;
+    expect(input.checked).toBe(false);
+  }
+  expect(container.querySelector<HTMLInputElement>("#in-page-playback")!.checked).toBe(true);
+  await click("設定を保存");
+  expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "settings-update", settings: {
+    displayName: "編集中の名前", spotifyClientId: "", openPlayerInForeground: true,
+  } });
 });
 
 it("opens settings and focuses the global overlay checkbox from its route", async () => {

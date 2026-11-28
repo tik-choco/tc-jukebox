@@ -91,3 +91,17 @@ it("needs no additional origin permission for loopback HTTP", async () => {
   expect(await requestAiOrigin(MISTL_BASE_URL)).toBe(true);
   expect(request).not.toHaveBeenCalled();
 });
+
+it("saves the tagging switch independently of connection details and follows popup changes", async () => {
+  const settings = { ...defaultAiSettings, mode: "room" as const, roomId: "dummy-room" };
+  await act(async () => { render(h(AiSettingsPanel, { settings, taggingEnabled: true, status: undefined, pending: false, send }), container); });
+  const toggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  await act(async () => { toggle.click(); });
+  expect(send).toHaveBeenCalledWith({ type: "settings-update", settings: { aiTaggingEnabled: false } });
+  expect(toggle.checked).toBe(false);
+  expect(button("今すぐタグ付け").disabled).toBe(true);
+  await act(async () => { render(h(AiSettingsPanel, { settings, taggingEnabled: false, status: undefined, pending: false, send }), container); });
+  await act(async () => { render(h(AiSettingsPanel, { settings, taggingEnabled: true, status: undefined, pending: false, send }), container); });
+  expect(toggle.checked).toBe(true);
+  expect(button("今すぐタグ付け").disabled).toBe(false);
+});

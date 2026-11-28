@@ -7,6 +7,7 @@ import type { LocalData } from "../shared/storage";
 type Command<T = DashboardRequest> = T extends DashboardRequest ? Omit<T, "target"> : never;
 type Props = {
   settings?: AiSettings;
+  taggingEnabled?: boolean;
   status: LocalData["aiStatus"];
   pending: boolean;
   send: (message: Command, success?: string) => Promise<boolean>;
@@ -26,13 +27,15 @@ function modelList(reply: unknown): string[] | undefined {
   return [...new Set(result.models.filter((model): model is string => typeof model === "string" && model.length > 0 && model.length <= 200))].slice(0, 1000);
 }
 
-export function AiSettingsPanel({ settings, status, pending, send }: Props) {
+export function AiSettingsPanel({ settings, taggingEnabled = true, status, pending, send }: Props) {
   const [draft, setDraft] = useState<AiSettings>({ ...defaultAiSettings, ...settings });
+  const [enabled, setEnabled] = useState(taggingEnabled);
   const [models, setModels] = useState<string[]>([]);
   const [mistlModels, setMistlModels] = useState<string[]>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => setDraft({ ...defaultAiSettings, ...settings }), [settings?.mode, settings?.roomId, settings?.baseUrl, settings?.model, settings?.apiKey]);
+  useEffect(() => setEnabled(taggingEnabled), [taggingEnabled]);
   useEffect(() => {
     let active = true;
     void chrome.runtime.sendMessage({ target: "background", type: "ai-probe-mistl" }).then(reply => {
@@ -84,6 +87,11 @@ export function AiSettingsPanel({ settings, status, pending, send }: Props) {
   return <section class="panel settings-panel ai-settings">
     <h2>AI (任意)</h2>
     <p class="description">曲名・アーティスト名・既存タグが、選んだ AI (ルームの提供者または指定 API) に送られます。AI を使わずにすべての基本機能を利用できます。</p>
+    {settings && settings.mode !== "none" && <label class="check"><input type="checkbox" checked={enabled} disabled={disabled} onChange={event => {
+      const value = event.currentTarget.checked;
+      event.currentTarget.checked = enabled;
+      void send({ type: "settings-update", settings: { aiTaggingEnabled: value } }).then(saved => { if (saved) setEnabled(value); });
+    }} />AI タグ付け</label>}
     <label>接続方式<select value={draft.mode} disabled={disabled} onChange={event => {
       const mode = event.currentTarget.value as AiSettings["mode"];
       setDraft(previous => ({ ...previous, mode, model: "" }));
@@ -106,7 +114,7 @@ export function AiSettingsPanel({ settings, status, pending, send }: Props) {
       <button type="button" disabled={disabled} onClick={() => void loadModels()}>モデル一覧を取得</button>
       <label>モデル<select value={draft.model} disabled={disabled} onChange={event => set("model", event.currentTarget.value)}><option value="">モデルを選択</option>{selectableModels.map(model => <option key={model} value={model}>{model}</option>)}</select></label>
     </>}
-    <div class="actions"><button type="button" class="primary" disabled={disabled} onClick={() => void save()}>AI の設定を保存</button><button type="button" disabled={disabled || !settings || settings.mode === "none" || status?.running} onClick={() => void send({ type: "ai-tag-now" }, "タグ付けを開始しました。")}>今すぐタグ付け</button></div>
+    <div class="actions"><button type="button" class="primary" disabled={disabled} onClick={() => void save()}>AI の設定を保存</button><button type="button" disabled={disabled || !enabled || !settings || settings.mode === "none" || status?.running} onClick={() => void send({ type: "ai-tag-now" }, "タグ付けを開始しました。")}>今すぐタグ付け</button></div>
     <div role="status" aria-live="polite" class="description ai-status">
       <p>{settings?.mode === "room" ? `提供者 ${providers.length} 人${status?.roomStatus === "connecting" ? "・接続中…" : status?.roomStatus === "error" ? "・接続エラー" : ""}` : settings?.mode === "http" ? "API を使用" : "無効"}{status?.running ? "・タグ付け中…" : ""}</p>
       {status?.lastSuccessAt && <p>最後の成功 {new Date(status.lastSuccessAt).toLocaleString("ja-JP")}</p>}
