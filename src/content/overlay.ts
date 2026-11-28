@@ -1,5 +1,5 @@
 import { sanitizeArtwork } from "../core/protocol";
-import type { OverlayOutbound, OverlayState, PlayerView } from "../shared/messages";
+import type { OverlayOutbound, OverlayState, OverlayVisibilityRequest, OverlayVisibilityScope, PlayerView } from "../shared/messages";
 import { parseSpotifyUrl } from "../shared/spotify-embed";
 import type { OverlayUi } from "../shared/storage";
 
@@ -64,6 +64,14 @@ style.textContent = `
   .pill button { width: 32px; height: 32px; border-radius: 50%; background: #b7a3ff; color: #201735; flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
   .pill-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill .pill-close { width: 24px; height: 24px; background: transparent; color: inherit; font-size: 18px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+  .pill:hover .pill-close, .pill:focus-within .pill-close { opacity: 1; }
+  .close-menu, .close-toast { position: fixed; color: #f2f2f5; background: #24242b; border: 1px solid #484852; border-radius: 12px; box-shadow: 0 8px 32px #0003; font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  .close-menu { z-index: 2; width: min(250px, calc(100vw - 24px)); padding: 5px; }
+  .close-menu button { display: flex; justify-content: flex-start; width: 100%; padding: 10px; text-align: left; }
+  .close-toast { right: 16px; bottom: 16px; max-width: calc(100vw - 32px); padding: 8px 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
+  .close-toast button { color: #b7a3ff; flex-shrink: 0; }
+  @media (any-hover: none), (pointer: coarse) { .pill .pill-close { opacity: 1; } }
   .player.minimized { border-radius: 28px; }
   .minimized .header, .minimized .body, .minimized .footer { display: none; }
   .minimized .pill { display: flex; }
@@ -144,6 +152,15 @@ let hasShown = false;
 let displayedTrack = "";
 let displayedPlaying: boolean | undefined;
 let seekUntil = 0;
+let siteHidden = false;
+let tabHidden = false;
+let hiddenPage: string | undefined;
+let playerVisible = false;
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let menuTrigger: HTMLButtonElement | undefined;
+let pendingVisibility: OverlayVisibilityRequest | undefined;
+let undoHide: { scope: "tab" | OverlayVisibilityScope; host?: string; undoToken?: string } | undefined;
 
 function animateElement(node: HTMLElement | SVGElement, frames: Keyframe[], duration = motion.duration, delay = 0, easing = motion.easeOut): void {
   animations.get(node)?.cancel();
@@ -169,8 +186,15 @@ motionPreference.addEventListener("change", () => {
   if (dragging) paintDrag();
 });
 
-function send(message: object): void {
-  try { port?.postMessage(message); } catch { scheduleReconnect(); }
+function send(message: object): boolean {
+  try {
+    if (!port) return false;
+    port.postMessage(message);
+    return true;
+  } catch {
+    scheduleReconnect();
+    return false;
+  }
 }
 
 function command(cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number): void {
@@ -183,10 +207,14 @@ function command(cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: numb
 }
 
 const player = element("section", "player");
+player.hidden = true;
 player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
 const header = element("div", "header");
 header.append(icon("wave"), element("span", "", "TC Jukebox"), button("−", () => setMinimized(true)));
 header.lastElementChild?.setAttribute("aria-label", "最小化");
+const headerClose = button("閉じる", () => openCloseMenu(headerClose), undefined, "close");
+headerClose.textContent = "×";
+header.append(headerClose);
 const body = element("div", "body");
 const track = element("div", "track");
 const art = element("div", "art");
@@ -260,7 +288,10 @@ pill.setAttribute("aria-label", "ミニプレーヤーを展開");
 const pillToggle = button("再生", () => command("toggle"), "play");
 pillToggle.addEventListener("click", event => event.stopPropagation());
 const pillTitle = element("span", "pill-title");
-pill.append(pillToggle, pillTitle);
+const pillClose = button("閉じる", () => openCloseMenu(pillClose), undefined, "pill-close");
+pillClose.textContent = "×";
+pillClose.addEventListener("click", event => event.stopPropagation());
+pill.append(pillToggle, pillTitle, pillClose);
 pill.addEventListener("click", () => setMinimized(false));
 pill.addEventListener("keydown", event => {
   if (event.target !== pill || !ui) return;
@@ -281,8 +312,180 @@ player.append(header, body, footer, pill);
 const dragShield = element("div", "drag-shield");
 dragShield.hidden = true;
 dragShield.setAttribute("aria-hidden", "true");
-root.append(player, dragShield);
+const closeMenu = element("div", "close-menu");
+closeMenu.id = "close-menu";
+closeMenu.hidden = true;
+closeMenu.setAttribute("role", "menu");
+closeMenu.setAttribute("aria-label", "ミニプレーヤーを閉じる範囲");
+for (const [scope, label] of [["tab", "このタブで閉じる"], ["site", "このサイトでは表示しない"], ["all", "すべてのサイトで表示しない"]] as const) {
+  const choice = button(label, () => hideOverlay(scope));
+  choice.setAttribute("role", "menuitem");
+  closeMenu.append(choice);
+}
+for (const trigger of [headerClose, pillClose]) {
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-controls", closeMenu.id);
+  trigger.setAttribute("aria-expanded", "false");
+}
+const closeToast = element("div", "close-toast");
+closeToast.hidden = true;
+closeToast.setAttribute("role", "status");
+const toastText = element("span", "", "ミニプレーヤーを閉じました");
+const undoButton = button("元に戻す", undoOverlayHide);
+closeToast.append(toastText, undoButton);
+root.append(player, dragShield, closeMenu, closeToast);
 document.documentElement.append(host);
+
+function openCloseMenu(trigger: HTMLButtonElement): void {
+  if (pendingVisibility) return;
+  if (!closeMenu.hidden && menuTrigger === trigger) { closeCloseMenu(true); return; }
+  closeCloseMenu();
+  menuTrigger = trigger;
+  trigger.setAttribute("aria-expanded", "true");
+  closeMenu.hidden = false;
+  const bounds = trigger.getBoundingClientRect();
+  closeMenu.style.left = `${Math.max(12, Math.min(innerWidth - closeMenu.offsetWidth - 12, bounds.right - closeMenu.offsetWidth))}px`;
+  closeMenu.style.top = `${Math.max(12, Math.min(innerHeight - closeMenu.offsetHeight - 12, bounds.bottom + 6))}px`;
+  closeMenu.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  animateElement(closeMenu, [{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "translateY(0)" }], motion.fast);
+}
+
+function closeCloseMenu(restoreFocus = false): void {
+  closeMenu.hidden = true;
+  menuTrigger?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) menuTrigger?.focus({ preventScroll: true });
+  menuTrigger = undefined;
+}
+
+root.addEventListener("keydown", rawEvent => {
+  const event = rawEvent as KeyboardEvent;
+  if (closeMenu.hidden) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeCloseMenu(true);
+    return;
+  }
+  const items = [...closeMenu.querySelectorAll<HTMLButtonElement>("button")];
+  const index = items.indexOf(root.activeElement as HTMLButtonElement);
+  let next = index;
+  if (event.key === "ArrowDown") next = (index + 1) % items.length;
+  else if (event.key === "ArrowUp") next = (index + items.length - 1) % items.length;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = items.length - 1;
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+  items[next]?.focus();
+});
+root.addEventListener("pointerdown", event => {
+  const target = event.target as Node;
+  if (!closeMenu.contains(target) && !headerClose.contains(target) && !pillClose.contains(target)) closeCloseMenu();
+});
+closeMenu.addEventListener("focusout", event => {
+  if (!closeMenu.contains(event.relatedTarget as Node | null)) closeCloseMenu();
+});
+document.addEventListener("pointerdown", event => {
+  if (!event.composedPath().includes(host)) closeCloseMenu();
+});
+
+function hideOverlay(scope: "tab" | OverlayVisibilityScope): void {
+  if (pendingVisibility) return;
+  closeCloseMenu();
+  if (gesture) finishDrag();
+  if (scope === "tab") {
+    tabHidden = true;
+    hiddenPage = location.href;
+    showCloseToast({ scope });
+  } else {
+    requestVisibility({ type: "overlay-hide", scope });
+  }
+  render();
+}
+
+function showCloseToast(operation: NonNullable<typeof undoHide>): void {
+  if (toastTimer) clearTimeout(toastTimer);
+  undoHide = operation;
+  toastText.textContent = "ミニプレーヤーを閉じました";
+  undoButton.hidden = false;
+  undoButton.disabled = false;
+  closeToast.hidden = false;
+  host.style.setProperty("display", "block", "important");
+  animateElement(closeToast, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }], motion.fast);
+  toastTimer = setTimeout(dismissCloseToast, 4000);
+}
+
+function dismissCloseToast(): void {
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = undefined;
+  closeToast.hidden = true;
+  undoHide = undefined;
+  if (player.hidden) host.style.setProperty("display", "none", "important");
+}
+
+function undoOverlayHide(): void {
+  if (!undoHide || pendingVisibility) return;
+  if (undoHide.scope === "tab") {
+    tabHidden = false;
+    hiddenPage = undefined;
+    dismissCloseToast();
+    render();
+    return;
+  }
+  undoButton.disabled = true;
+  requestVisibility({ type: "overlay-unhide", scope: undoHide.scope, ...(undoHide.scope === "site" && undoHide.host ? { host: undoHide.host } : {}), ...(undoHide.undoToken ? { undoToken: undoHide.undoToken } : {}) });
+}
+
+function requestVisibility(message: OverlayVisibilityRequest): void {
+  pendingVisibility = message;
+  if (!send(message)) failVisibility();
+}
+
+function failVisibility(error = "ミニプレーヤーの表示設定を変更できませんでした。"): void {
+  if (!pendingVisibility) return;
+  const { type } = pendingVisibility;
+  pendingVisibility = undefined;
+  if (type === "overlay-hide") {
+    render();
+    showResult(error);
+  } else {
+    undoButton.disabled = false;
+    toastText.textContent = error;
+  }
+}
+
+function updateVisibility(visible: boolean): void {
+  if (visible === playerVisible) {
+    host.style.setProperty("display", visible || !player.hidden || !closeToast.hidden ? "block" : "none", "important");
+    return;
+  }
+  playerVisible = visible;
+  if (hideTimer) clearTimeout(hideTimer);
+  hideTimer = undefined;
+  if (visible) {
+    animations.get(player)?.cancel();
+    animations.delete(player);
+    player.hidden = false;
+    player.removeAttribute("inert");
+    host.style.setProperty("display", "block", "important");
+    hasShown = false;
+    return;
+  }
+  closeCloseMenu();
+  if (gesture) finishDrag();
+  player.setAttribute("inert", "");
+  animateElement(player, [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.94)" }]);
+  const finish = () => {
+    if (playerVisible) return;
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = undefined;
+    player.hidden = true;
+    if (closeToast.hidden) host.style.setProperty("display", "none", "important");
+  };
+  const animation = animations.get(player);
+  if (animation) animation.onfinish = () => { animations.delete(player); finish(); };
+  hideTimer = setTimeout(finish, motionPreference.matches ? 80 : motion.duration);
+}
 
 function currentPosition(): number {
   if (!state) return 0;
@@ -337,7 +540,7 @@ function setMinimized(minimized: boolean): void {
   flipPlayer(first, right, bottom);
   if (!minimized) {
     for (const content of [header, body, footer]) animateElement(content, [{ opacity: 0 }, { opacity: 1 }], 160, 60);
-    (header.lastElementChild as HTMLButtonElement).focus({ preventScroll: true });
+    header.querySelector<HTMLButtonElement>('[aria-label="最小化"]')?.focus({ preventScroll: true });
   } else pill.focus({ preventScroll: true });
   saveUi();
 }
@@ -391,10 +594,16 @@ function addPage(liked?: boolean): void {
 
 function render(): void {
   if (!state) return;
+  if (tabHidden && hiddenPage !== location.href) {
+    tabHidden = false;
+    hiddenPage = undefined;
+    dismissCloseToast();
+  }
   const first = player.getBoundingClientRect();
-  const wasVisible = host.style.display === "block";
-  host.style.setProperty("display", state.overlayEnabled ? "block" : "none", "important");
-  if (!state.overlayEnabled) return;
+  const wasVisible = playerVisible;
+  const visible = state.overlayEnabled && !siteHidden && !tabHidden && pendingVisibility?.type !== "overlay-hide";
+  updateVisibility(visible);
+  if (!visible) return;
   const current = state.current;
   const visiblePage = isPlayerTab ? undefined : page;
   preview = !!visiblePage && !state.playing;
@@ -597,7 +806,7 @@ function finishDrag(event?: PointerEvent): void {
 
 for (const handle of [header, pill]) {
   handle.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || gesture || !ui || (handle === header && (event.target as Element).closest("button"))) return;
+    if (event.button !== 0 || gesture || !ui || pillClose.contains(event.target as Node) || (handle === header && (event.target as Element).closest("button"))) return;
     if (animations.has(host)) {
       const visual = host.getBoundingClientRect();
       animations.get(host)?.cancel();
@@ -628,8 +837,15 @@ window.addEventListener("resize", () => {
 });
 document.addEventListener("yt-navigate-finish", render);
 window.addEventListener("popstate", render);
+window.addEventListener("pageshow", event => {
+  if (!event.persisted || !tabHidden) return;
+  tabHidden = false;
+  hiddenPage = undefined;
+  dismissCloseToast();
+  render();
+});
 // Content scripts have an isolated history object, so observe the shared URL for SPA navigation.
-if (location.hostname === "open.spotify.com") {
+{
   let previousUrl = location.href;
   setInterval(() => {
     if (location.href === previousUrl) return;
@@ -645,12 +861,30 @@ function validUi(value: unknown): value is OverlayUi {
 }
 
 function receive(message: OverlayOutbound): void {
+  if (message.type === "overlay-visibility-result") {
+    if (!pendingVisibility || message.request !== pendingVisibility.type || message.scope !== pendingVisibility.scope) return;
+    if (!message.ok) {
+      failVisibility(message.error);
+      return;
+    }
+    pendingVisibility = undefined;
+    const hidden = message.request === "overlay-hide";
+    if (message.changed || hidden) {
+      if (message.scope === "site") siteHidden = hidden;
+      else if (state) state = { ...state, overlayEnabled: !hidden };
+    }
+    if (hidden && message.changed) showCloseToast({ scope: message.scope, host: message.host, undoToken: message.undoToken });
+    else dismissCloseToast();
+    render();
+    return;
+  }
   if (message.type === "overlay-result") {
     showResult(message.ok ? "ライブラリを更新しました" : message.error);
     return;
   }
   if (message.type !== "state" || !message.state) return;
   state = message.state;
+  siteHidden = message.siteHidden || false;
   page = message.page;
   receivedAt = performance.now();
   isPlayerTab = message.isPlayerTab || false;
@@ -683,12 +917,15 @@ function connect(): void {
     port = connection;
     if (localUiPending) send({ type: "overlay-ui", overlayUi: { ...localUiPending } });
     connection.onMessage.addListener((message: OverlayOutbound) => {
+      if (port !== connection) return;
       reconnectDelay = 500;
       receive(message);
     });
     connection.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
-      if (port === connection) port = undefined;
+      if (port !== connection) return;
+      port = undefined;
+      failVisibility();
       scheduleReconnect();
     });
   } catch { scheduleReconnect(); }
@@ -711,7 +948,7 @@ function updateProgress(position: number): void {
 }
 
 function animate(): void {
-  if (state?.overlayEnabled && !document.hidden) {
+  if (playerVisible && state && !document.hidden) {
     const position = currentPosition();
     fill.classList.toggle("seeking", performance.now() < seekUntil || !state.playing);
     updateProgress(position);

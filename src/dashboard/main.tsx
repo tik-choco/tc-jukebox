@@ -12,20 +12,46 @@ import "./style.css";
 
 const defaults: LocalData = {
   library: [], peers: {}, recommendations: [],
-  settings: defaultSettings, player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline",
+  settings: defaultSettings, overlayVisibilityTokens: {}, player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline",
 };
 const tabs = ["ライブラリ", "おすすめ", "ピア", "好みマップ", "設定"] as const;
 type Tab = typeof tabs[number];
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
 type Command = WithoutTarget<DashboardRequest>;
+type OverlayFocus = { host?: string; request: number };
+
+function overlayFocusFromHash(): OverlayFocus | undefined {
+  const prefix = "#settings-overlay-site=";
+  let focus: OverlayFocus;
+  if (location.hash === "#settings-overlay") focus = { request: 0 };
+  else if (location.hash.startsWith(prefix)) {
+    try { focus = { host: decodeURIComponent(location.hash.slice(prefix.length)), request: 0 }; } catch { return; }
+  } else return;
+  history.replaceState(history.state, "", location.pathname + location.search);
+  return focus;
+}
 
 function App() {
   const [data, setData] = useState(defaults);
-  const [tab, setTab] = useState<Tab>("ライブラリ");
+  const [overlayFocus, setOverlayFocus] = useState(overlayFocusFromHash);
+  const [tab, setTab] = useState<Tab>(overlayFocus ? "設定" : "ライブラリ");
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(0);
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
+
+  useEffect(() => {
+    const focusSettings = (host?: string) => {
+      setOverlayFocus(previous => ({ host, request: (previous?.request ?? 0) + 1 }));
+      setTab("設定");
+    };
+    const hashChanged = () => {
+      const target = overlayFocusFromHash();
+      if (target) focusSettings(target.host);
+    };
+    window.addEventListener("hashchange", hashChanged);
+    return () => window.removeEventListener("hashchange", hashChanged);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -103,7 +129,7 @@ function App() {
       </>}
 
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
-      {tab === "設定" && <SettingsForm settings={data.settings} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} pending={pending > 0} send={send} />}
+      {tab === "設定" && <SettingsForm settings={data.settings} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} pending={pending > 0} send={send} />}
     </main>
   </div>;
 }
@@ -116,18 +142,47 @@ function TrackRow({ track, source, children }: { track: Track; source?: string; 
 
 function Empty({ children }: { children: preact.ComponentChildren }) { return <p class="empty panel">{children}</p>; }
 
-function SettingsForm({ settings, aiStatus, connected, pending, send }: { settings: Settings; aiStatus: LocalData["aiStatus"]; connected: boolean; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
+function SettingsForm({ settings, overlayFocus, aiStatus, connected, pending, send }: { settings: Settings; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
   const [draft, setDraft] = useState(settings);
   const [copyStatus, setCopyStatus] = useState("");
   useEffect(() => setDraft(settings), [settings.displayName, settings.shareByDefault, settings.autoImport, settings.overlayEnabled, settings.openPlayerInForeground, settings.spotifyClientId]);
+  const hiddenSites = settings.overlayHiddenSites;
+  const focusHost = overlayFocus?.host;
+  const focusGlobal = overlayFocus !== undefined && focusHost === undefined;
+  const focusSite = focusHost !== undefined && hiddenSites.includes(focusHost);
+  useEffect(() => {
+    if (!overlayFocus) return;
+    const target = document.querySelector(".settings-layout .overlay-highlight");
+    target?.scrollIntoView?.({ block: "center", behavior: "instant" });
+    target?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
+  }, [overlayFocus, focusSite]);
   const redirect = chrome.identity.getRedirectURL("spotify");
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setDraft(previous => ({ ...previous, [key]: value }));
   const save = () => {
-    const { ai: _ai, ...basicSettings } = draft;
+    const { ai: _ai, overlayHiddenSites: _hiddenSites, ...basicSettings } = draft;
     return send({ type: "settings-update", settings: basicSettings });
   };
   return <div class="settings-layout">
-    <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}><h2>基本設定</h2><label>表示名<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label><label class="check"><input type="checkbox" checked={draft.shareByDefault} onChange={event => set("shareByDefault", event.currentTarget.checked)} />新しく追加する曲を共有する</label><label class="check"><input type="checkbox" checked={draft.autoImport} onChange={event => set("autoImport", event.currentTarget.checked)} />聴いた曲を自動で取り込む (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画)</label><label class="check"><input type="checkbox" checked={draft.overlayEnabled} onChange={event => set("overlayEnabled", event.currentTarget.checked)} />ミニプレーヤーを表示する</label><label class="check"><input type="checkbox" checked={draft.openPlayerInForeground} onChange={event => set("openPlayerInForeground", event.currentTarget.checked)} />再生タブを前面で開く</label><button class="primary" disabled={pending}>設定を保存</button></form>
+    <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}><h2>基本設定</h2><label>表示名<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label><label class="check"><input type="checkbox" checked={draft.shareByDefault} onChange={event => set("shareByDefault", event.currentTarget.checked)} />新しく追加する曲を共有する</label><label class="check"><input type="checkbox" checked={draft.autoImport} onChange={event => set("autoImport", event.currentTarget.checked)} />聴いた曲を自動で取り込む (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画)</label>
+      <label id="overlay-enabled" class={`check overlay-setting${focusGlobal ? " overlay-highlight" : ""}`}>
+        <input type="checkbox" checked={draft.overlayEnabled} onChange={event => set("overlayEnabled", event.currentTarget.checked)} />
+        ミニプレーヤーを表示する
+      </label>
+      <label class="check"><input type="checkbox" checked={draft.openPlayerInForeground} onChange={event => set("openPlayerInForeground", event.currentTarget.checked)} />再生タブを前面で開く</label><button class="primary" disabled={pending}>設定を保存</button>
+    </form>
+    <section class="panel settings-panel" aria-labelledby="overlay-hidden-sites-heading">
+      <h2 id="overlay-hidden-sites-heading">表示しないサイト</h2>
+      {hiddenSites.length ? <ul class="overlay-hidden-sites">{hiddenSites.map((host, index) => {
+        const nameId = `overlay-hidden-site-name-${index}`;
+        return <li key={host} class={focusHost === host ? "overlay-highlight" : ""}>
+          <span id={nameId}>{host}</span>
+          <button disabled={pending} aria-describedby={nameId}
+            onClick={() => void send({ type: "overlay-unhide", scope: "site", host }, "表示しないサイト一覧から削除しました。")}>
+            再表示
+          </button>
+        </li>;
+      })}</ul> : <p class="description">表示しないサイトはありません。</p>}
+    </section>
     <details class="panel spotify-details"><summary>詳細: Spotify アカウント連携 (任意)</summary><div class="settings-panel"><p class="description">通常は不要。Spotify の再生履歴の上位曲をまとめて取り込みたい場合だけ</p><label>Spotify Client ID<input value={draft.spotifyClientId} onInput={event => set("spotifyClientId", event.currentTarget.value.trim())} autoComplete="off" spellcheck={false} /></label><label>リダイレクト URI<input readOnly value={redirect} onFocus={event => event.currentTarget.select()} /></label><div class="actions"><button onClick={() => { void navigator.clipboard.writeText(redirect).then(() => setCopyStatus("コピーしました。"), () => setCopyStatus("URI を選択してコピーしてください。")); }}>URI をコピー</button>{connected ? <button disabled={pending} onClick={() => void send({ type: "spotify-disconnect" }, "Spotify の接続を解除しました。")}>接続を解除</button> : <button class="primary" disabled={pending || !draft.spotifyClientId} onClick={async () => { if (await save()) await send({ type: "spotify-connect" }, "Spotify に接続しました。"); }}>保存して接続</button>}</div><p role="status" class="description">{copyStatus || (connected ? "接続済み" : "未接続")}</p>{connected && <button disabled={pending} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>}</div></details>
     <AiSettingsPanel settings={settings.ai} status={aiStatus} pending={pending} send={send} />
     <section class="panel settings-panel danger-zone"><h2>データの消去</h2><p class="description">ライブラリ、ピア、設定、Spotify の接続情報をこのブラウザーから消去します。</p><button class="danger" disabled={pending} onClick={() => { if (confirm("ライブラリ・ピア・設定・Spotify の接続情報をすべて消去しますか？ この操作は元に戻せません。")) void send({ type: "clear-data" }, "すべてのデータを消去しました。"); }}>すべてのデータを消去</button></section>

@@ -64,16 +64,19 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。受信は必ず `decodeWire()`
 
 ### overlay ⇄ background (Port 名 `"overlay"`)
 
-- bg → overlay は `{ type: "state", state: PlayerView, isPlayerTab?, overlayUi?, page? }` を接続直後と変化時に送る。`page` は接続元タブの音楽サイトの最新状態から作り、そのタブの overlay にだけ送る。
+- bg → overlay は `{ type: "state", state: PlayerView, siteHidden, isPlayerTab?, overlayUi?, page? }` を接続直後と変化時に送る。`siteHidden` は接続元タブのホスト名が `settings.overlayHiddenSites` に含まれるかを示す。`page` は接続元タブの音楽サイトの最新状態から作り、そのタブの overlay にだけ送る。
 - overlay → bg の再生操作は `{ type: "cmd", cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number }`。ダッシュボードを開く操作は `{ type: "open-dashboard" }`、YouTube 視聴ページの動画追加は `{ type: "add-current" }`。
 - `{ type: "add-page", liked?: boolean }` は、送信元タブの保持中の曲を手動追加する。`liked` を指定した場合は、その値をいいねの状態として適用する。`trackKeys` または Spotify ID が一致する既存曲へまとめ、新規曲の `source` はサイト名とする。追加後は通常のメタ情報補完と推薦再計算へ進む。手動操作は 30 秒の自動取り込みカウントから独立し、再生回数を増やさない。
 - `{ type: "add-page-url" }` は `sender.tab` で送信元を確認し、そのタブの最新 URL を `parseSpotifyUrl` で検証してから既存の公開 embed 取り込みを使う。HTTPS の `open.spotify.com` の曲・アルバム・プレイリスト URL と `/intl-xx/` 付き URL が対象で、最大 100 曲。
 - 追加操作の結果は `{ type: "overlay-result", ok: true }` または `{ type: "overlay-result", ok: false, error: string }` で返す。
+- `{ type: "overlay-hide", scope: "site" | "all" }` と `{ type: "overlay-unhide", scope: "site" | "all", host?: string }` はサイト単位または全体の表示を切り替える。background は `sender.tab.url` の HTTP(S) ホスト名を検証する。権限で URL が省略された場合はブラウザーが渡すトップフレームの `sender.url` を使う。`host` があれば送信元と一致することを確認する。保存後は各 overlay に状態を配信する。
+- 結果は `{ type: "overlay-visibility-result", request, scope, ok: true, changed, host?, undoToken? }` または `{ type: "overlay-visibility-result", request, scope, ok: false, error }` で返す。取り消し要求は同じ非表示操作の `undoToken` を送り、後続操作を巻き戻さない。タブ単位の非表示は content script のメモリに保持し、再読み込みやページ移動で解除する。操作したタブに 4 秒間の取り消しを表示する。表示設定の変更は再生を操作しない。
 
 ```ts
 interface OverlayState {
   type: "state";
   state: PlayerView;
+  siteHidden: boolean;
   isPlayerTab?: boolean;
   overlayUi?: OverlayUi;
   page?: {
@@ -126,8 +129,9 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 - off → bg: `"ai-providers"` {roomId, roomStatus, providers: {peerId, models}[]}。background は設定中のルームの情報だけを保存する。
 
 ### dashboard → background (`chrome.runtime.sendMessage`、`target: "background"`)
-`library-add` / `library-update` / `library-remove` / `play` {source, index | trackId} / `settings-update` / `spotify-connect` / `spotify-disconnect` / `spotify-import` / `enrich` / `clear-data`。
+`library-add` / `library-update` / `library-remove` / `play` {source, index | trackId} / `settings-update` / `overlay-unhide` {scope: "site", host} / `spotify-connect` / `spotify-disconnect` / `spotify-import` / `enrich` / `clear-data`。
 dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage.onChanged` で再描画する (書き込みは background だけ)。
+`action.onClicked` でタブの URL を取得でき、全体またはサイトが非表示なら、既存または新規ダッシュボードの URL フラグメントで設定の対象項目を強調する。
 `ai-tag-now` はタグ付けキューを起動する。`ai-probe-mistl` は設定を開くたびに 1 回だけ送信し、固定のループバック先でモデル一覧を確認する。`ai-models` {baseUrl, apiKey?} は選択した API の一覧を取得する。モデル取得の成功時は `{ ok: true, models }` を返す。
 
 ## 再生 (background/player.ts)
@@ -176,7 +180,8 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 | `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は音楽サイトからの手動追加・自動取り込み元 |
 | `peers` | `Record<string, PeerState>` (7 日で失効) |
 | `recommendations` | `Recommendation[]` |
-| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, openPlayerInForeground, spotifyClientId, ai }`。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
+| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, openPlayerInForeground, spotifyClientId, ai }`。`overlayHiddenSites` はホスト名の配列で、既定は空、重複なしで最大 200 件。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
+| `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
 | `player` | `{ queue: Track[], queueIndex, source }` |
 | `overlayUi` | `{ x, y, minimized }` |
 | `nodeId` | string (mistlib のノード ID、初回に crypto.randomUUID) |

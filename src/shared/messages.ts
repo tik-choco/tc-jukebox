@@ -5,6 +5,11 @@ import type { AiMessage, AiStatus } from "./ai-config";
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type PlaySource = "mix" | "library" | "recommendations";
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek";
+export type OverlayVisibilityScope = "site" | "all";
+
+export type OverlayVisibilityRequest =
+  | { type: "overlay-hide"; scope: OverlayVisibilityScope }
+  | { type: "overlay-unhide"; scope: OverlayVisibilityScope; host?: string; undoToken?: string };
 
 export interface PlayerView {
   current?: { track: Track; liked: boolean; likedBy: number };
@@ -26,6 +31,7 @@ export type OverlayInbound =
   | { type: "add-current" }
   | { type: "add-page"; liked?: boolean }
   | { type: "add-page-url" }
+  | OverlayVisibilityRequest
   | { type: "overlay-ui"; overlayUi: OverlayUi };
 
 export interface OverlayPage {
@@ -41,6 +47,7 @@ export interface OverlayPage {
 export interface OverlayState {
   type: "state";
   state: PlayerView;
+  siteHidden: boolean;
   isPlayerTab?: boolean;
   overlayUi?: OverlayUi;
   page?: OverlayPage;
@@ -48,7 +55,13 @@ export interface OverlayState {
 
 export type DashboardResult = { ok: true } | { ok: false; error: string };
 export type AiModelsResult = { ok: true; models: string[] } | Extract<DashboardResult, { ok: false }>;
-export type OverlayOutbound = OverlayState | ({ type: "overlay-result" } & DashboardResult);
+export type OverlayVisibilityResult = {
+  type: "overlay-visibility-result";
+  request: OverlayVisibilityRequest["type"];
+  scope: OverlayVisibilityScope;
+} & ({ ok: true; changed: boolean; host?: string; undoToken?: string } | Extract<DashboardResult, { ok: false }>);
+
+export type OverlayOutbound = OverlayState | OverlayVisibilityResult | ({ type: "overlay-result" } & DashboardResult);
 
 export interface VideoMetadata {
   title: string;
@@ -147,6 +160,7 @@ export type DashboardRequest = { target: "background" } & (
   | { type: "enrich"; trackId: string }
   | { type: "play"; source: PlaySource; index?: number; trackId?: string }
   | { type: "settings-update"; settings: Partial<Settings> }
+  | { type: "overlay-unhide"; scope: "site"; host: string }
   | { type: "ai-probe-mistl" }
   | { type: "ai-models"; baseUrl: string; apiKey?: string }
   | { type: "ai-tag-now" }

@@ -18,6 +18,7 @@ const page: NonNullable<OverlayState["page"]> = {
 describe("ミニプレーヤーの音楽サイト表示", () => {
   let root: ShadowRoot;
   let receive: (message: OverlayOutbound) => void;
+  let disconnect: () => void;
   const postMessage = vi.fn();
   let windowListeners: [string, EventListenerOrEventListenerObject][];
   let documentListeners: [string, EventListenerOrEventListenerObject][];
@@ -75,7 +76,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
       runtime: { id: "dummy-extension", connect: vi.fn(() => ({
         postMessage,
         onMessage: { addListener: (listener: typeof receive) => { receive = listener; } },
-        onDisconnect: { addListener: vi.fn() },
+        onDisconnect: { addListener: (listener: () => void) => { disconnect = listener; } },
       })) },
       storage: { local: { get: vi.fn(async () => ({})) }, onChanged: { addListener: vi.fn() } },
     });
@@ -100,7 +101,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   }
 
   function update(state: Partial<PlayerView> = {}, pageState: OverlayState["page"] | null = page, extra: Partial<OverlayState> = {}): void {
-    receive({ type: "state", state: { ...baseState, ...state }, page: pageState ?? undefined, ...extra });
+    receive({ type: "state", state: { ...baseState, ...state }, siteHidden: false, page: pageState ?? undefined, ...extra });
   }
 
   function node<T extends Element = HTMLElement>(selector: string): T {
@@ -125,6 +126,216 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   function savedUi(): { x: number; y: number; minimized: boolean } | undefined {
     return postMessage.mock.calls.map(([message]) => message).filter(message => message.type === "overlay-ui").at(-1)?.overlayUi;
   }
+
+  function menuChoice(label: string): HTMLButtonElement {
+    const choice = [...node('[role="menu"]').querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label);
+    expect(choice, label).toBeDefined();
+    return choice!;
+  }
+
+  function finishAnimations(): void {
+    for (const animation of animateElement.mock.results.map(call => call.value)) animation?.onfinish?.();
+  }
+
+  function undoButton(): HTMLButtonElement {
+    const undo = [...root.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "元に戻す");
+    expect(undo).toBeDefined();
+    return undo!;
+  }
+
+  it("ヘッダーの閉じるボタンで3択メニューを開く", async () => {
+    await mount();
+    update();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    expect(node<HTMLElement>('[role="menu"]').hidden).toBe(false);
+    expect([...node('[role="menu"]').querySelectorAll("button")].map(button => button.textContent)).toEqual([
+      "このタブで閉じる", "このサイトでは表示しない", "すべてのサイトで表示しない",
+    ]);
+  });
+
+  it("Escでメニューを閉じ、閉じるボタンにフォーカスを戻す", async () => {
+    await mount();
+    update();
+    const close = node<HTMLButtonElement>('.header button[aria-label="閉じる"]');
+    close.click();
+    menuChoice("このタブで閉じる").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
+    expect(node<HTMLElement>('[role="menu"]').hidden).toBe(true);
+    expect(root.activeElement).toBe(close);
+  });
+
+  it("メニュー外のクリックでメニューを閉じる", async () => {
+    await mount();
+    update();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    expect(node<HTMLElement>('[role="menu"]').hidden).toBe(true);
+  });
+
+  it("矢印とHome・Endでメニュー項目のフォーカスを移動する", async () => {
+    await mount();
+    update();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    const first = menuChoice("このタブで閉じる");
+    const last = menuChoice("すべてのサイトで表示しない");
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    expect(root.activeElement).toBe(menuChoice("このサイトでは表示しない"));
+    root.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    expect(root.activeElement).toBe(last);
+    last.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    expect(root.activeElement).toBe(first);
+  });
+
+  it("このタブだけ閉じると保存や再生コマンドを送らず、状態更新後も非表示を保つ", async () => {
+    await mount();
+    update({ current, playing: true });
+    postMessage.mockClear();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice("このタブで閉じる").click();
+    finishAnimations();
+    expect(node<HTMLElement>(".player").hidden).toBe(true);
+    expect(postMessage).not.toHaveBeenCalled();
+    update({ current, playing: true });
+    expect(node<HTMLElement>(".player").hidden).toBe(true);
+  });
+
+  it("このタブの非表示をトーストから取り消す", async () => {
+    await mount();
+    update();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice("このタブで閉じる").click();
+    finishAnimations();
+    expect(undoButton().parentElement?.textContent).toContain("ミニプレーヤーを閉じました");
+    undoButton().click();
+    expect(node<HTMLElement>(".player").hidden).toBe(false);
+  });
+
+  it("閉じたトーストは4秒後に消える", async () => {
+    await mount();
+    update();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice("このタブで閉じる").click();
+    const toast = undoButton().parentElement!;
+    expect(toast.hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(toast.hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(toast.hidden).toBe(true);
+  });
+
+  it.each([
+    ["site", "このサイトでは表示しない"], ["all", "すべてのサイトで表示しない"],
+  ] as const)("%sの非表示を依頼し、保存成功後に取り消しを依頼する", async (scope, label) => {
+    await mount();
+    update({ current, playing: true });
+    postMessage.mockClear();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice(label).click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-hide", scope });
+    receive({ type: "overlay-visibility-result", request: "overlay-hide", scope, ok: true, host: "open.spotify.com", changed: true, undoToken: "dummy-undo-token" });
+    update({ current, playing: true, overlayEnabled: scope !== "all" }, page, { siteHidden: scope === "site" });
+    finishAnimations();
+    expect(node<HTMLElement>(".player").hidden).toBe(true);
+    undoButton().click();
+    // 取り消し要求には、非表示の成功応答で受け取った操作トークンをそのまま付ける (古いトーストが新しい非表示を解除しないため)
+    expect(postMessage).toHaveBeenLastCalledWith(scope === "site"
+      ? { type: "overlay-unhide", scope, host: "open.spotify.com", undoToken: "dummy-undo-token" }
+      : { type: "overlay-unhide", scope, undoToken: "dummy-undo-token" });
+    expect(postMessage.mock.calls.some(([message]) => message.type === "cmd")).toBe(false);
+    receive({ type: "overlay-visibility-result", request: "overlay-unhide", scope, ok: true, host: "open.spotify.com", changed: true });
+    update({ current, playing: true }, page, { siteHidden: false });
+    expect(node<HTMLElement>(".player").hidden).toBe(false);
+  });
+
+  it("非表示の保存に失敗したときはプレーヤーを再表示する", async () => {
+    await mount();
+    update();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice("このサイトでは表示しない").click();
+    finishAnimations();
+    receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "site", ok: false, error: "ダミーの保存エラー" });
+    expect(node<HTMLElement>(".player").hidden).toBe(false);
+    expect(root.textContent).toContain("ダミーの保存エラー");
+  });
+
+  it("非表示の応答前に切断されても再接続後にやり直せる", async () => {
+    await mount();
+    update();
+    const close = node<HTMLButtonElement>('.header button[aria-label="閉じる"]');
+    close.click();
+    menuChoice("このサイトでは表示しない").click();
+    expect(node(".player").hasAttribute("inert")).toBe(true);
+    disconnect();
+    expect(node(".player").hasAttribute("inert")).toBe(false);
+    vi.advanceTimersByTime(500);
+    postMessage.mockClear();
+    close.click();
+    menuChoice("このサイトでは表示しない").click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-hide", scope: "site" });
+  });
+
+  it("ブラウザーのキャッシュからページが復元されたときはタブの非表示を解除する", async () => {
+    await mount();
+    update();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice("このタブで閉じる").click();
+    finishAnimations();
+    expect(node<HTMLElement>(".player").hidden).toBe(true);
+    const pageShow = new Event("pageshow");
+    Object.defineProperty(pageShow, "persisted", { value: true });
+    window.dispatchEvent(pageShow);
+    expect(node<HTMLElement>(".player").hidden).toBe(false);
+    expect(node<HTMLElement>(".close-toast").hidden).toBe(true);
+  });
+
+  it("このタブの非表示は別ページへの移動で解除される", async () => {
+    await mount("https://open.spotify.com/search");
+    update();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice("このタブで閉じる").click();
+    finishAnimations();
+    history.pushState({}, "", "/collection");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(node<HTMLElement>(".player").hidden).toBe(false);
+  });
+
+  it("サイトが非表示の状態では表示せず、解除の状態で再表示する", async () => {
+    await mount();
+    update({}, page, { siteHidden: true });
+    expect(node<HTMLElement>(".player").hidden).toBe(true);
+    update({}, page, { siteHidden: false });
+    expect(node<HTMLElement>(".player").hidden).toBe(false);
+  });
+
+  it("ピルの閉じるボタンでは4px以上動かしてもドラッグや展開を始めない", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
+    const close = node<HTMLButtonElement>('.pill button[aria-label="閉じる"]');
+    const pill = node<HTMLElement>(".pill");
+    pill.setPointerCapture = vi.fn();
+    pointer(close, "pointerdown", 110, 130);
+    pointer(close, "pointermove", 140, 160);
+    pointer(close, "pointerup", 140, 160);
+    close.click();
+    expect(pill.setPointerCapture).not.toHaveBeenCalled();
+    expect(savedUi()).toBeUndefined();
+    expect(node(".player").classList.contains("minimized")).toBe(true);
+    expect(node<HTMLElement>('[role="menu"]').hidden).toBe(false);
+  });
+
+  it.each([false, true])("閉じるアニメーションがreduced-motion=%sに従う", async reduced => {
+    reducedMotion = reduced;
+    await mount();
+    update();
+    animateElement.mockClear();
+    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
+    menuChoice("このタブで閉じる").click();
+    const playerAnimations = animateElement.mock.calls.filter((_, index) => animateElement.mock.contexts[index] === node(".player"));
+    expect(playerAnimations.length).toBeGreaterThan(0);
+    const frames = playerAnimations.at(-1)![0] as Keyframe[];
+    expect(frames.at(-1)?.opacity).toBe(0);
+    if (reduced) expect(frames.every(frame => frame.transform === undefined)).toBe(true);
+    else expect(frames.at(-1)?.transform).toContain("scale(");
+  });
 
   it("閉じたShadow DOMにページ曲をプレビューし、追加といいねを送信する", async () => {
     await mount();
@@ -266,6 +477,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node<HTMLElement>(".page-add").hidden).toBe(true);
     expect(node<HTMLElement>(".empty").hidden).toBe(false);
     update({ overlayEnabled: false });
+    finishAnimations();
     expect((document.querySelector("tc-jukebox-player") as HTMLElement).style.display).toBe("none");
   });
 

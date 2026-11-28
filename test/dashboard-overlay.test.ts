@@ -1,0 +1,127 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { defaultSettings } from "../src/shared/storage";
+import type { LocalData } from "../src/shared/storage";
+
+let container: HTMLDivElement;
+let data: Partial<LocalData>;
+let act: typeof import("preact/test-utils")["act"];
+let render: typeof import("preact")["render"];
+let storageChanged: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
+const sendMessage = vi.fn();
+
+beforeEach(async () => {
+  vi.resetModules();
+  ({ act } = await import("preact/test-utils"));
+  ({ render } = await import("preact"));
+  location.href = "http://localhost/dashboard.html";
+  container = document.createElement("div");
+  container.id = "app";
+  document.body.append(container);
+  data = { settings: { ...defaultSettings, overlayHiddenSites: ["first.example.test", "second.example.test"] } };
+  sendMessage.mockReset().mockResolvedValue({ ok: true, models: [] });
+  vi.stubGlobal("chrome", {
+    runtime: { id: "dummy-extension", sendMessage },
+    identity: { getRedirectURL: () => "https://dummy-extension.example.test/spotify" },
+    storage: {
+      local: { get: async () => structuredClone(data) },
+      onChanged: {
+        addListener: (listener: typeof storageChanged) => { storageChanged = listener; },
+        removeListener: vi.fn(),
+      },
+    },
+  });
+  vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  render(null, container);
+  container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function mount(hash = "#settings-overlay"): Promise<void> {
+  history.replaceState(null, "", `/dashboard.html${hash}`);
+  await act(async () => { await import("../src/dashboard/main"); });
+  await act(async () => { await Promise.resolve(); });
+}
+
+function button(text: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find(node => node.textContent === text);
+  if (!found) throw new Error(`Button missing ${text}`);
+  return found;
+}
+
+async function click(text: string): Promise<void> {
+  await act(async () => { button(text).click(); });
+}
+
+async function replaceSites(hosts: string[]): Promise<void> {
+  data.settings = { ...data.settings!, overlayHiddenSites: hosts };
+  await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
+}
+
+it("lists each hidden site with a re-show button", async () => {
+  await mount();
+  const sites = [...container.querySelectorAll(".overlay-hidden-sites li")];
+  expect(sites.map(site => site.querySelector("span")?.textContent)).toEqual(["first.example.test", "second.example.test"]);
+  expect(sites.every(site => site.querySelector("button")?.textContent === "再表示")).toBe(true);
+});
+
+it("requests re-show for the selected site", async () => {
+  await mount();
+  await click("再表示");
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "overlay-unhide", scope: "site", host: "first.example.test" });
+});
+
+it("removes a restored site from the list when storage changes", async () => {
+  await mount();
+  await replaceSites(["second.example.test"]);
+  expect([...container.querySelectorAll(".overlay-hidden-sites span")].map(node => node.textContent)).toEqual(["second.example.test"]);
+});
+
+it("preserves an unsaved basic setting when the hidden site list changes", async () => {
+  await mount();
+  const input = container.querySelector<HTMLInputElement>('input[maxlength="80"]')!;
+  await act(async () => {
+    input.value = "編集中の名前";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await replaceSites([]);
+  expect(input.value).toBe("編集中の名前");
+  await click("設定を保存");
+  const request = sendMessage.mock.calls.map(([message]) => message).find(message => message.type === "settings-update");
+  expect(request.settings.displayName).toBe("編集中の名前");
+  expect(request.settings).not.toHaveProperty("overlayHiddenSites");
+});
+
+it("opens settings and focuses the global overlay checkbox from its route", async () => {
+  await mount();
+  expect(container.querySelector("h1")?.textContent).toBe("設定");
+  const setting = container.querySelector("#overlay-enabled")!;
+  expect(setting.classList.contains("overlay-highlight")).toBe(true);
+  expect(document.activeElement).toBe(setting.querySelector("input"));
+});
+
+it("opens settings and focuses the matching hidden site's re-show button", async () => {
+  await mount("#settings-overlay-site=second.example.test");
+  const row = container.querySelector(".overlay-hidden-sites .overlay-highlight")!;
+  expect(row.querySelector("span")?.textContent).toBe("second.example.test");
+  expect(document.activeElement).toBe(row.querySelector("button"));
+});
+
+it("returns an existing dashboard to the same settings route after navigation", async () => {
+  await mount("#settings-overlay-site=first.example.test");
+  expect(location.hash).toBe("");
+  await click("ライブラリ");
+  expect(container.querySelector("h1")?.textContent).toBe("ライブラリ");
+  await act(async () => {
+    location.hash = "#settings-overlay-site=first.example.test";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(container.querySelector("h1")?.textContent).toBe("設定");
+  const row = container.querySelector(".overlay-hidden-sites .overlay-highlight");
+  expect(row?.querySelector("span")?.textContent).toBe("first.example.test");
+  expect(document.activeElement).toBe(row?.querySelector("button"));
+});

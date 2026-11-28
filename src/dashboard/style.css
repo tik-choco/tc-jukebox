@@ -68,6 +68,12 @@ main { width: 100%; max-width: 1340px; padding: 38px 48px 80px; }
 .settings-panel > label { width: 100%; }
 .settings-panel .check { display: flex; align-items: center; font-size: 14px; gap: 11px; }
 .check input { width: 17px; height: 17px; margin: 0; accent-color: #b7a3ff; }
+.overlay-setting, .overlay-hidden-sites li { border-radius: 8px; scroll-margin-block: 24px; }
+.overlay-highlight { outline: 2px solid #b7a3ff; outline-offset: 6px; background: #b7a3ff16; }
+.overlay-hidden-sites { list-style: none; display: grid; gap: 16px; width: 100%; padding: 0; margin: 0; }
+.overlay-hidden-sites li { display: flex; align-items: center; gap: 16px; }
+.overlay-hidden-sites span { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.overlay-hidden-sites button { flex-shrink: 0; }
 .spotify-details > summary { cursor: pointer; padding: 24px 26px; font-size: 14px; color: #c5c3cf; }
 .spotify-details[open] > summary { padding-bottom: 0; }
 .danger-zone { border-color: #5b353d; }

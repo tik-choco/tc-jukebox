@@ -7,6 +7,7 @@ export interface Settings {
   displayName: string;
   shareByDefault: boolean;
   overlayEnabled: boolean;
+  overlayHiddenSites: string[];
   openPlayerInForeground: boolean;
   autoImport: boolean;
   spotifyClientId: string;
@@ -37,6 +38,7 @@ export interface LocalData {
   peers: Record<string, PeerState>;
   recommendations: Recommendation[];
   settings: Settings;
+  overlayVisibilityTokens: Record<string, string>;
   player: PlayerState;
   overlayUi?: OverlayUi;
   nodeId?: string;
@@ -53,6 +55,7 @@ export const defaultSettings: Settings = {
   displayName: "名無しのリスナー",
   shareByDefault: false,
   overlayEnabled: true,
+  overlayHiddenSites: [],
   openPlayerInForeground: true,
   autoImport: true,
   spotifyClientId: "",
@@ -60,6 +63,36 @@ export const defaultSettings: Settings = {
 };
 
 export const defaultPlayer: PlayerState = { queue: [], queueIndex: -1, source: "mix" };
+
+export const MAX_OVERLAY_HIDDEN_SITES = 200;
+
+const hostnamePattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i;
+
+export function overlaySiteFromUrl(value: string | undefined): string | undefined {
+  if (!value || !URL.canParse(value)) return;
+  const url = new URL(value);
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return;
+  const host = url.hostname.replace(/\.+$/, "");
+  if (host.startsWith("[") || (host.length <= 253 && hostnamePattern.test(host))) return host;
+}
+
+export function normalizeOverlaySite(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value || /[\s/?#@]/.test(value)) return;
+  const url = `https://${value}/`;
+  return URL.canParse(url) ? overlaySiteFromUrl(url) : undefined;
+}
+
+function readOverlayHiddenSites(value: unknown): string[] {
+  const sites = new Set<string>();
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const host = normalizeOverlaySite(item);
+      if (host) sites.add(host);
+      if (sites.size >= MAX_OVERLAY_HIDDEN_SITES) break;
+    }
+  }
+  return [...sites];
+}
 
 export async function readLocal(): Promise<LocalData> {
   const stored = await chrome.storage.local.get<Partial<LocalData>>();
@@ -73,7 +106,8 @@ export async function readLocal(): Promise<LocalData> {
     onlinePeerIds: [],
     network: "offline",
     ...stored,
-    settings: { ...defaultSettings, ...stored.settings, ai },
+    settings: { ...defaultSettings, ...stored.settings, overlayHiddenSites: readOverlayHiddenSites(stored.settings?.overlayHiddenSites), ai },
+    overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},
   };
 }
 

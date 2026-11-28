@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pkceChallenge } from "../src/shared/spotify";
 import { fetchYouTubeTrack, parseYouTubeUrl, youtubeThumbnail } from "../src/shared/youtube";
+import { normalizeOverlaySite, overlaySiteFromUrl } from "../src/shared/storage";
 
 const id = "dummyVid001";
 
@@ -47,4 +48,11 @@ it("computes the RFC 7636 S256 challenge", async () => {
 it("computes S256 for the additional supplied verifier", async () => {
   expect(await pkceChallenge("dBjftJeZ4CVP-mJ0kK4he8iqm4NYPw2NX6xV0VyD2CM"))
     .toBe("0n3XuM7JLplnRTXuaoF0Cr7Vil4bGdkhQp0z5IxSgOY");
+});
+
+it("normalizes overlay hostnames across case, ports, trailing dots, and IDN", () => {
+  expect(overlaySiteFromUrl("HTTPS://EXAMPLE.TEST.:8443/path")).toBe("example.test");
+  expect(normalizeOverlaySite("EXAMPLE.TEST.")).toBe("example.test");
+  expect(normalizeOverlaySite("münich.example.test.")).toBe("xn--mnich-kva.example.test");
+  expect(overlaySiteFromUrl("https://münich.example.test./")).toBe("xn--mnich-kva.example.test");
 });

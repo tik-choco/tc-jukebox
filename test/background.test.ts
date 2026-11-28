@@ -4,7 +4,7 @@ import { tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
-import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OverlayInbound, OverlayOutbound, YoutubeInbound } from "../src/shared/messages";
+import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, YoutubeInbound } from "../src/shared/messages";
 import { enrichKeyless, MetadataError } from "../src/shared/metadata";
 import { importTopTracks, refreshSpotify } from "../src/shared/spotify";
 import { defaultSettings } from "../src/shared/storage";
@@ -109,9 +109,9 @@ async function startBackground(
       (result) => resolve(result as NowPlayingResult),
     ));
   }
-  function overlayTab(id = 95, url = "https://open.spotify.com/", documentId?: string) {
+  function overlayTab(id = 95, url = "https://open.spotify.com/", documentId?: string, senderUrl?: string, frameId = 0) {
     const port = {
-      name: "overlay", sender: { id: "test", frameId: 0, tab: { id, url }, documentId },
+      name: "overlay", sender: { id: "test", frameId, tab: { id, url: url || undefined }, documentId, url: senderUrl },
       onMessage: event<[OverlayInbound]>(), onDisconnect: event(), postMessage: vi.fn<(message: OverlayOutbound) => void>(),
     };
     chrome.runtime.onConnect.emit(port);
@@ -123,6 +123,15 @@ async function startBackground(
         port.onMessage.emit(message);
         return vi.waitFor(() => {
           const response = port.postMessage.mock.calls.map(([reply]) => reply).find((reply) => reply.type === "overlay-result");
+          expect(response).toBeDefined();
+          return response;
+        });
+      },
+      visibility: async (message: OverlayVisibilityRequest) => {
+        port.postMessage.mockClear();
+        port.onMessage.emit(message);
+        return vi.waitFor(() => {
+          const response = port.postMessage.mock.calls.map(([reply]) => reply).find((reply) => reply.type === "overlay-visibility-result");
           expect(response).toBeDefined();
           return response;
         });
@@ -979,4 +988,165 @@ it("opens a new dashboard tab when none is open (other extension pages do not co
   chrome.action.onClicked.emit();
   await vi.waitFor(() => expect(tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html" }));
   expect(tabs.update).not.toHaveBeenCalled();
+});
+
+it("persists site hiding by hostname, broadcasts it only to matching tabs, and can undo it", async () => {
+  const { data, overlayTab, chrome } = await startBackground();
+  const source = overlayTab(1, "https://MUSIC.example.test:8443/listen");
+  const sameSite = overlayTab(2, "", "second-document", "http://music.example.test/other");
+  const otherSite = overlayTab(3, "https://other.music.example.test/");
+  expect(await source.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({
+    type: "overlay-visibility-result", request: "overlay-hide", scope: "site", ok: true, host: "music.example.test", changed: true,
+  });
+  expect(data.settings?.overlayHiddenSites).toEqual(["music.example.test"]);
+  await vi.waitFor(() => {
+    expect(source.latestState()).toMatchObject({ siteHidden: true, state: { overlayEnabled: true } });
+    expect(sameSite.latestState()).toMatchObject({ siteHidden: true });
+    expect(otherSite.latestState()).toMatchObject({ siteHidden: false });
+  });
+  chrome.storage.local.set.mockClear();
+  expect(await sameSite.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: true, changed: false });
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  expect(await source.visibility({ type: "overlay-unhide", scope: "site", host: "music.example.test" })).toMatchObject({
+    request: "overlay-unhide", ok: true, changed: true,
+  });
+  expect(data.settings?.overlayHiddenSites).toEqual([]);
+  await vi.waitFor(() => expect(sameSite.latestState()).toMatchObject({ siteHidden: false }));
+});
+
+it("restores a saved hidden site from the dashboard while leaving other sites hidden", async () => {
+  const { data, dashboard, overlayTab } = await startBackground({
+    settings: { ...defaultSettings, overlayHiddenSites: ["music.example.test", "other.example.test"] },
+  });
+  const hidden = overlayTab(1, "https://music.example.test/");
+  await vi.waitFor(() => expect(hidden.latestState()).toMatchObject({ siteHidden: true }));
+  expect(await dashboard({ type: "overlay-unhide", scope: "site", host: "music.example.test" })).toEqual({ ok: true });
+  expect(data.settings?.overlayHiddenSites).toEqual(["other.example.test"]);
+  await vi.waitFor(() => expect(hidden.latestState()).toMatchObject({ siteHidden: false }));
+});
+
+it("broadcasts hiding everywhere and undo while playback keeps running", async () => {
+  const { data, overlayTab, youtubeTab } = await startBackground({
+    settings: { ...defaultSettings, overlayHiddenSites: ["hidden.example.test"] },
+    player: { queue: [youtubeTrack], queueIndex: 0, source: "library" },
+  }, {}, { playerTabId: 7 });
+  const sendYoutube = youtubeTab(7);
+  const source = overlayTab(1, "", "http-document", "https://music.example.test/");
+  const other = overlayTab(2, "https://other.example.test/");
+  sendYoutube({
+    type: "yt-state", videoId: youtubeTrack.youtubeId!, currentTime: 4, duration: 120,
+    paused: false, ended: false, meta: { title: "Track", channel: "Artist", keywords: [] },
+  });
+  await vi.waitFor(() => expect(source.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: true } }));
+  expect(await source.visibility({ type: "overlay-hide", scope: "all" })).toMatchObject({ ok: true, changed: true });
+  expect(data.settings).toMatchObject({ overlayEnabled: false, overlayHiddenSites: ["hidden.example.test"] });
+  await vi.waitFor(() => {
+    expect(source.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: false } });
+    expect(other.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: false } });
+  });
+  expect(await source.visibility({ type: "overlay-unhide", scope: "all" })).toMatchObject({ ok: true, changed: true });
+  expect(data.settings).toMatchObject({ overlayEnabled: true, overlayHiddenSites: ["hidden.example.test"] });
+  await vi.waitFor(() => expect(other.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: true } }));
+});
+
+it.each([
+  ["", undefined],
+  ["bad-url", undefined],
+  ["file:///C:/example.html", undefined],
+  ["https://invalid..example.test/", undefined],
+  ["https://example.test@wrong.example.test/", undefined],
+  ["https://source.example.test/", "https://wrong.example.test/"],
+])("rejects hiding requested by an invalid sender (%s, %s)", async (url, senderUrl) => {
+  const { data, overlayTab } = await startBackground({ settings: defaultSettings });
+  const port = overlayTab(1, url, undefined, senderUrl);
+  for (const scope of ["site", "all"] as const) {
+    expect(await port.visibility({ type: "overlay-hide", scope })).toMatchObject({ ok: false });
+  }
+  expect(data.settings).toMatchObject({ overlayEnabled: true, overlayHiddenSites: [] });
+});
+
+it("rejects a valid port attempting to unhide another hostname", async () => {
+  const { data, overlayTab } = await startBackground({
+    settings: { ...defaultSettings, overlayHiddenSites: ["hidden.example.test"] },
+  });
+  const port = overlayTab(1, "https://other.example.test/");
+  expect(await port.visibility({ type: "overlay-unhide", scope: "site", host: "hidden.example.test" })).toMatchObject({ ok: false });
+  expect(data.settings?.overlayHiddenSites).toEqual(["hidden.example.test"]);
+});
+
+it.each(["site", "all"] as const)("a stale %s undo cannot reverse a newer hide operation", async (scope) => {
+  const { data, dashboard, overlayTab } = await startBackground();
+  const firstTab = overlayTab(1, "https://music.example.test/");
+  const secondTab = overlayTab(2, "https://music.example.test/");
+  const firstHide = await firstTab.visibility({ type: "overlay-hide", scope });
+  if (!firstHide || !firstHide.ok || !("undoToken" in firstHide) || !firstHide.undoToken) throw new Error("expected undo token");
+  const firstToken = firstHide.undoToken;
+
+  if (scope === "site") await dashboard({ type: "overlay-unhide", scope: "site", host: "music.example.test" });
+  else await dashboard({ type: "settings-update", settings: { overlayEnabled: true } });
+  const secondHide = await secondTab.visibility({ type: "overlay-hide", scope });
+  if (!secondHide || !secondHide.ok || !("undoToken" in secondHide) || !secondHide.undoToken) throw new Error("expected replacement undo token");
+  const secondToken = secondHide.undoToken;
+  expect(secondToken).not.toBe(firstToken);
+
+  const staleUndo = await firstTab.visibility({
+    type: "overlay-unhide", scope, ...(scope === "site" ? { host: "music.example.test" } : {}), undoToken: firstToken,
+  });
+  expect(staleUndo).toMatchObject({ ok: true, changed: false });
+  if (scope === "site") expect(data.settings?.overlayHiddenSites).toContain("music.example.test");
+  else expect(data.settings?.overlayEnabled).toBe(false);
+  expect(await secondTab.visibility({
+    type: "overlay-unhide", scope, ...(scope === "site" ? { host: "music.example.test" } : {}), undoToken: secondToken,
+  })).toMatchObject({ ok: true, changed: true });
+});
+
+it("rejects iframe overlay ports even when their URL matches the tab", async () => {
+  const { data, overlayTab } = await startBackground({ settings: defaultSettings });
+  const iframe = overlayTab(1, "https://music.example.test/", undefined, "https://music.example.test/frame", 4);
+  iframe.onMessage.emit({ type: "overlay-hide", scope: "site" });
+  await Promise.resolve();
+  expect(data.settings?.overlayHiddenSites).toEqual([]);
+  expect(data.settings?.overlayEnabled).toBe(true);
+  expect(iframe.postMessage).not.toHaveBeenCalled();
+});
+
+it("caps hidden hostnames at 200 and allows another one after restoring a saved site", async () => {
+  const sites = Array.from({ length: 200 }, (_, index) => `site-${index}.example.test`);
+  const { data, dashboard, overlayTab } = await startBackground({
+    settings: { ...defaultSettings, overlayHiddenSites: sites.slice(0, -1) },
+  });
+  const last = overlayTab(1, `https://${sites[199]}/`);
+  const extra = overlayTab(2, "https://extra.example.test/");
+  expect(await last.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: true, changed: true });
+  expect(await extra.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: false, error: expect.stringContaining("200") });
+  expect(await last.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: true, changed: false });
+  expect(data.settings?.overlayHiddenSites).toEqual(sites);
+  expect(await dashboard({ type: "overlay-unhide", scope: "site", host: sites[0] })).toEqual({ ok: true });
+  expect(await extra.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: true, changed: true });
+  expect(data.settings?.overlayHiddenSites).toEqual([...sites.slice(1), "extra.example.test"]);
+});
+
+it("opens the existing dashboard on the relevant site setting from the toolbar", async () => {
+  const { chrome } = await startBackground({
+    settings: { ...defaultSettings, overlayHiddenSites: ["music.example.test"] },
+  });
+  const { tabs, windows } = dashboardMocks(chrome, { documentUrl: "chrome-extension://test/dashboard.html", tabId: 41, windowId: 7 });
+  chrome.action.onClicked.emit({ url: "https://music.example.test/listen" });
+  await vi.waitFor(() => expect(tabs.update).toHaveBeenCalledWith(41, {
+    active: true, url: "chrome-extension://test/dashboard.html#settings-overlay-site=music.example.test",
+  }));
+  expect(windows.update).toHaveBeenCalledWith(7, { focused: true });
+  expect(tabs.create).not.toHaveBeenCalled();
+});
+
+it.each([
+  [{ url: "https://music.example.test/" }, "#settings-overlay"],
+  [{}, ""],
+])("routes a new dashboard from the toolbar when globally disabled (%o)", async (tab, hash) => {
+  const { chrome } = await startBackground({
+    settings: { ...defaultSettings, overlayEnabled: false, overlayHiddenSites: ["music.example.test"] },
+  });
+  const { tabs } = dashboardMocks(chrome);
+  chrome.action.onClicked.emit(tab);
+  await vi.waitFor(() => expect(tabs.create).toHaveBeenCalledWith({ url: `chrome-extension://test/dashboard.html${hash}` }));
 });
