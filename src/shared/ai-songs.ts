@@ -1,6 +1,7 @@
 import type { Track } from "../core/types";
 
 export const MAX_AI_SONG_BYTES = 32 * 1024 * 1024;
+export const MAX_GLOBAL_AI_SONG_BYTES = 12 * 1024 * 1024;
 export const AI_SONG_LABEL = "AI で作った曲";
 export const AI_SONG_ID = /^ai:[a-f0-9]{64}$/;
 export const AI_SONG_MIMES = ["audio/mpeg", "audio/wav", "audio/ogg", "audio/flac", "audio/mp4"] as const;
@@ -19,6 +20,7 @@ export interface AiSong {
   createdAt: number;
   updatedAt: number;
   visibility: AiSongVisibility;
+  globalShare?: true;
   source?: { did: string; name: string; id: string; title?: string };
 }
 
@@ -44,14 +46,15 @@ function timestamp(value: unknown): value is number {
 export function parseAiSong(value: unknown, key: string): AiSong | undefined {
   const song = object(value);
   if (!song) return;
-  const { id, title, prompt, model, mime, bytes, durationSec, partId, createdAt, updatedAt, visibility, source } = song;
+  const { id, title, prompt, model, mime, bytes, durationSec, partId, createdAt, updatedAt, visibility, globalShare, source } = song;
   if (typeof id !== "string" || id !== key || !AI_SONG_ID.test(id) || partId !== `f:${id.slice(3)}`
     || typeof title !== "string" || !title.trim() || title.length > 80
     || typeof prompt !== "string" || prompt.length > 500 || typeof model !== "string" || model.length > 200
     || !AI_SONG_MIMES.includes(mime as AiSongMime) || !timestamp(bytes) || !bytes || bytes > MAX_AI_SONG_BYTES
     || !timestamp(createdAt) || !timestamp(updatedAt) || updatedAt < createdAt
     || (durationSec !== undefined && (typeof durationSec !== "number" || !Number.isFinite(durationSec) || durationSec <= 0 || durationSec >= 36_000))
-    || (visibility !== undefined && visibility !== "private" && visibility !== "friends")) return;
+    || (visibility !== undefined && visibility !== "private" && visibility !== "friends")
+    || (globalShare !== undefined && globalShare !== true)) return;
   const origin = object(source);
   let received: AiSong["source"];
   if (source !== undefined) {
@@ -62,6 +65,7 @@ export function parseAiSong(value: unknown, key: string): AiSong | undefined {
   }
   return { id, title, prompt, model, mime: mime as AiSongMime, bytes, partId, createdAt, updatedAt,
     visibility: !received && visibility === "friends" ? "friends" : "private",
+    ...(!received && globalShare === true ? { globalShare: true as const } : {}),
     ...(durationSec === undefined ? {} : { durationSec }), ...(received ? { source: received } : {}) };
 }
 

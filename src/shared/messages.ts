@@ -6,6 +6,7 @@ import type { MixCount } from "./mixes";
 import type { Playlist } from "./playlists";
 import type { EmbedEvent } from "./yt-embed";
 import type { Consent, ConsentUpdate, GlobalMode } from "./consent";
+import type { GlobalAiCatalogView, GlobalAiPreviewView, GlobalAiSong } from "./global-ai";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type FriendStatus = "starting" | "ready" | "error";
@@ -19,6 +20,7 @@ export type OverlayVisibilityRequest =
 
 export interface PlayerView {
   current?: { track: Track; liked: boolean; likedBy: number };
+  preview?: GlobalAiPreviewView;
   playing: boolean;
   position: number;
   duration: number;
@@ -177,6 +179,7 @@ export interface PublishMessage {
   profile: TasteProfile;
   rev: number;
   tracks: SharedTrack[];
+  globalAiSongs?: GlobalAiSong[];
   aiRoomId?: string;
 }
 
@@ -210,6 +213,7 @@ export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "peer-list"; id: string; rev: number; tracks: SharedTrack[] }
   | { type: "peer-aoi"; id: string; nearby: boolean }
   | { type: "peer-left"; id: string }
+  | GlobalAiCatalogView
   | { type: "offscreen-ready" }
   | { type: "offscreen-identity"; did: string }
   | { type: "friend-state"; state: FriendState }

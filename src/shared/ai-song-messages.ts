@@ -9,6 +9,7 @@ export type AiSongDashboardRequest = { target: "background" } & (
   | { type: "ai-song-play" | "ai-song-add-library" | "ai-song-delete"; id: string }
   | { type: "ai-song-rename"; id: string; title: string }
   | { type: "ai-song-visibility"; id: string; visibility: AiSongVisibility }
+  | { type: "ai-song-global-share"; id: string; globalShare: boolean }
 );
 
 export type AiSongOffscreenRequest = { target: "offscreen" } & (
@@ -43,7 +44,7 @@ export type AiSongContextReply = { ok: true; ai?: AiSongAiContext; song?: AiSong
 
 export function isAiSongDashboardRequest(request: { type: string }): request is AiSongDashboardRequest {
   return ["ai-song-models", "ai-song-cancel", "ai-song-compose", "ai-song-play", "ai-song-add-library",
-    "ai-song-delete", "ai-song-rename", "ai-song-visibility"].includes(request.type);
+    "ai-song-delete", "ai-song-rename", "ai-song-visibility", "ai-song-global-share"].includes(request.type);
 }
 
 export function isAiSongInternalRequest(request: { type: string }): request is AiSongInternalRequest {
