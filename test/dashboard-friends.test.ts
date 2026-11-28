@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { answerDialog } from "./confirm-fixture";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import { defaultSettings } from "../src/shared/storage";
@@ -38,6 +39,7 @@ afterEach(() => {
   render(null, container);
   container.remove();
   localStorage.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -166,12 +168,13 @@ it("keeps the displayed new invitation when a different invitation is revoked", 
 });
 
 it("includes friends and invitation links in the clear-data explanation and confirmation", async () => {
-  vi.stubGlobal("confirm", vi.fn(() => false));
   await mount();
   await click("設定");
   expect(container.querySelector(".danger-zone")?.textContent).toContain("フレンド、招待リンク");
   await click("すべてのデータを消去");
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("フレンド・招待リンク"));
+  expect(document.querySelector("dialog")?.textContent).toContain("フレンド・招待リンク");
+  await answerDialog(false);
+  expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "clear-data" }));
 });
 
 it("shows cached offline playlists with liked tracks first and provides add and play actions", async () => {
@@ -200,4 +203,42 @@ it("lets each local track be hidden from friends independently of anonymous shar
   const checkbox = container.querySelector<HTMLInputElement>(".friend-visibility input")!;
   await act(async () => { checkbox.click(); });
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "library-update", trackId: track.id, patch: { friendHidden: true } });
+});
+
+it("keeps library data intact while undo is available and restores the row across navigation", async () => {
+  data.library = [{ track, liked: true, disliked: false, shared: true, plays: 4, skips: 2, addedAt: 1 }];
+  await mount();
+  vi.useFakeTimers();
+  await click("削除");
+  expect(container.querySelector(".track-row")).toBeNull();
+  expect(sendMessage).not.toHaveBeenCalled();
+  await click("おすすめ");
+  await click("元に戻す");
+  await click("ライブラリ");
+  expect(container.querySelector(".track-row h2")?.textContent).toBe(track.title);
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(data.library[0].plays).toBe(4);
+});
+
+it("commits library deletion only when the undo window expires", async () => {
+  data.library = [{ track, liked: true, disliked: false, shared: true, plays: 4, skips: 2, addedAt: 1 }];
+  await mount();
+  vi.useFakeTimers();
+  await click("削除");
+  expect(button("元に戻す")).toBeDefined();
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "library-remove", trackId: track.id });
+  expect([...container.querySelectorAll("button")].some(node => node.textContent === "元に戻す")).toBe(false);
+});
+
+it("keeps a friend when removal is cancelled", async () => {
+  data.friendState!.friends = [{ did: "dummy-friend", name: "ダミーフレンド", addedAt: 1, online: false }];
+  await mount();
+  await click("フレンド");
+  await click("削除");
+  expect(document.querySelector("dialog .danger")?.textContent).toBe("削除する");
+  expect(sendMessage).not.toHaveBeenCalled();
+  await answerDialog(false);
+  expect(sendMessage).not.toHaveBeenCalled();
 });

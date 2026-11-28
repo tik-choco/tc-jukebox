@@ -1,3 +1,4 @@
+import { confirmDialog } from "../shared/confirm-dialog";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Track } from "../core/types";
 import type { DashboardRequest, FriendStatus } from "../shared/messages";
@@ -9,10 +10,11 @@ type Command = WithoutTarget<DashboardRequest>;
 
 export function shortDid(did: string): string { return `${did.slice(0, 18)}…${did.slice(-8)}`; }
 
-export function FriendsPanel({ state, status, pending, send, addTrack, renderTrack }: {
+export function FriendsPanel({ state, status, pending, consentPending, send, addTrack, renderTrack }: {
   state: FriendState;
   status?: FriendStatus;
   pending: boolean;
+  consentPending?: boolean;
   send: (command: Command) => Promise<FriendReply | undefined>;
   addTrack: (track: Track) => void;
   renderTrack: (track: Track, children: preact.ComponentChildren) => preact.ComponentChildren;
@@ -43,13 +45,15 @@ export function FriendsPanel({ state, status, pending, send, addTrack, renderTra
   const friend = state.friends.find(item => item.did === selected);
   const library = state.libraries[selected];
   const tracks = [...(library?.tracks ?? [])].sort((a, b) => Number(b.liked) - Number(a.liked) || b.plays - a.plays || a.track.title.localeCompare(b.track.title, "ja"));
+  const limit = state.friends.length >= 50;
+  const cannotInvite = consentPending ? "先に「はじめに」で利用方法を選んでください。" : limit ? "フレンドは 50 人まで登録できます。" : "";
 
   return <div class="friends-page">
     {status === "error" && <p class="description" role="alert">フレンド機能を開始できませんでした。再試行中…</p>}
     <section class="panel friend-invitation" aria-labelledby="friend-invite-heading">
       <h2 id="friend-invite-heading">招待リンク</h2>
       <p class="description">リンクを相手に渡し、届いた申請を承認すると、お互いのプレイリストが見られます。1 つのリンクを 7 日間、複数人に使えます。</p>
-      <button class="primary" disabled={pending || state.friends.length >= 50} onClick={async () => {
+      <button class="primary" disabled={pending || limit} aria-describedby={cannotInvite ? "friend-limit" : undefined} onClick={async () => {
         const reply = await send({ type: "friend-create-invite" });
         if (reply?.ok && reply.inviteId) {
           const key = friendInviteDisplayKey(reply.inviteId);
@@ -61,6 +65,7 @@ export function FriendsPanel({ state, status, pending, send, addTrack, renderTra
           } catch { setCopyStatus("リンクを読み込めませんでした。もう一度作成してください。"); }
         }
       }}>招待リンクを作成</button>
+      {cannotInvite && <p class="description" id="friend-limit">{cannotInvite}</p>}
       {copyStatus && !createdInvite && <p class="description" role="status">{copyStatus}</p>}
       {createdInvite && <div class="friend-created-link">
         <label>作成した招待リンク<input readOnly value={createdInvite.link} onFocus={event => event.currentTarget.select()} /></label>
@@ -87,13 +92,14 @@ export function FriendsPanel({ state, status, pending, send, addTrack, renderTra
         if (previewRevision.current === revision && reply?.ok && reply.invite) setPreview({ ...reply.invite, link: submittedLink, revision });
       }}>
         <label>招待リンクを貼り付け<input required value={link} onInput={event => { previewRevision.current++; setLink(event.currentTarget.value); setPreview(undefined); }} placeholder="tcjb://friend/v1/…" autoComplete="off" spellcheck={false} /></label>
-        <button disabled={pending || !link.trim()} type="submit">相手を確認</button>
+        <button disabled={pending || !link.trim()} aria-describedby={consentPending ? "friend-limit" : !link.trim() ? "friend-link-help" : undefined} type="submit">相手を確認</button>
       </form>
+      {!link.trim() && <p id="friend-link-help" class="description">招待リンクを入力すると相手を確認できます。</p>}
       {inputError && <p class="description" role="alert">{inputError}</p>}
       {preview && <div class="friend-confirm">
         <h2>{preview.name}</h2><p class="description">{shortDid(preview.did)}</p>
         <p class="description">相手が承認すると、お互いのプレイリストを共有します。</p>
-        <div class="actions"><button class="primary" disabled={pending || state.friends.length >= 50} onClick={async () => {
+        <div class="actions"><button class="primary" disabled={pending || limit} aria-describedby={cannotInvite ? "friend-limit" : undefined} onClick={async () => {
           if (previewRevision.current !== preview.revision) return;
           const reply = await sendInvitation("friend-request", preview.link);
           if (reply?.ok && previewRevision.current === preview.revision) { setPreview(undefined); setLink(""); }
@@ -106,7 +112,7 @@ export function FriendsPanel({ state, status, pending, send, addTrack, renderTra
       <h2 id="friend-pending-heading">承認待ち</h2>
       <ul class="friend-records">{state.pending.map(request => <li key={request.id}>
         <div><strong>{request.name}</strong><p>{shortDid(request.did)}</p><p>受信 {new Date(request.receivedAt).toLocaleString("ja-JP")}</p></div>
-        <div class="actions"><button class="primary" disabled={pending || state.friends.length >= 50} onClick={() => void send({ type: "friend-approve", id: request.id })}>承認</button><button disabled={pending} onClick={() => void send({ type: "friend-reject", id: request.id })}>拒否</button></div>
+        <div class="actions"><button class="primary" disabled={pending || limit} aria-describedby={cannotInvite ? "friend-limit" : undefined} onClick={() => void send({ type: "friend-approve", id: request.id })}>承認</button><button disabled={pending} onClick={() => void send({ type: "friend-reject", id: request.id })}>拒否</button></div>
       </li>)}</ul>
     </section>}
 
@@ -115,7 +121,7 @@ export function FriendsPanel({ state, status, pending, send, addTrack, renderTra
       <p class="description">低評価の曲と「フレンドにも見せない」にした曲は共有されません。共有されるのは曲情報・いいね・再生回数です。フレンドは共通の接続 ID から GLOBAL の匿名プロフィールを照合できます。</p>
       <div class="friend-list">{state.friends.map(item => <article class={`panel friend-row${selected === item.did ? " selected" : ""}`} key={item.did}>
         <button class="friend-select" aria-pressed={selected === item.did} onClick={() => setSelected(item.did)}><strong>{item.name}</strong><span>{item.online ? "オンライン" : "オフライン"} ・ {state.libraries[item.did]?.tracks.length ?? 0} 曲</span><span>{shortDid(item.did)}</span></button>
-        <button class="danger subtle" disabled={pending} onClick={() => { if (confirm(`「${item.name}」さんをフレンドから削除しますか？`)) void send({ type: "friend-remove", did: item.did }); }}>削除</button>
+        <button class="danger subtle" disabled={pending} onClick={async () => { if (await confirmDialog({ title: `「${item.name}」さんをフレンドから削除しますか`, confirmLabel: "削除する", danger: true })) void send({ type: "friend-remove", did: item.did }); }}>削除</button>
       </article>)}</div>
       {!state.friends.length && <p class="empty panel">招待リンクを渡すか、受け取ったリンクを貼り付けてフレンドを登録できます。</p>}
     </section>
