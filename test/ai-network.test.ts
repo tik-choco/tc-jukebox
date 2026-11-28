@@ -81,6 +81,24 @@ describe("AI Network consumer", () => {
     ai.disconnect();
   });
 
+  it("中断済みの要求を送らず、応答待ちの要求をタイムアウト前に終了する", async () => {
+    vi.useFakeTimers();
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
+    node.sendMessage.mockClear();
+    const controller = new AbortController();
+    const response = ai.request(messages, undefined, controller.signal);
+    expect(node.sendMessage).toHaveBeenCalledOnce();
+    controller.abort();
+    await expect(response).rejects.toThrow();
+    await expect(ai.request(messages, undefined, controller.signal)).rejects.toThrow();
+    expect(node.sendMessage).toHaveBeenCalledOnce();
+    ai.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it.each([false, true])("同一 peer の hello 1,000 件を制限し通知を集約する（変更あり %s）", async changing => {
     vi.useFakeTimers();
     const { node, rooms } = fakeNode();
@@ -331,7 +349,7 @@ describe("既存ルームとの配送分離", () => {
     const { node, rooms, emit } = fakeNode();
     const notify = vi.fn();
     const host = new OffscreenHost(node, notify, rooms);
-    host.publish({ target: "offscreen", type: "publish", nodeId: "dummy-local",
+    host.publish({ target: "offscreen", type: "publish", nodeId: "dummy-local", global: "share",
       rev: 1, tracks: [], profile: { vector: [], position: [0, 0, 0] }, aiRoomId: room } satisfies PublishMessage);
     await host.start();
     expect(node.joinRoomAsync).toHaveBeenCalledWith(room);

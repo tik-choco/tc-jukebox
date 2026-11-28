@@ -1,4 +1,4 @@
-import type { YoutubeCommand, YoutubeState, YoutubeInbound } from "../shared/messages";
+import type { YoutubeCommand, YoutubeInbound } from "../shared/messages";
 import { isVolume } from "../shared/volume";
 import { isYoutubeAd, shouldReportEnded } from "./playback";
 
@@ -14,6 +14,7 @@ let resolvedUrl = "";
 let playingVideoId = "";
 let started = false;
 let startupAudioDeadline = 0;
+let managed = false;
 
 function videoId(): string {
   return new URL(location.href).searchParams.get("v") ?? "";
@@ -24,11 +25,8 @@ function adShowing(): boolean {
 function send(message: YoutubeInbound) {
   try { port?.postMessage(message); } catch { /* Reconnection resumes status delivery. */ }
 }
-function text(selector: string): string {
-  return document.querySelector(selector)?.textContent?.trim() ?? "";
-}
 function report() {
-  if (!video || !videoId()) return;
+  if (!managed || !video || !videoId()) return;
   const ad = adShowing();
   const playing = started && !video.paused && !video.ended;
   if (!ad && audio && playing && document.hidden && Date.now() < startupAudioDeadline
@@ -37,13 +35,7 @@ function report() {
     applyAudio();
   }
   if (!playingVideoId && !ad && !video.ended && video.readyState >= 1) playingVideoId = videoId();
-  const meta: YoutubeState["meta"] = {
-    title: text("ytd-watch-metadata h1 yt-formatted-string, #title h1 yt-formatted-string") || document.title.replace(/ - YouTube$/, ""),
-    channel: text("ytd-video-owner-renderer #channel-name a, #owner #channel-name a"),
-    keywords: (document.querySelector<HTMLMetaElement>('meta[name="keywords"]')?.content ?? "").split(",").map(value => value.trim()).filter(Boolean),
-    genre: document.querySelector<HTMLMetaElement>('meta[itemprop="genre"]')?.content || undefined,
-  };
-  send({ type: "yt-state", videoId: videoId(), currentTime: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0, paused: video.paused, ended: video.ended, playing, ad, meta });
+  send({ type: "yt-state", videoId: videoId(), currentTime: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0, paused: video.paused, ended: video.ended, playing, ad });
 }
 async function play() {
   const current = video;
@@ -59,7 +51,7 @@ async function play() {
   }
 }
 function applyAudio() {
-  if (!video || !audio) return;
+  if (!managed || !video || !audio) return;
   video.volume = audio.volume / 100;
   video.muted = audio.muted;
 }
@@ -74,12 +66,14 @@ function onPaused() {
   report();
 }
 function onEnded() {
+  if (!managed) return;
   report();
   if (video && shouldReportEnded({ ad: adShowing(), urlVideoId: videoId(), playingVideoId, duration: video.duration, currentTime: video.currentTime })) {
     send({ type: "yt-ended", videoId: playingVideoId });
   }
 }
 function attachVideo() {
+  if (!managed) return;
   const found = document.querySelector<HTMLVideoElement>("video") ?? undefined;
   if (found === video) return;
   if (video) {
@@ -114,6 +108,7 @@ function onLoaded() {
   report();
 }
 function resolveSearch() {
+  if (!managed) return;
   resolutionObserver?.disconnect();
   clearTimeout(resolutionTimer);
   const url = new URL(location.href);
@@ -142,7 +137,13 @@ function connect() {
   try {
     port = chrome.runtime.connect({ name: "yt" });
     port.onMessage.addListener((message: YoutubeCommand) => {
+      if (message.type === "yt-observe") {
+        managed = message.active;
+        if (managed) { attachVideo(); report(); resolveSearch(); }
+        return;
+      }
       if (message.type !== "yt-cmd") return;
+      managed = true;
       attachVideo();
       if (message.cmd === "audio" && isVolume(message.volume) && typeof message.muted === "boolean") {
         audio = { volume: message.volume, muted: message.muted };
@@ -155,6 +156,7 @@ function connect() {
     port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
       port = undefined;
+      managed = false;
       clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connect, 1_000);
     });

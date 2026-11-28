@@ -284,7 +284,7 @@ describe("再生タブと再生履歴", () => {
     const controller = setup();
     await controller.play("recommendations");
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "abcdefghijk" });
-    expect(data.library[0]).toMatchObject({ plays: 1, liked: false, shared: true });
+    expect(data.library[0]).toMatchObject({ plays: 1, liked: false, shared: false });
   });
   it("検索解決を正しい再生タブから受け取りYouTube IDを保存する", async () => {
     data.library[0].track = { id: "sp:spotify", title: "曲", artist: "歌手", tags: [] };

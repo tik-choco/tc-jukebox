@@ -81,7 +81,8 @@ export class AiNetwork {
     }
   }
 
-  async request(messages: AiMessage[], model?: string): Promise<string> {
+  async request(messages: AiMessage[], model?: string, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
     if (!this.joined || this.active || !Array.isArray(messages) || !messages.length || messages.length > 4
       || messages.some(message => !message || !["system", "user", "assistant"].includes(message.role)
         || typeof message.content !== "string" || message.content.length > 40_000)
@@ -94,6 +95,8 @@ export class AiNetwork {
     const active = { peerId: provider.peerId, id: "", bytes: 0, chunks: 0 };
     this.active = active;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => { this.consumer.rejectAll(unavailable()); };
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
       return await Promise.race([
         this.consumer.request(provider.peerId, messages, {
@@ -109,6 +112,7 @@ export class AiNetwork {
     } catch {
       throw unavailable();
     } finally {
+      signal?.removeEventListener("abort", cancel);
       clearTimeout(timer);
       if (this.active === active) {
         this.active = undefined;

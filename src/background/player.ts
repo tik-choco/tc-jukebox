@@ -392,7 +392,6 @@ export function createPlayerController(dependencies: PlayerDependencies) {
       await handlePlayback(message, track);
       if (event.ended && event.videoId === playbackVideoId) await handlePlayback({ type: "yt-ended", videoId: event.videoId }, track);
     },
-    metadataForTab(id: number) { return metadata.get(id); },
     async updateLibraryTrack(
       library: LibraryEntry[], previous: Track, updated: Track, duplicates: readonly Track[] = [], persist = dependencies.save,
     ) {
@@ -653,6 +652,7 @@ export function createPlayerController(dependencies: PlayerDependencies) {
     },
     async reset() {
       await tabStart.finish();
+      metadata.clear();
       clearTimeout(resolveTimer);
       ++generation;
       pendingSeek = undefined;

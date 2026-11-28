@@ -48,6 +48,8 @@ export class OffscreenHost {
   private joining = false;
   private joinGeneration = 0;
   private initialized = false;
+  private started = false;
+  private global: "off" | "receive" | "share" = "off";
   private attempt = 0;
   private retry?: ReturnType<typeof setTimeout>;
   private announce?: ReturnType<typeof setInterval>;
@@ -70,6 +72,7 @@ export class OffscreenHost {
   }
 
   async start(): Promise<void> {
+    this.started = true;
     this.announce = setInterval(() => {
       if (this.joined) {
         this.protocol.hello();
@@ -80,14 +83,26 @@ export class OffscreenHost {
   }
 
   publish(message: PublishMessage): void {
+    const previous = this.global;
+    this.global = message.global ?? "off";
     this.protocol.publish(message);
     this.aiRoomId = message.aiRoomId ?? "";
     if (this.initialized) this.ai.setRoom(this.aiRoomId);
+    if (this.global === "off") {
+      this.joined = false;
+      this.protocol.disconnect();
+      clearTimeout(this.retry);
+      this.retry = undefined;
+      this.releaseRoom();
+      this.unsubscribe?.();
+      this.unsubscribe = undefined;
+      if (previous !== "off") this.status("offline");
+    } else if (previous === "off" && this.started) void this.join();
   }
 
-  requestAi(roomId: string, messages: AiMessage[], model?: string): Promise<string> {
+  requestAi(roomId: string, messages: AiMessage[], model?: string, signal?: AbortSignal): Promise<string> {
     if (roomId !== this.ai.roomId) return Promise.reject(new Error("AI ルームに接続されていません"));
-    return this.ai.request(messages, model);
+    return this.ai.request(messages, model, signal);
   }
 
   stop(): void {
@@ -112,16 +127,17 @@ export class OffscreenHost {
     const generation = ++this.joinGeneration;
     let lease: RoomLease | undefined;
     this.joining = true;
-    this.status("connecting");
+    if (this.global !== "off") this.status("connecting");
     try {
       if (!this.initialized) {
         await this.rooms.ensureReady();
         if (generation !== this.joinGeneration) return;
         this.initialized = true;
-        this.unsubscribe = this.rooms.subscribe(JUKEBOX_ROOM_ID, (type, from, payload) => this.event(type, from, payload));
         if (!this.stopped) this.ai.setRoom(this.aiRoomId);
       }
       if (generation !== this.joinGeneration) return;
+      if (this.global === "off") return;
+      this.unsubscribe ??= this.rooms.subscribe(JUKEBOX_ROOM_ID, (type, from, payload) => this.event(type, from, payload));
       lease = this.rooms.acquire(JUKEBOX_ROOM_ID);
       if (generation !== this.joinGeneration) {
         lease.release();
@@ -144,7 +160,7 @@ export class OffscreenHost {
   }
 
   private scheduleRetry(): void {
-    if (this.stopped || this.retry) return;
+    if (this.stopped || this.global === "off" || this.retry) return;
     this.retry = setTimeout(() => {
       this.retry = undefined;
       void this.join();
@@ -152,7 +168,7 @@ export class OffscreenHost {
   }
 
   private onJoined(): void {
-    if (this.joined || this.stopped) return;
+    if (this.joined || this.stopped || this.global === "off") return;
     this.joined = true;
     this.attempt = 0;
     clearTimeout(this.retry);
@@ -171,7 +187,7 @@ export class OffscreenHost {
   }
 
   private event(type: number, from: string, payload: unknown): void {
-    if (this.stopped) return;
+    if (this.stopped || this.global === "off") return;
     if (isTopologyRefresh(type, from, payload)) {
       if (this.node.isRoomJoined?.(JUKEBOX_ROOM_ID)) {
         if (this.joined) this.protocol.hello();
@@ -189,6 +205,7 @@ export class OffscreenHost {
         this.notify({ target: "background", type: "peer-left", id: from }); break;
       case EVENT_AOI_ENTERED:
       case EVENT_AOI_LEFT:
+        if (this.global !== "share") break;
         this.notify({ target: "background", type: "peer-aoi", id: from, nearby: type === EVENT_AOI_ENTERED }); break;
       case EVENT_ROOM_JOIN_FAILED:
       case EVENT_ALL_CONNECTIONS_LOST:

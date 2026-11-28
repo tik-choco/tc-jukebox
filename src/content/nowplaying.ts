@@ -1,12 +1,15 @@
-import { sanitizeArtwork } from "../core/protocol";
-import { extractSpotifyTrackId, ListeningTracker } from "../shared/listening";
+import { isYouTubeMusicMetadata, ListeningTracker } from "../shared/listening";
+import { currentConsent } from "../shared/consent";
 import type { NowPlayingListened, NowPlayingMetadata, NowPlayingResult, NowPlayingState } from "../shared/messages";
 
 const tracker = new ListeningTracker();
+const youtube = location.hostname === "www.youtube.com";
+let enabled = false;
+let consentRevision = 0;
 function newDelivery(key: string) {
   tracker.reset();
   return {
-    key, eventId: crypto.randomUUID(), ready: false, accepted: false, pending: false, retryAt: 0, progressed: false,
+    key, eventId: crypto.randomUUID(), ready: false, accepted: false, pending: false, retryAt: 0,
   };
 }
 let delivery = newDelivery("");
@@ -16,6 +19,7 @@ let stateSentAt = -Infinity;
 let stateRetryAt = Infinity;
 
 async function publishState(message: NowPlayingState, now: number): Promise<void> {
+  if (!enabled) return;
   const key = JSON.stringify(message);
   if (now - stateSentAt < 1_000 || (key === stateKey && now < stateRetryAt)) return;
   stateKey = key;
@@ -30,33 +34,25 @@ async function publishState(message: NowPlayingState, now: number): Promise<void
 }
 
 function playing(): boolean {
-  const state = navigator.mediaSession?.playbackState;
-  if (state === "playing") return true;
-  if (state === "paused") return false;
-  return [...document.querySelectorAll<HTMLMediaElement>("audio,video")]
-    .some(media => !media.paused && !media.ended && media.readyState >= 3);
+  return navigator.mediaSession?.playbackState === "playing";
 }
 
 async function poll(): Promise<void> {
+  if (!enabled) return;
   const metadata = navigator.mediaSession?.metadata;
   const title = metadata?.title?.trim().slice(0, 200) ?? "";
   const artist = metadata?.artist?.trim().slice(0, 120) ?? "";
+  const album = metadata?.album?.trim().slice(0, 200) || undefined;
   const now = performance.now();
-  if (!title || !artist) {
+  if (!title || !artist || (youtube && !isYouTubeMusicMetadata(artist, album))) {
     void publishState(clearedState, now);
     tracker.suspend();
     return;
   }
-  const links = location.hostname === "open.spotify.com"
-    ? [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="now-playing-widget"] a[href], [data-testid="nowplaying-widget"] a[href], .now-playing a[href]')]
-      .map(anchor => anchor.getAttribute("href") ?? "")
-    : [];
   const snapshot: NowPlayingMetadata = {
     title,
     artist,
-    album: metadata?.album?.trim().slice(0, 200) || undefined,
-    artwork: metadata?.artwork?.map(item => sanitizeArtwork(item.src)).find(Boolean),
-    spotifyId: extractSpotifyTrackId(links),
+    album,
   };
   const isPlaying = playing();
   void publishState({ type: "np-state", ...snapshot, playing: isPlaying }, now);
@@ -64,15 +60,7 @@ async function poll(): Promise<void> {
   if (delivery.key !== key) {
     delivery = newDelivery(key);
   }
-  const media = [...document.querySelectorAll<HTMLMediaElement>("audio,video")]
-    .filter(element => element.readyState >= 1);
-  const element = media.find(element => !element.paused && !element.ended) ?? (!isPlaying ? media[0] : undefined);
-  const hasPosition = element !== undefined && Number.isFinite(element.currentTime);
-  // 同じ曲の 2 回目の再生は、再生位置の巻き戻り (5 秒以上進んだ後に 3 秒未満へ戻る) が見えたときだけ数える。
-  // 再生位置が取れないサイトでは境界が分からないため、経過時間だけで別の再生とはみなさない (長い曲の二重計上を防ぐ)。
-  if (hasPosition && delivery.progressed && element.currentTime < 3) delivery = newDelivery(key);
   const current = delivery;
-  if (hasPosition && element.currentTime >= 5) current.progressed = true;
   if (tracker.sample(key, isPlaying, now)) current.ready = true;
   if (!current.ready || !isPlaying || current.accepted || current.pending || now < current.retryAt) return;
   const message: NowPlayingListened = {
@@ -91,5 +79,23 @@ async function poll(): Promise<void> {
   }
 }
 
+function applyConsent(consent: unknown): void {
+  enabled = currentConsent(consent)?.autoImport === true;
+  delivery = newDelivery("");
+  stateKey = JSON.stringify(clearedState);
+  stateSentAt = -Infinity;
+  stateRetryAt = Infinity;
+  if (enabled) void poll();
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.consent) {
+    consentRevision++;
+    applyConsent(changes.consent.newValue);
+  }
+});
+const initialRevision = consentRevision;
+void chrome.storage.local.get("consent").then(({ consent }) => {
+  if (initialRevision === consentRevision) applyConsent(consent);
+}).catch(() => { /* Collection stays disabled when consent cannot be read. */ });
 setInterval(poll, 1_000);
-void poll();

@@ -42,20 +42,24 @@ export class ProtocolHost {
   ) {}
 
   publish(message: PublishMessage): void {
+    if (message.global === "off" || message.global === undefined) {
+      this.revisions.clear();
+      this.announced.clear();
+    }
     this.published = { ...message, tracks: fitSharedTracks(message.rev, message.tracks) };
     this.position();
     this.hello();
   }
 
   position(): void {
-    if (!this.published) return;
+    if (this.published?.global !== "share") return;
     const [x, y, z] = this.published.profile.position;
     this.transport.updatePosition(x * WORLD_SCALE, y * WORLD_SCALE, z * WORLD_SCALE);
   }
 
   hello(to = ""): void {
     const message = this.published;
-    if (!message) return;
+    if (message?.global !== "share") return;
     this.send(to, { t: "hello", v: PROTOCOL_VERSION, profile: message.profile,
       rev: message.rev, count: message.tracks.length });
   }
@@ -65,6 +69,7 @@ export class ProtocolHost {
   disconnect(): void { this.listReplies.clear(); }
 
   receive(from: string, payload: unknown): void {
+    if (!this.published || !["receive", "share"].includes(this.published.global ?? "off")) return;
     const message = decodeWire(payload);
     if (!message || !from || from === this.selfPeerId) return;
     if (message.t === "hello") {
@@ -75,7 +80,7 @@ export class ProtocolHost {
       if (!cached || cached.rev !== message.rev || this.now() - cached.receivedAt >= PEER_TTL_MS) {
         this.send(from, { t: "list-req", v: PROTOCOL_VERSION });
       }
-    } else if (message.t === "list-req" && this.published) {
+    } else if (message.t === "list-req" && this.published.global === "share") {
       const { rev, tracks } = this.published;
       const at = this.now();
       const previous = this.listReplies.get(from);

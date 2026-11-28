@@ -8,18 +8,26 @@ import { VIDEO_ID, youtubeThumbnail } from "../shared/youtube";
 const sources = new Map([
   ["open.spotify.com", "Spotify"],
   ["music.youtube.com", "YouTube Music"],
+  ["www.youtube.com", "YouTube"],
   ["music.apple.com", "Apple Music"],
   ["soundcloud.com", "SoundCloud"],
   ["music.amazon.co.jp", "Amazon Music"],
   ["music.amazon.com", "Amazon Music"],
 ]);
 
-export function nowPlayingSource(sender: chrome.runtime.MessageSender): string | undefined {
-  if (sender.id !== chrome.runtime.id || !sender.tab?.url || (sender.frameId ?? 0) !== 0) return;
+export function nowPlayingPage(sender: chrome.runtime.MessageSender): { site: string; origin: string } | undefined {
+  if (sender.id !== chrome.runtime.id || !sender.tab || (sender.frameId ?? 0) !== 0) return;
+  const value = sender.origin ?? sender.tab.url;
+  if (!value) return;
   try {
-    const url = new URL(sender.tab.url);
-    if (url.protocol === "https:" && !url.port) return sources.get(url.hostname);
+    const url = new URL(value);
+    const site = sources.get(url.hostname);
+    if (url.protocol === "https:" && !url.port && site) return { site, origin: url.origin };
   } catch { /* A tab without a valid URL cannot be an import source. */ }
+}
+
+export function nowPlayingSource(sender: chrome.runtime.MessageSender): string | undefined {
+  return nowPlayingPage(sender)?.site;
 }
 
 type ListenedTrack = Pick<NowPlayingListened, "title" | "artist" | "artwork" | "spotifyId"> & {
