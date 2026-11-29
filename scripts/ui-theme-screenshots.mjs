@@ -45,7 +45,10 @@ const settle = "document.fonts.ready.then(() => new Promise(resolve => setTimeou
 const captures = [];
 const comparisons = [];
 const surfaces = [];
+const contrastChecks = [];
+const appearanceSwatches = {};
 const expectedColors = {
+  standard: { light: ["#2563eb", "#f6f6f7"], dark: ["#8ab4f8", "#121214"] },
   "miami-neon-86": { light: ["#d81b7a", "#fff5fa"], dark: ["#ff2e97", "#120a2a"] },
   "new-york-concrete": { light: ["#44596b", "#f1f2f3"], dark: ["#7c96ab", "#1e2226"] },
   "los-angeles-92": { light: ["#b85f0e", "#f8efdd"], dark: ["#e8892b", "#141210"] },
@@ -269,9 +272,18 @@ async function checkPopupZoom(origin, scheme) {
 async function checkLiveAppearance(sessionId, root, update, name) {
   const check = (theme, scheme) => until(async () => {
     const state = await appearance(sessionId, root);
-    return state.theme === theme && state.scheme === scheme;
+    if (state.theme !== theme || state.scheme !== scheme || state.appearance !== scheme) return false;
+    if (theme === "standard") {
+      assert.deepEqual([state.primary, state.background], expectedColors.standard[scheme], name);
+    }
+    return true;
   }, `${name} live ${theme} ${scheme}`);
   await media(sessionId, "dark");
+  await check("standard", "dark");
+  await update({ ...themeSettings.standard, appearance: "light" });
+  await check("standard", "light");
+  await media(sessionId, "light");
+  await update({ ...themeSettings.standard, appearance: "dark" });
   await check("standard", "dark");
   await update({ ...themeSettings.custom, appearance: "light" });
   await check("custom", "light");
@@ -328,6 +340,28 @@ async function checkThemePicker(page) {
   await call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
 }
 
+async function checkHighContrast(sessionId, root, name, theme, scheme) {
+  const read = () => run(sessionId, `(() => {
+    const style = getComputedStyle(${root});
+    return Object.fromEntries([
+      'color-on-surface', 'color-outline', 'color-outline-variant', 'color-on-surface-variant', 'color-on-disabled',
+      'glass-on-surface', 'glass-outline', 'glass-on-surface-variant',
+    ].map(role => [role, style.getPropertyValue('--' + role).trim()]));
+  })()`);
+  const normal = await read();
+  await media(sessionId, scheme, [{ name: "prefers-contrast", value: "more" }]);
+  const high = await read();
+  for (const role of ["color-outline", "color-outline-variant", "color-on-surface-variant", "color-on-disabled"]) {
+    assert.equal(high[role], high["color-on-surface"], `${name} ${theme} ${scheme} ${role}`);
+  }
+  for (const role of ["glass-outline", "glass-on-surface-variant"]) {
+    assert.equal(high[role], high["glass-on-surface"], `${name} ${theme} ${scheme} ${role}`);
+  }
+  await media(sessionId, scheme);
+  assert.deepEqual(await read(), normal, `${name} ${theme} ${scheme} must restore normal contrast`);
+  contrastChecks.push({ surface: name, theme, scheme });
+}
+
 async function checkAccessibleMedia(page, scheme) {
   const { sessionId } = page;
   await media(sessionId, scheme, [{ name: "forced-colors", value: "active" }]);
@@ -339,17 +373,11 @@ async function checkAccessibleMedia(page, scheme) {
   assert.ok(forced.fills.length > 0 && forced.fills.every(fill => fill === forced.canvasText),
     "Forced colors must render every logo path in CanvasText");
   await capture(sessionId, "appearance-settings-miami-sunset-forced-colors");
-  await media(sessionId, scheme, [{ name: "prefers-contrast", value: "more" }]);
-  const contrast = await run(sessionId, `(() => {
-    const style = getComputedStyle(document.documentElement);
-    return {outline:style.getPropertyValue('--color-outline').trim(),text:style.getPropertyValue('--color-on-surface').trim()};
-  })()`);
-  assert.equal(contrast.outline, contrast.text, "Increased contrast must promote outlines to the text color");
   await media(sessionId, scheme, [{ name: "prefers-reduced-transparency", value: "reduce" }]);
   const backdrop = await run(sessionId,
     "[...document.querySelectorAll('.glass')].map(element => getComputedStyle(element).backdropFilter)");
   assert.ok(backdrop.every(filter => filter === "none"), "Reduced transparency must remove glass backdrop filters");
-  console.log("New preset forced-colors logo, increased-contrast outline and reduced-transparency verified", {forced,contrast,backdrop});
+  console.log("New preset forced-colors logo and reduced-transparency verified", { forced, backdrop });
   await media(sessionId, scheme);
 }
 
@@ -389,7 +417,7 @@ try {
         }, `${name} ${theme} ${scheme}`);
         const actual = await appearance(page.sessionId, root, palette);
         surfaces.push({ surface: name, theme, scheme, actual });
-        if (expectedColors[theme]) {
+        if (expectedColors[theme] && (theme !== "standard" || mode === "after")) {
           assert.deepEqual([actual.primary.toLowerCase(), actual.background.toLowerCase()], expectedColors[theme][scheme],
             `${name} must retain the specified primary and background fills`);
         }
@@ -414,7 +442,14 @@ try {
           if (scheme === "dark") await run(dashboard.sessionId,
             "document.querySelector('[aria-label=\"プレビューの明るさ\"] button:last-child').click()");
         }
-        await capture(dashboard.sessionId, `appearance-settings-${theme}-${scheme}`);
+        const name = `appearance-settings-${theme}-${scheme}`;
+        await capture(dashboard.sessionId, name);
+        appearanceSwatches[name] = await run(dashboard.sessionId, `Array.from(
+          document.querySelectorAll('.theme-choice:has(input[value="standard"]) .theme-swatch-colors > span'),
+          swatch => {
+            const { left, top, right, bottom } = swatch.getBoundingClientRect();
+            return [Math.floor(left), Math.floor(top), Math.ceil(right), Math.ceil(bottom)];
+          })`);
         if (theme === "miami-sunset" && scheme === "dark") {
           // Restore Standard before walking all nine presets through the real radio inputs.
           await setSettings(themeSettings.standard);
@@ -447,13 +482,19 @@ try {
         await call("Target.activateTarget", { targetId: controller.targetId });
         assert.deepEqual(await popup(origin, controller.sessionId, data, scheme, theme, "en", true), expected);
       }
-      for (const [, page] of open) await call("Target.closeTarget", { targetId: page.targetId });
+      for (const [name, page, root] of open) {
+        if (mode === "after" && theme !== "custom" && (name === "dashboard" || name === "mini-player")) {
+          await checkHighContrast(page.sessionId, root, name, theme, scheme);
+        }
+        await call("Target.closeTarget", { targetId: page.targetId });
+      }
     }
   }
-  await writeFile(join(output, "capture-manifest.json"), JSON.stringify({ mode, product, captures, surfaces, comparisons }, null, 2) + "\n");
+  await writeFile(join(output, "capture-manifest.json"),
+    JSON.stringify({ mode, product, captures, surfaces, contrastChecks, appearanceSwatches, comparisons }, null, 2) + "\n");
   assert.ok(comparisons.every(result => result.dimensionsMatch && result.changedPixels === 0),
     "Standard/Neon screenshots changed. Inspect capture-manifest.json for pixel differences.");
-  console.log(`Theme verification passed: ${captures.length} captures, ${surfaces.length} surface checks, ${comparisons.length} unchanged legacy images.`);
+  console.log(`Theme verification passed: ${captures.length} captures, ${surfaces.length} surface checks, ${contrastChecks.length} high contrast checks, ${comparisons.length} unchanged legacy images.`);
 } finally {
   await call("Browser.close").catch(() => browser.kill());
   await exited.catch(() => {});

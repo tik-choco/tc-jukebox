@@ -1,6 +1,54 @@
 # プリセットテーマの配色
 
-指定の背景・面・境界の淡色・primary・secondary・accent は塗りの値をそのまま保持する。本文用システムフォントは共通。派生色は HSL の色相と彩度を固定して明度だけを調整し、丸めた sRGB 値で検査する。補助文字と操作文字は hover・focus・pressed・dragged・disabled の合成色も検査する。glass は不透明にして背景画像に依存せず同じ基準を満たす。
+指定の背景・面・境界の淡色・primary・secondary・accent は塗りの値をそのまま保持する。本文用システムフォントは共通。後述の都市テーマの派生色は HSL の色相と彩度を固定して明度だけを調整し、丸めた sRGB 値で検査する。補助文字と操作文字は hover・focus・pressed・dragged・disabled の合成色も検査する。glass は不透明にして背景画像に依存せず検査する。
+
+## 標準テーマ
+
+標準は指定値を保持し、`ui.css` の `:root, :host` を初期表示の基底として使う。OS のダーク配色は `:not([data-appearance="light"])` の条件付きで適用し、明示のダークは `[data-appearance="dark"]` に同じ値を置く。外観設定のスウォッチは次の primary・secondary・tertiary・surface を表示する。
+
+| トークン | light | dark |
+|---|---|---|
+| `--color-background` | #f6f6f7 | #121214 |
+| `--color-primary`, `--color-primary-text` | #2563eb | #8ab4f8 |
+| `--color-action` | #1d4ed8 | #a8c7fa |
+| `--color-primary-state` | #1b1b1f | #121214 |
+| `--color-primary-container` | #dbeafe | #1e3a5f |
+| `--color-on-primary-container` | #1e3a8a | #d3e3fd |
+| `--color-secondary` | #64748b | #94a3b8 |
+| `--color-accent-text` | #475569 | #b6c2d2 |
+| `--color-secondary-container` | #e2e8f0 | #2f3541 |
+| `--color-on-secondary-container` | #1e293b | #dfe5ee |
+| `--color-tertiary` | #b45309 | #fbbf24 |
+| `--color-sub-text` | #92400e | #fbbf24 |
+| `--color-tertiary-container` | #fef3c7 | #452b08 |
+| `--color-on-tertiary-container` | #78350f | #fde8b8 |
+| `--color-surface` | #ffffff | #1c1c1f |
+| `--color-on-surface` | #1b1b1f | #e8e8ea |
+| `--color-surface-variant` | #f6f6f7 | #2a2a2e |
+| `--color-on-surface-variant` | #5f6368 | #a9abb1 |
+| `--color-outline`, `--color-outline-variant` | #80868b | #84878e |
+| `--color-surface-container-lowest` | #ffffff | #121214 |
+| `--color-surface-container-low` | #fdfdfd | #17171a |
+| `--color-surface-container` | #fbfbfb | #1c1c1f |
+| `--color-surface-container-high` | #f8f8f9 | #232326 |
+| `--color-surface-container-highest` | #f6f6f7 | #2a2a2e |
+| `--color-inverse-surface` | #1b1b1f | #e8e8ea |
+| `--color-inverse-on-surface` | #f4f4f5 | #1b1b1f |
+| `--glass-outline` | #6f747b | #9a9da4 |
+| `--glass-on-surface-variant` | #44474c | #d0d2d6 |
+| `--glass-on-action` | #1e40af | #d3e3fd |
+| `--glass-progress-rail` | #c4c7cc | #5c5f66 |
+| `--color-scrim` | rgb(0 0 0 / 50%) | rgb(0 0 0 / 65%) |
+| `--glass-highlight` | transparent（従来値） | rgb(255 255 255 / 10%) |
+| `--glass-shadow` | rgb(0 0 0 / 16%) | rgb(0 0 0 / 40%) |
+
+ライトの `--color-on-primary`・`--color-on-accent`・`--color-on-sub` は #ffffff、ダークは #121214。ダークの `--glass-on-surface` は #e8e8ea、`--color-on-disabled` は #c7c9cc。指定外のエラー・成功・警告色、ライトの無効文字色は従来値を保持する。
+
+指定外の `--color-focus` は primary、`--color-accent` は secondary、`--color-sub` は tertiary に合わせる。`--color-on-secondary` と `--color-on-tertiary` は対応する on-accent・on-sub に合わせ、ライトの `--glass-on-surface` は on-surface の #1b1b1f に合わせる。グラフの peer 色とロゴ色は従来値を保持する。高コントラストでは全テーマの outline・補助文字・無効文字を on-surface に、glass の outline・補助文字を glass-on-surface に再適用する。
+
+標準からカスタムテーマを作る初期入力はアクセント #2563eb、面の色味 #f6f6f7。カスタム生成は入力の読みやすさを調整する既存の方式を使う。ビジュアライザーの標準配色は `--color-primary` などの意味別トークンを参照し、外観の変更に追従する。
+
+標準ライトの既知のコントラスト未達は、ドラッグ中の補足文字（白いカード上で 4.35:1、低い面の検査値で 4.28:1、基準 4.5:1）と、未選択スイッチのフォーカス・押下時のつまみ（2.91:1、基準 3:1）。指定値を保持し、テストはこれらの状態の実測比を照合する。
 
 ## 入力と M3 の役割
 
