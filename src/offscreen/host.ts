@@ -11,6 +11,8 @@ import { AiNetwork } from "./ai-network";
 import type { AiMessage } from "../shared/ai-config";
 import { GlobalAiSongs, type GlobalAiOptions } from "./global-ai-songs";
 import { globalAiEnvelope } from "./global-ai-wire";
+import { networkDiagnostics } from "../shared/network-diagnostics";
+import { recordRoomEvent, recordWire } from "./network-diagnostics";
 
 export interface NodeTransport {
   isRoomJoined?(room: string): boolean;
@@ -34,12 +36,17 @@ export async function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([promise, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("ルーム参加がタイムアウトしました")), ms);
+      timer = setTimeout(() => {
+        const error = new Error("ルーム参加がタイムアウトしました");
+        error.name = "TimeoutError";
+        reject(error);
+      }, ms);
     })]);
   } finally { clearTimeout(timer); }
 }
 
 export const retryDelay = (attempt: number): number => Math.min(300_000, 1000 * 2 ** Math.min(attempt, 9));
+const statusReasons = { offline: "global-left", connecting: "global-joining", online: "global-joined", error: "global-join-failed" } as const;
 
 export class OffscreenHost {
   readonly globalAi: GlobalAiSongs;
@@ -63,7 +70,15 @@ export class OffscreenHost {
   constructor(private readonly node: NodeTransport, private readonly notify: (event: OffscreenEvent) => unknown,
     private readonly rooms: RoomManager = sharedRooms, private readonly selfPeerId?: string, globalAiOptions?: GlobalAiOptions) {
     this.globalAi = new GlobalAiSongs((peer, message) => {
-      try { if (this.joined) node.sendMessage(peer, JSON.stringify(message), DELIVERY_RELIABLE, JUKEBOX_ROOM_ID); } catch { /* Peer disconnected. */ }
+      try {
+        if (this.joined) {
+          const payload = JSON.stringify(message);
+          recordWire("GLOBAL", peer, "send", payload);
+          node.sendMessage(peer, payload, DELIVERY_RELIABLE, JUKEBOX_ROOM_ID);
+        }
+      } catch (error) {
+        networkDiagnostics.record("p2p", "warn", () => ({ event: "send-failed", room: "GLOBAL", error }));
+      }
     }, globalAiOptions ?? { read: async () => undefined, onCatalog: () => {} });
     this.ai = new AiNetwork(node, (roomId, providers, roomStatus) => {
       notify({ target: "background", type: "ai-providers", roomId, providers, roomStatus });
@@ -127,8 +142,10 @@ export class OffscreenHost {
     this.unsubscribe = undefined;
   }
 
-  private status(status: "offline" | "connecting" | "online" | "error"): void {
-    this.notify({ target: "background", type: "net-status", status });
+  private status(status: "offline" | "connecting" | "online" | "error", reason?: "all-connections-lost"): void {
+    const statusReason = reason ?? statusReasons[status];
+    networkDiagnostics.record("status", "info", () => ({ event: "network-status", room: "GLOBAL", status, reason: statusReason }));
+    this.notify({ target: "background", type: "net-status", status, reason: statusReason });
   }
 
   private async join(): Promise<void> {
@@ -140,14 +157,17 @@ export class OffscreenHost {
     if (this.global !== "off") this.status("connecting");
     try {
       if (!this.initialized) {
+        networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-start", room: "GLOBAL" }));
         await this.rooms.ensureReady();
         if (generation !== this.joinGeneration) return;
         this.initialized = true;
+        networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-ready", room: "GLOBAL" }));
         if (!this.stopped) this.ai.setRoom(this.aiRoomId);
       }
       if (generation !== this.joinGeneration) return;
       if (this.global === "off") return;
       this.unsubscribe ??= this.rooms.subscribe(JUKEBOX_ROOM_ID, (type, from, payload) => this.event(type, from, payload));
+      networkDiagnostics.record("p2p", "info", () => ({ event: "join-start", room: "GLOBAL" }));
       lease = this.rooms.acquire(JUKEBOX_ROOM_ID);
       if (generation !== this.joinGeneration) {
         lease.release();
@@ -157,7 +177,8 @@ export class OffscreenHost {
       await deadline(lease.ready ?? Promise.resolve(), 30_000);
       if (generation !== this.joinGeneration || lease !== this.lease) return;
       this.onJoined();
-    } catch {
+    } catch (error) {
+      networkDiagnostics.record("p2p", "error", () => ({ event: "join-failed", room: "GLOBAL", error }));
       if (generation !== this.joinGeneration || lease !== this.lease) return;
       this.joined = false;
       this.globalAi.stopSession();
@@ -172,6 +193,7 @@ export class OffscreenHost {
 
   private scheduleRetry(): void {
     if (this.stopped || this.global === "off" || this.retry) return;
+    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "GLOBAL", delayMs: retryDelay(this.attempt) }));
     this.retry = setTimeout(() => {
       this.retry = undefined;
       void this.join();
@@ -181,6 +203,7 @@ export class OffscreenHost {
   private onJoined(): void {
     if (this.joined || this.stopped || this.global === "off") return;
     this.joined = true;
+    networkDiagnostics.record("p2p", "info", () => ({ event: "joined", room: "GLOBAL" }));
     this.globalAi.startSession();
     for (const peer of this.globalPeers) this.globalAi.peerConnected(peer);
     this.attempt = 0;
@@ -197,11 +220,13 @@ export class OffscreenHost {
     this.joining = false;
     const lease = this.lease;
     this.lease = undefined;
+    if (lease) networkDiagnostics.record("p2p", "info", () => ({ event: "leave", room: "GLOBAL" }));
     lease?.release();
   }
 
   private event(type: number, from: string, payload: unknown): void {
     if (this.stopped || this.global === "off") return;
+    if (type !== EVENT_RAW) recordRoomEvent("GLOBAL", type, from);
     if (isTopologyRefresh(type, from, payload)) {
       if (this.node.isRoomJoined?.(JUKEBOX_ROOM_ID)) {
         if (this.joined) this.protocol.hello();
@@ -235,7 +260,7 @@ export class OffscreenHost {
         this.globalAi.stopSession();
         this.protocol.disconnect();
         this.releaseRoom();
-        this.status(type === EVENT_ROOM_JOIN_FAILED ? "error" : "offline");
+        this.status(type === EVENT_ROOM_JOIN_FAILED ? "error" : "offline", type === EVENT_ALL_CONNECTIONS_LOST ? "all-connections-lost" : undefined);
         this.scheduleRetry(); break;
     }
   }

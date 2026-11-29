@@ -3,6 +3,7 @@ import { decodeWire, encodeWire, toWireTrack } from "../core/protocol";
 import type { WireMessage } from "../core/protocol";
 import type { SharedTrack } from "../core/types";
 import type { OffscreenEvent, PublishMessage } from "../shared/messages";
+import { recordWire } from "./network-diagnostics";
 
 export interface ProtocolTransport {
   sendMessage(to: string, payload: string): void;
@@ -79,6 +80,7 @@ export class ProtocolHost {
   receive(from: string, payload: unknown): void {
     if (!this.published || !["receive", "share"].includes(this.published.global ?? "off")) return;
     const message = decodeWire(payload);
+    recordWire("GLOBAL", from, "receive", payload, !message ? "format" : !from || from === this.selfPeerId ? "sender" : undefined);
     if (!message || !from || from === this.selfPeerId) return;
     if (message.t === "hello") {
       this.onHello?.(from);
@@ -110,13 +112,18 @@ export class ProtocolHost {
     } else if (message.t === "list") {
       // A list can only populate the cache after its corresponding hello.
       const hello = this.announced.get(from);
-      if (!hello || hello.rev !== message.rev) return;
+      if (!hello || hello.rev !== message.rev) {
+        recordWire("GLOBAL", from, "receive", payload, "stale-revision");
+        return;
+      }
       this.revisions.set(from, { rev: message.rev, receivedAt: this.now() });
       this.notify({ target: "background", type: "peer-list", id: from, rev: message.rev, tracks: message.tracks });
     }
   }
 
   private send(to: string, message: WireMessage): void {
-    this.transport.sendMessage(to, encodeWire(message));
+    const payload = encodeWire(message);
+    recordWire("GLOBAL", to, "send", payload);
+    this.transport.sendMessage(to, payload);
   }
 }

@@ -23,6 +23,10 @@ import type { AiSongOffscreenRequest } from "../shared/ai-song-messages";
 import type { GlobalAiPreviewRequest } from "../shared/global-ai";
 import { createPreviewAudio } from "./preview-audio";
 import { createVaultParts } from "./vault-parts";
+import { networkDiagnostics } from "../shared/network-diagnostics";
+import type { NetworkDiagnosticsRequest } from "../shared/network-diagnostics";
+
+networkDiagnostics.setSource("offscreen");
 
 const localAudio = createLocalAudio(event => { void chrome.runtime.sendMessage(event).catch(() => {}); });
 
@@ -105,7 +109,8 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
     friendRetryAttempt = 0;
     resolveFriends(network);
     notify({ target: "background", type: "friend-status", status: "ready" });
-  } catch {
+  } catch (error) {
+    networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", room: "pair", error }));
     network?.stop();
     if (closing || generation !== friendGeneration || attempt !== friendAttempt) return;
     friendAttempt++;
@@ -113,6 +118,7 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
     friendFailed = true;
     rejectFriends(new Error("フレンド機能を開始できませんでした。再試行中…"));
     notify({ target: "background", type: "friend-status", status: "error" });
+    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "pair", delayMs: Math.min(5_000 * 2 ** Math.min(friendRetryAttempt, 6), 300_000) }));
     friendRetry = setTimeout(() => {
       friendRetry = undefined;
       void startFriends(node, generation);
@@ -140,6 +146,7 @@ export function boundRoomJoins(node: Pick<MistNode, "joinRoomAsync" | "leaveRoom
 
 function scheduleStart(): void {
   if (closing || retry) return;
+  networkDiagnostics.record("p2p", "info", () => ({ event: "retry", delayMs: retryDelay(attempt) }));
   retry = setTimeout(() => {
     retry = undefined;
     if (latest) launchStart(latest);
@@ -147,9 +154,10 @@ function scheduleStart(): void {
 }
 
 function launchStart(message: PublishMessage): void {
-  startup = start(message).catch(() => {
+  startup = start(message).catch(error => {
+    networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", error }));
     starting = false;
-    notify({ target: "background", type: "net-status", status: "error" });
+    notify({ target: "background", type: "net-status", status: "error", reason: "offscreen-start-failed" });
     scheduleStart();
   });
 }
@@ -183,17 +191,20 @@ async function start(message: PublishMessage): Promise<void> {
   starting = true;
   await navigator.locks.request("tc-jukebox-mist-node", { ifAvailable: true }, async lock => {
     if (!lock) {
+      networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", reason: "lock-unavailable" }));
       starting = false;
-      notify({ target: "background", type: "net-status", status: "error" });
+      notify({ target: "background", type: "net-status", status: "error", reason: "lock-unavailable" });
       return;
     }
     try {
+      networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-start" }));
       await init({ module_or_path: chrome.runtime.getURL("mistlib_wasm_bg.wasm") });
       if (closing) return;
       const relays = await resolveRelays();
       if (closing) return;
       if (!configured) {
         const { signaling } = mistSignalingConfig();
+        networkDiagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: "nostr", count: relays.length }));
         // A fresh key prevents session restore from retaining a GLOBAL transport identity.
         configureNode({ app: "tc-jukebox", nodeIdKey: `tc-jukebox:node-id:${crypto.randomUUID()}`, config: {
           signaling: { ...signaling, mode: "nostr", nostr: {
@@ -204,6 +215,7 @@ async function start(message: PublishMessage): Promise<void> {
         configured = true;
       }
       const node = await ensureNode();
+      networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-ready" }));
       if (closing) return;
       resolveVaultNode();
       // Shared storage replicates blobs. Keep the private identity in the extension
@@ -219,9 +231,10 @@ async function start(message: PublishMessage): Promise<void> {
       host.publish(latest ?? message);
       void host.start();
       await new Promise<void>(resolve => { release = resolve; });
-    } catch {
+    } catch (error) {
+      networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", error }));
       if (!closing) {
-        notify({ target: "background", type: "net-status", status: "error" });
+        notify({ target: "background", type: "net-status", status: "error", reason: "offscreen-start-failed" });
         scheduleStart();
       }
     } finally {
@@ -234,10 +247,21 @@ async function start(message: PublishMessage): Promise<void> {
   });
 }
 
-chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
   // Only the service worker may enable transport or send payloads on this channel.
   if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
+  if (message.type === "network-diagnostics") {
+    if (sender.url !== chrome.runtime.getURL("background.js")) return;
+    if (message.action === "recording") {
+      networkDiagnostics.setEnabled(message.enabled === true);
+      sendResponse({ entries: [] });
+      return;
+    }
+    if (message.action === "clear") networkDiagnostics.clear();
+    sendResponse({ entries: networkDiagnostics.snapshot() });
+    return;
+  }
   if (message.type === "local-audio") {
     void localAudio.command(message).then(() => sendResponse({ ok: true }),
       () => sendResponse({ ok: false, error: "ローカル音声を読み込めませんでした。" }));
@@ -325,6 +349,7 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
   }
   if (message.type !== "publish") return;
   if (closing) return;
+  networkDiagnostics.setEnabled(message.diagnosticsEnabled === true);
   vault ??= createVaultRuntime(() => deadline(vaultNodeReady, 30_000), privateStorage);
   latest = message;
   if (host) {

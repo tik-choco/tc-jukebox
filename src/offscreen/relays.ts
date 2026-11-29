@@ -1,3 +1,4 @@
+import { diagnosticFetch } from "../shared/diagnostic-fetch";
 export const RELAY_LIST_URL = "https://data.tik-choco.com/server/relays.json";
 export const FALLBACK_RELAYS = [
   "wss://nostr.fediverse.jp",
@@ -46,12 +47,12 @@ export async function resolveRelays(
   timeoutMs = 5000,
 ): Promise<string[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
+  const timer = setTimeout(() => { controller.abort(new DOMException("Relay list deadline exceeded", "TimeoutError")); }, timeoutMs);
   try {
-    const res = await fetchImpl(RELAY_LIST_URL, {
+    const res = await diagnosticFetch(RELAY_LIST_URL, {
       cache: "no-store",
       signal: controller.signal,
-    });
+    }, fetchImpl);
     if (!res.ok) return [...FALLBACK_RELAYS];
     const data: unknown = await res.json();
     const filtered = filterRelays(data);
