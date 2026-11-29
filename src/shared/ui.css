@@ -2158,6 +2158,7 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
 .ai-settings-controls > .actions { margin-block-start: 1rem; }
 .ai-settings .mistai-settings { inline-size: 100%; max-inline-size: none; }
 .ai-settings .room-header-status { display: none; }
+.ai-settings .http-header-status { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ai-settings .toggle-row .mistai-switch { min-inline-size: 36px; min-block-size: 20px; }
 .ai-settings-extra { display: grid; gap: 1rem; }
 .ai-model-discovery { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; padding-block: .75rem; border-block-start: 1px solid var(--color-outline); }

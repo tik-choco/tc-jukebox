@@ -186,9 +186,15 @@ export interface AiMessage {
   content: string;
 }
 
+export interface AiModelInfo {
+  kind?: string;
+  metered?: boolean;
+}
+
 export interface AiProvider {
   peerId: string;
   models: string[];
+  modelInfo?: Record<string, AiModelInfo>;
 }
 
 export interface AiStatus {

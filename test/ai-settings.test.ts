@@ -172,3 +172,38 @@ it("disables settings until onboarding is complete", async () => {
   expect(container.querySelector("fieldset")?.disabled).toBe(true);
   expect(fetchMock).not.toHaveBeenCalled(); expect(sendMessage).not.toHaveBeenCalled();
 });
+
+it("routes mistai ModelRefreshButton clicks through confirmation, host permissions, and background without global fetch or localStorage writes", async () => {
+  const config = httpConfig("https://dummy.example/v1");
+  await mount(config);
+  const fetchBtn = container.querySelector<HTMLButtonElement>(".http-header-status .model-fetch-button")!;
+  expect(fetchBtn).not.toBeNull();
+  await act(async () => { fetchBtn.click(); });
+  expect(sendMessage).not.toHaveBeenCalled();
+  await answerDialog(false);
+  expect(request).not.toHaveBeenCalled();
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain("取得失敗");
+
+  await act(async () => { fetchBtn.click(); });
+  await answerDialog(true);
+  expect(request).toHaveBeenCalledWith({ origins: ["https://dummy.example/*"] });
+  expect(sendMessage).toHaveBeenCalledWith({
+    target: "background", type: "ai-models", baseUrl: "https://dummy.example/v1", apiKey: "dummy-key", consent: true, aiRevision: config.updatedAt,
+  });
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(localStorage.length).toBe(0);
+  expect(container.textContent).toContain("1 件のモデルを取得しました。");
+});
+
+it("handles room ModelRefreshButton clicks without calling fetch or consumer connect", async () => {
+  const config = roomConfig();
+  await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  await click("タスク");
+  await act(async () => { container.querySelector<HTMLButtonElement>(".model-picker-trigger")!.click(); });
+  const roomRefreshBtn = document.body.querySelector<HTMLButtonElement>(".model-picker-two-pane .model-fetch-button");
+  expect(roomRefreshBtn).not.toBeNull();
+  await act(async () => { roomRefreshBtn!.click(); });
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(sendMessage).not.toHaveBeenCalled();
+});
