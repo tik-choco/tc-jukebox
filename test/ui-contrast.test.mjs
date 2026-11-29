@@ -1,11 +1,25 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { generateTheme, THEME_PRESETS } from "../src/shared/theme-colors.ts";
 
 const css = readFileSync(new URL("../src/shared/ui.css", import.meta.url), "utf8");
-const [light, dark] = [...css.matchAll(/:root, :host \{([^}]+)\}/g)].map(([, block]) =>
-  Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value])),
-);
-const schemes = [["ライト", light], ["ダーク", { ...light, ...dark }]];
+const parse = block => Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value]));
+const blocks = selector => [...css.matchAll(new RegExp(selector.replace(/[.*+?^$()|[\]\\]/g, "\\$&") + " \{([^}]+)\}", "g"))].map(([, block]) => parse(block));
+const [common, standardLight] = blocks(":root, :host");
+const [standardDark] = blocks(':root[data-appearance="dark"], :host([data-appearance="dark"])');
+const [neonLight] = blocks(':root[data-theme="neon"], :host([data-theme="neon"])');
+const [neonDark] = blocks(':root[data-theme="neon"][data-appearance="dark"], :host([data-theme="neon"][data-appearance="dark"])');
+const extremes = ["#ffff00", "#00ffff", "#ffffff", "#000000", "#ff0000", "#00ff00", "#0000ff", "#ff00ff", "#010101", "#fefefe", "#808080", "#ff8000", "#8000ff", "#008080", "#804020", "#ffb6c1", "#001133", "#33ff99", "#999900", "#ff0066"];
+const generated = (seed, scheme) => Object.fromEntries(Object.entries(generateTheme(seed, scheme).tokens).map(([key, value]) => [key.slice(2), value]));
+const schemes = [
+  ["標準 ライト", { ...common, ...standardLight }],
+  ["標準 ダーク", { ...common, ...standardDark }],
+  ["ネオン ライト", { ...common, ...neonLight }],
+  ["ネオン ダーク", { ...common, ...neonLight, ...neonDark }],
+  ...extremes.flatMap((accent, index) => ["light", "dark"].map(scheme => [
+    `カスタム ${accent} ${scheme}`, { ...common, ...generated({ accent, surface: extremes[(index + 7) % extremes.length] }, scheme) },
+  ])),
+];
 
 function rgb(theme, name) {
   const value = theme[name];
@@ -138,5 +152,30 @@ it.each(schemes)("%sのブランド文字は 4.5:1・細線は 3:1 以上", (_, 
 it("keeps the mini-player progress fill distinguishable from its rail (3:1 for non-text)", () => {
   for (const [name, theme] of schemes) {
     expect(contrast(rgb(theme, "glass-on-action"), rgb(theme, "glass-progress-rail")), name).toBeGreaterThanOrEqual(3);
+  }
+});
+
+it("keeps Standard first-paint CSS equal to the generated preset in both appearances", () => {
+  for (const [scheme, actual] of [["light", standardLight], ["dark", standardDark]]) {
+    const expected = generated(THEME_PRESETS[0].seed, scheme);
+    for (const [key, value] of Object.entries(expected)) expect(actual[key], scheme + " " + key).toBe(value);
+  }
+});
+
+it("keeps the original Neon palette and ambience", () => {
+  expect(neonLight["color-primary"]).toBe("#d91b9b");
+  expect(neonLight["color-background"]).toBe("#fff7fc");
+  expect(neonDark["color-primary"]).toBe("#ff33cc");
+  expect(neonDark["color-background"]).toBe("#120624");
+  expect(neonLight["artwork-light-opacity"]).toBe("46%");
+  expect(neonLight["glass-opacity"]).toBe("80%");
+});
+
+it("adjusts extreme custom accents and falls back safely for invalid CSS values", () => {
+  for (const scheme of ["light", "dark"]) {
+    const invalid = generateTheme({ accent: "red;--color-background:url(https://invalid)", surface: "#fff" }, scheme);
+    expect(invalid.adjusted).toBe(true);
+    expect(invalid.tokens).toEqual(generateTheme(THEME_PRESETS[0].seed, scheme).tokens);
+    expect(generateTheme({ accent: scheme === "light" ? "#ffffff" : "#000000", surface: "#808080" }, scheme).adjusted).toBe(true);
   }
 });
