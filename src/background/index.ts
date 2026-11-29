@@ -1,4 +1,5 @@
 import { createVisualizerRouter } from "./visualizer";
+import { validBeatLockScore } from "../shared/beat-lock-score";
 import { selectSharedEntries } from "./shared-selection";
 import { normalizeThemeSettings } from "../shared/theme-settings";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
@@ -128,6 +129,20 @@ let spotifyError: string | undefined;
 let spotifyGeneration = 0;
 let spotifyRefresh: { auth: SpotifyAuth; promise: Promise<SpotifyAuth> } | undefined;
 let dataGeneration = 0;
+let highScoreGeneration: string | undefined;
+
+async function getHighScoreGeneration(create: boolean): Promise<string | undefined> {
+  if (highScoreGeneration !== undefined) return highScoreGeneration;
+  const stored = await chrome.storage.session.get("beatLockGeneration");
+  if (typeof stored.beatLockGeneration === "string") {
+    highScoreGeneration = stored.beatLockGeneration;
+  } else if (create) {
+    const generation = crypto.randomUUID();
+    await chrome.storage.session.set({ beatLockGeneration: generation });
+    highScoreGeneration = generation;
+  }
+  return highScoreGeneration;
+}
 let aiDiscovery = new AbortController();
 let metadataRequests = new AbortController();
 let stateQueued = false;
@@ -1629,6 +1644,7 @@ async function clearData(): Promise<void> {
   spotifyGeneration++;
   spotifyError = undefined;
   dataGeneration++;
+  highScoreGeneration = undefined;
   aiQueue.cancel();
   aiSongs.stopActive();
   aiDiscovery.abort();
@@ -2241,6 +2257,21 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     return true;
   }
   if (page !== dashboardUrl) return;
+  if (message.type === "beat-lock-high-score" || message.type === "beat-lock-save-high-score") {
+    void run(async () => {
+      const generation = await getHighScoreGeneration(message.type === "beat-lock-high-score");
+      if (message.type === "beat-lock-high-score") {
+        if (generation === undefined) throw new Error("最高得点を読み込めませんでした。");
+        return { ok: true as const, score: validBeatLockScore(local.beatLockHighScore), generation };
+      }
+      // Erasure invalidates requests already queued by the old dashboard session.
+      if (generation === undefined || message.generation !== generation) return { ok: true as const };
+      const score = Math.max(validBeatLockScore(local.beatLockHighScore), validBeatLockScore(message.score));
+      if (score > validBeatLockScore(local.beatLockHighScore)) await save({ beatLockHighScore: score });
+      return { ok: true as const };
+    }).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
   const request = message as DashboardRequest;
   if (request.type === "ai-probe-mistl" || request.type === "ai-models") {
     void dashboardAiModels(request).then(reply, error => reply(aiRpcFailure(error, "AI のモデル一覧を取得できませんでした。")));

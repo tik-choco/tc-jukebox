@@ -307,6 +307,8 @@ export type DashboardRequest = { target: "background" } & (
   | { type: "enrich"; trackId: string }
   | ({ type: "play"; source: PlaySource; index?: number; trackId?: string; shuffle?: boolean } & PlaybackRequestContext)
   | { type: "settings-update"; settings: Partial<Settings>; aiApprovals?: string[]; aiRevision?: string }
+  | { type: "beat-lock-high-score" }
+  | { type: "beat-lock-save-high-score"; score: number; generation: string }
   | ConsentUpdate
   | { type: "overlay-hide" | "overlay-unhide"; scope: "site"; host: string }
   | { type: "ai-probe-mistl"; consent?: true; aiRevision?: string }

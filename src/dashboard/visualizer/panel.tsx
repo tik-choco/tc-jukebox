@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { hasKeyboardDialog } from "../../shared/player-keyboard";
 import { reduceMotion, shouldAnimate, type MotionPreference } from "./policy";
 import { useVisualizerPreferences, visualizerModes, type VisualizerMode } from "./preferences";
 import { useVisualizerDrawing } from "./use-drawing";
 import { useVisualizerSource } from "./use-source";
+import { BeatLockOverlay } from "./game/overlay";
 import "./visualizer.css";
 
 const motionQuery = "(prefers-reduced-motion: reduce)";
 
-export function VisualizerPanel({ playing, position, supported, sourceKey }: { playing: boolean; position: number; supported: boolean; sourceKey: string }) {
+export function VisualizerPanel({ playing, position, supported, sourceKey, trackKey = sourceKey }: { playing: boolean; position: number; supported: boolean; sourceKey: string; trackKey?: string }) {
   const host = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [paused, setPaused] = useState(false);
@@ -15,11 +17,16 @@ export function VisualizerPanel({ playing, position, supported, sourceKey }: { p
   const [systemReduced, setSystemReduced] = useState(() => matchMedia(motionQuery).matches);
   const [fullscreen, setFullscreen] = useState(false);
   const [error, setError] = useState("");
+  const [gameOpen, setGameOpen] = useState(false);
+  const gameEnabled = useRef(false);
+  const gameToggle = useRef<HTMLButtonElement>(null);
+  gameEnabled.current = gameOpen;
   const { preferences, update } = useVisualizerPreferences();
   const active = shouldAnimate(playing, paused, visible);
   const reducedMotion = reduceMotion(preferences.motion, systemReduced);
+  const gameReducedMotion = systemReduced || reducedMotion;
   const { frame, availability } = useVisualizerSource(active, supported, sourceKey);
-  useVisualizerDrawing(canvas, frame, { ...preferences, active, visible, position, reducedMotion });
+  useVisualizerDrawing(canvas, frame, { ...preferences, active, visible, position, reducedMotion: gameOpen ? gameReducedMotion : reducedMotion });
 
   useEffect(() => {
     const query = matchMedia(motionQuery);
@@ -27,7 +34,14 @@ export function VisualizerPanel({ playing, position, supported, sourceKey }: { p
     const visibilityChanged = () => setVisible(!document.hidden);
     const fullscreenChanged = () => { setFullscreen(document.fullscreenElement === host.current); setError(""); };
     const escapeFullscreen = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || document.fullscreenElement !== host.current) return;
+      if (event.key !== "Escape" || event.defaultPrevented || hasKeyboardDialog(event)) return;
+      if (gameEnabled.current) {
+        event.preventDefault();
+        setGameOpen(false);
+        gameToggle.current?.focus();
+        return;
+      }
+      if (document.fullscreenElement !== host.current) return;
       event.preventDefault();
       void document.exitFullscreen().catch(() => setError("全画面表示を終了できませんでした。"));
     };
@@ -51,7 +65,9 @@ export function VisualizerPanel({ playing, position, supported, sourceKey }: { p
   }
 
   return <section class="visualizer" aria-label="ビジュアライザー" ref={host} data-audio={availability}>
-    <div class="visualizer-stage"><canvas ref={canvas} aria-hidden="true" /></div>
+    <div class="visualizer-stage"><canvas ref={canvas} aria-hidden="true" />
+      {gameOpen && <BeatLockOverlay signal={frame} active={active} visible={visible} trackKey={trackKey} reducedMotion={gameReducedMotion} reduceFlashes={preferences.reduceFlashes} />}
+    </div>
     <div class="visualizer-console glass">
       <div class="visualizer-controls">
         <label>表示モード<select aria-label="表示モード" value={preferences.mode} onChange={event => update({ mode: event.currentTarget.value as VisualizerMode })}>
@@ -59,9 +75,11 @@ export function VisualizerPanel({ playing, position, supported, sourceKey }: { p
         </select></label>
         <div class="visualizer-actions">
           <button type="button" class="tonal" aria-pressed={paused} onClick={() => setPaused(!paused)}>映像を一時停止</button>
+          <button type="button" class="tonal" ref={gameToggle} aria-pressed={gameOpen} onClick={() => setGameOpen(!gameOpen)}>ミニゲーム</button>
           <button type="button" class="tonal" disabled={document.fullscreenEnabled === false} onClick={() => void toggleFullscreen()}>{fullscreen ? "全画面を終了" : "全画面"}</button>
         </div>
       </div>
+      {gameOpen && <p class="visualizer-status beat-lock-help" id="beat-lock-help">押したままなぞって最大8個ロック、離して発射。矢印キーで照準、Spaceを押してロック・離して発射。Escで終了。</p>}
       {availability === "unavailable" && <p class="visualizer-status" role="status">この再生方法では音声を解析できないため、音に合わせた動きは止めています</p>}
       {error && <p class="visualizer-status" role="alert">{error}</p>}
       <details class="visualizer-settings">

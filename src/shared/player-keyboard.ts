@@ -30,11 +30,16 @@ export function showPlayerShortcuts() {
   close.focus();
 }
 
+export function hasKeyboardDialog(event: KeyboardEvent, target: Document = document): boolean {
+  return target.querySelector("dialog[open]") !== null
+    || event.composedPath().some(node => node instanceof Element && node.matches("dialog"));
+}
+
 export function installPlayerKeyboard(options: { getState: () => PlayerView | undefined; command: PlayerControlCommand; help?: () => void }, target: Document = document) {
   const listener = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing) return;
     if (event.composedPath().some(node => node instanceof Element && node.matches('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))) return;
-    if (target.querySelector("dialog[open]")) return;
+    if (hasKeyboardDialog(event, target)) return;
     const state = options.getState();
     const key = event.key.toLowerCase();
     if (key === " " && event.composedPath().some(node => node instanceof Element && node.matches('button, a[href], [role="button"]'))) return;

@@ -91,7 +91,7 @@ export function NowPlaying({ state, library, recommendations, send }: {
         <button type="button" class="tonal" aria-pressed={!showVisualizer} onClick={() => setShowVisualizer(false)}>歌詞</button>
         <button type="button" class="tonal" aria-pressed={showVisualizer} onClick={() => setShowVisualizer(true)}>ビジュアライザー</button>
       </div>
-      {showVisualizer ? <VisualizerPanel sourceKey={`${preview?.title ?? track?.id}:${state.output}`} playing={playing} position={position} supported={!!state.output} />
+      {showVisualizer ? <VisualizerPanel sourceKey={`${preview?.title ?? track?.id}:${state.output}`} trackKey={preview ? `preview:${preview.title}` : track!.id} playing={playing} position={position} supported={!!state.output} />
         : <Lyrics state={state} onSeek={seconds => { void command("seek", seconds); }} />}
     </section>
     <section class="panel now-playing-list"><div class="section-toolbar"><h2>次に流れる曲</h2><button type="button" class="text" onClick={openDashboardQueue}>キューを編集</button></div>{next.length ? <ol>{next.map(select)}</ol> : <p class="description">次に流れる曲はありません。</p>}</section>

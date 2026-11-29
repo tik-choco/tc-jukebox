@@ -1,0 +1,27 @@
+.beat-lock {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  touch-action: none;
+  outline-offset: -3px;
+  cursor: crosshair;
+}
+.beat-lock:focus-visible { outline: 2px solid var(--visualizer-cyan); }
+.beat-lock-hud, .beat-lock-footer {
+  position: absolute;
+  inset-inline: .65rem;
+  pointer-events: none;
+  color: var(--visualizer-text);
+  background: var(--visualizer-background);
+  border: 1px solid var(--visualizer-outline);
+  border-radius: .5rem;
+  padding: .45rem .6rem;
+  font: var(--type-body-small);
+}
+.beat-lock-hud { inset-block-start: .65rem; inset-inline-end: auto; max-width: 44%; display: grid; gap: .1rem; }
+.beat-lock-hud b { font-variant-numeric: tabular-nums; }
+.beat-lock-footer { inset-block-start: .65rem; inset-inline-start: auto; max-width: 44%; }
+.beat-lock-footer p { margin: 0; }
+.beat-lock-footer p + p { margin-block-start: .3rem; }
+.beat-lock-help { color: var(--visualizer-muted); }
+.beat-lock-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

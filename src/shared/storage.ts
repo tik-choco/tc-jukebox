@@ -27,6 +27,7 @@ import { readAiSongs } from "./ai-songs";
 import type { AiSongBackup, AiSongs } from "./ai-songs";
 import { defaultThemeSettings, normalizeThemeSettings } from "./theme-settings";
 import type { ThemeSettings } from "./theme-settings";
+import { validBeatLockScore } from "./beat-lock-score";
 
 export interface Settings extends ThemeSettings {
   displayName: string;
@@ -73,6 +74,7 @@ export interface SpotifyAuth {
 export type LocalLibraryEntry = LibraryEntry & { metadataPermission?: "manual" | "auto" | "explicit" };
 
 export interface LocalData {
+  beatLockHighScore?: number;
   library: LocalLibraryEntry[];
   libraryDeleted?: Record<string, number>;
   libraryPrunedBefore?: number;
@@ -282,6 +284,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     library: [],
     player: defaultPlayer,
     ...stored,
+    beatLockHighScore: validBeatLockScore(stored.beatLockHighScore),
     spotifyAuth,
     overlayUiDefault,
     consent,

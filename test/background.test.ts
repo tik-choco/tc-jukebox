@@ -2398,6 +2398,56 @@ it("clears local and session stores and returns to onboarding without restarting
   expect(first.chrome.tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html#welcome" });
 });
 
+it("discards high-score saves queued behind data erasure and rejects the erased session afterwards", async () => {
+  const { chrome, data, dashboard } = await startBackground({ beatLockHighScore: 50 });
+  const initial = await dashboard({ type: "beat-lock-high-score" }) as { ok: true; score: number; generation: string };
+  expect(initial).toMatchObject({ ok: true, score: 50 });
+  const erase = deferred<void>();
+  const clear = chrome.storage.local.clear.getMockImplementation()!;
+  chrome.storage.local.clear.mockImplementationOnce(async () => { await erase.promise; await clear(); });
+  const clearing = dashboard({ type: "clear-data" });
+  await vi.waitFor(() => expect(chrome.storage.local.clear).toHaveBeenCalledOnce());
+  const queued = dashboard({ type: "beat-lock-save-high-score", score: 100, generation: initial.generation });
+  erase.resolve();
+  expect(await clearing).toEqual({ ok: true });
+  expect(await queued).toEqual({ ok: true });
+  expect(data).not.toHaveProperty("beatLockHighScore");
+  expect(await dashboard({ type: "beat-lock-save-high-score", score: 200, generation: initial.generation })).toEqual({ ok: true });
+  expect(data).not.toHaveProperty("beatLockHighScore");
+  const current = await dashboard({ type: "beat-lock-high-score" }) as typeof initial;
+  expect(current).toMatchObject({ ok: true, score: 0 });
+  expect(current.generation).not.toBe(initial.generation);
+  expect(await dashboard({ type: "beat-lock-save-high-score", score: 25, generation: current.generation })).toEqual({ ok: true });
+  expect(data.beatLockHighScore).toBe(25);
+});
+
+it("discards out-of-range stored high scores and serializes bounded maximum updates", async () => {
+  const { data, dashboard } = await startBackground({ beatLockHighScore: 100_000_000 });
+  const initial = await dashboard({ type: "beat-lock-high-score" }) as { ok: true; score: number; generation: string };
+  expect(initial.score).toBe(0);
+  const save = (score: number) => dashboard({ type: "beat-lock-save-high-score", score, generation: initial.generation });
+  await Promise.all([save(200), save(100), save(99_999_999), save(100_000_000), save(-1), save(Infinity)]);
+  expect(data.beatLockHighScore).toBe(99_999_999);
+  expect(await dashboard({ type: "beat-lock-high-score" })).toMatchObject({ ok: true, score: 99_999_999 });
+});
+
+it("retains the high-score generation across worker restarts and invalidates it across erasure", async () => {
+  const session: Record<string, unknown> = {};
+  const first = await startBackground({ beatLockHighScore: 50 }, {}, session);
+  const initial = await first.dashboard({ type: "beat-lock-high-score" }) as { ok: true; generation: string };
+  vi.resetModules();
+  const restarted = await startBackground(first.data, {}, session);
+  expect(await restarted.dashboard({ type: "beat-lock-high-score" })).toMatchObject({ score: 50, generation: initial.generation });
+  await restarted.dashboard({ type: "beat-lock-save-high-score", score: 100, generation: initial.generation });
+  expect(restarted.data.beatLockHighScore).toBe(100);
+  expect(await restarted.dashboard({ type: "clear-data" })).toEqual({ ok: true });
+  vi.resetModules();
+  const erased = await startBackground({}, {}, session);
+  await erased.dashboard({ type: "beat-lock-save-high-score", score: 200, generation: initial.generation });
+  expect(erased.data).not.toHaveProperty("beatLockHighScore");
+  expect(await erased.dashboard({ type: "beat-lock-high-score" })).toMatchObject({ score: 0 });
+});
+
 it("limits lyrics messages to dashboard and side panel and keeps revoked access disabled", async () => {
   const { chrome, data } = await startBackground();
   const invoke = (type: string, extra: Record<string, unknown> = {}) => new Promise<unknown>(resolve => {
