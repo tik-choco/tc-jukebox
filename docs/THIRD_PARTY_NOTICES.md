@@ -54,14 +54,8 @@ New York Concrete は他社ブランドのロゴ書体として知られる Pric
 
 [Apple の公開ジャンル一覧](https://itunes.apple.com/WebObjects/MZStoreServices.woa/ws/genres?id=34)
 
-## mistai (MPL-2.0) — 配布物に含まれる改変
+## mistai (MPL-2.0)
 
-TC Jukebox は [@tik-choco/mistai](https://github.com/tik-choco-lab/mistai) 0.10.5 を Mozilla Public License 2.0 の下で使っています。ライセンス本文は配布物の `mistai-LICENSE` にあります。
+TC Jukebox は [@tik-choco/mistai](https://github.com/tik-choco-lab/mistai) 0.11.0-beta.2 を Mozilla Public License 2.0 の下で使っています。ライセンス本文は配布物の `mistai-LICENSE` にあります。
 
-拡張機能の同意と権限の流れを守るため、ビルド時に次の 4 ファイルを置き換えています。
-- `dist/model-catalog.js`: モデル一覧の自動取得を無効にする。
-- `dist/preact/hooks.js`: `useLlmConfig` が localStorage を読み書きしないようにする。
-- `dist/preact/settings.js`: 音声一覧の取得を無効にする。
-- `dist/preact/SharingPanel.js`: 共有タブを「未対応」の表示にする。
-
-置き換えの内容は、このリポジトリの [`scripts/mistai-settings-adapter.mjs`](../scripts/mistai-settings-adapter.mjs) にあります。改変前のソースは、npm の `@tik-choco/mistai@0.10.5`、または [tik-choco-lab/mistai](https://github.com/tik-choco-lab/mistai) から入手できます。配布物に含まれる改変後のファイルは、このリポジトリの同じ版のソースと、`npm ci` → `npm run build` で再現できます。
+拡張機能の同意と権限の流れを守るため、`LlmEnvironmentProvider` / `LlmSettings` の公開注入ポイント (`configStore`・`catalog`・`autoFetch={false}`・`fetchVoices`・`sharingPanel`) を通じて設定ストア・モデル一覧取得・共有パネルをホスト側で制御しており、ライブラリのファイル自体の改変は行っていません。

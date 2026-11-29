@@ -328,13 +328,13 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 ## AI 接続とタスク設定
 
 - `chrome.storage.local` の `settings.ai` が mistai の `SharedLlmConfigV1`、`settings.aiLocal` が `LlmLocalSettings`。MV3 の service worker が直接読めるストレージに正本を置く。background は旧 `mode` を起動時に一度だけ変換する。旧 HTTP は接続と既定モデル、旧 room は `mist-network://` 接続、既定モデル、`network.roomId`、旧 none は空の設定になる。旧 room の空モデルは提供者の既定を使う。
-- ダッシュボードは日本語の mistai `LlmSettings` に管理対象の設定を渡す。ビルド時のアダプターでライブラリの自動モデル・音声一覧取得、`localStorage` 読み書きを無効にする。HTTP モデル一覧や mistl の検出は確認ボタンから起動し、HTTPS のホスト権限もユーザーの操作内で要求する。ダイアログ後と background で設定の版を照合する。background は保存を直列化し、設定と接続先別同意を同時に書き込む。
+- ダッシュボードは日本語の mistai `LlmSettings` に `LlmEnvironmentProvider` の注入ポイント (`configStore`、`catalog`、`autoFetch={false}`、`fetchVoices`、`sharingPanel`) 経由で管理対象の設定を渡し、自動モデル・音声一覧取得と `localStorage` 読み書きを行わずに拡張機能の同意・権限フローを維持する。HTTP モデル一覧や mistl の検出は確認ボタンから起動し、HTTPS のホスト権限もユーザーの操作内で要求する。ダイアログ後と background で設定の版を照合する。background は保存を直列化し、設定と接続先別同意を同時に書き込む。
 - `tagging`、`mix`、`name`、`composition` は `resolveModel(config, task.ref)` で解決し、未指定・無効な参照は既定モデルに従う。テキストは HTTPS / loopback HTTP の `ai-http` または `ConsumerService` を使う。background は承認済みのルーム ID を offscreen に渡す。作曲では offscreen が自分のタスクの解決済み接続と可否を background から取得し、他の接続のキーを受け取らない。作曲プロンプト案は端末内で生成する。
 - モデル提供は未対応。mistai のプロバイダーを単一ノードに載せることは可能だが、費用上限・レート制限・停止処理を拡張側に組み込む必要がある。共有タブに未対応と表示し、保管庫の設定スナップショットには接続・タスク設定・送信同意・API キーを含めない。
 
 ## AI 作曲・再生・フレンド共有
 
-- ダッシュボードは送信先、モデル、プロンプトを確認してから作曲を要求する。background と offscreen が現行の同意と接続先を確認し、offscreen が `POST /chat/completions` を 1 件ずつ最大 5 分で処理する。直接 HTTP の OpenRouter Lyria では SSE の音声断片も扱う。mistai のルームトンネルはバッファ済み応答を運び、外側の base64 に 24 MiB の上限がある。モデル候補は `/models` から名前に `lyria`、`music`、`song` を含むものを抽出する。生成のたびに接続先で課金される場合がある。
+- ダッシュボードは送信先、モデル (`<select>` による選択)、プロンプトを確認してから作曲を要求する。background と offscreen が現行の同意と接続先を確認し、offscreen が 1 件ずつ最大 5 分で処理する。mistl / ルームの音楽生成モデル (`kind: "music"` や `ace-step` / `heartmula` など) では `/music` 非同期ジョブ (`POST /music` → `GET /music/<id>` ポーリング → 8 MiB レンジ分割 / HTTP バイナリ取得、失敗・中断時の `DELETE /music/<id>`) を使い、OpenRouter Lyria などの `/chat/completions` (SSE 音声断片対応) と相互フォールバックする。ルームトンネルは mistseed の `createSharedMistaiNode` と mistai のワイヤ形式を共有し、外側の base64 に 24 MiB の上限がある。モデル候補は `provider_hello.modelInfo` と `/models` の `kind === "music"` または名前から抽出し、キャッシュ済み・接続中の候補から選択できる。生成のたびに接続先で課金される場合がある。
 - `message.audio.data`、`message.content` の音声要素、文字列中の音声 data URL から base64 を取り出す。MP3、WAV、OGG、FLAC、M4A をヘッダーで判別し、32 MiB 以下を受け付ける。HTTPS URL のみの応答には理由を表示し、未対応の応答にはキーと型だけを表示する。プロンプト・応答値・API キーはログに出さない。
 - 音声は SHA-256 に基づく `f:<sha256>`、曲メタデータは `ai:<sha256>` をキーとして保存する。mistvault のメインスナップショットに曲情報と墓標、添付スロットに暗号化した音声を含める。同期時は更新日時と墓標を比較し、墓標が同時刻の場合は削除を優先する。添付上限 (32 MiB から暗号化用の余裕 64 KiB を引いた値) や mistl の制限で送れない音声は IndexedDB に残る。同期済みの表示は保管庫の確認済み添付とメタデータの版に基づく。
 - `Track.localAudioId` のある曲は `local` 出力へ送り、`WEB_RTC` で作成した常駐 offscreen document の単一の `<audio>` で再生する。無音が続いても同じ document が共有と保管庫同期を維持し、サイドパネルを開閉してもこの出力を使う。ライブラリ・プレイリストは同じ音声 ID を参照する。曲の削除は参照と一覧項目を外して墓標を作る。
