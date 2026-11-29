@@ -434,8 +434,8 @@ try {
       }
       if (mode === "after") {
         await call("Target.activateTarget", { targetId: dashboard.targetId });
-        await run(dashboard.sessionId, "[...document.querySelectorAll('nav button')].find(button => button.textContent === '設定').click()");
-        await until(() => run(dashboard.sessionId, "!!document.querySelector('.appearance-settings')"), "appearance settings");
+        await run(dashboard.sessionId, "location.hash = 'settings/appearance'");
+        await until(() => run(dashboard.sessionId, "!!document.querySelector('.appearance-settings')?.getClientRects().length"), "appearance settings");
         await run(dashboard.sessionId, "document.querySelector('.appearance-settings').scrollIntoView({block:'start'})");
         if (theme === "custom") {
           await run(dashboard.sessionId, "[...document.querySelectorAll('.appearance-settings button')].find(button => button.textContent === '編集').click()");

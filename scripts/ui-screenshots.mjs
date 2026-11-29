@@ -91,6 +91,8 @@ async function verifyBrand(sessionId, scheme, selector, variant) {
 }
 
 async function verifyDialog(sessionId, scheme) {
+  await run(sessionId, "location.hash = 'settings/advanced'");
+  await until(() => run(sessionId, "document.querySelector('[role=tablist][aria-label=\"設定\"] [aria-selected=true]')?.textContent === '詳細'"), "advanced settings tab");
   const opener = "document.querySelector('.danger-zone button')";
   await run(sessionId, `${opener}.focus(); ${opener}.click();`);
   assert.equal(await run(sessionId, "document.activeElement?.textContent"), "キャンセル");

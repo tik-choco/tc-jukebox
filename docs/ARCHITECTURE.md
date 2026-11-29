@@ -42,7 +42,15 @@ AI の送信直前にはタスクで解決した接続先とモデルを `aiCons
 - MV3 の service worker では WebRTC が使えないため、WASM の初期化と mistseed の単一ノードは offscreen document に置く。Web Locks で多重起動を防ぎ、GLOBAL と AI の参加と購読はそれぞれ `acquireRoom` と `subscribeRoom` で管理する。
 - シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間をそのまま使う (招待用の値は誰でも知っている公開値で、資格情報ではない。具体的な値は mistseed の定義に従う)。モードは明示的に `nostr` とし、`relays.json` の `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` だけを渡す。CSP の WebSocket 許可範囲も同じで、取得失敗時は既定の 3 件を使う。
 - 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
-- `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ホーム・ライブラリ・おすすめ・フレンド・ミックス・プレイリスト・ピア・好みマップ・詳細設定を扱う。すでに開いているダッシュボードは再利用する。
+- `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ホーム・ライブラリ・おすすめ・フレンド・ミックス・プレイリスト・ピア・好みマップ・設定を扱う。すでに開いているダッシュボードは再利用する。
+
+## ダッシュボードの設定
+
+設定は「一般」「外観」「プライバシー」「連携」「AI」「バックアップ」「詳細」の順に並べる。同意が未完了の場合、利用方法のフォームはタブの上に表示する。現在のタブは `#settings/<id>` で表し、直接開いた場合や再読み込み時にも復元する。従来の `#settings-overlay` は「一般」のミニプレーヤー表示スイッチ、`#settings-overlay-site=...` は指定サイトの「再表示」にフォーカスする。
+
+設定内のタブ切り替えでは入力中の下書きを保持する。一般の保存ボタンは表示名に対応し、開発者向け情報のスイッチは「詳細」で即時保存する。ほかの設定は各節の保存操作に従う。
+
+外側の設定タブはページ上部に置き、mistai の「接続」「タスク」「共有」は AI の設定面の中に置く。外側は左右の矢印と Home・End で移動でき、通常の Tab キーでは選択中のタブだけにフォーカスが入る。[WAI-ARIA Tabs Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)
 
 ## テーマと外観
 
