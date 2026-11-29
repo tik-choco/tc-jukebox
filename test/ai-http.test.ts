@@ -28,6 +28,11 @@ describe("OpenAI-compatible HTTP", () => {
     expect(vi.mocked(fetchImpl).mock.calls[0][1]!.headers).toHaveProperty("Authorization", "Bearer dummy-key");
     expect(vi.mocked(fetchImpl).mock.calls[0][1]!.body).not.toContain("dummy-key");
   });
+  it("forwards the resolved task reasoning effort", async () => {
+    const fetchImpl = responseFetch({ choices: [{ message: { content: "dummy" } }] });
+    await requestAiHttp({ ...config, reasoningEffort: "high" }, messages, fetchImpl);
+    expect(JSON.parse(vi.mocked(fetchImpl).mock.calls[0][1]!.body as string).reasoning_effort).toBe("high");
+  });
   it("requires a model before making a request", async () => {
     const fetchImpl = responseFetch({});
     await expect(requestAiHttp({ ...config, model: "" }, messages, fetchImpl)).rejects.toThrow();

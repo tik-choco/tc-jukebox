@@ -2,6 +2,7 @@ import { diagnosticFetch } from "./diagnostic-fetch";
 import { AI_RESPONSE_LIMIT } from "./ai-tagging";
 import { normalizeAiBaseUrl } from "./ai-config";
 import type { AiMessage } from "./ai-config";
+import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
 
 export interface AiHttpConfig {
   baseUrl: string;
@@ -43,7 +44,7 @@ async function aiJson(path: string, config: AiHttpConfig, init: RequestInit, fet
     return JSON.parse(text);
   } catch {
     // Upstream error strings can contain credentials or response bodies.
-    throw new Error("AI API に接続できませんでした。URL・モデル・権限を確認してください。");
+    throw new Error(formatMistaiError(undefined, MESSAGES_JA, "AI API に接続できませんでした。URL・モデル・権限を確認してください。"));
   }
 }
 
@@ -58,10 +59,10 @@ export async function listAiModels(config: AiHttpConfig, fetchImpl: typeof fetch
   }))];
 }
 
-export async function requestAiHttp(config: AiHttpConfig & { model: string }, messages: AiMessage[], fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<string> {
+export async function requestAiHttp(config: AiHttpConfig & { model: string; reasoningEffort?: string }, messages: AiMessage[], fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<string> {
   if (!config.model?.trim() || config.model.length > 200) throw new Error("AI のモデルを選択してください。");
   const raw = await aiJson("chat/completions", config, {
-    method: "POST", body: JSON.stringify({ model: config.model.trim(), messages, stream: false, reasoning_effort: "none" }),
+    method: "POST", body: JSON.stringify({ model: config.model.trim(), messages, stream: false, reasoning_effort: config.reasoningEffort ?? "none" }),
   }, fetchImpl, signal);
   const data = raw as { choices?: { message?: { content?: unknown } }[] } | null;
   const content = data?.choices?.[0]?.message?.content;

@@ -5,6 +5,8 @@ import { createAiSongManager } from "../src/background/ai-songs";
 import { friendShare } from "../src/background/friends";
 import { aiSongBackupStatus } from "../src/offscreen/ai-song-backup";
 import { aiTarget } from "../src/shared/ai-consent";
+import { migrateAiSettings } from "../src/shared/ai-config";
+import { createProvider, patchProvider } from "@tik-choco/mistai/llm-config";
 import type { AiSongDashboardRequest, AiSongOffscreenRequest, AiSongReply } from "../src/shared/ai-song-messages";
 import { aiSongTrack, publicMusicLibrary, readAiSongs } from "../src/shared/ai-songs";
 import type { AiSong } from "../src/shared/ai-songs";
@@ -21,9 +23,9 @@ const background = { target: "background" } as const;
 const generation = 0;
 afterEach(() => vi.unstubAllGlobals());
 
-function fixture() {
+function fixture(ensureOffscreen = vi.fn(async () => {})) {
   const data = vaultLocal();
-  data.settings.ai = { ...data.settings.ai, mode: "http", baseUrl: "http://localhost:6478/v1", model: "dummy-music" };
+  data.settings.ai = migrateAiSettings({ mode: "http", baseUrl: "http://localhost:6478/v1", model: "dummy-music" });
   data.consent = { version: CONSENT_VERSION, decidedAt: 1, global: "off", allSites: false, autoImport: false };
   data.aiConsent = { at: 1, target: aiTarget(data.settings.ai) };
   const send = vi.fn(async (_request: AiSongOffscreenRequest): Promise<AiSongReply> => ({ ok: true, song }));
@@ -32,17 +34,41 @@ function fixture() {
   const remove = vi.fn(async () => {});
   vi.stubGlobal("chrome", { storage: { local: { get: vi.fn(async () => ({})) } } });
   const manager = createAiSongManager({ run: action => action(), getData: () => data, save, send, play, remove,
-    ensureOffscreen: vi.fn(async () => {}), isCurrent: () => generation });
+    ensureOffscreen, isCurrent: () => generation });
   return { data, send, play, remove, manager, act: (request: AiSongDashboardRequest) => manager.dashboard(request) };
 }
 
 describe("AI song metadata and privacy", () => {
+  it("resolves the composition task independently of the default model", async () => {
+    const { data, send, act } = fixture();
+    const providerId = createProvider(data.settings.ai, "ダミーの作曲先");
+    patchProvider(data.settings.ai, providerId, { baseUrl: "http://localhost:9000/v1" });
+    data.settings.aiLocal = { tasks: { composition: { ref: { providerId, model: "dummy-music" }, reasoningEffort: "none" } }, roomProvide: {}, recentModels: [] };
+    const target = JSON.stringify(["http", "http://localhost:9000/v1", "dummy-music"]);
+    await expect(act({ ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt })).rejects.toThrow("同意");
+    expect(send).not.toHaveBeenCalled();
+    data.aiConsent = { at: 1, target };
+    await act({ ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt, consentTarget: target });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ consentTarget: target }));
+  });
+
+  it("checks the approved destination and revision after offscreen initialization", async () => {
+    const ensure = vi.fn(async () => {});
+    const { data, send, act } = fixture(ensure);
+    const target = aiTarget(data.settings.ai);
+    ensure.mockImplementation(async () => { data.settings.ai.updatedAt = "dummy-changed-revision"; });
+    await expect(act({ ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt,
+      consentTarget: target, aiRevision: data.settings.ai.updatedAt })).rejects.toThrow("キャンセル");
+    expect(send).not.toHaveBeenCalled();
+    await expect(act({ ...background, type: "ai-song-models", consentTarget: "dummy-other" })).rejects.toThrow("キャンセル");
+    expect(send).not.toHaveBeenCalled();
+  });
   it("keeps generated songs private by default and updates local references on rename and delete", async () => {
     const { data, send, play, remove, act } = fixture();
     const id = song.id;
     expect(await act({ ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt })).toEqual({ ok: true, song });
     expect(send).toHaveBeenCalledWith({ ...offscreen, type: "ai-song-compose", model: song.model, prompt: song.prompt,
-      requestId: expect.any(String), consentTarget: aiTarget(data.settings.ai) });
+      requestId: expect.any(String), consentTarget: aiTarget(data.settings.ai), aiRevision: data.settings.ai.updatedAt });
     expect(readAiSongs(data.aiSongs).items[id]).toEqual(song);
     await act({ ...background, type: "ai-song-play", id });
     expect(play).toHaveBeenCalledWith(aiSongTrack(song));

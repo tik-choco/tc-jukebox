@@ -1,11 +1,12 @@
 import type { AiSong, AiSongBackup, AiSongVisibility } from "./ai-songs";
-import type { AiSettings } from "./ai-config";
+import type { AiSettings, AiTaskId } from "./ai-config";
 import type { AiConsent } from "./ai-consent";
 import type { Consent } from "./consent";
 
 export type AiSongDashboardRequest = { target: "background" } & (
-  | { type: "ai-song-models" | "ai-song-cancel" }
-  | { type: "ai-song-compose"; model: string; prompt: string }
+  | { type: "ai-song-cancel" }
+  | { type: "ai-song-models"; consentTarget?: string; aiRevision?: string }
+  | { type: "ai-song-compose"; model: string; prompt: string; consentTarget?: string; aiRevision?: string }
   | { type: "ai-song-play" | "ai-song-add-library" | "ai-song-delete"; id: string }
   | { type: "ai-song-rename"; id: string; title: string }
   | { type: "ai-song-visibility"; id: string; visibility: AiSongVisibility }
@@ -13,9 +14,9 @@ export type AiSongDashboardRequest = { target: "background" } & (
 );
 
 export type AiSongOffscreenRequest = { target: "offscreen" } & (
-  | { type: "ai-song-models" }
+  | { type: "ai-song-models"; consentTarget?: string; aiRevision?: string }
   | { type: "ai-song-cancel"; requestId: string }
-  | { type: "ai-song-compose"; requestId: string; model: string; prompt: string; consentTarget: string }
+  | { type: "ai-song-compose"; requestId: string; model: string; prompt: string; consentTarget: string; aiRevision?: string }
   | { type: "ai-song-share" | "ai-song-revoke"; id: string }
 );
 
@@ -28,7 +29,7 @@ export type AiSongInternalRequest = { target: "background" } & (
 export type AiSongReply = { ok: true; song?: AiSong; models?: string[] }
   | { ok: false; error: string; structure?: string };
 
-export type AiSongContextQuery = { scope: "ai" | "sharing" } | { scope: "song"; id: string };
+export type AiSongContextQuery = { scope: "ai"; task?: AiTaskId } | { scope: "sharing" } | { scope: "song"; id: string };
 export type AiSongContextRequest = { target: "background"; type: "ai-song-context" } & AiSongContextQuery;
 
 export interface AiSongAiContext {
@@ -36,6 +37,7 @@ export interface AiSongAiContext {
   consent?: Consent;
   aiConsent?: AiConsent;
   httpAllowed: boolean;
+  aiRevision?: string;
 }
 
 export interface AiSongSharingContext { enabled: boolean; ids: string[] }

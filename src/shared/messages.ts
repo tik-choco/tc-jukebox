@@ -1,6 +1,6 @@
 import type { SharedTrack, TasteProfile, Track } from "../core/types";
 import type { OverlayUi, Settings } from "./storage";
-import type { AiMessage, AiStatus } from "./ai-config";
+import type { AiMessage, AiStatus, AiTaskId } from "./ai-config";
 import type { FriendOffscreenCommand, FriendState, FriendTrack } from "./friends";
 import type { MixCount } from "./mixes";
 import type { Playlist } from "./playlists";
@@ -202,6 +202,7 @@ export interface PublishMessage {
   tracks: SharedTrack[];
   globalAiSongs?: GlobalAiSong[];
   aiRoomId?: string;
+  aiRoomIds?: string[];
   /** Effective local diagnostic opt-in, delivered with initial offscreen configuration. */
   diagnosticsEnabled?: true;
 }
@@ -214,6 +215,8 @@ export interface AiRoomRequest {
   roomId: string;
   messages: AiMessage[];
   model?: string;
+  task?: AiTaskId;
+  reasoningEffort?: string;
 }
 
 export interface AiRoomCancel {
@@ -300,11 +303,11 @@ export type DashboardRequest = { target: "background" } & (
   | { type: "library-remove"; trackId: string }
   | { type: "enrich"; trackId: string }
   | ({ type: "play"; source: PlaySource; index?: number; trackId?: string; shuffle?: boolean } & PlaybackRequestContext)
-  | { type: "settings-update"; settings: Partial<Settings>; confirmAi?: true }
+  | { type: "settings-update"; settings: Partial<Settings>; aiApprovals?: string[]; aiRevision?: string }
   | ConsentUpdate
   | { type: "overlay-hide" | "overlay-unhide"; scope: "site"; host: string }
-  | { type: "ai-probe-mistl"; consent?: true }
-  | { type: "ai-models"; baseUrl: string; apiKey?: string; consent?: true }
+  | { type: "ai-probe-mistl"; consent?: true; aiRevision?: string }
+  | { type: "ai-models"; baseUrl: string; apiKey?: string; consent?: true; aiRevision?: string }
   | { type: "ai-tag-now" }
   | { type: "spotify-connect" }
   | { type: "spotify-disconnect" }
