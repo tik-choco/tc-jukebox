@@ -28,15 +28,36 @@ export const volumeControlStyles = `
   .volume-slider:enabled:focus-visible { --state-opacity: var(--state-focus); }
   .volume-slider:enabled:active { --state-opacity: var(--state-pressed); }
   .volume-slider:disabled { opacity: var(--state-disabled-content); cursor: default; }
-  .volume-collapsible { gap: 0; }
-  .volume-collapsible .volume-range { width: 0; overflow: hidden; opacity: 0; visibility: hidden; transition: width var(--duration-short-4) var(--ease-emphasized-decelerate), opacity var(--duration-short-2) var(--ease-emphasized-decelerate); }
-  .volume-collapsible:hover .volume-range, .volume-collapsible:focus-within .volume-range { width: 7rem; opacity: 1; visibility: visible; }
-  @media (any-hover: none), (pointer: coarse) { .volume-collapsible .volume-range { width: 7rem; opacity: 1; visibility: visible; } }
+  .volume-collapsible { position: relative; gap: 0; }
+  .volume-collapsible .volume-range {
+    position: absolute; bottom: calc(100% + 4px); left: 50%; translate: calc(-50% + var(--volume-popover-shift, 0px)) 0; z-index: 2;
+    width: max-content; min-width: 7rem; padding: .25rem .5rem;
+    background: var(--color-surface-container-high); border: 1px solid var(--color-outline-variant);
+    border-radius: var(--shape-full); box-shadow: 0 2px 8px var(--glass-shadow);
+    opacity: 0; visibility: hidden;
+    transition: opacity var(--duration-short-2) var(--ease-emphasized-decelerate) 150ms, visibility 0s linear calc(150ms + var(--duration-short-2));
+  }
+  .volume-collapsible .volume-range::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 8px; }
+  .volume-collapsible:hover .volume-range, .volume-collapsible:focus-within .volume-range {
+    opacity: 1; visibility: visible;
+    transition: opacity var(--duration-short-2) var(--ease-emphasized-decelerate) 0s, visibility 0s linear 0s;
+  }
+  @media (any-hover: none), (pointer: coarse) {
+    .volume-collapsible .volume-range {
+      position: static; translate: none; z-index: auto; width: 7rem; min-width: 0; padding: 0;
+      background: transparent; border: 0; box-shadow: none; opacity: 1; visibility: visible; transition: none;
+    }
+    .volume-collapsible .volume-range::after { content: none; }
+  }
   @media (pointer: coarse) { .volume-slider { min-width: var(--target-size); } }
   @media (forced-colors: active) {
+    .volume-collapsible .volume-range { background: Canvas; border-color: CanvasText; }
     .volume-slider, .glass .volume-slider { forced-color-adjust: none; --slider-fill: Highlight; --color-secondary-container: GrayText; }
   }
-  @media (prefers-reduced-motion: reduce) { .volume-collapsible .volume-range { transition: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .volume-collapsible .volume-range { transition: opacity 0s linear 150ms, visibility 0s linear 150ms; }
+    .volume-collapsible:hover .volume-range, .volume-collapsible:focus-within .volume-range { transition: opacity 0s linear 0s, visibility 0s linear 0s; }
+  }
 `;
 
 /** Shared controls keep keyboard, pointer and accessibility behavior identical. */
@@ -81,6 +102,21 @@ export function createVolumeControl(
     });
     range.append(ends[0], slider, ends[1]);
     element.append(range);
+    if (options.collapsible) {
+      function positionPopover() {
+        const player = element.closest<HTMLElement>(".player");
+        if (!player) return;
+        range.style.setProperty("--volume-popover-shift", "0px");
+        const bounds = player.getBoundingClientRect();
+        const popover = range.getBoundingClientRect();
+        const left = bounds.left + player.clientLeft;
+        const right = left + player.clientWidth;
+        const shift = Math.max(left - popover.left, Math.min(0, right - popover.right));
+        range.style.setProperty("--volume-popover-shift", `${shift}px`);
+      }
+      mute.addEventListener("pointerenter", positionPopover);
+      element.addEventListener("focusin", positionPopover);
+    }
   }
 
   let volume = DEFAULT_VOLUME;

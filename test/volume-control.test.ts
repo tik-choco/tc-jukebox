@@ -168,4 +168,55 @@ describe("shared volume controls", () => {
     control.mute.click();
     expect(control.send).toHaveBeenCalledWith("mute");
   });
+
+  it.each(["pointerenter", "focusin"])("keeps the popover within the player on %s and measures again on reopening", event => {
+    const control = mount({ collapsible: true });
+    const player = document.createElement("div");
+    player.className = "player";
+    document.body.append(player);
+    player.append(control.element);
+    vi.spyOn(player, "getBoundingClientRect").mockReturnValue({ left: 10, right: 258 } as DOMRect);
+    Object.defineProperties(player, { clientLeft: { value: 1 }, clientWidth: { value: 246 } });
+    const range = control.element.querySelector<HTMLElement>(".volume-range")!;
+    const measure = vi.spyOn(range, "getBoundingClientRect");
+    measure.mockReturnValue({ left: 180, right: 310 } as DOMRect);
+    control.mute.dispatchEvent(new Event(event, { bubbles: true }));
+    expect(range.style.getPropertyValue("--volume-popover-shift")).toBe("-53px");
+    measure.mockReturnValue({ left: -30, right: 100 } as DOMRect);
+    control.mute.dispatchEvent(new Event(event, { bubbles: true }));
+    expect(range.style.getPropertyValue("--volume-popover-shift")).toBe("41px");
+    measure.mockReturnValue({ left: 50, right: 180 } as DOMRect);
+    control.mute.dispatchEvent(new Event(event, { bubbles: true }));
+    expect(range.style.getPropertyValue("--volume-popover-shift")).toBe("0px");
+  });
+
+  it("does not measure or shift the non-collapsible volume range", () => {
+    const control = mount();
+    const range = control.element.querySelector<HTMLElement>(".volume-range")!;
+    const measure = vi.spyOn(range, "getBoundingClientRect");
+    control.mute.dispatchEvent(new Event("pointerenter"));
+    control.mute.dispatchEvent(new Event("focusin", { bubbles: true }));
+    expect(measure).not.toHaveBeenCalled();
+    expect(range.style.getPropertyValue("--volume-popover-shift")).toBe("");
+  });
+
+  it("renders collapsible volume range as an absolute popover without altering non-collapsible styles or DOM", () => {
+    const nonCollapsible = mount();
+    expect(nonCollapsible.element.className).toBe("volume-control");
+    expect([...nonCollapsible.element.children].map(node => node.className)).toEqual(["volume-mute text", "volume-range"]);
+    expect([...nonCollapsible.element.querySelector(".volume-range")!.children]).toHaveLength(3);
+
+    const collapsible = mount({ collapsible: true });
+    expect(collapsible.element.className).toBe("volume-control volume-collapsible");
+    expect(collapsible.element.querySelector(".volume-range")).not.toBeNull();
+
+    expect(volumeControlStyles).toContain(".volume-control { display: inline-flex; align-items: center; gap: .375rem; flex-shrink: 0; }");
+    expect(volumeControlStyles).toContain(".volume-range { display: inline-flex; align-items: center; gap: .25rem; }");
+    expect(volumeControlStyles).toMatch(/\.volume-collapsible\s*\{[^}]*position:\s*relative/);
+    expect(volumeControlStyles).toMatch(/\.volume-collapsible\s+\.volume-range\s*\{[^}]*position:\s*absolute/);
+    expect(volumeControlStyles).toMatch(/\.volume-collapsible\s+\.volume-range\s*\{[^}]*150ms/);
+    expect(volumeControlStyles).not.toMatch(/transition:[^;]*\bwidth\b/);
+    expect(volumeControlStyles).toMatch(/@media\s*\(any-hover:\s*none\),\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?position:\s*static[\s\S]*?width:\s*7rem/);
+    expect(volumeControlStyles).toMatch(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\.volume-collapsible\s+\.volume-range\s*\{[^}]*background:\s*Canvas[^}]*border-color:\s*CanvasText/);
+  });
 });

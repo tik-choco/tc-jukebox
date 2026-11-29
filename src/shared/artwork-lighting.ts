@@ -1,6 +1,6 @@
 import { sanitizeArtwork } from "../core/protocol";
 
-export function createArtworkLighting(host: HTMLElement) {
+export function createArtworkLighting(host: HTMLElement, signal?: AbortSignal) {
   const layer = host.ownerDocument.createElement("div");
   layer.className = "artwork-lighting";
   layer.setAttribute("aria-hidden", "true");
@@ -74,6 +74,6 @@ export function createArtworkLighting(host: HTMLElement) {
     const saved = artwork;
     artwork = undefined;
     update(saved);
-  });
+  }, { signal });
   return update;
 }

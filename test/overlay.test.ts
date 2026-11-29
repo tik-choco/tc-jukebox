@@ -82,17 +82,18 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     vi.stubGlobal("chrome", {
       runtime: { id: "dummy-extension", sendMessage, getURL: (path: string) => `chrome-extension://dummy-extension/${path}`, connect: vi.fn(() => ({
         postMessage,
-        onMessage: { addListener: (listener: typeof receive) => { receive = listener; } },
-        onDisconnect: { addListener: (listener: () => void) => { disconnect = listener; } },
+        disconnect: vi.fn(),
+        onMessage: { addListener: (listener: typeof receive) => { receive = listener; }, removeListener: vi.fn() },
+        onDisconnect: { addListener: (listener: () => void) => { disconnect = listener; }, removeListener: vi.fn() },
       })) },
-      storage: { local: { get: vi.fn(async () => ({})) }, onChanged: { addListener: vi.fn() } },
+      storage: { local: { get: vi.fn(async () => ({})) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
     });
   });
 
   afterEach(() => {
     for (const [type, listener] of windowListeners) window.removeEventListener(type, listener);
     for (const [type, listener] of documentListeners) document.removeEventListener(type, listener);
-    document.querySelector("[data-tc-jukebox-player]")?.remove();
+    for (const host of document.querySelectorAll("[data-tc-jukebox-player]")) host.remove();
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -106,6 +107,192 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     if (url) location.href = url;
     await import("../src/content/overlay");
   }
+
+  it("古い印付きホストを起動時に取り除き、閉じたホストを1つだけ残す", async () => {
+    const oldHosts = [document.createElement("div"), document.createElement("div")];
+    for (const host of oldHosts) {
+      host.dataset.tcJukeboxPlayer = "";
+      host.attachShadow({ mode: "closed" });
+      host.dataset.tcJukeboxOwner = "b7c0de54a12893f6";
+      document.body.append(host);
+    }
+    const unrelated = document.createElement("div");
+    document.body.append(unrelated);
+    try {
+      await mount();
+      expect(oldHosts.every(host => !host.isConnected)).toBe(true);
+      expect(document.querySelectorAll("[data-tc-jukebox-player]")).toHaveLength(1);
+      expect(root.host.isConnected).toBe(true);
+      expect(root.host.shadowRoot).toBeNull();
+      expect(unrelated.isConnected).toBe(true);
+    } finally {
+      unrelated.remove();
+    }
+  });
+
+  it("ページ側のプレーヤー属性だけを持つ要素と所有印が異なる要素を残す", async () => {
+    const pageElement = document.createElement("div");
+    pageElement.dataset.tcJukeboxPlayer = "page-owned";
+    const otherOwner = document.createElement("div");
+    otherOwner.dataset.tcJukeboxPlayer = "other-owned";
+    otherOwner.dataset.tcJukeboxOwner = "other-owner";
+    document.body.append(pageElement, otherOwner);
+
+    await mount();
+
+    expect(pageElement.isConnected).toBe(true);
+    expect(otherOwner.isConnected).toBe(true);
+    expect(root.host.getAttribute("data-tc-jukebox-owner")).toBe("b7c0de54a12893f6");
+    expect(root.host.shadowRoot).toBeNull();
+  });
+
+  it.each([false, true])("プレーヤータブに切り替えるとページ曲と保留を即座に消す（playing=%s）", async playing => {
+    await mount();
+    update({ current, playing }, { ...page, trackId: "spotify:track-a" });
+    finishAnimations();
+    expect(node<HTMLElement>(playing ? ".page-row" : ".page-label").hidden).toBe(false);
+    update({ current, playing }, { ...page, trackId: "spotify:track-b", title: "保留中の曲" });
+    await vi.advanceTimersByTimeAsync(250);
+
+    update({ current, playing }, page, { isPlayerTab: true });
+
+    expect(node<HTMLElement>(".page-row").hidden).toBe(true);
+    expect(node<HTMLElement>(".page-label").hidden).toBe(true);
+    expect(node(".page-row span").textContent).toBe("");
+    expect(node(".title").textContent).toBe(current!.track.title);
+    expect(root.querySelector(".row-old, .crossfade-old")).toBeNull();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(node<HTMLElement>(".page-row").hidden).toBe(true);
+    expect(node<HTMLElement>(".page-label").hidden).toBe(true);
+    expect(node(".title").textContent).toBe(current!.track.title);
+  });
+
+  it.each([false, true])("プレーヤータブに切り替えると退出アニメーション中のページ曲も消す（playing=%s）", async playing => {
+    await mount();
+    update({ current, playing });
+    finishAnimations();
+    update({ current, playing }, null);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(root.querySelector(playing ? ".row-old" : ".page-label.crossfade-old")).not.toBeNull();
+
+    update({ current, playing }, null, { isPlayerTab: true });
+
+    expect(root.querySelector(".row-old, .page-label.crossfade-old, .page-preview-old")).toBeNull();
+    expect(node<HTMLElement>(".page-row").hidden).toBe(true);
+    expect(node<HTMLElement>(".page-label").hidden).toBe(true);
+  });
+
+  it("拡張機能が無効になってポートが切断されたらホストを外して再接続しない", async () => {
+    await mount();
+    update({ current, playing: true }, { ...page, trackId: "spotify:track-a" });
+    update({ current, playing: true }, null);
+    const host = root.host;
+    const connect = vi.mocked(chrome.runtime.connect);
+    const initialCalls = connect.mock.calls.length;
+    Reflect.deleteProperty(chrome.runtime, "id");
+    disconnect();
+    expect(host.isConnected).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    window.dispatchEvent(new Event("pageshow"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(connect).toHaveBeenCalledTimes(initialCalls);
+    expect(host.isConnected).toBe(false);
+  });
+
+  it("ポート接続が例外を投げたらホストを外して再接続しない", async () => {
+    const connect = vi.mocked(chrome.runtime.connect);
+    connect.mockImplementation(() => { throw new Error("Extension context invalidated."); });
+    await mount();
+    expect(document.querySelector("[data-tc-jukebox-player]")).toBeNull();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([false, true])("ページの曲が500ms以内にA→なし→Aへ戻っても行とFLIPが揺れない（playing=%s）", async playing => {
+    await mount();
+    const trackA = { ...page, trackId: "spotify:track-a" };
+    update({ current, playing }, trackA);
+    await vi.advanceTimersByTimeAsync(500);
+    finishAnimations();
+    const row = node<HTMLElement>(".page-row");
+    const label = node<HTMLElement>(".page-label");
+    const before = [row.hidden, label.hidden, row.textContent, label.textContent];
+    animateElement.mockClear();
+
+    update({ current, playing }, null);
+    await vi.advanceTimersByTimeAsync(250);
+    expect([row.hidden, label.hidden, row.textContent, label.textContent]).toEqual(before);
+    update({ current, playing }, { ...trackA });
+    await vi.advanceTimersByTimeAsync(500);
+    expect([row.hidden, label.hidden, row.textContent, label.textContent]).toEqual(before);
+    expect(animateElement).not.toHaveBeenCalled();
+  });
+
+  it("ページの曲がBに変わって500ms安定したら行を切り替える", async () => {
+    await mount();
+    const trackA = { ...page, trackId: "spotify:track-a" };
+    const trackB = { ...page, trackId: "spotify:track-b", title: "切替後の曲" };
+    update({ current, playing: true }, trackA);
+    const row = node<HTMLElement>(".page-row");
+    const previous = row.textContent;
+    update({ current, playing: true }, trackB);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(row.textContent).toBe(previous);
+    // Repeated background snapshots of the same candidate must not restart its wait.
+    update({ current, playing: true }, { ...trackB });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(row.hidden).toBe(false);
+    expect(row.textContent).toContain(trackB.title);
+  });
+
+  it("非表示からのページ行も500ms安定してから表示する", async () => {
+    await mount();
+    update({ current, playing: true }, null);
+    const row = node<HTMLElement>(".page-row");
+    expect(row.hidden).toBe(true);
+    update({ current, playing: true }, { ...page, trackId: "spotify:track-a" });
+    await vi.advanceTimersByTimeAsync(499);
+    expect(row.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(row.hidden).toBe(false);
+  });
+
+  it("ページの曲が500ms以内にA→B→Aへ戻ったら別オブジェクトでも切り替えない", async () => {
+    await mount();
+    const trackA = { ...page, trackId: "spotify:track-a" };
+    update({ current, playing: true }, trackA);
+    finishAnimations();
+    const row = node<HTMLElement>(".page-row");
+    const previous = row.textContent;
+    animateElement.mockClear();
+    update({ current, playing: true }, { ...page, trackId: "spotify:track-b", title: "切替候補の曲" });
+    await vi.advanceTimersByTimeAsync(250);
+    update({ current, playing: true }, { ...trackA });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(row.textContent).toBe(previous);
+    expect(animateElement).not.toHaveBeenCalled();
+  });
+
+  it.each(["visibilitychange", "pagehide"])("%sで保留中のページ行の変更を取り消す", async eventType => {
+    await mount();
+    update({ current, playing: true }, { ...page, trackId: "spotify:track-a" });
+    finishAnimations();
+    const row = node<HTMLElement>(".page-row");
+    const previous = row.textContent;
+    animateElement.mockClear();
+    update({ current, playing: true }, null);
+    await vi.advanceTimersByTimeAsync(250);
+    if (eventType === "visibilitychange") {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event(eventType));
+    } else window.dispatchEvent(new Event(eventType));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(row.hidden).toBe(false);
+    expect(row.textContent).toBe(previous);
+    expect(animateElement).not.toHaveBeenCalled();
+  });
 
   it("keeps expanded and minimized play buttons labelled and pressed with playback", async () => {
     await mount();
@@ -522,6 +709,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     node<HTMLButtonElement>(".controls .toggle").click();
     expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "start-playback", playbackTarget: undefined });
     update({ current }, null);
+    await vi.advanceTimersByTimeAsync(500);
     expect(node(".title").textContent).toBe("ライブラリの曲");
   });
 
@@ -622,6 +810,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     header.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 90, clientY: 110 }));
     expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-ui", overlayUi: { x: 90, y: 110, minimized: false }, requestId: 1 });
     update({}, null);
+    await vi.advanceTimersByTimeAsync(500);
     expect(node<HTMLElement>(".track").hidden).toBe(true);
     expect(node<HTMLElement>(".page-add").hidden).toBe(true);
     expect(node<HTMLElement>(".empty").hidden).toBe(false);
@@ -716,6 +905,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     const buttons = [...node(".page-row").querySelectorAll("button")];
     expect(buttons.every(button => button.tabIndex === 0)).toBe(true);
     update({ current, playing: true }, null);
+    await vi.advanceTimersByTimeAsync(500);
     const outgoing = node<HTMLElement>(".row-old");
     expect(outgoing.getAttribute("aria-hidden")).toBe("true");
     expect(outgoing.hasAttribute("inert")).toBe(true);
@@ -724,6 +914,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(clonedButtons.every(button => button.tabIndex === -1)).toBe(true);
     expect(buttons.every(button => button.tabIndex === 0)).toBe(true);
     update({ current, playing: true });
+    await vi.advanceTimersByTimeAsync(500);
     node<HTMLButtonElement>(".page-row:not(.row-old) button").click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page" });
   });

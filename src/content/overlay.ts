@@ -28,18 +28,28 @@ const motion = {
 };
 
 // カスタム要素名にすると、ページ側が先に同名の要素を登録して ElementInternals.shadowRoot から閉じた Shadow DOM に触れられるため、ふつうの div を使う。
+const lifecycle = new AbortController();
+let stopped = false;
+// A build-time owner marker avoids exposing the extension ID to the page.
+const hostOwner = "b7c0de54a12893f6";
 const host = document.createElement("div");
 host.style.setProperty("visibility", "hidden", "important");
 // Theme attributes and generated colors live on an element inside the closed shadow root, so the page cannot read or rewrite them through the host.
 const themeRoot = document.createElement("div");
 themeRoot.className = "theme-root";
-void installTheme(themeRoot, false).ready.then(() => host.style.removeProperty("visibility"));
-host.dataset.tcJukeboxPlayer = "";
+const theme = installTheme(themeRoot, false);
+void theme.ready.then(() => { if (!stopped) host.style.removeProperty("visibility"); });
+host.dataset.tcJukeboxPlayer = Math.random().toString(36).slice(2);
+for (const previous of document.querySelectorAll(`div[data-tc-jukebox-player][data-tc-jukebox-owner="${hostOwner}"]`)) {
+  if (previous !== host) previous.remove();
+}
 // Inline declarations protect the host box from page-wide element rules.
 for (const [property, value] of Object.entries({ position: "fixed", "z-index": "2147483646", margin: "0", padding: "0", border: "0", background: "transparent", "box-shadow": "none", width: "auto", height: "auto", "min-width": "0", "min-height": "0", "max-width": "none", "max-height": "none", overflow: "visible" })) {
   host.style.setProperty(property, value, "important");
 }
 const root = host.attachShadow({ mode: "closed" });
+// Publish ownership only after the closed shadow root was successfully attached.
+host.dataset.tcJukeboxOwner = hostOwner;
 const style = new CSSStyleSheet();
 style.replaceSync(fixedRem(`
   :host { all: initial; position: fixed; z-index: 2147483646; display: none; }
@@ -162,13 +172,18 @@ function button(label: string, action: () => void, name?: keyof typeof paths, cl
   node.title = label;
   node.setAttribute("aria-label", label);
   node.append(name ? icon(name) : document.createTextNode(label));
-  node.addEventListener("click", action);
+  node.addEventListener("click", action, { signal: lifecycle.signal });
   return node;
 }
 
 let port: chrome.runtime.Port | undefined;
+let detachPort: (() => void) | undefined;
 let state: PlayerView | undefined;
 let page: OverlayState["page"];
+let latestPage: OverlayState["page"];
+let pageInitialized = false;
+let pagePaused = false;
+let pageUpdateTimer: ReturnType<typeof setTimeout> | undefined;
 let preview = false;
 let failedArtwork: string | undefined;
 let receivedAt = performance.now();
@@ -192,11 +207,15 @@ let tabHidden = false;
 let playerVisible = false;
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let suppressClickTimer: ReturnType<typeof setTimeout> | undefined;
+let navigationTimer: ReturnType<typeof setInterval> | undefined;
+let progressTimer: ReturnType<typeof setInterval> | undefined;
 let menuTrigger: HTMLButtonElement | undefined;
 let pendingVisibility: OverlayVisibilityRequest | undefined;
 let undoHide: { scope: OverlayVisibilityScope; host?: string; undoToken?: string } | undefined;
 
 function animateElement(node: HTMLElement | SVGElement, frames: Keyframe[], duration = motion.duration, delay = 0, easing = motion.easeOut): void {
+  if (stopped) return;
   animations.get(node)?.cancel();
   animations.delete(node);
   if (typeof node.animate !== "function") return;
@@ -218,9 +237,10 @@ function cancelMotion(): void {
 motionPreference.addEventListener("change", () => {
   cancelMotion();
   if (dragging) paintDrag();
-});
+}, { signal: lifecycle.signal });
 
 function send(message: OverlayInbound): boolean {
+  if (stopped) return false;
   try {
     if (!port) return false;
     port.postMessage(message);
@@ -247,7 +267,7 @@ function togglePlayback(): void {
 }
 
 const player = element("section", "player glass");
-const updateLighting = createArtworkLighting(player);
+const updateLighting = createArtworkLighting(player, lifecycle.signal);
 player.hidden = true;
 player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
 const header = element("div", "header");
@@ -264,7 +284,7 @@ const art = element("div", "art");
 const image = element("img");
 image.alt = "";
 image.referrerPolicy = "no-referrer";
-image.addEventListener("error", () => { failedArtwork = image.getAttribute("src") ?? undefined; image.hidden = true; updateLighting(undefined); });
+image.addEventListener("error", () => { failedArtwork = image.getAttribute("src") ?? undefined; image.hidden = true; updateLighting(undefined); }, { signal: lifecycle.signal });
 art.append(image);
 const details = element("div", "details");
 const pageLabel = element("div", "page-label");
@@ -288,11 +308,13 @@ const pageAdd = button("＋ 追加", () => addPage(), undefined, "add page-add")
 const playlistPickerOptions = { notify: showResult, animate: (node: HTMLElement) => animateElement(node,
   [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]) };
 const playlistAdd = button("＋ プレイリストに追加", () => {
+  if (preview && pageKey(page) !== pageKey(latestPage)) return;
   const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId }
     : state?.current ? [state.current.track] : undefined;
   if (target) void openPlaylistPicker(themeRoot, target, playlistPickerOptions);
 }, undefined, "playlist-add");
 const pagePlaylistAdd = button("＋ ページの曲をプレイリストに追加", () => {
+  if (pageKey(page) !== pageKey(latestPage)) return;
   if (page?.trackId) void openPlaylistPicker(themeRoot, { page: true, trackId: page.trackId }, playlistPickerOptions);
 }, undefined, "page-playlist-add");
 const urlPlaylistAdd = button("＋ この曲をプレイリストに追加", () => {
@@ -312,7 +334,7 @@ progress.addEventListener("click", event => {
   if (!state?.duration) return;
   const bounds = progress.getBoundingClientRect();
   command("seek", Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) * state.duration);
-});
+}, { signal: lifecycle.signal });
 progress.addEventListener("keydown", event => {
   if (!state?.duration || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
@@ -320,7 +342,7 @@ progress.addEventListener("keydown", event => {
   if (event.key === "Home") position = 0;
   if (event.key === "End") position = state.duration;
   command("seek", Math.max(0, Math.min(state.duration, position)));
-});
+}, { signal: lifecycle.signal });
 const controls = element("div", "controls");
 controls.setAttribute("role", "group");
 controls.setAttribute("aria-label", "TC Jukebox の再生操作");
@@ -371,16 +393,16 @@ pill.tabIndex = 0;
 pill.setAttribute("role", "button");
 pill.setAttribute("aria-label", "ミニプレーヤーを展開");
 const pillToggle = button("再生", togglePlayback, "play", "filled playback-button playback-button--primary");
-pillToggle.addEventListener("click", event => event.stopPropagation());
+pillToggle.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
 const pillTitle = element("span", "pill-title");
 pillTitle.id = "minimized-track-title";
 pillToggle.setAttribute("aria-describedby", pillTitle.id);
 const pillClose = button("閉じる", () => openCloseMenu(pillClose), undefined, "pill-close");
 pillClose.textContent = "×";
-pillClose.addEventListener("click", event => event.stopPropagation());
+pillClose.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
 const pillVolume = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { iconOnly: true });
 pill.append(pillToggle, pillTitle, pillVolume.element, pillClose);
-pill.addEventListener("click", () => setMinimized(false));
+pill.addEventListener("click", () => setMinimized(false), { signal: lifecycle.signal });
 pill.addEventListener("keydown", event => {
   if (event.target !== pill || !ui) return;
   if (event.key === "Enter" || event.key === " ") {
@@ -395,7 +417,7 @@ pill.addEventListener("keydown", event => {
   ui = { ...ui, x: ui.x + delta[0], y: ui.y + delta[1] };
   positionHost(false, true);
   saveUi();
-});
+}, { signal: lifecycle.signal });
 player.append(header, pill, body, footer);
 const dragShield = element("div", "drag-shield");
 dragShield.hidden = true;
@@ -470,17 +492,17 @@ root.addEventListener("keydown", rawEvent => {
   event.preventDefault();
   event.stopPropagation();
   items[next]?.focus();
-});
+}, { signal: lifecycle.signal });
 root.addEventListener("pointerdown", event => {
   const target = event.target as Node;
   if (!closeMenu.contains(target) && !headerClose.contains(target) && !pillClose.contains(target)) closeCloseMenu();
-});
+}, { signal: lifecycle.signal });
 closeMenu.addEventListener("focusout", event => {
   if (!closeMenu.contains(event.relatedTarget as Node | null)) closeCloseMenu();
-});
+}, { signal: lifecycle.signal });
 document.addEventListener("pointerdown", event => {
   if (!event.composedPath().includes(host)) closeCloseMenu();
-});
+}, { signal: lifecycle.signal });
 
 function hideOverlay(scope: OverlayVisibilityScope): void {
   if (pendingVisibility) return;
@@ -648,6 +670,7 @@ function paintResult(text: string, completed: boolean): void {
 }
 
 function showResult(text: string, completed = false): void {
+  if (stopped) return;
   if (gesture) {
     deferredLayout ??= player.getBoundingClientRect();
     if (!completed) result.textContent = text;
@@ -674,11 +697,13 @@ function isWatchPage(): boolean {
 }
 
 function addPage(liked?: boolean): void {
+  if (pageKey(page) !== pageKey(latestPage)) return;
   showResult("更新しています…");
   send(liked === undefined ? { type: "add-page" } : { type: "add-page", liked });
 }
 
 function render(): void {
+  if (stopped) return;
   volumeControl.update(state?.volume, state?.muted);
   pillVolume.update(state?.volume, state?.muted);
   if (!state) return;
@@ -692,6 +717,7 @@ function render(): void {
   const current = state.current;
   const globalPreview = state.preview;
   const visiblePage = isPlayerTab ? undefined : page;
+  const wasPagePreview = preview;
   preview = !globalPreview && !!visiblePage && !state.playing;
   track.hidden = !current && !preview && !globalPreview;
   progress.hidden = (!current && !globalPreview) || preview;
@@ -708,8 +734,8 @@ function render(): void {
   const oldImage = trackChanged && !image.hidden && image.hasAttribute("src") ? image.cloneNode(true) as HTMLImageElement : undefined;
   const rowWasHidden = pageRow.hidden;
   const labelWasHidden = pageLabel.hidden;
-  const oldPageLabel = !labelWasHidden ? pageLabel.cloneNode(true) as HTMLElement : undefined;
-  const oldRow = !rowWasHidden ? pageRow.cloneNode(true) as HTMLElement : undefined;
+  const oldPageLabel = !isPlayerTab && !labelWasHidden ? pageLabel.cloneNode(true) as HTMLElement : undefined;
+  const oldRow = !isPlayerTab && !rowWasHidden ? pageRow.cloneNode(true) as HTMLElement : undefined;
   const rowBounds = pageRow.getBoundingClientRect();
   title.textContent = displayed?.title || "";
   title.title = displayed?.title || "";
@@ -752,11 +778,17 @@ function render(): void {
     image.hidden = false;
   }
   updateLighting(!preview && current && !image.hidden ? artwork : undefined);
-  if (trackChanged && displayedTrack) {
+  if (trackChanged && displayedTrack && !(isPlayerTab && wasPagePreview)) {
     for (const previous of root.querySelectorAll(".crossfade-old")) { animations.get(previous)?.cancel(); animations.delete(previous); previous.remove(); }
-    if (oldImage) { oldImage.classList.add("crossfade-old"); art.append(oldImage); fadeOld(oldImage); }
+    if (oldImage) {
+      oldImage.classList.add("crossfade-old");
+      if (wasPagePreview) oldImage.classList.add("page-preview-old");
+      art.append(oldImage);
+      fadeOld(oldImage);
+    }
     if (oldTitle) {
       const outgoing = element("span", "crossfade-old title", oldTitle);
+      if (wasPagePreview) outgoing.classList.add("page-preview-old");
       outgoing.style.top = `${title.offsetTop}px`;
       outgoing.style.bottom = "auto";
       details.append(outgoing);
@@ -904,7 +936,7 @@ function finishDrag(event?: PointerEvent): void {
     if (moved) saveUi();
   }
   if (ended.target.hasPointerCapture?.(ended.pointerId)) ended.target.releasePointerCapture(ended.pointerId);
-  if (moved) setTimeout(() => { suppressClick = false; }, 0);
+  if (moved) suppressClickTimer = setTimeout(() => { suppressClickTimer = undefined; suppressClick = false; }, 0);
 }
 
 for (const handle of [header, pill]) {
@@ -922,43 +954,47 @@ for (const handle of [header, pill]) {
     gesture = { target: captureTarget, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: ui.x, originY: ui.y, x: event.clientX, y: event.clientY };
     suppressClick = false;
     captureTarget.setPointerCapture(event.pointerId);
-  });
-  handle.addEventListener("pointermove", moveDrag);
-  handle.addEventListener("pointerup", finishDrag);
-  handle.addEventListener("pointercancel", finishDrag);
-  handle.addEventListener("lostpointercapture", finishDrag);
+  }, { signal: lifecycle.signal });
+  handle.addEventListener("pointermove", moveDrag, { signal: lifecycle.signal });
+  handle.addEventListener("pointerup", finishDrag, { signal: lifecycle.signal });
+  handle.addEventListener("pointercancel", finishDrag, { signal: lifecycle.signal });
+  handle.addEventListener("lostpointercapture", finishDrag, { signal: lifecycle.signal });
   handle.addEventListener("click", event => {
     if (!suppressClick) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     suppressClick = false;
-  }, true);
+  }, { capture: true, signal: lifecycle.signal });
 }
 window.addEventListener("resize", () => {
   if (gesture) finishDrag();
   positionHost(true, true);
-});
-document.addEventListener("yt-navigate-finish", render);
-window.addEventListener("popstate", render);
+}, { signal: lifecycle.signal });
+document.addEventListener("yt-navigate-finish", render, { signal: lifecycle.signal });
+window.addEventListener("popstate", render, { signal: lifecycle.signal });
 window.addEventListener("pageshow", event => {
-  if (!event.persisted) return;
+  pagePaused = false;
+  if (!event.persisted) {
+    if (pageInitialized) acceptPage(latestPage);
+    return;
+  }
+  cancelPageUpdate();
+  latestPage = page;
+  pageInitialized = false;
   dismissCloseToast();
   // A restored document must receive the current tab state before becoming visible.
   state = undefined;
   updateVisibility(false);
   player.hidden = true;
   host.style.setProperty("display", "none", "important");
-  const previous = port;
-  port = undefined;
-  previous?.disconnect?.();
   if (reconnectTimer) clearTimeout(reconnectTimer);
   reconnectTimer = undefined;
   connect();
-});
+}, { signal: lifecycle.signal });
 // Content scripts have an isolated history object, so observe the shared URL for SPA navigation.
 {
   let previousUrl = location.href;
-  setInterval(() => {
+  navigationTimer = setInterval(() => {
     if (location.href === previousUrl) return;
     previousUrl = location.href;
     render();
@@ -971,6 +1007,46 @@ function validUi(value: unknown): value is OverlayUi {
   return Number.isFinite(candidate.x) && Number.isFinite(candidate.y) && typeof candidate.minimized === "boolean";
 }
 
+function pageKey(value: OverlayState["page"]): string {
+  return value ? value.trackId || JSON.stringify([value.site, value.title, value.artist]) : "";
+}
+
+function cancelPageUpdate(): void {
+  if (pageUpdateTimer) clearTimeout(pageUpdateTimer);
+  pageUpdateTimer = undefined;
+}
+
+function acceptPage(value: OverlayState["page"]): void {
+  const previousKey = pageKey(latestPage);
+  latestPage = value;
+  // Initialize the first snapshot directly, and keep status changes for the displayed song current.
+  if (!pageInitialized || pageKey(value) === pageKey(page)) {
+    cancelPageUpdate();
+    pageInitialized = true;
+    page = value;
+    return;
+  }
+  if (pageUpdateTimer && previousKey === pageKey(value)) return;
+  cancelPageUpdate();
+  if (document.hidden || pagePaused) return;
+  pageUpdateTimer = setTimeout(() => {
+    pageUpdateTimer = undefined;
+    page = latestPage;
+    render();
+  }, 500);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) cancelPageUpdate();
+  else {
+    if (pageInitialized) acceptPage(latestPage);
+    render();
+  }
+}, { signal: lifecycle.signal });
+window.addEventListener("pagehide", () => {
+  pagePaused = true;
+  cancelPageUpdate();
+}, { signal: lifecycle.signal });
 function receive(message: OverlayOutbound): void {
   if (message.type === "overlay-ui-saved") {
     if (message.requestId === localUiPending?.requestId) localUiPending = undefined;
@@ -1003,9 +1079,18 @@ function receive(message: OverlayOutbound): void {
   playbackModes.update(state);
   siteHidden = message.siteHidden || false;
   tabHidden = message.tabHidden || false;
-  page = message.page;
-  receivedAt = performance.now();
   isPlayerTab = message.isPlayerTab || false;
+  if (isPlayerTab) {
+    cancelPageUpdate();
+    page = latestPage = undefined;
+    pageInitialized = true;
+    for (const outgoing of root.querySelectorAll(".row-old, .page-label.crossfade-old, .page-preview-old")) {
+      animations.get(outgoing)?.cancel();
+      animations.delete(outgoing);
+      outgoing.remove();
+    }
+  } else acceptPage(message.page);
+  receivedAt = performance.now();
   acceptUi(message.overlayUi);
   render();
 }
@@ -1015,6 +1100,8 @@ function acceptUi(value: unknown): void {
 }
 
 function scheduleReconnect(): void {
+  if (stopped) return;
+  if (!runtimeAvailable()) { stop(); return; }
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined;
@@ -1024,24 +1111,72 @@ function scheduleReconnect(): void {
 }
 
 function connect(): void {
+  if (stopped) return;
   try {
-    if (!chrome.runtime.id) return;
+    if (!chrome.runtime.id) { stop(); return; }
+    closePort();
     const connection = chrome.runtime.connect({ name: "overlay" });
     port = connection;
-    connection.onMessage.addListener((message: OverlayOutbound) => {
+    const onMessage = (message: OverlayOutbound) => {
       if (port !== connection) return;
       reconnectDelay = 500;
       receive(message);
-    });
-    connection.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
+    };
+    const onDisconnect = () => {
       if (port !== connection) return;
+      if (!runtimeAvailable()) { stop(); return; }
+      void chrome.runtime.lastError;
       port = undefined;
+      detachPort?.();
       failVisibility();
       scheduleReconnect();
-    });
+    };
+    detachPort = () => {
+      detachPort = undefined;
+      try { connection.onMessage.removeListener(onMessage); } catch { /* Invalidated extension ports may reject cleanup. */ }
+      try { connection.onDisconnect.removeListener(onDisconnect); } catch { /* Continue local cleanup. */ }
+    };
+    connection.onMessage.addListener(onMessage);
+    connection.onDisconnect.addListener(onDisconnect);
     if (localUiPending) send(localUiPending);
-  } catch { scheduleReconnect(); }
+  } catch { stop(); }
+}
+
+function runtimeAvailable(): boolean {
+  try { return Boolean(chrome.runtime.id); } catch { return false; }
+}
+
+function closePort(): void {
+  const previous = port;
+  port = undefined;
+  detachPort?.();
+  try { previous?.disconnect(); } catch { /* The port may already be disconnected. */ }
+}
+
+function stop(): void {
+  if (stopped) return;
+  stopped = true;
+  lifecycle.abort();
+  cancelPageUpdate();
+  clearTimeout(reconnectTimer);
+  clearTimeout(hideTimer);
+  clearTimeout(toastTimer);
+  clearTimeout(suppressClickTimer);
+  clearInterval(navigationTimer);
+  clearInterval(progressTimer);
+  reconnectTimer = hideTimer = toastTimer = suppressClickTimer = undefined;
+  if (dragFrame) cancelAnimationFrame(dragFrame);
+  dragFrame = 0;
+  if (gesture?.target.hasPointerCapture?.(gesture.pointerId)) gesture.target.releasePointerCapture(gesture.pointerId);
+  gesture = undefined;
+  cancelMotion();
+  updateLighting(undefined);
+  volumeControl.destroy();
+  pillVolume.destroy();
+  completion.dismiss();
+  try { theme.dispose(); } catch { /* Runtime invalidation can reject storage listener removal. */ }
+  closePort();
+  host.remove();
 }
 
 function updateProgress(position: number): void {
@@ -1058,5 +1193,5 @@ function animate(): void {
   }
 }
 connect();
-setInterval(animate, 1000);
+if (!stopped) progressTimer = setInterval(animate, 1000);
 animate();
