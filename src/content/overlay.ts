@@ -171,7 +171,8 @@ let deferredLayout: DOMRect | undefined;
 let deferredResult: { text: string; completed: boolean } | undefined;
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const animations = new Map<Element, Animation>();
-let localUiPending: OverlayUi | undefined;
+let uiRequestId = 0;
+let localUiPending: Extract<OverlayInbound, { type: "overlay-ui" }> | undefined;
 let hasShown = false;
 let displayedTrack = "";
 let displayedPlaying: boolean | undefined;
@@ -564,8 +565,8 @@ function currentPosition(): number {
 
 function saveUi(): void {
   if (ui) {
-    localUiPending = { ...ui };
-    send({ type: "overlay-ui", overlayUi: { ...ui } });
+    localUiPending = { type: "overlay-ui", overlayUi: { ...ui }, requestId: ++uiRequestId };
+    send(localUiPending);
   }
 }
 
@@ -961,6 +962,10 @@ function validUi(value: unknown): value is OverlayUi {
 }
 
 function receive(message: OverlayOutbound): void {
+  if (message.type === "overlay-ui-saved") {
+    if (message.requestId === localUiPending?.requestId) localUiPending = undefined;
+    return;
+  }
   if (message.type === "overlay-visibility-result") {
     if (!pendingVisibility || message.request !== pendingVisibility.type || message.scope !== pendingVisibility.scope) return;
     if (!message.ok) {
@@ -996,12 +1001,7 @@ function receive(message: OverlayOutbound): void {
 }
 
 function acceptUi(value: unknown): void {
-  if (gesture) return;
-  if (localUiPending) {
-    if (!validUi(value) || value.x !== localUiPending.x || value.y !== localUiPending.y || value.minimized !== localUiPending.minimized) return;
-    localUiPending = undefined;
-  }
-  ui = validUi(value) ? { ...value } : ui;
+  if (!gesture && !localUiPending && validUi(value)) ui = { ...value };
 }
 
 function scheduleReconnect(): void {
@@ -1018,7 +1018,6 @@ function connect(): void {
     if (!chrome.runtime.id) return;
     const connection = chrome.runtime.connect({ name: "overlay" });
     port = connection;
-    if (localUiPending) send({ type: "overlay-ui", overlayUi: { ...localUiPending } });
     connection.onMessage.addListener((message: OverlayOutbound) => {
       if (port !== connection) return;
       reconnectDelay = 500;
@@ -1031,6 +1030,7 @@ function connect(): void {
       failVisibility();
       scheduleReconnect();
     });
+    if (localUiPending) send(localUiPending);
   } catch { scheduleReconnect(); }
 }
 

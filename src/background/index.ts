@@ -1365,6 +1365,7 @@ async function overlayMessage(port: chrome.runtime.Port, message: Exclude<Overla
         await overlayTabs.setUi(id, overlayUiDefault);
         await writeLocal({ overlayUiDefault });
         local = { ...local, overlayUiDefault };
+        if (Number.isSafeInteger(message.requestId)) postOverlay(port, { type: "overlay-ui-saved", requestId: message.requestId });
         await sendOverlayState([...overlays].filter(overlay => overlay.sender?.tab?.id === id));
       }
       break;

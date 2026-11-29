@@ -1948,6 +1948,25 @@ it.each(["site", "all"] as const)("a stale %s undo cannot reverse a newer hide o
   })).toMatchObject({ ok: true, changed: true });
 });
 
+it("acknowledges an overlay UI save only to its sender and keeps other tabs' positions", async () => {
+  const initial = { x: 50, y: 50, minimized: false };
+  const { data, overlayTab } = await startBackground({ overlayUiDefault: initial });
+  const sender = overlayTab(1);
+  const sameTab = overlayTab(1);
+  const otherTab = overlayTab(2);
+  await vi.waitFor(() => expect(otherTab.latestState()?.overlayUi).toEqual(initial));
+  const moved = { x: 80, y: 100, minimized: true };
+
+  sender.onMessage.emit({ type: "overlay-ui", overlayUi: moved, requestId: 7 });
+  await vi.waitFor(() => expect(sameTab.latestState()?.overlayUi).toEqual(moved));
+  expect(sender.postMessage.mock.calls.slice(-2).map(([message]) => message)).toEqual([
+    { type: "overlay-ui-saved", requestId: 7 }, expect.objectContaining({ type: "state", overlayUi: moved }),
+  ]);
+  expect(sameTab.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "overlay-ui-saved" }));
+  expect(otherTab.latestState()?.overlayUi).toEqual(initial);
+  expect(data.overlayUiDefault).toEqual(moved);
+});
+
 it("rejects iframe overlay ports even when their URL matches the tab", async () => {
   const { data, overlayTab } = await startBackground({ settings: defaultSettings });
   const iframe = overlayTab(1, "https://music.example.test/", undefined, "https://music.example.test/frame", 4);

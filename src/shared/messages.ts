@@ -87,7 +87,7 @@ export type OverlayInbound =
   | { type: "add-page"; liked?: boolean }
   | { type: "add-page-url" }
   | OverlayVisibilityRequest
-  | { type: "overlay-ui"; overlayUi: OverlayUi };
+  | { type: "overlay-ui"; overlayUi: OverlayUi; requestId: number };
 
 export interface OverlayPage {
   trackId?: string;
@@ -135,7 +135,9 @@ export type OverlayVisibilityResult = {
   scope: OverlayVisibilityScope;
 } & ({ ok: true; changed: boolean; host?: string; undoToken?: string } | Extract<DashboardResult, { ok: false }>);
 
-export type OverlayOutbound = OverlayState | OverlayVisibilityResult | ({ type: "overlay-result" } & DashboardResult);
+export type OverlayOutbound = OverlayState | OverlayVisibilityResult
+  | { type: "overlay-ui-saved"; requestId: number }
+  | ({ type: "overlay-result" } & DashboardResult);
 
 export interface VideoMetadata {
   title: string;

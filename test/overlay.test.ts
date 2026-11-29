@@ -620,7 +620,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     header.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1, clientX: 50, clientY: 60 }));
     header.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 90, clientY: 110 }));
     header.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 90, clientY: 110 }));
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-ui", overlayUi: { x: 90, y: 110, minimized: false } });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-ui", overlayUi: { x: 90, y: 110, minimized: false }, requestId: 1 });
     update({}, null);
     expect(node<HTMLElement>(".track").hidden).toBe(true);
     expect(node<HTMLElement>(".page-add").hidden).toBe(true);
@@ -835,5 +835,43 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     update({}, page, { overlayUi: previous });
     expect(node(".player").classList.contains("minimized")).toBe(true);
     expect(savedUi()?.minimized).toBe(true);
+  });
+
+  it("同じ最小化状態に戻る連打で古い保存応答が順に届いても振動しない", async () => {
+    await mount();
+    const expanded = { x: 50, y: 50, minimized: false };
+    update({}, page, { overlayUi: expanded });
+    const minimize = node<HTMLButtonElement>(".header button");
+    minimize.click();
+    node<HTMLElement>(".pill").click();
+    minimize.click();
+    const saves = postMessage.mock.calls.map(([message]) => message).filter(message => message.type === "overlay-ui");
+    expect(saves.map(message => message.overlayUi)).toEqual([
+      { ...expanded, minimized: true }, expanded, { ...expanded, minimized: true },
+    ]);
+
+    expect(saves.map(message => message.requestId)).toEqual([1, 2, 3]);
+    for (const { overlayUi, requestId } of saves) {
+      receive({ type: "overlay-ui-saved", requestId });
+      update({}, page, { overlayUi });
+      expect(node(".player").classList.contains("minimized")).toBe(true);
+    }
+
+    update({}, page, { overlayUi: expanded });
+    expect(node(".player").classList.contains("minimized")).toBe(false);
+  });
+
+  it("再接続時は応答待ちの最新の位置と通番を再送する", async () => {
+    await mount();
+    update({}, page, { overlayUi: { x: 50, y: 50, minimized: true } });
+    const pill = node(".pill");
+    const move = () => pill.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    move();
+    disconnect();
+    move();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(postMessage).toHaveBeenLastCalledWith({
+      type: "overlay-ui", overlayUi: { x: 82, y: 50, minimized: true }, requestId: 2,
+    });
   });
 });
