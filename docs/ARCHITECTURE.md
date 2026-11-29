@@ -331,6 +331,25 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - AI ルームは offscreen の単一ノードで専用のリースと購読を持ち、好み座標は GLOBAL でのみ更新する。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧は最大 32 件とし、変更通知は 1 秒間にまとめる。mistai の `ConsumerService` で応答を組み立てる。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はどちらも `reasoning_effort: "none"`、タイムアウトはそれぞれ 200 秒と 60 秒。
 - AI へ送る楽曲データは曲名・アーティスト名・既存タグと動画タイトル照合の要否。API キーは指定 API への認証で使う。プロンプトや応答本文はログに記録しない。
 
+## ネットワーク診断ログ
+
+ダッシュボードの「開発者向けの情報を表示する」と「この端末でネットワークログを記録する」が両方オンの間だけ記録する。記録スイッチは `networkDiagnosticsEnabled` として `chrome.storage.local` に保存し、既定はオフ。開発者向け表示は vault で同期されるため、端末で明示的に記録を選べるようにした。どちらかをオフにすると両方の発生元のバッファを消去する。無効時は記録関数が詳細の生成、時刻取得、JSON 化より先に戻る。HTTP は元の fetch の Promise をそのまま返す。
+
+| 発生元 | 種類 | 記録する情報 |
+|---|---|---|
+| background | 接続状態 | GLOBAL の `offline` / `connecting` / `online` / `error` と推移の理由。例は offscreen の起動、参加失敗、同意設定での GLOBAL 停止。 |
+| offscreen | P2P | mistlib の初期化、Nostr シグナリングの開始とリレー数、GLOBAL・ペア・招待・AI ルームの参加や退出、再試行の待ち時間、接続・切断・トポロジのイベント。エラー種別と固定の診断文。 |
+| offscreen | ワイヤ | メッセージの種類、送受信方向、バイト数、版違い・サイズ超過・形式不正などの拒否理由。 |
+| background / offscreen | HTTP | 既知サービスのホストと固定のパス種別、メソッド、HTTP ステータス、レスポンスヘッダーまでの所要時間、失敗の種類。 |
+
+HTTP は拡張機能が呼ぶ Spotify の OAuth・API・公開埋め込みの取得、iTunes、MusicBrainz、LRCLIB、YouTube の検索・oEmbed、HTTP AI、`data.tik-choco.com` のリレー一覧を共通の `diagnosticFetch` で計測する。ブラウザーが直接読み込む iframe・画像と、ライブラリ内部の通信は対象外。Fetch が通信障害と CORS を同じ `TypeError` として返す場合は `network-or-cors` と記録する。mistlib の公開イベントは取得する。現行版の WASM ログレベルは初期化前に設定する方式で、秘匿化できるログ受け口やシグナリング・ICE 候補単位の公開イベントがないため、内部のデバッグ出力は有効化しない。
+
+`src/shared/network-diagnostics.ts` は許可リストにある固定値と数値だけを取り込む。HTTP の本文・ヘッダー・クエリ、未知のホストと URL パス、曲名・アーティスト名、プロンプト、トークン・API キー、DID・鍵、招待コード・ルーム ID、IP・ICE 候補の詳細、自由形式のエラー文は記録しない。ピア ID は各バッファ内でだけ相関できるソルト付きの 8 桁ハッシュに置き換える。消去時にソルトも破棄する。
+
+background と offscreen は別々のメモリ上のリングバッファを持つ。それぞれ最大 1,000 件・512 KiB、1 件最大 2 KiB（UTF-8 の JSON で計測）。古い項目から追い出す。service worker の停止や offscreen 文書の終了で、その発生元の記録は消える。記録と消去にストレージ書き込みを要しないよう、ログは `storage.local` にも `storage.session` にも保存しない。offscreen の記録設定は background が起動時の設定と変更時の拡張機能内メッセージで伝える。
+
+開発者モードの設定画面で、background が両方のログを集めて時刻順に表示する。種類と重要度で絞り込める。コピーと JSON 保存は、拡張機能の版、`PROTOCOL_VERSION`、ブラウザー名と版、現在の GLOBAL の状態を先頭に付け、取得した全項目を書き出す。消去は両方の発生元に適用する。ログを外部に自動送信しない。
+
 ## データ (chrome.storage.local)
 
 | キー | 型 |

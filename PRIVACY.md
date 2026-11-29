@@ -110,6 +110,10 @@ DID の秘密鍵・フレンドの鍵・AI の API キー・Spotify のトーク
 
 ダッシュボードの「設定」→「歌詞」をオフにするか、ブラウザーで LRCLIB への権限を取り消すと送信を停止します。同意の記録と歌詞キャッシュはこの端末に保存し、mistvault では同期しません。「データの消去」で両方を削除します。
 
+### 3.9 ネットワーク診断ログ（開発者モード、任意）
+
+開発者向けの情報を表示し、この端末でネットワークログをオンにした場合だけ、接続状態と通信の診断情報を端末内のメモリに記録します。ログの記録設定は端末ごとに保存し、同期しません。ログにはトークン、API キー、曲名、DID、IP アドレス、リクエストの本文などを含めません。ログは外部へ自動送信されず、利用者が設定画面からコピー・保存・消去できます。開発者向け表示または記録をオフにするとログを消去します。
+
 ## 4. 保存期間
 
 - 端末内のデータは、利用者が削除するか拡張機能を削除するまで保存します。
@@ -156,4 +160,5 @@ GLOBAL publication of an AI song additionally requires consent for that song and
 Approved friends receive your display name, DID, and library (excluding disliked or hidden songs), encrypted with AES-GCM.
 Song titles and artist names are sent to the iTunes Search API, MusicBrainz, and YouTube search to complete metadata. AI, Spotify, and mistvault backup are optional and off until you enable them.
 Lyrics from LRCLIB (lrclib.net) are off by default. With your consent and browser permission, TC Jukebox sends the current track's title, artist, album, and duration to display lyrics. The `Lrclib-Client` header contains the extension name, version, and project URL to identify the client. Requests omit the referrer and cookies. AI songs and GLOBAL previews are excluded. The local lyrics cache holds up to 200 tracks for 30 days and is excluded from vault sync. You can turn lyrics off in Settings or revoke the site permission. Erasing local data removes the lyrics consent and cache.
+Optional network diagnostics are recorded in local device memory only when developer mode and the per-device recording switch are both on. The logs are cleared when either setting is turned off and are never sent automatically. You can copy, save, or clear them in Settings.
 You can stop sharing, remove friends, and erase all local data at any time from the dashboard. Contact: https://github.com/tik-choco/tc-jukebox/issues
