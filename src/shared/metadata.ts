@@ -1,3 +1,4 @@
+import { diagnosticFetch } from "./diagnostic-fetch";
 import { normalizeTag, normalizeTags } from "../core/features";
 import { sanitizeArtwork } from "../core/protocol";
 import type { Track } from "../core/types";
@@ -57,7 +58,7 @@ export interface ItunesMatch {
 
 async function requestJson(provider: string, url: string, fetchImpl: FetchImpl): Promise<unknown> {
   try {
-    const response = await fetchImpl(url, { signal: AbortSignal.timeout(10000) });
+    const response = await diagnosticFetch(url, { signal: AbortSignal.timeout(10000) }, fetchImpl);
     if (!response.ok) throw new MetadataError(provider, response.status);
     return await response.json();
   } catch (error) {

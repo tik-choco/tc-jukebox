@@ -1,3 +1,4 @@
+import { diagnosticFetch } from "./diagnostic-fetch";
 import { sanitizeArtwork } from "../core/protocol";
 import type { Track } from "../core/types";
 import type { SpotifyAuth } from "./storage";
@@ -46,7 +47,7 @@ export async function pkceChallenge(verifier: string): Promise<string> {
 }
 
 async function tokenRequest(params: Record<string, string>, oldRefreshToken?: string): Promise<SpotifyAuth> {
-  const response = await fetch(`${ACCOUNTS}/api/token`, {
+  const response = await diagnosticFetch(`${ACCOUNTS}/api/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(params),
@@ -134,7 +135,7 @@ export class SpotifyApiError extends Error {
 }
 
 async function get<T>(path: string, token: string): Promise<T> {
-  const response = await fetch(`${API}${path}`, {
+  const response = await diagnosticFetch(`${API}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(10000),
   });

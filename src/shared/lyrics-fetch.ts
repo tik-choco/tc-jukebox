@@ -1,3 +1,4 @@
+import { diagnosticFetch } from "./diagnostic-fetch";
 import { createRateQueue } from "./metadata";
 import { closestLyrics, validateLyrics } from "./lyrics-response";
 import type { LyricsData } from "./lyrics-types";
@@ -49,10 +50,10 @@ export function createLyricsFetcher(options: { fetchImpl?: typeof fetch; version
       const controller = new AbortController();
       const combined = AbortSignal.any([signal, timeout, controller.signal]);
       nextStart = now() + 1000;
-      const response = await (options.fetchImpl ?? fetch)(`https://lrclib.net/api/${path}?${params}`, {
+      const response = await diagnosticFetch(`https://lrclib.net/api/${path}?${params}`, {
         headers: { "Lrclib-Client": `TC Jukebox (${options.version}; https://github.com/tik-choco/tc-jukebox)` },
         credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", signal: combined,
-      });
+      }, options.fetchImpl ?? fetch);
       if (response.status === 404) return undefined;
       if (!response.ok) throw new Error("lyrics request failed");
       const text = await readResponse(response, controller);

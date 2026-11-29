@@ -1,3 +1,4 @@
+import { diagnosticFetch } from "./diagnostic-fetch";
 import { sanitizeTrack } from "../core/protocol";
 import type { Track } from "../core/types";
 
@@ -87,7 +88,7 @@ export async function importSpotifyUrl(input: string, fetchImpl: typeof fetch = 
   if (!url) throw new Error("Spotify の曲・アルバム・プレイリストの URL を入力してください。");
   let response: Response;
   try {
-    response = await fetchImpl(`https://open.spotify.com/embed/${url.type}/${url.id}`, { signal: AbortSignal.timeout(10000) });
+    response = await diagnosticFetch(`https://open.spotify.com/embed/${url.type}/${url.id}`, { signal: AbortSignal.timeout(10000) }, fetchImpl);
   } catch {
     throw new Error("Spotify の公開ページに接続できませんでした。時間をおいてお試しください。");
   }

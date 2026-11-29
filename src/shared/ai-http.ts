@@ -1,3 +1,4 @@
+import { diagnosticFetch } from "./diagnostic-fetch";
 import { AI_RESPONSE_LIMIT } from "./ai-tagging";
 import { normalizeAiBaseUrl } from "./ai-config";
 import type { AiMessage } from "./ai-config";
@@ -14,10 +15,10 @@ async function aiJson(path: string, config: AiHttpConfig, init: RequestInit, fet
   if (apiKey && (apiKey.length > 4_096 || /[\r\n]/.test(apiKey))) throw new Error("AI API キーを確認してください。");
   try {
     signal?.throwIfAborted();
-    const response = await fetchImpl(`${baseUrl}/${path}`, {
+    const response = await diagnosticFetch(`${baseUrl}/${path}`, {
       ...init, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000), redirect: "error", credentials: "omit",
       headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-    });
+    }, fetchImpl);
     if (!response.ok) throw new Error();
     const limit = path === "models" ? 1_048_576 : AI_RESPONSE_LIMIT * 4;
     if (Number(response.headers.get("content-length")) > limit) throw new Error();
