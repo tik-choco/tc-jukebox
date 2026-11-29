@@ -27,7 +27,7 @@ export function MixesPanel({ mixes, tracks, friends, selfName, pending, consentP
   }, [friends.friends]);
   return <div class="mixes-page">
     <div class="section-toolbar"><span>{mixes.length} 件のフレンドミックス</span>{!creating && <button class="filled" disabled={pending} aria-describedby={consentPending ? "mix-availability" : undefined} onClick={() => setCreating(true)}>新しいミックス</button>}</div>
-    {consentPending && <p id="mix-availability" class="description">先に「はじめに」で利用方法を選んでください。</p>}
+    {consentPending && <p id="mix-availability" class="description">先に「<a href="#welcome">はじめに</a>」で利用方法を選んでください。</p>}
     {creating && <form class="panel mix-form" onSubmit={async event => {
       event.preventDefault();
       if (members.length && await send({ type: "mix-create", members: ["self", ...members], count }, "ミックスを作成しました。")) setCreating(false);

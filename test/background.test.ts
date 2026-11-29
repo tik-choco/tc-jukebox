@@ -2012,6 +2012,13 @@ it("opens a new dashboard on settings from the popup", async () => {
   expect(tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html#settings-overlay" });
 });
 
+it("opens the privacy settings hash requested by the popup", async () => {
+  const { chrome, popup } = await startBackground();
+  const { tabs } = dashboardMocks(chrome);
+  expect(await popup({ type: "open-dashboard", settings: "privacy" })).toEqual({ ok: true });
+  expect(tabs.create).toHaveBeenCalledWith({ url: "chrome-extension://test/dashboard.html#settings/privacy" });
+});
+
 it("saves popup settings centrally and keeps dashboard and overlay views in sync", async () => {
   const { chrome, data, dashboard, overlayTab, popup } = await startBackground({ settings: aiHttpSettings });
   const first = overlayTab(1, "https://music.example.test/first");

@@ -171,6 +171,7 @@ it("keeps the displayed new invitation when a different invitation is revoked", 
 it("includes friends and invitation links in the clear-data explanation and confirmation", async () => {
   await mount();
   await click("設定");
+  await click("詳細");
   expect(container.querySelector(".danger-zone")?.textContent).toContain("フレンド、招待リンク");
   await click("すべてのデータを消去");
   expect(document.querySelector("dialog")?.textContent).toContain("フレンド・招待リンク");

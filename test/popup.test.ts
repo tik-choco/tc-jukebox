@@ -38,6 +38,14 @@ it("starts the recommended mix and opens reused dashboard routes", async () => {
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", settings: true });
 });
 
+it("opens the privacy settings tab from the disabled recommendation explanation", async () => {
+  popup.data.state.recommendationsEnabled = false;
+  await popup.mount();
+  expect(popup.container.querySelector('a[href="dashboard.html#settings/privacy"]')?.textContent).toBe("プライバシー");
+  await popup.click("プライバシー");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", settings: "privacy" });
+});
+
 it("uses the visible verified cover for lighting and removes it when entering preview", async () => {
   const artwork = "https://i.ytimg.com/vi/dummyVid001/default.jpg";
   popup.data.state.current = { track: { id: "yt:dummyVid001", title: "曲", artist: "歌手", artwork, tags: [] }, liked: false, likedBy: 0 };

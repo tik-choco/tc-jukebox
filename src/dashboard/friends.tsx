@@ -46,7 +46,7 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
   const library = state.libraries[selected];
   const tracks = [...(library?.tracks ?? [])].sort((a, b) => Number(b.liked) - Number(a.liked) || b.plays - a.plays || a.track.title.localeCompare(b.track.title, "ja"));
   const limit = state.friends.length >= 50;
-  const cannotInvite = consentPending ? "先に「はじめに」で利用方法を選んでください。" : limit ? "フレンドは 50 人まで登録できます。" : "";
+  const cannotInvite = consentPending ? <>先に「<a href="#welcome">はじめに</a>」で利用方法を選んでください。</> : limit ? "フレンドは 50 人まで登録できます。" : "";
 
   return <div class="friends-page">
     {status === "error" && <p class="description" role="alert">フレンド機能を開始できませんでした。再試行中…</p>}

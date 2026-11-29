@@ -103,7 +103,7 @@ function App() {
     lighting.current.update(preview ? undefined : artwork);
   }, [artwork, !!current, !!preview]);
   const playbackUnavailable = data?.state.consentPending ? "はじめにでネットワーク機能を設定すると再生できます。"
-    : data?.state.recommendationsEnabled === false ? "ダッシュボードの設定でおすすめを有効にすると再生できます。" : "";
+    : data?.state.recommendationsEnabled === false ? <>ダッシュボードの<a href="dashboard.html#settings/privacy" onClick={event => { event.preventDefault(); void send({ target: "background", type: "open-dashboard", settings: "privacy" }); }}>プライバシー</a>で GLOBAL のおすすめを有効にすると再生できます。</> : "";
   return <main>
     <h1><BrandLogo /></h1>
     {data ? <>

@@ -126,7 +126,7 @@ export type PopupRequest = { target: "background" } & (
   | ConsentUpdate
   | { type: "player-command"; cmd: PlayerCommand; value?: number }
   | ({ type: "play"; source: "mix" } & PlaybackRequestContext)
-  | { type: "open-dashboard"; settings?: boolean; welcome?: boolean }
+  | { type: "open-dashboard"; settings?: boolean | "privacy"; welcome?: boolean }
 );
 export type AiModelsResult = { ok: true; models: string[] } | Extract<DashboardResult, { ok: false }>;
 export type OverlayVisibilityResult = {

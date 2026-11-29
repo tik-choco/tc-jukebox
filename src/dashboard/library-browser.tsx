@@ -91,7 +91,7 @@ export function LibraryBrowser({ library, renderRow, mixAction, help }: {
     {help}
     <div class="track-list">{results.slice(0, limit).map(renderRow)}</div>
     {results.length > limit && <button class="tonal library-more" type="button" onClick={() => setLimit(value => value + PAGE_SIZE)}>さらに表示（残り {results.length - limit} 曲）</button>}
-    {!results.length && <p class="empty panel">{library.length ? "条件に一致する曲がありません。" : "YouTube / Spotify の URL から曲を追加できます。自動取り込みは「はじめに」で有効にできます。"}</p>}
+    {!results.length && <p class="empty panel">{library.length ? "条件に一致する曲がありません。" : <>YouTube / Spotify の URL から曲を追加できます。自動取り込みは「<a href="#settings/privacy">プライバシー</a>」で有効にできます。</>}</p>}
   </>;
 }
 

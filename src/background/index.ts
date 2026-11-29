@@ -1930,7 +1930,9 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
       if (message.source === "mix") return player.play("mix", undefined, undefined, undefined, origin);
       break;
     case "open-dashboard":
-      return openDashboard(message.welcome === true ? "#welcome" : message.settings === true ? "#settings-overlay" : "");
+      if (message.welcome === true) return openDashboard("#welcome");
+      if (message.settings === "privacy") return openDashboard("#settings/privacy");
+      return openDashboard(message.settings === true ? "#settings-overlay" : "");
   }
   throw new Error("ポップアップの操作を確認できませんでした。");
 }
