@@ -1,4 +1,4 @@
-import { FEATURE_DIM } from "./constants";
+import { FEATURE_DIM, FEATURE_WEIGHTS, PROJECTION_SEED } from "./constants";
 import { lookupTagPosition, resolveTag } from "./tag-vocabulary";
 import type { LibraryEntry, TasteProfile, Track, Vec3 } from "./types";
 
@@ -91,7 +91,7 @@ function mulberry32(seed: number): () => number {
 }
 
 const PROJECTION: number[][] = (() => {
-  const rand = mulberry32(20261127);
+  const rand = mulberry32(PROJECTION_SEED);
   const gauss = () => {
     const u = Math.max(rand(), 1e-12);
     const v = rand();
@@ -101,7 +101,7 @@ const PROJECTION: number[][] = (() => {
 })();
 
 export function project3(vec: readonly number[]): Vec3 {
-  return [0, 1, 2].map((i) => clamp(dot(PROJECTION[i], vec) * 0.4)) as Vec3;
+  return [0, 1, 2].map((i) => clamp(dot(PROJECTION[i], vec) * FEATURE_WEIGHTS.projectionScale)) as Vec3;
 }
 
 // ---- 曲の特徴量 ----
@@ -132,10 +132,10 @@ export function trackVectorForDimension(track: Pick<Track, "tags" | "artist">, d
       }
     }
   }
-  for (const key of unresolved) add(`tag:${key}`, 1);
+  for (const key of unresolved) add(`tag:${key}`, FEATURE_WEIGHTS.exactOrUnresolvedTag);
   for (const [tag, weight] of tags) add(`tag:${tag}`, weight);
   const artist = normalizeTag(track.artist ?? "");
-  if (artist) add(`artist:${artist}`, 0.6);
+  if (artist) add(`artist:${artist}`, FEATURE_WEIGHTS.artist);
   return normalize(v);
 }
 
@@ -154,10 +154,10 @@ export function trackPosition(track: Pick<Track, "tags" | "artist">): Vec3 {
     }
   }
   const projected = project3(trackVector(track));
-  if (known.size === 0) return projected.map((x) => x * 0.5) as Vec3;
+  if (known.size === 0) return projected.map((x) => x * FEATURE_WEIGHTS.unknownPosition) as Vec3;
   const positions = [...known.values()];
   const mean = [0, 1, 2].map((i) => positions.reduce((s, p) => s + p[i], 0) / positions.length);
-  return mean.map((m, i) => clamp(m * 0.85 + projected[i] * 0.15)) as Vec3;
+  return mean.map((m, i) => clamp(m * FEATURE_WEIGHTS.knownPosition + projected[i] * FEATURE_WEIGHTS.projectedPosition)) as Vec3;
 }
 
 // ---- ユーザーの好み ----

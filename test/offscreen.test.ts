@@ -157,6 +157,52 @@ describe("offscreen のプロトコル", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it("refetches the same revision after the worker evicts its saved list", async () => {
+    const send = vi.fn();
+    let needsList = false;
+    const notify = vi.fn(async () => ({ needsList }));
+    const host = new ProtocolHost({ sendMessage: send, updatePosition: vi.fn() }, notify);
+    host.publish({ ...published, global: "receive" });
+    host.receive("dummy-peer", hello());
+    host.receive("dummy-peer", JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: published.tracks }));
+    send.mockClear();
+    host.receive("dummy-peer", hello());
+    await Promise.resolve();
+    expect(send).not.toHaveBeenCalled();
+    needsList = true;
+    host.receive("dummy-peer", hello());
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledExactlyOnceWith("dummy-peer", JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION }));
+    host.receive("dummy-peer", JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: published.tracks }));
+    needsList = false;
+    send.mockClear();
+    host.receive("dummy-peer", hello());
+    await Promise.resolve();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(["hello", "list", "peer-left", "disconnect", "off"])("ignores a stale missing-list response after %s", async change => {
+    const send = vi.fn();
+    let resolve!: (value: { needsList: boolean }) => void;
+    const notify = vi.fn((): unknown => undefined);
+    const host = new ProtocolHost({ sendMessage: send, updatePosition: vi.fn() }, notify);
+    host.publish({ ...published, global: "receive" });
+    const list = JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: published.tracks });
+    host.receive("dummy-peer", hello());
+    host.receive("dummy-peer", list);
+    send.mockClear();
+    notify.mockImplementationOnce(() => new Promise<{ needsList: boolean }>(finish => { resolve = finish; }));
+    host.receive("dummy-peer", hello());
+    if (change === "hello") host.receive("dummy-peer", hello());
+    if (change === "list") host.receive("dummy-peer", list);
+    if (change === "peer-left") host.peerLeft("dummy-peer");
+    if (change === "disconnect") host.disconnect();
+    if (change === "off") host.publish({ ...published, global: "off" });
+    resolve({ needsList: true });
+    await Promise.resolve();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("壊れたデータ・別バージョン・hello のない list を転送しない", () => {
     const notify = vi.fn();
     const host = new ProtocolHost({ sendMessage: vi.fn(), updatePosition: vi.fn() }, notify);

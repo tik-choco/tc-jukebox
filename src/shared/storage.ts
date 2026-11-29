@@ -1,6 +1,8 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import { FEATURE_DIM, PROTOCOL_VERSION } from "../core/constants";
 import { recommend } from "../core/recommender";
+import { limitStoredPeers } from "../core/peer-cache";
+import { recommendationsWithFriends } from "./friend-recommendations";
 import type { FriendStatus, NetworkStatus, PlaySource } from "./messages";
 import { defaultAiSettings, parseAiSettings } from "./ai-config";
 import type { AiSettings, AiStatus, AiTagCache } from "./ai-config";
@@ -224,10 +226,19 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   const cachedPeers = peersCompatible
     ? Object.fromEntries(Object.entries(stored.peers ?? {}).filter(([, peer]) => peer.profile?.vector?.length === FEATURE_DIM))
     : {};
-  const peers = Object.fromEntries(Object.entries(cachedPeers).map(([id, peer]) => [id, { ...peer, name: anonymousPeerName(id) }]));
-  const hasLegacyNames = Object.entries(cachedPeers).some(([id, peer]) => peer.name !== peers[id].name);
+  const retainedPeers = limitStoredPeers(cachedPeers);
+  const peers = Object.fromEntries(Object.entries(retainedPeers).map(([id, peer]) => [id, { ...peer, name: anonymousPeerName(id) }]));
+  const hasLegacyNames = Object.entries(retainedPeers).some(([id, peer]) => peer.name !== peers[id].name);
+  const peersTrimmed = retainedPeers !== cachedPeers;
+  const onlinePeerIds = peersTrimmed
+    ? (stored.onlinePeerIds ?? []).filter(id => Object.hasOwn(peers, id)) : stored.onlinePeerIds ?? [];
+  const recommendations = peersTrimmed
+    ? recommendationsWithFriends(stored.library ?? [], Object.values(peers), stored.friendState ?? emptyFriendState())
+    : hasLegacyNames ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [];
   if (migratePeers && !peersCompatible) {
     await chrome.storage.local.set({ peers: {}, peersProtocol: PROTOCOL_VERSION, recommendations: [], onlinePeerIds: [] });
+  } else if (migratePeers && peersTrimmed) {
+    await chrome.storage.local.set({ peers, peersProtocol: PROTOCOL_VERSION, recommendations, onlinePeerIds });
   }
   const legacySettings = (stored.settings ?? {}) as Partial<Settings> & { inPagePlayback?: unknown; openPlayerInForeground?: unknown };
   const { inPagePlayback: _inPagePlayback, openPlayerInForeground: _openPlayerInForeground, ...savedSettings } = legacySettings;
@@ -260,7 +271,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     consent,
     peers: globalEnabled ? peers : {},
     peersProtocol: PROTOCOL_VERSION,
-    onlinePeerIds: globalEnabled && peersCompatible ? stored.onlinePeerIds ?? [] : [],
+    onlinePeerIds: globalEnabled && peersCompatible ? onlinePeerIds : [],
     network: globalEnabled ? stored.network ?? "offline" : "offline",
     friendState: stored.friendState ?? emptyFriendState(),
     mixStore,
@@ -271,14 +282,22 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     smartPlaylistsV1,
     playlistReadErrors: Object.keys(playlistReadErrors).length ? playlistReadErrors : undefined,
     aiSongs: readAiSongs(stored.aiSongs),
-    recommendations: !globalEnabled || !peersCompatible ? [] : hasLegacyNames
-      ? recommend(stored.library ?? [], Object.values(peers)) : stored.recommendations ?? [],
+    recommendations: !globalEnabled || !peersCompatible ? [] : recommendations,
     settings,
     overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},
   };
 }
 
 export async function writeLocal(patch: Partial<LocalData>): Promise<void> {
+  if (patch.peers !== undefined) {
+    const peers = limitStoredPeers(patch.peers);
+    if (peers !== patch.peers) {
+      const stored = await readLocal();
+      patch = { ...patch, peers,
+        onlinePeerIds: (patch.onlinePeerIds ?? stored.onlinePeerIds).filter(id => Object.hasOwn(peers, id)),
+        recommendations: recommendationsWithFriends(patch.library ?? stored.library, Object.values(peers), patch.friendState ?? stored.friendState) };
+    }
+  }
   const keys = (["playlists", "smartPlaylistsV1"] as const).filter(key => Object.hasOwn(patch, key));
   if (keys.length) {
     const stored = await chrome.storage.local.get<Partial<LocalData>>(keys);

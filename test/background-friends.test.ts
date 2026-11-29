@@ -1,6 +1,7 @@
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import { expect, it } from "vitest";
-import { friendShare, recommendationsWithFriends } from "../src/background/friends";
+import { friendShare } from "../src/background/friends";
+import { recommendationsWithFriends } from "../src/shared/friend-recommendations";
 import { tasteProfile } from "../src/core/features";
 import type { LibraryEntry, PeerState, Track } from "../src/core/types";
 import { emptyFriendState, MAX_FRIEND_TRACKS } from "../src/shared/friends";

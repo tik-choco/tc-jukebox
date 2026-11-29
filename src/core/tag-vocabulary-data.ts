@@ -7,9 +7,6 @@ export interface TagVocabularyEntry {
   readonly position?: readonly [number, number, number];
 }
 
-/** Increment when vocabulary data or its effect on track features changes. */
-export const TAG_VOCABULARY_VERSION = 2;
-
 /** Legacy coordinates, curated aliases and iTunes genre spellings. See THIRD_PARTY_NOTICES.md. */
 export const TAG_VOCABULARY: readonly TagVocabularyEntry[] = [
   { name: "rock", aliases: ["ロック"], position: [0.55, 0.1, -0.35] },
@@ -52,7 +49,7 @@ export const TAG_VOCABULARY: readonly TagVocabularyEntry[] = [
   { name: "dubstep", aliases: ["ダブステップ"], parent: "electronic", position: [0.9, -0.2, 0.95] },
   { name: "drum and bass", aliases: ["dnb", "drum n bass", "drum & bass", "drum 'n' bass", "drum'n'bass", "ドラムンベース"], parent: "electronic", position: [0.85, 0.05, 0.9] },
   { name: "future bass", aliases: ["フューチャーベース"], parent: "electronic", position: [0.6, 0.55, 0.9] },
-  { name: "hardcore", aliases: ["ハードコア"], parent: "electronic", position: [0.95, 0.1, 0.9] },
+  { name: "hardcore", aliases: ["ハードコア"], position: [0.95, 0.1, 0.9] },
   { name: "hyperpop", aliases: ["ハイパーポップ"], parent: "pop", position: [0.75, 0.35, 0.95] },
   { name: "chiptune", aliases: ["チップチューン", "8-bit"], parent: "electronic", position: [0.55, 0.6, 0.95] },
   { name: "synthwave", aliases: ["シンセウェーブ"], parent: "electronic", position: [0.35, 0.1, 0.85] },
@@ -66,6 +63,7 @@ export const TAG_VOCABULARY: readonly TagVocabularyEntry[] = [
   { name: "hip hop", aliases: ["hiphop", "hip-hop", "ヒップホップ"], position: [0.55, 0.05, 0.45] },
   { name: "rap", aliases: ["ラップ"], parent: "hip hop", position: [0.6, 0, 0.4] },
   { name: "trap", aliases: ["トラップ"], parent: "hip hop", position: [0.7, -0.25, 0.65] },
+  { name: "edm trap", aliases: ["trap edm"], parent: "electronic" },
   { name: "r&b", aliases: ["rnb", "r and b", "r & b", "rhythm and blues", "rhythm & blues", "アールアンドビー"], position: [0.05, 0.35, 0.3] },
   { name: "soul", aliases: ["ソウル"], position: [0.1, 0.45, -0.4] },
   { name: "funk", aliases: ["ファンク"], position: [0.6, 0.7, -0.15] },
@@ -77,7 +75,7 @@ export const TAG_VOCABULARY: readonly TagVocabularyEntry[] = [
   { name: "blues", aliases: ["ブルース"], position: [0, -0.3, -0.75] },
   { name: "classical", aliases: ["クラシック"], position: [-0.5, 0.05, -0.95] },
   { name: "piano", aliases: ["ピアノ"], position: [-0.6, 0, -0.85] },
-  { name: "orchestra", aliases: ["オーケストラ", "orchestral"], parent: "classical", position: [0, 0.1, -0.85] },
+  { name: "orchestra", aliases: ["オーケストラ", "orchestral"], position: [0, 0.1, -0.85] },
   { name: "opera", aliases: ["オペラ"], parent: "classical", position: [0.1, -0.05, -0.9] },
   { name: "acoustic", aliases: ["アコースティック"], position: [-0.45, 0.25, -0.9] },
   { name: "folk", aliases: ["フォーク"], position: [-0.35, 0.15, -0.9] },
@@ -105,13 +103,13 @@ export const TAG_VOCABULARY: readonly TagVocabularyEntry[] = [
   { name: "instrumental", aliases: ["インスト", "インストゥルメンタル"], position: [-0.3, 0, 0] },
   { name: "ballad", aliases: ["バラード"], position: [-0.5, -0.2, -0.45] },
   { name: "kayokyoku", aliases: ["歌謡曲"], parent: "pop" },
-  { name: "children's music", aliases: ["childrens music", "children music", "童謡", "子供向け音楽"], parent: "pop" },
-  { name: "experimental", aliases: ["experimental music", "実験音楽"] },
-  { name: "holiday", aliases: ["holiday music", "ホリデー"], parent: "pop" },
-  { name: "christian", aliases: ["christian music", "キリスト教音楽"] },
-  { name: "religious", aliases: ["religious music", "宗教音楽"] },
+  { name: "children's music", aliases: ["childrens music", "children music", "童謡", "子供向け音楽"], position: [0.3, 0.6, 0.2] },
+  { name: "experimental", aliases: ["experimental music", "実験音楽"], position: [0.45, 0.2, 0.9] },
+  { name: "holiday", aliases: ["holiday music", "ホリデー"], position: [0.3, 0.6, 0.2] },
+  { name: "christian", aliases: ["christian music", "キリスト教音楽"], position: [0.05, 0.3, -0.65] },
+  { name: "religious", aliases: ["religious music", "宗教音楽"], position: [0.05, 0.3, -0.65] },
   { name: "cantopop", aliases: ["cantopop/hk-pop", "hk-pop", "広東ポップ"], parent: "pop" },
   { name: "mandopop", aliases: ["マンドポップ", "華語ポップ"], parent: "pop" },
-  { name: "trot", aliases: ["トロット"], parent: "pop" },
+  { name: "trot", aliases: ["トロット"], parent: "pop", position: [0.35, 0.45, -0.15] },
   ...MUSICBRAINZ_GENRES,
 ];

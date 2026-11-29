@@ -1,3 +1,4 @@
+import { FEATURE_WEIGHTS } from "./constants";
 import { TAG_VOCABULARY, type TagVocabularyEntry } from "./tag-vocabulary-data";
 
 export interface ResolvedTag {
@@ -72,9 +73,9 @@ export function createTagVocabulary(entries: readonly TagVocabularyEntry[], cach
       if (!previous || previous.span < span) direct.set(name, { span, start });
       matches.set(name, Math.max(matches.get(name) ?? 0, weight));
       const parent = byName.get(name)?.parent;
-      if (parent) matches.set(parent, Math.max(matches.get(parent) ?? 0, 0.5));
+      if (parent) matches.set(parent, Math.max(matches.get(parent) ?? 0, FEATURE_WEIGHTS.parentTag));
     };
-    if (canonical) add(canonical, 1, key.length, 0);
+    if (canonical) add(canonical, FEATURE_WEIGHTS.exactOrUnresolvedTag, key.length, 0);
     else if (parts) {
       for (const { resolution } of parts) {
         for (const name of resolution.direct) direct.set(name, { span: 0, start: direct.size });
@@ -93,7 +94,7 @@ export function createTagVocabulary(entries: readonly TagVocabularyEntry[], cach
             if (JAPANESE.test(phrase)) continue;
             const name = index.get(phrase);
             if (!name) continue;
-            add(name, 0.7, phrase.length, start);
+            add(name, FEATURE_WEIGHTS.partialTag, phrase.length, start);
             start += length - 1;
             break;
           }

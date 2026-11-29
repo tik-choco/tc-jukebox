@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
+import { MAX_STORED_PEERS, PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
-import { tasteProfile } from "../src/core/features";
+import { cosine, distance3, tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
 import { defaultAiSettings } from "../src/shared/ai-config";
@@ -21,6 +21,8 @@ import { defaultSettings, readLocal } from "../src/shared/storage";
 import type { LocalData, LocalLibraryEntry, SpotifyAuth } from "../src/shared/storage";
 import { PLAYLIST_TOMBSTONE_TTL } from "../src/shared/playlists";
 import { externalTrackId } from "../src/shared/playlist-track";
+import { sharedLibraryFixture } from "./fixtures/shared-library";
+import { ProtocolHost } from "../src/offscreen/protocol";
 import { fetchYouTubeTrack, youtubeThumbnail } from "../src/shared/youtube";
 import { resolveYouTubeId } from "../src/shared/youtube-search";
 
@@ -1165,7 +1167,7 @@ it("adds dashboard and overlay oEmbed results alongside writes made while fetchi
   ]);
 });
 
-it.each([undefined, 1, 2, 999])("clears saved GLOBAL profiles from protocol %s at startup while preserving library and friends", async peersProtocol => {
+it.each([undefined, 1, 2, 3, 999])("clears saved GLOBAL profiles from protocol %s at startup while preserving library and friends", async peersProtocol => {
   const friendState = emptyFriendState();
   const { data } = await startBackground({
     library: [libraryEntry], friendState, peersProtocol,
@@ -1234,6 +1236,38 @@ it("creates the peer expiry and metadata alarms when the worker starts without t
     ["peer-expiry", { periodInMinutes: 60 }],
     ["metadata-enrichment", { periodInMinutes: 1 }],
   ]);
+});
+
+it("evicts the oldest peer and its online ID and recommendations when a 101st peer arrives", async () => {
+  const now = Date.now();
+  const peers = Object.fromEntries(Array.from({ length: MAX_STORED_PEERS }, (_, index) => {
+    const id = `dummy-peer-${index.toString().padStart(3, "0")}`;
+    return [id, { id, name: id, nearby: true, lastSeen: now - MAX_STORED_PEERS + index,
+      profile: tasteProfile([]), tracks: index === 0 ? [{ track: youtubeTrack, rating: 1 }] : [] }];
+  }));
+  const { chrome, data } = await startBackground({ peersProtocol: PROTOCOL_VERSION, peers, onlinePeerIds: Object.keys(peers) });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(data.recommendations).toHaveLength(1);
+  chrome.runtime.onMessage.emit({ target: "background", type: "peer-hello", id: "dummy-new-peer",
+    profile: tasteProfile([]), rev: 1, count: 0 },
+  { id: "test", url: chrome.runtime.getURL("offscreen.html") }, () => {});
+  await vi.waitFor(() => expect(data.peers?.["dummy-new-peer"]).toBeDefined());
+  expect(Object.keys(data.peers ?? {})).toHaveLength(MAX_STORED_PEERS);
+  expect(data.peers).not.toHaveProperty("dummy-peer-000");
+  expect(data.onlinePeerIds).not.toContain("dummy-peer-000");
+  expect(data.onlinePeerIds).toContain("dummy-new-peer");
+  expect(data.recommendations).toEqual([]);
+});
+
+it("reports a missing nonempty peer list and clears the request after receiving it", async () => {
+  const { chrome } = await startBackground();
+  const sender = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  const hello = () => new Promise(resolve => chrome.runtime.onMessage.emit({ target: "background", type: "peer-hello",
+    id: "dummy-peer", profile: tasteProfile([]), rev: 1, count: 1 }, sender, resolve));
+  expect(await hello()).toEqual({ needsList: true });
+  chrome.runtime.onMessage.emit({ target: "background", type: "peer-list", id: "dummy-peer", rev: 1,
+    tracks: [{ track: youtubeTrack, rating: 1 }] }, sender, () => {});
+  expect(await hello()).toEqual({ needsList: false });
 });
 
 it("retries incomplete metadata on the next alarm while keeping partial results and queue references", async () => {
@@ -2444,6 +2478,51 @@ it("passes only an empty public profile and list to receive mode", async () => {
   expect(await dashboard({ type: "consent-update", global: "receive", autoImport: false, allSites: false })).toEqual({ ok: true });
   const publishes = chrome.runtime.sendMessage.mock.calls.map(([message]) => message).filter(message => message.type === "publish");
   expect(publishes.at(-1)).toMatchObject({ global: "receive", tracks: [], profile: tasteProfile([]) });
+});
+
+it("keeps the shared list and revision across a later startup with a reordered library", async () => {
+  const first = await startBackground({ library: sharedLibraryFixture(1000, "shift") });
+  const published = first.chrome.runtime.sendMessage.mock.calls.map(([message]) => message).find(message => message.type === "publish")!;
+  const revision = structuredClone(first.data.publishRevision);
+  expect(published.tracks).toHaveLength(150);
+  vi.clearAllTimers();
+  vi.resetModules();
+  vi.setSystemTime(Date.now() + 60_000);
+  const second = await startBackground({ ...first.data, library: first.data.library!.slice().reverse() });
+  const repeated = second.chrome.runtime.sendMessage.mock.calls.map(([message]) => message).find(message => message.type === "publish")!;
+  expect(repeated.tracks).toEqual(published.tracks);
+  expect(repeated.rev).toBe(published.rev);
+  expect(second.data.publishRevision).toEqual(revision);
+});
+
+it("reconstructs the representative shared list through the receive-mode wire path", async () => {
+  const source = await startBackground({ library: sharedLibraryFixture(1000, "shift") });
+  const published = source.chrome.runtime.sendMessage.mock.calls.map(([message]) => message).find(message => message.type === "publish")!;
+  const messages: string[] = [];
+  const sender = new ProtocolHost({ sendMessage: (_to, payload) => messages.push(payload), updatePosition: () => {} }, () => {});
+  sender.publish(published);
+  sender.receive("dummy-receiver", JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION }));
+  expect(messages.map(payload => JSON.parse(payload).t)).toEqual(["hello", "list"]);
+  vi.clearAllTimers();
+  vi.resetModules();
+  const receiver = await startBackground({
+    consent: { version: 1, decidedAt: 1, global: "receive", autoImport: false, allSites: false },
+  });
+  const origin = { id: "test", url: receiver.chrome.runtime.getURL("offscreen.html") };
+  const receiverHost = new ProtocolHost({ sendMessage: () => {}, updatePosition: () => {} },
+    event => receiver.chrome.runtime.onMessage.emit(event, origin, () => {}));
+  receiverHost.publish({ ...published, global: "receive", tracks: [], profile: tasteProfile([]) });
+  for (const payload of messages) receiverHost.receive("dummy-sender", payload);
+  await receiver.dashboard({ type: "settings-update", settings: { overlayEnabled: true } });
+  expect(receiver.data.peers?.["dummy-sender"].tracks).toHaveLength(150);
+  const tracks = receiver.data.peers!["dummy-sender"].tracks;
+  expect(receiver.data.peers!["dummy-sender"].profile).toEqual(tasteProfile(tracks.map(({ track, rating }) => ({
+    track, liked: rating >= 0.8, disliked: rating === 0,
+    plays: Math.max(0, Math.round((rating - 0.3) / 0.05)), skips: 0, addedAt: 0, shared: true,
+  }))));
+  const reconstructed = receiver.data.peers!["dummy-sender"].profile;
+  expect(cosine(published.profile.vector, reconstructed.vector)).toBeGreaterThan(0.97);
+  expect(distance3(published.profile.position, reconstructed.position) * 100).toBeLessThan(5);
 });
 
 it("uses received track lists for recommendations without an AOI boost", async () => {

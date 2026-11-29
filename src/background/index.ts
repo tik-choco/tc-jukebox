@@ -1,5 +1,5 @@
 import { createVisualizerRouter } from "./visualizer";
-import { MAX_SHARED_TRACKS } from "../core/constants";
+import { selectSharedEntries } from "./shared-selection";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
 import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
@@ -38,11 +38,13 @@ import { fetchYouTubeTrack, parseYouTubeUrl, youtubeThumbnail } from "../shared/
 import { resolveYouTubeId } from "../shared/youtube-search";
 import { nowPlayingPage, nowPlayingSource, toListenedTrack } from "./listened";
 import { expirePeers } from "./peers";
+import { limitStoredPeers } from "../core/peer-cache";
 import { createPlayerController } from "./player";
 import { ensureEmbedReferrer } from "./embed-referrer";
 import { startDevReload } from "./dev-reload";
 import { createAiQueue, requireAiHost } from "./ai-queue";
-import { friendShare, recommendationsWithFriends } from "./friends";
+import { friendShare } from "./friends";
+import { recommendationsWithFriends } from "../shared/friend-recommendations";
 import { createMixManager } from "./mixes";
 import { createPlaylistManager } from "./playlists";
 import { validatePlaylistTrack } from "./playlist-validation";
@@ -140,6 +142,8 @@ function run<T>(task: () => Promise<T>): Promise<T> {
   return operation;
 }
 
+let librarySyncQueued = false;
+
 function enqueue(task: () => Promise<unknown>): void {
   void run(task).catch(() => console.warn("TC Jukebox の処理を完了できませんでした。"));
 }
@@ -150,6 +154,16 @@ function errorResult(error: unknown): Extract<DashboardResult, { ok: false }> {
 }
 
 async function save(patch: Partial<LocalData>, fromVault = false): Promise<void> {
+  let evictedPeerIds: string[] = [];
+  if (patch.peers) {
+    const peers = limitStoredPeers(patch.peers);
+    if (peers !== patch.peers) {
+      evictedPeerIds = Object.keys(patch.peers).filter(id => !Object.hasOwn(peers, id));
+      patch = { ...patch, peers,
+        onlinePeerIds: (patch.onlinePeerIds ?? local.onlinePeerIds).filter(id => Object.hasOwn(peers, id)),
+        recommendations: recommendationsWithFriends(patch.library ?? local.library, Object.values(peers), patch.friendState ?? local.friendState) };
+    }
+  }
   const previousLibrary = local.library;
   const previousSongs = local.aiSongs;
   if (!fromVault) patch = preparePersistencePatch(local, patch);
@@ -179,6 +193,7 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
   }
   if (queueBeforeReconcile.length && patch.player?.queue.length === 0) await player.stopEmptyQueue();
   await writeLocal(patch);
+  for (const id of evictedPeerIds) nearby.delete(id);
   local = { ...local, ...patch };
   if (patch.aiSongs && local.consent?.global === "share") await publishGlobalAiChanges();
   if (fromVault && patch.aiSongs) {
@@ -199,7 +214,11 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
   }
   if (patch.library) {
     scheduleRecommendations();
-    enqueue(syncOffscreen);
+    // Coalesce bursts of library writes (imports, metadata fills) into one publish; selecting the shared tracks scales with the library.
+    if (!librarySyncQueued) {
+      librarySyncQueued = true;
+      enqueue(async () => { librarySyncQueued = false; await syncOffscreen(); });
+    }
   }
   queueOverlayState();
 }
@@ -548,7 +567,7 @@ async function publish(force = false): Promise<void> {
   }
   const share = local.consent.global === "share";
   const publicLibrary = share ? publicMusicLibrary(local.library) : [];
-  const tracks = share ? publicLibrary.filter(({ shared, track }) => shared && (track.youtubeId || track.spotifyId)).slice(0, MAX_SHARED_TRACKS)
+  const tracks = share ? selectSharedEntries(publicLibrary)
     .map((entry) => {
       const { durationSec: _duration, ...track } = toWireTrack(entry.track);
       return { track, rating: entryRating(entry) };
@@ -1900,7 +1919,7 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: LyricsResult | { enabled: boolean } | DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply) => void) => {
+chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1963,6 +1982,14 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
         if (ended) await sleepTimer.ended();
       });
       return;
+    }
+    if (message.type === "peer-hello") {
+      void run(async () => {
+        await handleOffscreen(message, sender.documentId);
+        const peer = local.peers[message.id];
+        return { needsList: !!peer && message.count > 0 && peer.tracks.length === 0 };
+      }).then(reply, () => reply({ needsList: false }));
+      return true;
     }
     enqueue(() => handleOffscreen(message as OffscreenEvent, sender.documentId));
     return;

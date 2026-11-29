@@ -33,9 +33,9 @@ const vaultNodeReady = new Promise<void>(resolve => { resolveVaultNode = resolve
 const aiSongRpc = createAiSongRpc(privateStorage.isCurrent, () => deadline(vaultNodeReady, 30_000));
 let vault: ReturnType<typeof createVaultRuntime> | undefined;
 
-const notify = (event: OffscreenEvent): void => {
+const notify = (event: OffscreenEvent): Promise<unknown> => {
   const message = latest ? { ...event, nodeId: latest.nodeId } : event;
-  void chrome.runtime.sendMessage(message).catch(() => {});
+  return chrome.runtime.sendMessage(message).catch(() => undefined);
 };
 let host: OffscreenHost | undefined;
 const previewAudio = createPreviewAudio(() => host?.globalAi,

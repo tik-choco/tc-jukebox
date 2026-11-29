@@ -36,7 +36,7 @@ export class ProtocolHost {
 
   constructor(
     private readonly transport: ProtocolTransport,
-    private readonly notify: (event: OffscreenEvent) => void,
+    private readonly notify: (event: OffscreenEvent) => unknown,
     private readonly now = Date.now,
     private readonly selfPeerId?: string,
     private readonly onHello?: (peer: string) => void,
@@ -66,9 +66,15 @@ export class ProtocolHost {
       rev: message.rev, count: message.tracks.length });
   }
 
-  peerLeft(peerId: string): void { this.listReplies.delete(peerId); }
+  peerLeft(peerId: string): void {
+    this.listReplies.delete(peerId);
+    this.announced.delete(peerId);
+  }
 
-  disconnect(): void { this.listReplies.clear(); }
+  disconnect(): void {
+    this.listReplies.clear();
+    this.announced.clear();
+  }
 
   receive(from: string, payload: unknown): void {
     if (!this.published || !["receive", "share"].includes(this.published.global ?? "off")) return;
@@ -77,11 +83,22 @@ export class ProtocolHost {
     if (message.t === "hello") {
       this.onHello?.(from);
       this.announced.set(from, message);
-      this.notify({ target: "background", type: "peer-hello", id: from,
+      const notification = this.notify({ target: "background", type: "peer-hello", id: from,
         profile: message.profile, rev: message.rev, count: message.count });
       const cached = this.revisions.get(from);
       if (!cached || cached.rev !== message.rev || this.now() - cached.receivedAt >= PEER_TTL_MS) {
+        void Promise.resolve(notification).catch(() => {});
         this.send(from, { t: "list-req", v: PROTOCOL_VERSION });
+      } else {
+        // The worker may have evicted its saved list while this revision cache survived.
+        void Promise.resolve(notification).then(reply => {
+          if (reply && typeof reply === "object" && "needsList" in reply && reply.needsList === true
+            && this.announced.get(from) === message && this.revisions.get(from) === cached
+            && ["receive", "share"].includes(this.published?.global ?? "off")) {
+            this.revisions.delete(from);
+            this.send(from, { t: "list-req", v: PROTOCOL_VERSION });
+          }
+        }).catch(() => {});
       }
     } else if (message.t === "list-req" && this.published.global === "share") {
       const { rev, tracks } = this.published;

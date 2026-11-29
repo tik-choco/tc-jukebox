@@ -1,21 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { FEATURE_DIM } from "../src/core/constants";
-import { TAG_VOCABULARY, TAG_VOCABULARY_VERSION, type TagVocabularyEntry } from "../src/core/tag-vocabulary-data";
+import { FEATURE_DIM, FEATURE_WEIGHTS, PROJECTION_SEED, PROTOCOL_VERSION } from "../src/core/constants";
+import { TAG_VOCABULARY, type TagVocabularyEntry } from "../src/core/tag-vocabulary-data";
 import { canonicalTagNames, createTagVocabulary, lookupTagPosition, resolveTag, TAG_CANONICAL_NAMES } from "../src/core/tag-vocabulary";
 import { fnv1a, project3, trackPosition, trackVector } from "../src/core/features";
 import { lookupGenre } from "../src/core/lexicon";
 import { LEGACY_GENRE_POSITIONS } from "./fixtures/legacy-genre-positions";
 
-// Keep prior vocabulary fingerprints. Version 2 uses FEATURE_DIM=256 under protocol 3.
-const vocabularyFingerprints: Readonly<Partial<Record<number, string>>> = {
-  1: "da4d87fa",
-  2: "15bc6207",
+// Version 3 was captured by applying this fingerprint calculation to the behavior of commit 3bb6987 (the last
+// protocol-3 code). Later rows come from the failing assertion message after the change that bumps the version.
+const protocolFingerprints: Readonly<Partial<Record<number, string>>> = {
+  3: "e6753ebc",
+  4: "be9bf982",
 };
 
 const fingerprintTags = [
   "nu-disco", "nu disco", "Nu_Disco", "#nu disco", "future-funk", "future funk",
   "hip-hop/rap", "r&b／unknown-style", "singer/songwriter", "fresh hip-hop recording",
   "japanese city pop", "unknown-style", "シティポップ", "おすすめ シティポップ", "ハウス",
+  "modern hardcore techno", "modern happy hardcore", "hardcore punk", "trap edm",
 ];
 
 const sample: readonly TagVocabularyEntry[] = [
@@ -37,8 +39,7 @@ describe("tag vocabulary", () => {
     }
   });
 
-  it("has a version, bounded canonical vocabulary, and valid parents and aliases", () => {
-    expect(TAG_VOCABULARY_VERSION).toBeGreaterThan(0);
+  it("has a bounded canonical vocabulary and valid parents and aliases", () => {
     expect(TAG_CANONICAL_NAMES.length).toBeLessThanOrEqual(500);
     expect(new Set(TAG_CANONICAL_NAMES).size).toBe(TAG_VOCABULARY.length);
     expect(() => createTagVocabulary(TAG_VOCABULARY)).not.toThrow();
@@ -46,18 +47,22 @@ describe("tag vocabulary", () => {
 
   // Regression check over fixed inputs: it catches resolution changes visible in the canonical names and
   // fingerprintTags, not changes that only affect other inputs. Add a probe tag when adding a resolution branch.
-  it("requires a new vocabulary version for changes to data or track features", () => {
+  it("requires a new protocol version for changes to vectors or positions", () => {
     // Preserve declaration order and encode the same four fields for every entry.
     const entries = TAG_VOCABULARY.map(({ name, aliases, parent, position }) =>
       [name, aliases, parent ?? null, position ?? null]);
     const round = (values: readonly number[]) => values.map(value => Number(value.toFixed(8)));
-    const features = [...TAG_CANONICAL_NAMES, ...fingerprintTags].map(tag => {
-      const track = { tags: [tag], artist: "" };
-      return [tag, round(trackVector(track)), round(trackPosition(track))];
-    });
-    const fingerprint = fnv1a(JSON.stringify({ entries, features })).toString(16).padStart(8, "0");
-    expect(fingerprint, `TAG_VOCABULARY_VERSION を上げて、対応表に新しい版の指紋を足す (${fingerprint})`)
-      .toBe(vocabularyFingerprints[TAG_VOCABULARY_VERSION]);
+    const tracks = [
+      ...[...TAG_CANONICAL_NAMES, ...fingerprintTags].map(tag => ({ tags: [tag], artist: "" })),
+      { tags: ["nu-disco", "nu disco", "hip-hop/rap", "jazz"], artist: "Synthetic Artist" },
+      { tags: [], artist: "Synthetic Artist" },
+    ];
+    const features = tracks.map(track => [track, round(trackVector(track)), round(trackPosition(track))]);
+    const fingerprint = fnv1a(JSON.stringify({
+      entries, featureDim: FEATURE_DIM, weights: FEATURE_WEIGHTS, projectionSeed: PROJECTION_SEED, features,
+    })).toString(16).padStart(8, "0");
+    expect(fingerprint, "ベクトル・座標が変わる変更です。PROTOCOL_VERSION を上げて対応表に新しい版の指紋を足してください")
+      .toBe(protocolFingerprints[PROTOCOL_VERSION]);
   });
 
   it("normalizes tag punctuation locally while preserving meaningful conjunctions", () => {
@@ -86,13 +91,6 @@ describe("tag vocabulary", () => {
     expect(resolveTag(tag).matched).toEqual([{ name: tag, weight: 1 }, { name: "punk", weight: 0.5 }]);
     expect(resolveTag(`modern ${tag}`).matched).toEqual([{ name: tag, weight: 0.7 }, { name: "punk", weight: 0.5 }]);
     expect(lookupTagPosition(tag)).toEqual(lookupTagPosition("punk"));
-  });
-
-  it.each(["experimental", "christian", "religious"])("uses only the %s feature and projects its coordinate", (tag) => {
-    expect(resolveTag(tag).matched).toEqual([{ name: tag, weight: 1 }]);
-    expect(lookupTagPosition(tag)).toBeUndefined();
-    const track = { tags: [tag], artist: "" };
-    expect(trackPosition(track)).toEqual(project3(trackVector(track)).map(axis => axis * 0.5));
   });
 
   it.each([

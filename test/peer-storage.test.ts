@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { PROTOCOL_VERSION } from "../src/core/constants";
+import { MAX_STORED_PEERS, PROTOCOL_VERSION } from "../src/core/constants";
 import { tasteProfile } from "../src/core/features";
 import { readLocal, writeLocal } from "../src/shared/storage";
 import { createVaultSnapshot } from "../src/shared/vault-data";
@@ -19,7 +19,7 @@ function storage(peersProtocol?: number) {
   return { peer, values, set };
 }
 
-it.each([undefined, 1, 2, 999])("discards peer profiles from protocol %s on every read and persists the startup migration", async version => {
+it.each([undefined, 1, 2, 3, 999])("discards peer profiles from protocol %s on every read and persists the startup migration", async version => {
   const { values, set } = storage(version);
   if (version === 2) {
     const peers = values.peers as Record<string, { profile: { vector: number[] } }>;
@@ -81,4 +81,51 @@ it("leaves cleared storage empty and keeps the peer version out of vault snapsho
   expect(set).not.toHaveBeenCalled();
   const local = { ...vaultLocal(), peersProtocol: PROTOCOL_VERSION };
   expect(createVaultSnapshot(local)).not.toHaveProperty("peersProtocol");
+});
+
+it("evicts the oldest peer when writing the 101st peer and clears its derived state", async () => {
+  const { peer, values } = storage(PROTOCOL_VERSION);
+  const peers = Object.fromEntries(Array.from({ length: MAX_STORED_PEERS + 1 }, (_, index) => {
+    const id = `dummy-peer-${index.toString().padStart(3, "0")}`;
+    return [id, { ...peer, id, lastSeen: index + 1 }];
+  }));
+  await writeLocal({ peers, onlinePeerIds: Object.keys(peers) });
+  expect(Object.keys(values.peers as object)).toHaveLength(MAX_STORED_PEERS);
+  expect(values.peers).not.toHaveProperty("dummy-peer-000");
+  expect(values.onlinePeerIds).not.toContain("dummy-peer-000");
+  expect(values.recommendations).toEqual([]);
+  expect(Object.keys(peers)).toHaveLength(MAX_STORED_PEERS + 1);
+});
+
+it("trims over-limit peers on read and persists the newest 100 at startup", async () => {
+  const { peer, values, set } = storage(PROTOCOL_VERSION);
+  values.peers = Object.fromEntries(Array.from({ length: MAX_STORED_PEERS + 5 }, (_, index) => {
+    const id = `dummy-peer-${index.toString().padStart(3, "0")}`;
+    return [id, { ...peer, id, lastSeen: index + 1 }];
+  }));
+  values.onlinePeerIds = ["dummy-peer-000", "dummy-peer-104"];
+  const local = await readLocal();
+  expect(Object.keys(local.peers)).toHaveLength(MAX_STORED_PEERS);
+  expect(Object.keys(local.peers).sort()[0]).toBe("dummy-peer-005");
+  expect(local.onlinePeerIds).toEqual(["dummy-peer-104"]);
+  expect(local.recommendations).toEqual([]);
+  expect(set).not.toHaveBeenCalled();
+  await readLocal({ migratePeers: true });
+  expect(values.peers).toEqual(local.peers);
+  expect(values.onlinePeerIds).toEqual(local.onlinePeerIds);
+  expect(values.recommendations).toEqual([]);
+  expect(set).toHaveBeenCalledOnce();
+});
+
+it("rejects invalid lastSeen before applying the peer limit on read", async () => {
+  const { peer, values } = storage(PROTOCOL_VERSION);
+  values.peers = Object.fromEntries(Array.from({ length: MAX_STORED_PEERS }, (_, index) => {
+    const id = `dummy-peer-${index.toString().padStart(3, "0")}`;
+    return [id, { ...peer, id, lastSeen: index + 1 }];
+  }));
+  Object.assign(values.peers as object, { "dummy-invalid": { ...peer, id: "dummy-invalid", lastSeen: NaN } });
+  const local = await readLocal();
+  expect(Object.keys(local.peers)).toHaveLength(MAX_STORED_PEERS);
+  expect(local.peers).toHaveProperty("dummy-peer-000");
+  expect(local.peers).not.toHaveProperty("dummy-invalid");
 });

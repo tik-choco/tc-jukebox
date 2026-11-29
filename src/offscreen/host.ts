@@ -60,7 +60,7 @@ export class OffscreenHost {
   private unsubscribe?: () => void;
   private readonly globalPeers = new Set<string>();
 
-  constructor(private readonly node: NodeTransport, private readonly notify: (event: OffscreenEvent) => void,
+  constructor(private readonly node: NodeTransport, private readonly notify: (event: OffscreenEvent) => unknown,
     private readonly rooms: RoomManager = sharedRooms, private readonly selfPeerId?: string, globalAiOptions?: GlobalAiOptions) {
     this.globalAi = new GlobalAiSongs((peer, message) => {
       try { if (this.joined) node.sendMessage(peer, JSON.stringify(message), DELIVERY_RELIABLE, JUKEBOX_ROOM_ID); } catch { /* Peer disconnected. */ }

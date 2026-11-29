@@ -95,7 +95,12 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "chillstep",
     "aliases": [],
-    "parent": "dubstep"
+    "parent": "dubstep",
+    "position": [
+      -0.25,
+      0.2,
+      0.85
+    ]
   },
   {
     "name": "melodic dubstep",
@@ -128,14 +133,29 @@ export const MUSICBRAINZ_GENRES = [
     "parent": "electronic"
   },
   {
+    "name": "hardcore techno",
+    "aliases": [],
+    "parent": "electronic",
+    "position": [
+      0.95,
+      0.1,
+      0.9
+    ]
+  },
+  {
     "name": "gabber",
     "aliases": [],
-    "parent": "hardcore"
+    "parent": "hardcore techno"
   },
   {
     "name": "happy hardcore",
     "aliases": [],
-    "parent": "hardcore"
+    "parent": "hardcore techno"
+  },
+  {
+    "name": "j-core",
+    "aliases": [],
+    "parent": "hardcore techno"
   },
   {
     "name": "breakcore",
@@ -175,7 +195,12 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "dungeon synth",
     "aliases": [],
-    "parent": "ambient"
+    "parent": "ambient",
+    "position": [
+      -0.65,
+      -0.55,
+      0.65
+    ]
   },
   {
     "name": "death metal",
@@ -190,7 +215,12 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "doom metal",
     "aliases": [],
-    "parent": "metal"
+    "parent": "metal",
+    "position": [
+      0.25,
+      -0.8,
+      -0.2
+    ]
   },
   {
     "name": "power metal",
@@ -285,7 +315,12 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "soft rock",
     "aliases": [],
-    "parent": "rock"
+    "parent": "rock",
+    "position": [
+      0.1,
+      0.25,
+      -0.4
+    ]
   },
   {
     "name": "post-punk",
@@ -380,7 +415,12 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "jazz fusion",
     "aliases": [],
-    "parent": "jazz"
+    "parent": "jazz",
+    "position": [
+      0.4,
+      0.2,
+      -0.35
+    ]
   },
   {
     "name": "vocal jazz",
@@ -400,7 +440,12 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "acid jazz",
     "aliases": [],
-    "parent": "jazz"
+    "parent": "jazz",
+    "position": [
+      0.35,
+      0.45,
+      -0.25
+    ]
   },
   {
     "name": "delta blues",
@@ -535,7 +580,12 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "reggaeton",
     "aliases": [],
-    "parent": "latin"
+    "parent": "latin",
+    "position": [
+      0.7,
+      0.55,
+      0.55
+    ]
   },
   {
     "name": "salsa",
@@ -565,12 +615,20 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "flamenco",
     "aliases": [],
-    "parent": "world"
+    "position": [
+      0.05,
+      0.3,
+      -0.65
+    ]
   },
   {
     "name": "afrobeat",
     "aliases": [],
-    "parent": "world"
+    "position": [
+      0.05,
+      0.3,
+      -0.65
+    ]
   },
   {
     "name": "gospel",

@@ -229,7 +229,8 @@ describe("protocol", () => {
   });
 
   it("不正なデータ・別バージョンを捨てる", () => {
-    expect(PROTOCOL_VERSION).toBe(3);
+    expect(PROTOCOL_VERSION).toBe(4);
+    expect(decodeWire({ t: "hello", v: 3, profile, rev: 1, count: 1 })).toBeUndefined();
     expect(decodeWire({ t: "hello", v: 2, profile, rev: 1, count: 1 })).toBeUndefined();
     expect(decodeWire({ t: "hello", v: 1, profile, rev: 1, count: 1 })).toBeUndefined();
     expect(decodeWire({ t: "list-req", v: 1 })).toBeUndefined();
