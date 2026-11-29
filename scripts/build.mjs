@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { build, context } from "esbuild";
 import { loadDevExtensionKey, extensionIdFromKey } from "./dev-extension-key.mjs";
 import { validateSpotifyClientId } from "./spotify-client-id.mjs";
+import { mistaiSettingsBuildPlugin } from "./mistai-settings-adapter.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dev = process.argv.includes("--dev");
@@ -47,7 +48,7 @@ const rawCss = {
   },
 };
 const bundles = [
-  { ...base, format: "esm", entryPoints: {
+  { ...base, plugins: [mistaiSettingsBuildPlugin], format: "esm", entryPoints: {
     background: "src/background/index.ts",
     offscreen: "src/offscreen/offscreen.ts",
     dashboard: "src/dashboard/main.tsx",

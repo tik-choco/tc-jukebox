@@ -13,6 +13,7 @@ const chrome = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Applic
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const shared = read("../src/shared/ui.css");
 const brand = read("../src/shared/brand.css");
+const mistai = read("../node_modules/@tik-choco/mistai/dist/preact/ui.css");
 const overlay = fixedRem(read("../src/content/overlay.ts").match(/style\.replaceSync\(fixedRem\(`([\s\S]*?)`\)\);/)[1]
   .replace("${overlayThemeCss(uiCss)}",shared.replaceAll(":root, :host", ":where(.player, .close-menu, .snackbar, .playlist-picker)"))
   .replace("${brandCss}", brand)
@@ -37,7 +38,7 @@ it.skipIf(!existsSync(chrome))("uses system selection colors across screen style
       ] }, sessionId);
       expect(await run("matchMedia('(forced-colors: active)').matches")).toBe(true);
       for (const screen of ["dashboard", "popup", "panel", "overlay"]) {
-        const css = screen === "overlay" ? overlay : shared + brand + read(`../src/${screen}/style.css`).replace(/^@import "[^"]+";\r?\n/gm, "") + volumeControlStyles;
+        const css = screen === "overlay" ? overlay : shared + brand + (screen === "dashboard" ? mistai : "") + read(`../src/${screen}/style.css`).replace(/^@import "[^"]+";\r?\n/gm, "") + volumeControlStyles;
         const result = await run(`(() => {
         document.body.replaceChildren();
         const host = document.createElement('div');
@@ -93,6 +94,23 @@ it.skipIf(!existsSync(chrome))("uses system selection colors across screen style
         for (const [pseudo, property] of [['::before', 'backgroundColor'], ['::after', 'color']]) {
           const actual = getComputedStyle(toggle, pseudo).backgroundColor;
           if (actual !== expected[property]) failures.push(['switch', pseudo, actual, expected[property]]);
+        }
+        if (${JSON.stringify(screen)} === 'dashboard') {
+          const surface = document.createElement('section');
+          surface.className = 'mistai-surface';
+          const tabs = document.createElement('div');
+          tabs.className = 'settings-tab-bar';
+          const selected = document.createElement('button');
+          selected.className = 'active'; selected.setAttribute('aria-selected', 'true');
+          tabs.append(selected); surface.append(tabs); root.append(surface);
+          const actual = getComputedStyle(selected);
+          for (const property of ['backgroundColor', 'color', 'borderTopColor']) {
+            if (actual[property] !== expected[property]) failures.push(['mistai selected tab', property, actual[property], expected[property]]);
+          }
+          const toggle = document.createElement('button');
+          toggle.className = 'mistai-switch'; toggle.setAttribute('aria-checked', 'true');
+          const thumb = document.createElement('span'); toggle.append(thumb); surface.append(toggle);
+          if (getComputedStyle(toggle).backgroundColor !== expected.backgroundColor || getComputedStyle(thumb).backgroundColor !== expected.color) failures.push(['mistai switch']);
         }
         return failures;
         })()`);

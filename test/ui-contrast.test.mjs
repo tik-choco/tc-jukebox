@@ -31,6 +31,25 @@ const schemes = [
   ])),
 ];
 
+const mistaiTokens = blocks(":root, :host").at(-1);
+it.each(schemes)("%sの mistai 設定・ポータル・状態表示は 4.5:1 以上", (_, theme) => {
+  const mapped = { ...theme, ...mistaiTokens };
+  for (const surface of ["mistai-surface", "mistai-surface-2"]) {
+    for (const foreground of ["mistai-text", "mistai-text-strong", "mistai-text-muted", "mistai-danger-text", "mistai-warning", "mistai-success"]) {
+      expect(contrast(rgb(mapped, foreground), rgb(mapped, surface)), `${foreground} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(rgb(mapped, "mistai-border"), rgb(mapped, surface)), `border on ${surface}`).toBeGreaterThanOrEqual(3);
+    expect(contrast(rgb(mapped, "mistai-focus"), rgb(mapped, surface)), `focus on ${surface}`).toBeGreaterThanOrEqual(3);
+  }
+  expect(contrast(rgb(theme, "color-on-primary"), rgb(mapped, "mistai-primary"))).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(rgb(theme, "color-on-primary-container"), rgb(mapped, "mistai-primary-soft"))).toBeGreaterThanOrEqual(4.5);
+});
+
+it("ships mistai settings CSS without remote resources", () => {
+  const mistaiCss = readFileSync(new URL("../node_modules/@tik-choco/mistai/dist/preact/ui.css", import.meta.url), "utf8");
+  expect(mistaiCss).not.toMatch(/@import|url\s*\(/i);
+});
+
 function rgb(theme, name) {
   const value = theme[name];
   const reference = value?.match(/^var\(--([\w-]+)\)$/);
