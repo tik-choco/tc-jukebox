@@ -1,5 +1,5 @@
 import { MAX_SHARED_TRACKS, PEER_TTL_MS, PROTOCOL_VERSION, WORLD_SCALE } from "../core/constants";
-import { decodeWire, encodeWire, toWireTrack } from "../core/protocol";
+import { decodeWire, encodeWire, incompatibleHelloVersion, toWireTrack } from "../core/protocol";
 import type { WireMessage } from "../core/protocol";
 import type { SharedTrack } from "../core/types";
 import type { OffscreenEvent, PublishMessage } from "../shared/messages";
@@ -81,6 +81,10 @@ export class ProtocolHost {
     if (!this.published || !["receive", "share"].includes(this.published.global ?? "off")) return;
     const message = decodeWire(payload);
     recordWire("GLOBAL", from, "receive", payload, !message ? "format" : !from || from === this.selfPeerId ? "sender" : undefined);
+    if (!message && from && from !== this.selfPeerId) {
+      const version = incompatibleHelloVersion(payload);
+      if (version !== undefined) this.notify({ target: "background", type: "peer-version", id: from, version });
+    }
     if (!message || !from || from === this.selfPeerId) return;
     if (message.t === "hello") {
       this.onHello?.(from);

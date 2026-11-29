@@ -29,6 +29,20 @@ afterEach(() => {
 });
 
 describe("offscreen のプロトコル", () => {
+  it("reports incompatible GLOBAL hello versions without accepting them or requesting tracks", () => {
+    const send = vi.fn();
+    const notify = vi.fn();
+    const host = new ProtocolHost({ sendMessage: send, updatePosition: vi.fn() }, notify, () => 0, "self");
+    const payload = JSON.stringify({ t: "hello", v: PROTOCOL_VERSION + 1, profile: { future: true } });
+    host.receive("peer", payload);
+    expect(notify).not.toHaveBeenCalled();
+    host.publish({ ...published, global: "receive" });
+    host.receive("self", payload);
+    host.receive("", payload);
+    host.receive("peer", payload);
+    expect(notify).toHaveBeenCalledExactlyOnceWith({ target: "background", type: "peer-version", id: "peer", version: PROTOCOL_VERSION + 1 });
+    expect(send).not.toHaveBeenCalled();
+  });
   it("未設定と off はすべての GLOBAL 送受信を止める", () => {
     const send = vi.fn();
     const position = vi.fn();
@@ -211,7 +225,7 @@ describe("offscreen のプロトコル", () => {
     host.receive("peer", "not json");
     host.receive("peer", JSON.stringify({ t: "hello", v: 999 }));
     host.receive("peer", JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: published.tracks }));
-    expect(notify).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledExactlyOnceWith({ target: "background", type: "peer-version", id: "peer", version: 999 });
     host.receive("peer", hello());
     host.receive("peer", JSON.stringify({ t: "list", v: PROTOCOL_VERSION, rev: 5, tracks: [
       { track: { ...published.tracks[0].track, artwork: "https://evil.example/image" }, rating: 9 },

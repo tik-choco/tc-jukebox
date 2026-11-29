@@ -100,7 +100,7 @@ async function startBackground(
       getManifest: () => ({ content_scripts: [{ js: ["overlay.js"], matches: ["https://www.youtube.com/*"] }] }),
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | AiSongContextRequest | AiSongDashboardRequest | GlobalAiDashboardRequest | GlobalAiPreviewEvent | VaultDataRequest | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest, chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult | AiSongContextReply | AiSongReply | VaultDataResult | NetworkDiagnosticsResult) => void]>(),
+      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | AiSongContextRequest | AiSongDashboardRequest | GlobalAiDashboardRequest | GlobalAiPreviewEvent | VaultDataRequest | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult | AiSongContextReply | AiSongReply | VaultDataResult | NetworkDiagnosticsResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event<[chrome.runtime.InstalledDetails]>(),
     },
     storage: {
@@ -225,6 +225,29 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("exposes transient incompatible peer counts only to developer dashboards without saving senders", async () => {
+  const { chrome, dashboard } = await startBackground({ settings: { ...defaultSettings, showDeveloperInfo: true } });
+  const sender = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  const request = { target: "background", type: "peer-version-counts" } as const;
+  const counts = () => new Promise(resolve => chrome.runtime.onMessage.emit(request,
+    { id: "test", url: chrome.runtime.getURL("dashboard.html") }, resolve));
+  const untrusted = vi.fn();
+  chrome.runtime.onMessage.emit(request, { id: "test", url: chrome.runtime.getURL("popup.html") }, untrusted);
+  expect(untrusted).not.toHaveBeenCalled();
+  chrome.storage.local.set.mockClear();
+  for (const id of ["private-peer-one", "private-peer-two", "private-peer-one"]) {
+    chrome.runtime.onMessage.emit({ target: "background", type: "peer-version", id, version: PROTOCOL_VERSION + 1 }, sender, () => {});
+  }
+  expect(await counts()).toEqual([{ version: PROTOCOL_VERSION + 1, count: 2 }]);
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  await dashboard({ type: "settings-update", settings: { showDeveloperInfo: false } });
+  expect(await counts()).toEqual([]);
+  await dashboard({ type: "settings-update", settings: { showDeveloperInfo: true } });
+  expect(await counts()).toEqual([{ version: PROTOCOL_VERSION + 1, count: 2 }]);
+  vi.setSystemTime(Date.now() + 600_000);
+  expect(await counts()).toEqual([]);
 });
 
 it("combines background transitions with offscreen diagnostics and clears both from the dashboard", async () => {
@@ -1228,6 +1251,25 @@ it("normalizes raw Spotify login failures before persisting or returning popup f
   expect(result).toEqual({ ok: false, error: "Spotify の接続を完了できませんでした。時間をおいて再度お試しください。" });
   expect(JSON.stringify(chrome.storage.session.set.mock.calls)).not.toContain("dummy-secret-provider-body");
   expect(await popup({ type: "popup-state" })).toMatchObject({ spotify: { error: "Spotify の接続を完了できませんでした。時間をおいて再度お試しください。" } });
+});
+
+it("reports URL library membership through existing track keys and refreshes it on navigation", async () => {
+  const { chrome, overlayTab } = await startBackground({ library: [{ ...libraryEntry,
+    track: { ...youtubeTrack, id: "sp:dummyCrossProvider", spotifyId: "dummyCrossProvider" } }] });
+  const overlay = overlayTab(80, "https://www.youtube.com/watch?v=dummyVid001");
+  await vi.waitFor(() => expect(overlay.latestState()?.addedToLibrary).toBe(true));
+  expect(overlay.latestState()).not.toHaveProperty("addedTrack");
+  chrome.tabs.onUpdated.emit(80, { url: "https://www.youtube.com/watch?v=dummyVid002" });
+  await vi.waitFor(() => expect(overlay.latestState()?.addedToLibrary).toBe(false));
+  expect(chrome.tabs.get).not.toHaveBeenCalled();
+});
+
+it("echoes overlay add request ids on success and failure", async () => {
+  const { overlayTab } = await startBackground();
+  const overlay = overlayTab(80, "https://www.youtube.com/watch?v=dummyVid001");
+  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce(youtubeTrack);
+  expect(await overlay.add({ type: "add-current", requestId: 41 })).toEqual({ type: "overlay-result", ok: true, requestId: 41 });
+  expect(await overlay.add({ type: "add-page", requestId: 42 })).toMatchObject({ type: "overlay-result", ok: false, requestId: 42 });
 });
 
 it("adds dashboard and overlay oEmbed results alongside writes made while fetching", async () => {

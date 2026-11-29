@@ -1,4 +1,5 @@
 import { createVisualizerRouter } from "./visualizer";
+import { PeerVersions } from "./peer-versions";
 import { validBeatLockScore } from "../shared/beat-lock-score";
 import { selectSharedEntries } from "./shared-selection";
 import { normalizeThemeSettings } from "../shared/theme-settings";
@@ -94,6 +95,7 @@ const metadataBatchSize = 3;
 const nowPlayingHistorySize = 200;
 const nowPlayingEventPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const overlays = new Set<chrome.runtime.Port>();
+const overlayUrls = new Map<number, string>();
 const vaultPorts = new Set<chrome.runtime.Port>();
 const overlayTabs = createOverlayTabs();
 const panels = new Set<chrome.runtime.Port>();
@@ -118,6 +120,7 @@ interface PagePlayback {
 let pagePlaybackByTab: Partial<Record<number, PagePlayback>> = {};
 const nearby = new Set<string>();
 let local: LocalData;
+const peerVersions = new PeerVersions();
 let offscreenContext: chrome.runtime.ExtensionContext | undefined;
 let initialized: Promise<void> | undefined;
 let pending = Promise.resolve();
@@ -426,8 +429,11 @@ async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<
   for (const port of ports ?? overlays) {
     if (!overlays.has(port)) continue;
     const tabId = port.sender?.tab?.id;
+    const tabUrl = tabId === undefined ? undefined : overlayUrls.get(tabId);
+    const trackId = playlistPageTrackId(tabUrl ?? port.sender?.tab?.url ?? port.sender?.url);
+    const addedToLibrary = !!trackId && local.library.some(entry => entryKeys(entry).includes(trackId));
     const playback = pagePlaybackForOverlay(port.sender, tabId);
-    const entry = playback && findListenedEntry(playback.track);
+    const entry = playback && findEntryByKeys(playback.track, local.library);
     const page = playback && {
       trackId: playback.track.id, site: playback.site, title: playback.track.title, artist: playback.track.artist,
       artwork: playback.track.artwork, playing: playback.playing, inLibrary: Boolean(entry), liked: entry?.liked ?? false,
@@ -436,7 +442,7 @@ async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<
     const siteHidden = host !== undefined && local.settings.overlayHiddenSites.includes(host);
     const tab = tabId === undefined ? undefined : local.overlayUiDefault
       ? await overlayTabs.ensure(tabId, local.overlayUiDefault) : overlayTabs.get(tabId);
-    postOverlay(port, { type: "state", state, siteHidden, tabHidden: tab?.hidden ?? false, overlayUi: tab?.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
+    postOverlay(port, { type: "state", state, addedToLibrary, siteHidden, tabHidden: tab?.hidden ?? false, overlayUi: tab?.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
   }
 }
 
@@ -521,6 +527,7 @@ async function prunePeers(recalculate = true): Promise<void> {
 
 async function networkStatus(network: LocalData["network"], reason: NetworkChangeReason, error?: unknown): Promise<void> {
   if (network !== "online") {
+    peerVersions.clear();
     nearby.clear();
     if (local.onlinePeerIds.length || Object.values(local.peers).some((peer) => peer.nearby)) {
       const peers = Object.fromEntries(Object.entries(local.peers).map(([id, peer]) => [id, { ...peer, nearby: false }]));
@@ -1000,6 +1007,11 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   if (!local.consent) return;
   if (documentId && offscreenContext?.documentId && documentId !== offscreenContext.documentId) return;
   if (event.nodeId && event.nodeId !== local.nodeId) return;
+  if (event.type === "peer-version") {
+    if (local.consent.global !== "off" && event.id !== local.nodeId) peerVersions.record(event.id, event.version);
+    return;
+  }
+  if (event.type === "peer-hello" || event.type === "peer-left") peerVersions.remove(event.id);
   if (event.type === "global-ai-catalog") {
     if (local.consent.global !== "off") globalAiCatalog.replace(event.songs);
     return;
@@ -1305,13 +1317,14 @@ async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise
 async function addFromOverlay(port: chrome.runtime.Port, message: OverlayAdd): Promise<void> {
   const id = port.sender?.tab?.id;
   if (id === undefined) return;
+  const response = { type: "overlay-result", ...(Number.isSafeInteger(message.requestId) ? { requestId: message.requestId } : {}) } as const;
   try {
     if (message.type === "add-current") await addCurrent(id);
     else if (message.type === "add-page-url") await addSpotifyPage(port, id);
     else await run(() => addPageTrack(port, id, typeof message.liked === "boolean" ? message.liked : undefined));
-    postOverlay(port, { type: "overlay-result", ok: true });
+    postOverlay(port, { ...response, ok: true });
   } catch (error) {
-    postOverlay(port, { type: "overlay-result", ...errorResult(error) });
+    postOverlay(port, { ...response, ...errorResult(error) });
   }
 }
 
@@ -2075,7 +2088,7 @@ async function diagnosticRequest(message: NetworkDiagnosticsRequest): Promise<Ne
   return result([...networkDiagnostics.snapshot(), ...(offscreenEntries ?? [])].sort((left, right) => left.time - right.time));
 }
 
-chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest, sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult) => void) => {
+chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | { version: number; count: number }[]) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -2151,6 +2164,12 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (message.type === "peer-version-counts") {
+    if (page !== dashboardUrl) return;
+    void run(async () => local.settings.showDeveloperInfo && local.consent?.global !== "off" ? peerVersions.counts() : [])
+      .then(reply, () => reply([]));
+    return true;
+  }
   if (message.type === "network-diagnostics") {
     if (page !== dashboardUrl || !["snapshot", "clear", "configure"].includes(message.action)) return;
     void run(() => diagnosticRequest(message)).then(reply, error => reply(errorResult(error)));
@@ -2317,9 +2336,11 @@ chrome.runtime.onConnect.addListener((port) => {
   const id = port.sender.tab?.id;
   if (id === undefined) return;
   if (port.name === "overlay") {
+    if (port.sender.tab?.url ?? port.sender.url) overlayUrls.set(id, (port.sender.tab?.url ?? port.sender.url)!);
     overlays.add(port);
     port.onDisconnect.addListener(() => {
       overlays.delete(port);
+      if (![...overlays].some(overlay => overlay.sender?.tab?.id === id)) overlayUrls.delete(id);
     });
     port.onMessage.addListener((message: OverlayInbound) => {
       if (message.type === "add-current" || message.type === "add-page" || message.type === "add-page-url") void addFromOverlay(port, message);
@@ -2358,6 +2379,7 @@ chrome.tabs.onActivated.addListener((info) => {
   enqueue(() => player.tabActivated(info));
 });
 chrome.tabs.onRemoved.addListener((id) => {
+  overlayUrls.delete(id);
   youtubePorts.delete(id);
   for (const port of overlays) if (port.sender?.tab?.id === id) overlays.delete(port);
   enqueue(async () => {
@@ -2371,12 +2393,14 @@ chrome.tabs.onRemoved.addListener((id) => {
 chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
   if (url === undefined && status !== "loading") return;
   const visible = url ?? tab?.url ?? "about:blank";
+  if ([...overlays].some(port => port.sender?.tab?.id === id)) overlayUrls.set(id, visible);
   enqueue(async () => {
     await player.tabUpdated(id, visible);
     const page = pagePlaybackByTab[id];
     if (page && (status === "loading" || !URL.canParse(visible) || new URL(visible).origin !== page.origin)) {
       await setPagePlayback(id);
     }
+    await sendOverlayState([...overlays].filter(port => port.sender?.tab?.id === id));
   });
 });
 chrome.alarms.onAlarm.addListener(({ name }) => {
@@ -2386,6 +2410,7 @@ chrome.alarms.onAlarm.addListener(({ name }) => {
     enqueue(expireTombstones);
   }
   if (name === metadataAlarm) {
+    peerVersions.prune();
     scheduleMetadataBatch(true);
     void lyrics.prune().catch(() => {});
   }

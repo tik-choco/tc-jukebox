@@ -109,6 +109,23 @@ export function decodeWire(payload: unknown): WireMessage | undefined {
   }
 }
 
+/** Inspect only a rejected GLOBAL hello's envelope, without accepting its contents. */
+export function incompatibleHelloVersion(payload: unknown): number | undefined {
+  try {
+    if (typeof payload === "string") {
+      if (new TextEncoder().encode(payload).byteLength > 65_536) return;
+      payload = JSON.parse(payload);
+    } else if (payload instanceof Uint8Array || payload instanceof ArrayBuffer) {
+      if (payload.byteLength > 65_536) return;
+      payload = JSON.parse(new TextDecoder().decode(payload));
+    }
+    if (!payload || typeof payload !== "object") return;
+    const message = payload as Record<string, unknown>;
+    if (message.t === "hello" && typeof message.v === "number" && Number.isSafeInteger(message.v)
+      && message.v > 0 && message.v !== PROTOCOL_VERSION) return message.v;
+  } catch { /* Malformed messages do not contribute to peer counts. */ }
+}
+
 export function encodeWire(msg: WireMessage): string {
   return JSON.stringify(msg);
 }

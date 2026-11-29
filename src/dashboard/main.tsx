@@ -5,6 +5,7 @@ import { PlayerBar } from "./player-bar";
 import { NowPlaying } from "./now-playing";
 import { LyricsSettings } from "./lyrics-settings";
 import { NetworkDiagnosticsPanel } from "./network-diagnostics";
+import { PeerVersionCounts } from "./peer-versions";
 import { AboutSection } from "./about";
 import { AppearanceSettings } from "./appearance-settings";
 import type { PlayerView } from "../shared/messages";
@@ -265,6 +266,7 @@ function App() {
       </a>
       <nav aria-label="メインメニュー">{["はじめに" as const, ...tabs].map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => openPage(name)}>{name}</button>)}</nav>
       <div class="sidebar-summary" aria-live="polite"><span class={`connection-dot ${data.network}`} aria-hidden="true" />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
+      {tab === "ピア" && data.settings.showDeveloperInfo && <PeerVersionCounts />}
     </aside>
     <main>
       <header class="page-header"><h1 ref={heading} tabIndex={tab === "再生中" ? -1 : undefined}>{tab ?? "TC Jukebox"}</h1>{tab !== "再生中" && <><button class="tonal" disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><button class="text" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー</button></>}<span class="user-name">{data.settings.displayName}</span></header>
