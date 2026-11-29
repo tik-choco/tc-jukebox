@@ -20,9 +20,20 @@ const mistvault = resolve(root, "node_modules/@tik-choco/mistvault");
 const watch = process.argv.includes("--watch");
 const spotifyClientId = validateSpotifyClientId(process.env.TCJB_SPOTIFY_CLIENT_ID);
 console.log(`Spotify Client ID: 組み込み${spotifyClientId ? "あり" : "なし"}`);
+/** Commit-derived and therefore reproducible: short hash, "+" when the tree has uncommitted changes, and the commit date. */
+function buildId() {
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    // Untracked (non-ignored) files count as changes too; a watch build is marked because edits after startup do not refresh the id.
+    const dirty = watch || git("status", "--porcelain", "--untracked-files=normal") ? "+" : "";
+    return `${git("rev-parse", "--short=7", "HEAD")}${dirty} (${watch ? "watch" : git("log", "-1", "--format=%cs")})`;
+  } catch {
+    return "unknown";
+  }
+}
 const base = {
   absWorkingDir: root, outdir: dist, bundle: true, target: "chrome120", logLevel: "info",
-  define: { __DEV__: String(dev), __SPOTIFY_CLIENT_ID__: JSON.stringify(spotifyClientId) },
+  define: { __DEV__: String(dev), __SPOTIFY_CLIENT_ID__: JSON.stringify(spotifyClientId), __BUILD_ID__: JSON.stringify(buildId()) },
 };
 const rawCss = {
   name: "raw-css",

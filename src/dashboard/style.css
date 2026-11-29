@@ -228,3 +228,6 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
 }
 /* The page heading receives focus only so screen readers announce the new page; it is not an interactive control. */
 .page-header h1[tabindex="-1"]:focus { outline: none; }
+.about-list { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0 0 var(--space-controls); }
+.about-list dt { color: var(--color-on-surface-variant); }
+.about-list dd { margin: 0; overflow-wrap: anywhere; }

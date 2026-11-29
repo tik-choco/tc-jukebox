@@ -3,6 +3,8 @@ import { BrandLogo } from "../shared/brand";
 import { PlayerBar } from "./player-bar";
 import { NowPlaying } from "./now-playing";
 import { LyricsSettings } from "./lyrics-settings";
+import { NetworkDiagnosticsPanel } from "./network-diagnostics";
+import { AboutSection } from "./about";
 import type { PlayerView } from "../shared/messages";
 import { QueueTrackActions } from "./queue-track-actions";
 import { openDashboardQueue } from "./queue-dialog";
@@ -340,6 +342,7 @@ function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatu
         <label class="toggle-row"><input id="show-developer-info" type="checkbox" role="switch" checked={draft.showDeveloperInfo === true} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.showDeveloperInfo === true; void setQuickSetting("showDeveloperInfo", value); }} />開発者向けの情報を表示する (近くのピアの数など)</label>
       </div></details>
     </form>
+    <NetworkDiagnosticsPanel showDeveloperInfo={draft.showDeveloperInfo === true} />
     {consent && <ConsentPanel consent={consent} pending={pending} send={send} />}
     <section class="panel settings-panel" aria-labelledby="overlay-hidden-sites-heading">
       <h2 id="overlay-hidden-sites-heading">表示しないサイト</h2>
@@ -369,6 +372,7 @@ function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatu
     {!consent && <p class="description" id="vault-access-help">バックアップと同期を使うには先に利用方法を選んでください。</p>}
     <fieldset class="vault-access" disabled={!consent} aria-describedby={!consent ? "vault-access-help" : undefined}><VaultSettingsPanel /></fieldset>
     <section class="panel settings-panel danger-zone"><h2>データの消去</h2><p class="description">ライブラリ、ピア、フレンド、招待リンク、ミックス、プレイリスト、設定、Spotify の接続情報をこのブラウザーから消去します。すべての通信を停止し、端末内の鍵・招待・保管庫の設定とコード・同意の記録も消去します。</p><button class="danger" disabled={pending} onClick={async () => { if (await confirmDialog({ title: "すべてのデータを消去しますか", description: "ライブラリ・ピア・フレンド・招待リンク・ミックス・プレイリスト・設定・Spotify の接続情報をすべて消去します。この操作は元に戻せません。", confirmLabel: "すべて消去する", danger: true })) void send({ type: "clear-data" }, "すべてのデータを消去しました。"); }}>すべてのデータを消去</button></section>
+    <AboutSection />
   </div>;
 }
 
