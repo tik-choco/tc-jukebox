@@ -66,6 +66,179 @@ async function replaceSites(hosts: string[]): Promise<void> {
   await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
 }
 
+function settingsTabs(): HTMLButtonElement[] {
+  return [...container.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="設定"] > [role="tab"]')];
+}
+
+function selectedSettingsPanel(): HTMLElement {
+  const selected = settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true");
+  if (!selected) throw new Error("Selected settings tab missing");
+  return document.getElementById(selected.getAttribute("aria-controls")!)!;
+}
+
+it("opens seven settings tabs with one selected and associated panel", async () => {
+  await mount("#settings/general");
+  const tabs = settingsTabs();
+  expect(tabs.map(tab => tab.textContent)).toEqual(["一般", "外観", "プライバシー", "連携", "AI", "バックアップ", "詳細"]);
+  expect(tabs.filter(tab => tab.tabIndex === 0)).toEqual([tabs[0]]);
+  expect(tabs.filter(tab => tab.getAttribute("aria-selected") === "true")).toEqual([tabs[0]]);
+  for (const tab of tabs) {
+    const panel = document.getElementById(tab.getAttribute("aria-controls")!);
+    expect(panel?.getAttribute("role")).toBe("tabpanel");
+    expect(panel?.getAttribute("aria-labelledby")).toBe(tab.id);
+    expect(panel?.hidden).toBe(tab !== tabs[0]);
+  }
+  expect(selectedSettingsPanel().textContent).toContain("基本設定");
+});
+
+it.each([
+  ["一般", "general", "基本設定"], ["外観", "appearance", "外観"],
+  ["プライバシー", "privacy", "共有とプライバシー"], ["連携", "integrations", "Spotify"],
+  ["AI", "ai", "AI"], ["バックアップ", "backup", "バックアップと同期"], ["詳細", "advanced", "開発者向けの設定"],
+])("selects the %s tab and records its hash", async (name, hash, content) => {
+  await mount("#settings/general");
+  await click(name);
+  expect(location.hash).toBe(`#settings/${hash}`);
+  expect(settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true")?.textContent).toBe(name);
+  expect(selectedSettingsPanel().textContent).toContain(content);
+});
+
+it.each(["general", "appearance", "privacy", "integrations", "ai", "backup", "advanced"])("restores settings/%s on initial load", async hash => {
+  await mount(`#settings/${hash}`);
+  expect(container.querySelector("h1")?.textContent).toBe("設定");
+  expect(settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true")?.getAttribute("aria-controls")).toContain(hash);
+  expect(location.hash).toBe(`#settings/${hash}`);
+});
+
+it("moves settings tab focus and selection with arrows, Home and End", async () => {
+  await mount("#settings/general");
+  const tabs = settingsTabs();
+  tabs[0].focus();
+  for (const [key, index] of [["ArrowRight", 1], ["ArrowLeft", 0], ["ArrowLeft", 6], ["Home", 0], ["End", 6], ["ArrowRight", 0]] as const) {
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+    expect(document.activeElement).toBe(tabs[index]);
+    expect(tabs[index].getAttribute("aria-selected")).toBe("true");
+    expect(tabs.filter(tab => tab.tabIndex === 0)).toEqual([tabs[index]]);
+  }
+});
+
+it("opens a requested settings tab after navigating elsewhere", async () => {
+  await mount("#settings/general");
+  await click("ライブラリ");
+  await act(async () => {
+    location.hash = "#settings/ai";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(container.querySelector("h1")?.textContent).toBe("設定");
+  expect(settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true")?.textContent).toBe("AI");
+});
+
+it("returns to home when browser history restores the empty hash from settings", async () => {
+  await mount("#settings/ai");
+  await act(async () => {
+    history.replaceState(null, "", "/dashboard.html");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(location.hash).toBe("");
+  expect(container.querySelector("h1")?.textContent).toBe("ホーム");
+});
+
+it("keeps an unsaved display name while moving between settings tabs", async () => {
+  await mount("#settings/general");
+  const name = container.querySelector<HTMLInputElement>('input[maxlength="80"]')!;
+  await act(async () => {
+    name.value = "保存前の名前";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("詳細");
+  await click("一般");
+  expect(container.querySelector<HTMLInputElement>('input[maxlength="80"]')?.value).toBe("保存前の名前");
+  expect(sendMessage.mock.calls.some(([message]) => message.type === "settings-update")).toBe(false);
+});
+
+it("keeps an unsaved privacy choice while moving between settings tabs", async () => {
+  await mount("#settings/privacy");
+  const receive = selectedSettingsPanel().querySelector<HTMLInputElement>('input[value="receive"]')!;
+  await act(async () => { receive.click(); });
+  await click("一般");
+  await click("プライバシー");
+  expect(selectedSettingsPanel().querySelector<HTMLInputElement>('input[value="receive"]')?.checked).toBe(true);
+  expect(sendMessage.mock.calls.some(([message]) => message.type === "consent-update")).toBe(false);
+});
+
+it("keeps an unsaved site input while moving between settings tabs", async () => {
+  await mount("#settings/general");
+  const input = container.querySelector<HTMLInputElement>('input[placeholder="example.com"]')!;
+  await act(async () => {
+    input.value = "draft.example.test";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("外観");
+  await click("一般");
+  expect(container.querySelector<HTMLInputElement>('input[placeholder="example.com"]')?.value).toBe("draft.example.test");
+});
+
+it("keeps a custom theme draft while moving between settings tabs", async () => {
+  await mount("#settings/appearance");
+  await click("今のテーマをもとに作る");
+  const input = selectedSettingsPanel().querySelector<HTMLInputElement>('input[maxlength="40"]')!;
+  await act(async () => {
+    input.value = "保存前のテーマ";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("一般");
+  await click("外観");
+  expect(selectedSettingsPanel().querySelector<HTMLInputElement>('input[maxlength="40"]')?.value).toBe("保存前のテーマ");
+  expect(sendMessage.mock.calls.some(([message]) => message.type === "settings-update")).toBe(false);
+});
+
+it("keeps a staged AI provider while moving between settings tabs", async () => {
+  await mount("#settings/ai");
+  await click("この端末の mistl を追加");
+  await click("一般");
+  await click("AI");
+  expect(selectedSettingsPanel().textContent).toContain("mistl (この端末)");
+  expect(sendMessage.mock.calls.some(([message]) => message.type === "settings-update")).toBe(false);
+});
+
+it("keeps outer AI selected when navigating the inner mistai tabs", async () => {
+  await mount("#settings/ai");
+  await click("タスク");
+  expect(location.hash).toBe("#settings/ai");
+  expect(settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true")?.textContent).toBe("AI");
+  expect(selectedSettingsPanel().querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("タスク");
+});
+
+it("saves the developer information toggle immediately from advanced settings", async () => {
+  await mount("#settings/advanced");
+  const input = selectedSettingsPanel().querySelector<HTMLInputElement>("#show-developer-info")!;
+  await act(async () => { input.click(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { showDeveloperInfo: true } });
+  expect(input.checked).toBe(true);
+});
+
+it("shows initial consent before the settings tabs without enabling backup", async () => {
+  data.consent = undefined;
+  await mount("#settings/backup");
+  const consent = container.querySelector(".settings-layout .consent-panel")!;
+  const tablist = container.querySelector('[role="tablist"][aria-label="設定"]')!;
+  expect(consent.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect([...consent.querySelectorAll<HTMLInputElement>('input[type="radio"]')].every(input => !input.checked)).toBe(true);
+  expect(button("始める").disabled).toBe(true);
+  expect(selectedSettingsPanel().querySelector<HTMLFieldSetElement>(".vault-access")?.disabled).toBe(true);
+  expect(sendMessage.mock.calls.some(([message]) => message.type === "consent-update")).toBe(false);
+});
+
+it("opens privacy from the disabled sharing explanation", async () => {
+  data.consent = { ...data.consent!, global: "receive" };
+  await mount("#settings/general");
+  const link = container.querySelector<HTMLAnchorElement>('#default-sharing-help a[href="#settings/privacy"]')!;
+  expect(link).not.toBeNull();
+  await act(async () => { link.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true")?.textContent).toBe("プライバシー");
+});
+
 it("starts playback through the configured background output", async () => {
   await mount();
   await click("再生");
@@ -134,7 +307,7 @@ it("preserves an unsaved basic setting when the hidden site list changes", async
   });
   await replaceSites([]);
   expect(input.value).toBe("編集中の名前");
-  await click("設定を保存");
+  await click("表示名を保存");
   const request = sendMessage.mock.calls.map(([message]) => message).find(message => message.type === "settings-update");
   expect(request.settings.displayName).toBe("編集中の名前");
   expect(request.settings).not.toHaveProperty("overlayHiddenSites");
@@ -169,15 +342,17 @@ it("reflects popup preference changes while preserving an unsaved name and exclu
     expect(input.checked).toBe(false);
   }
   expect(container.querySelector<HTMLSelectElement>("label:has(option[value=panel]) select")?.value).toBe("panel");
-  await click("設定を保存");
+  await click("表示名を保存");
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "settings-update", settings: {
-    displayName: "編集中の名前", spotifyClientId: "",
+    displayName: "編集中の名前",
   } });
 });
 
 it("opens settings and focuses the global overlay checkbox from its route", async () => {
   await mount();
   expect(container.querySelector("h1")?.textContent).toBe("設定");
+  expect(settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true")?.textContent).toBe("一般");
+  expect(location.hash).toBe("#settings/general");
   const setting = container.querySelector("#overlay-enabled")!;
   expect(setting.classList.contains("overlay-highlight")).toBe(true);
   expect(document.activeElement).toBe(setting.querySelector("input"));
@@ -185,6 +360,7 @@ it("opens settings and focuses the global overlay checkbox from its route", asyn
 
 it("opens settings and focuses the matching hidden site's re-show button", async () => {
   await mount("#settings-overlay-site=second.example.test");
+  expect(settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true")?.textContent).toBe("一般");
   const row = container.querySelector(".overlay-hidden-sites .overlay-highlight")!;
   expect(row.querySelector("span")?.textContent).toBe("second.example.test");
   expect(document.activeElement).toBe(row.querySelector("button"));
@@ -192,7 +368,7 @@ it("opens settings and focuses the matching hidden site's re-show button", async
 
 it("returns an existing dashboard to the same settings route after navigation", async () => {
   await mount("#settings-overlay-site=first.example.test");
-  expect(location.hash).toBe("");
+  expect(location.hash).toBe("#settings/general");
   await click("ライブラリ");
   expect(container.querySelector("h1")?.textContent).toBe("ライブラリ");
   await act(async () => {
@@ -203,6 +379,18 @@ it("returns an existing dashboard to the same settings route after navigation", 
   const row = container.querySelector(".overlay-hidden-sites .overlay-highlight");
   expect(row?.querySelector("span")?.textContent).toBe("first.example.test");
   expect(document.activeElement).toBe(row?.querySelector("button"));
+});
+
+it("opens general and focuses a hidden site when its old route arrives on another settings tab", async () => {
+  await mount("#settings/advanced");
+  await act(async () => {
+    location.hash = "#settings-overlay-site=second.example.test";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(settingsTabs().find(tab => tab.getAttribute("aria-selected") === "true")?.textContent).toBe("一般");
+  expect(location.hash).toBe("#settings/general");
+  const row = container.querySelector(".overlay-hidden-sites .overlay-highlight")!;
+  expect(document.activeElement).toBe(row.querySelector("button"));
 });
 it("shows a shortened public DID and labels the friend name and anonymous sharing setting", async () => {
   data.did = "did:key:dummy-public-identity-for-dashboard-test";
