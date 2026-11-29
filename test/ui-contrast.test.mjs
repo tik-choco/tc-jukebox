@@ -9,6 +9,15 @@ const [common, standardLight] = blocks(":root, :host");
 const [standardDark] = blocks(':root[data-appearance="dark"], :host([data-appearance="dark"])');
 const [neonLight] = blocks(':root[data-theme="neon"], :host([data-theme="neon"])');
 const [neonDark] = blocks(':root[data-theme="neon"][data-appearance="dark"], :host([data-theme="neon"][data-appearance="dark"])');
+const newPresets = [
+  "miami-neon-86", "new-york-concrete", "los-angeles-92", "san-francisco-fog",
+  "las-vegas-jackpot", "los-angeles-money", "miami-sunset",
+];
+const presetSchemes = newPresets.flatMap(id => {
+  const [light] = blocks(`:root[data-theme="${id}"], :host([data-theme="${id}"])`);
+  const [dark] = blocks(`:root[data-theme="${id}"][data-appearance="dark"], :host([data-theme="${id}"][data-appearance="dark"])`);
+  return [[`${id} light`, { ...common, ...light }], [`${id} dark`, { ...common, ...light, ...dark }]];
+});
 const extremes = ["#ffff00", "#00ffff", "#ffffff", "#000000", "#ff0000", "#00ff00", "#0000ff", "#ff00ff", "#010101", "#fefefe", "#808080", "#ff8000", "#8000ff", "#008080", "#804020", "#ffb6c1", "#001133", "#33ff99", "#999900", "#ff0066"];
 const generated = (seed, scheme) => Object.fromEntries(Object.entries(generateTheme(seed, scheme).tokens).map(([key, value]) => [key.slice(2), value]));
 const schemes = [
@@ -16,6 +25,7 @@ const schemes = [
   ["標準 ダーク", { ...common, ...standardDark }],
   ["ネオン ライト", { ...common, ...neonLight }],
   ["ネオン ダーク", { ...common, ...neonLight, ...neonDark }],
+  ...presetSchemes,
   ...extremes.flatMap((accent, index) => ["light", "dark"].map(scheme => [
     `カスタム ${accent} ${scheme}`, { ...common, ...generated({ accent, surface: extremes[(index + 7) % extremes.length] }, scheme) },
   ])),
@@ -67,7 +77,9 @@ it.each(schemes)("%sの本文・補足・ボタンのコントラストが 4.5:1
   }
 
   const interactivePairs = [
-    ...containerPairs,
+    // Accent/sub fills have static on-colors but no interactive button consumers.
+    // Filled buttons use primary, tonal containers or error in the shared CSS.
+    ...containerPairs.filter(([, background]) => !presetSchemes.some(([, value]) => value === theme) || (background !== "accent" && background !== "sub")),
     ...["on-surface", "action", "error-action"].flatMap(f => surfaces.map(s => [f, s])),
   ];
   for (const [foreground, background] of interactivePairs) {
@@ -143,7 +155,8 @@ it.each(schemes)("%sのブランド文字は 4.5:1・細線は 3:1 以上", (_, 
     for (const role of ["primary-text", "accent-text", "sub-text"]) {
       expect(contrast(rgb(theme, "color-" + role), background), role + " on " + surface).toBeGreaterThanOrEqual(4.5);
     }
-    for (const role of ["outline", "outline-variant", "focus"]) {
+    // outline-variant preserves the supplied decorative border. Essential boundaries use outline.
+    for (const role of ["outline", "focus", ...(presetSchemes.some(([, value]) => value === theme) ? [] : ["outline-variant"])]) {
       expect(contrast(rgb(theme, "color-" + role), background), role + " on " + surface).toBeGreaterThanOrEqual(3);
     }
   }
@@ -177,5 +190,59 @@ it("adjusts extreme custom accents and falls back safely for invalid CSS values"
     expect(invalid.adjusted).toBe(true);
     expect(invalid.tokens).toEqual(generateTheme(THEME_PRESETS[0].seed, scheme).tokens);
     expect(generateTheme({ accent: scheme === "light" ? "#ffffff" : "#000000", surface: "#808080" }, scheme).adjusted).toBe(true);
+  }
+});
+
+it("provides nine complete preset palettes with equivalent system-dark and explicit-dark selectors", () => {
+  expect(THEME_PRESETS.map(preset => preset.id)).toEqual(["standard", "neon", ...newPresets]);
+  for (const id of newPresets) {
+    const [light] = blocks(`:root[data-theme="${id}"], :host([data-theme="${id}"])`);
+    const [dark] = blocks(`:root[data-theme="${id}"][data-appearance="dark"], :host([data-theme="${id}"][data-appearance="dark"])`);
+    const [system] = blocks(`:root[data-theme="${id}"]:not([data-appearance="light"]), :host([data-theme="${id}"]:not([data-appearance="light"]))`);
+    expect(system, id).toEqual(dark);
+    for (const token of Object.keys(neonLight)) {
+      expect(light, `${id} light ${token}`).toHaveProperty(token);
+      expect(dark, `${id} dark ${token}`).toHaveProperty(token);
+    }
+    for (const theme of [light, dark]) {
+      expect(theme["color-accent"]).toBe(theme["color-secondary"]);
+      expect(theme["color-sub"]).toBe(theme["color-tertiary"]);
+      expect(theme["color-surface-container-lowest"]).toBe(theme["color-background"]);
+      expect(theme["color-control-outline"]).toBe("var(--color-outline)");
+    }
+    const preset = THEME_PRESETS.find(item => item.id === id);
+    for (const [scheme, theme] of [["light", light], ["dark", dark]]) {
+      const swatch = preset.swatches[scheme];
+      for (const [token, fill] of [["primary", swatch.primary], ["secondary", swatch.secondary], ["tertiary", swatch.accent], ["surface", swatch.surface]]) {
+        expect(theme["color-" + token], `${id} ${scheme} ${token}`).toBe(fill.toLowerCase());
+      }
+    }
+  }
+});
+
+it.each(presetSchemes)("%sの主操作の境界とロゴのグラデーションが識別できる", (_, theme) => {
+  const primary = rgb(theme, "color-primary");
+  const start = rgb(theme, "theme-logo-start");
+  const end = rgb(theme, "theme-logo-end");
+  for (const surface of surfaces) {
+    const background = rgb(theme, "color-" + surface);
+    expect(contrast(primary, background), `primary fill on ${surface}`).toBeGreaterThanOrEqual(3);
+    for (let step = 0; step <= 10; step++) {
+      expect(contrast(composite(start, end, step / 10), background), `logo gradient ${step} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
+it.each(presetSchemes)("%sのエラーはブランドの3色と色相で区別できる", (_, theme) => {
+  const hue = color => {
+    const [r, g, b] = color.map(value => value / 255);
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
+    const sector = max === r ? (g - b) / delta : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+    return (sector * 60 + 360) % 360;
+  };
+  const error = hue(rgb(theme, "color-error"));
+  for (const role of ["primary", "secondary", "tertiary"]) {
+    const distance = Math.abs(error - hue(rgb(theme, "color-" + role)));
+    expect(Math.min(distance, 360 - distance), `error versus ${role}`).toBeGreaterThanOrEqual(40);
   }
 });

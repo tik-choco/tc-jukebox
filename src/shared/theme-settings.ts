@@ -1,4 +1,4 @@
-import { isThemeColor } from "./theme-colors";
+import { isThemeColor, THEME_PRESETS } from "./theme-colors";
 
 export type ThemeAppearance = "system" | "light" | "dark";
 
@@ -44,8 +44,10 @@ export function normalizeThemeSettings(value: unknown): ThemeSettings {
       if (customThemes.length === MAX_CUSTOM_THEMES) break;
     }
   }
+  const theme = typeof raw.theme === "string" && (THEME_PRESETS.some(preset => preset.id === raw.theme)
+    || customThemes.some(custom => custom.id === raw.theme)) ? raw.theme : defaultThemeSettings.theme;
   return {
-    theme: raw.theme === "neon" || customThemes.some(theme => theme.id === raw.theme) ? raw.theme as string : "standard",
+    theme,
     appearance: raw.appearance === "light" || raw.appearance === "dark" ? raw.appearance : "system",
     customThemes,
   };

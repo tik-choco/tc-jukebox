@@ -1,11 +1,48 @@
 /** Theme seeds are data only. Never accept CSS values or expressions here. */
 export type ThemeAppearance = "light" | "dark";
-export type ThemePresetId = "standard" | "neon";
 export interface CustomThemeSeed { accent: string; surface: string }
+interface ThemeSwatch { primary: string; secondary: string; accent: string; surface: string }
+
 export const THEME_PRESETS = [
-  { id: "standard", name: { ja: "標準", en: "Standard" }, seed: { accent: "#52677d", surface: "#808080" } },
-  { id: "neon", name: { ja: "ネオン", en: "Neon" }, seed: { accent: "#d91b9b", surface: "#79618d" } },
-] as const;
+  { id: "standard", name: { ja: "標準", en: "Standard" }, seed: { accent: "#52677d", surface: "#808080" }, swatches: {
+    light: { primary: "#425365", secondary: "#425365", accent: "#425365", surface: "#ffffff" },
+    dark: { primary: "#c0c8d0", secondary: "#c0c8d0", accent: "#c0c8d0", surface: "#141414" },
+  } },
+  { id: "neon", name: { ja: "ネオン", en: "Neon" }, seed: { accent: "#d91b9b", surface: "#79618d" }, swatches: {
+    light: { primary: "#d91b9b", secondary: "#00a8b5", accent: "#f26419", surface: "#ffffff" },
+    dark: { primary: "#ff33cc", secondary: "#00f5ff", accent: "#ff8c00", surface: "#1e0e38" },
+  } },
+  { id: "miami-neon-86", name: { ja: "Miami Neon '86", en: "Miami Neon '86" }, seed: { accent: "#D81B7A", surface: "#1E1242" }, swatches: {
+    light: { primary: "#D81B7A", secondary: "#008FA3", accent: "#E0661A", surface: "#FFFFFF" },
+    dark: { primary: "#FF2E97", secondary: "#00E5FF", accent: "#FF8A3D", surface: "#1E1242" },
+  } },
+  { id: "new-york-concrete", name: { ja: "New York Concrete", en: "New York Concrete" }, seed: { accent: "#44596B", surface: "#2A3036" }, swatches: {
+    light: { primary: "#44596B", secondary: "#736445", accent: "#F2C230", surface: "#FFFFFF" },
+    dark: { primary: "#7C96AB", secondary: "#A8956F", accent: "#F2C230", surface: "#2A3036" },
+  } },
+  { id: "los-angeles-92", name: { ja: "Los Angeles '92", en: "Los Angeles '92" }, seed: { accent: "#B85F0E", surface: "#221E1A" }, swatches: {
+    light: { primary: "#B85F0E", secondary: "#1F6E2B", accent: "#6A2F8F", surface: "#FFFAF0" },
+    dark: { primary: "#E8892B", secondary: "#3FA34D", accent: "#9B5FC0", surface: "#221E1A" },
+  } },
+  { id: "san-francisco-fog", name: { ja: "San Francisco Fog", en: "San Francisco Fog" }, seed: { accent: "#3F6B80", surface: "#1F2A32" }, swatches: {
+    light: { primary: "#3F6B80", secondary: "#C0392B", accent: "#B87A14", surface: "#FFFFFF" },
+    dark: { primary: "#7FA3B5", secondary: "#E0533F", accent: "#E8B04A", surface: "#1F2A32" },
+  } },
+  { id: "las-vegas-jackpot", name: { ja: "Las Vegas Jackpot", en: "Las Vegas Jackpot" }, seed: { accent: "#9A6F00", surface: "#1C1717" }, swatches: {
+    light: { primary: "#9A6F00", secondary: "#C81E1E", accent: "#17794A", surface: "#FFFFFF" },
+    dark: { primary: "#FFC72C", secondary: "#FF3B3B", accent: "#2FBF71", surface: "#1C1717" },
+  } },
+  { id: "los-angeles-money", name: { ja: "Los Angeles Money", en: "Los Angeles Money" }, seed: { accent: "#3D7A27", surface: "#22262A" }, swatches: {
+    light: { primary: "#3D7A27", secondary: "#2579A0", accent: "#C4621A", surface: "#FFFFFF" },
+    dark: { primary: "#6DB84F", secondary: "#65B4D4", accent: "#FFA357", surface: "#22262A" },
+  } },
+  { id: "miami-sunset", name: { ja: "Miami Sunset", en: "Miami Sunset" }, seed: { accent: "#C81E70", surface: "#2A1547" }, swatches: {
+    light: { primary: "#C81E70", secondary: "#6B2FA8", accent: "#D96A12", surface: "#FFFFFF" },
+    dark: { primary: "#F0338D", secondary: "#FF9A3C", accent: "#FFD166", surface: "#2A1547" },
+  } },
+] as const satisfies readonly { id: string; name: { ja: string; en: string }; seed: CustomThemeSeed; swatches: Record<ThemeAppearance, ThemeSwatch> }[];
+
+export type ThemePresetId = (typeof THEME_PRESETS)[number]["id"];
 export function isThemeColor(value: unknown): value is string {
   return typeof value === "string" && value.length === 7 && /^#[0-9a-f]{6}$/i.test(value);
 }

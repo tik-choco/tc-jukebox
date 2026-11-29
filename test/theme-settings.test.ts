@@ -1,10 +1,23 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultSettings, readLocal } from "../src/shared/storage";
+import { THEME_PRESETS } from "../src/shared/theme-colors";
 import { normalizeThemeSettings, parseCustomTheme } from "../src/shared/theme-settings";
 import { portableVaultSettings } from "../src/shared/vault-settings-fields";
 
 const custom = { id: "custom-sample", name: "Sample", accent: "#ABCDEF", surface: "#fefefe" };
 afterEach(() => vi.unstubAllGlobals());
+
+it("normalizes all nine preset IDs and falls back to Standard for unknown IDs", () => {
+  const ids = ["standard", "neon", "miami-neon-86", "new-york-concrete", "los-angeles-92",
+    "san-francisco-fog", "las-vegas-jackpot", "los-angeles-money", "miami-sunset"];
+  expect(THEME_PRESETS.map(preset => preset.id)).toEqual(ids);
+  for (const theme of ids) {
+    for (const appearance of ["light", "dark", "system"]) {
+      expect(normalizeThemeSettings({ theme, appearance })).toEqual({ theme, appearance, customThemes: [] });
+    }
+  }
+  expect(normalizeThemeSettings({ theme: "miami-neon-87", appearance: "dark" }).theme).toBe("standard");
+});
 
 it("loads Standard and system appearance for existing users and invalid settings", async () => {
   vi.stubGlobal("chrome", { storage: { local: { get: async () => ({ settings: { theme: "missing", appearance: "sepia", customThemes: null } }) } } });
