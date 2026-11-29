@@ -1,5 +1,6 @@
 @import "../shared/ui.css";
 @import "../shared/brand.css";
+@import "../../node_modules/@tik-choco/mistai/dist/preact/ui.css";
 
 :root { font-synthesis: none; }
 body { margin: 0; }

@@ -2,16 +2,18 @@ import { confirmDialog } from "../shared/confirm-dialog";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Track } from "../core/types";
-import { confirmAiModels, hasAiConsent } from "../shared/ai-consent";
+import { aiTarget, confirmAiModels, hasAiConsent } from "../shared/ai-consent";
 import { aiSongTrack } from "../shared/ai-songs";
 import { aiSongPreferencePrompt } from "../shared/ai-song-prompt";
 import { readLocal, type LocalData } from "../shared/storage";
+import { resolveAiTarget } from "../shared/ai-config";
 import type { AiSettings } from "../shared/ai-config";
+import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
 import { AiSongRow } from "./ai-songs-row";
 import type { GlobalAiOffer } from "../shared/global-ai";
 import { GlobalAiSongs } from "./global-ai-songs";
 
-type SongRequest = { type: string; id?: string; title?: string; prompt?: string; model?: string; visibility?: "private" | "friends"; globalShare?: boolean };
+type SongRequest = { type: string; id?: string; title?: string; prompt?: string; model?: string; visibility?: "private" | "friends"; globalShare?: boolean; consentTarget?: string; aiRevision?: string };
 type SongReply = { ok: boolean; error?: string; models?: string[]; structure?: unknown };
 const musicModel = (model: string) => /lyria|music|song/i.test(model) ? model : "";
 
@@ -22,16 +24,17 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
   playlistAction: (track: Track) => ComponentChildren;
 }) {
   const [prompt, setPrompt] = useState("");
-  const [model, setModel] = useState(musicModel(data.settings.ai.model));
+  const ai = resolveAiTarget(data.settings, "composition");
+  const [model, setModel] = useState(musicModel(ai?.model ?? ""));
   const [models, setModels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [message, setMessage] = useState("");
   const [structure, setStructure] = useState<unknown>();
   const generation = useRef(0);
-  const configured = data.settings.ai.mode !== "none";
-  const allowed = hasAiConsent(data);
-  useEffect(() => { setModels([]); setModel(musicModel(data.settings.ai.model)); }, [data.settings.ai.mode, data.settings.ai.baseUrl, data.settings.ai.roomId, data.settings.ai.model]);
+  const configured = !!ai;
+  const allowed = hasAiConsent(data, "composition");
+  useEffect(() => { setModels([]); setModel(musicModel(ai?.model ?? "")); }, [ai?.mode, ai?.baseUrl, ai?.roomId, ai?.model]);
   const send = async (request: SongRequest, expectedGeneration?: number): Promise<boolean> => {
     setMessage(""); setStructure(undefined);
     try {
@@ -51,31 +54,34 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       else if (request.type === "ai-song-visibility") setMessage(request.visibility === "friends" ? "フレンドへの共有を有効にしました。" : "フレンドへの共有を停止しました。");
       return true;
     } catch (error) {
-      if (expectedGeneration === undefined || expectedGeneration === generation.current) setMessage(error instanceof Error ? error.message : "処理に失敗しました。");
+      if (expectedGeneration === undefined || expectedGeneration === generation.current) setMessage(formatMistaiError(undefined, MESSAGES_JA,
+        error instanceof Error ? error.message : "処理に失敗しました。"));
       return false;
     }
   };
   // Another dashboard may change the connection while a dialog is open, so the approved destination is checked again before sending.
-  const destinationKey = (ai: AiSettings) => ai.mode === "room" ? `room:${ai.roomId}` : ai.mode === "http" ? `http:${ai.baseUrl}` : "none";
-  const stillApproved = async (approved: string): Promise<boolean> => {
+  const destinationKey = (ai: AiSettings | undefined) => ai ? aiTarget(ai) : "none";
+  const stillApproved = async (approved: string, revision: string | undefined): Promise<boolean> => {
     const latest = await readLocal().catch(() => undefined);
-    if (latest && destinationKey(latest.settings.ai) === approved) return true;
+    if (latest && hasAiConsent(latest, "composition") && destinationKey(resolveAiTarget(latest.settings, "composition")) === approved
+      && latest.settings.ai.updatedAt === revision) return true;
     setMessage("確認中に接続先が変わったため送信しませんでした。もう一度お試しください。");
     return false;
   };
   const compose = async () => {
-    if (!allowed || busy || !prompt.trim() || !model.trim()) return;
-    const approvedKey = destinationKey(data.settings.ai);
-    const destination = data.settings.ai.mode === "room" ? `AI Network ルーム ${data.settings.ai.roomId}` : data.settings.ai.baseUrl;
+    if (!ai || !allowed || busy || !prompt.trim() || !model.trim()) return;
+    const approvedKey = destinationKey(ai);
+    const revision = data.settings.ai.updatedAt;
+    const destination = ai.mode === "room" ? `AI Network ルーム ${ai.roomId}` : ai.baseUrl;
     if (!await confirmDialog({ title: "作曲しますか", description: "料金がかかる場合があります。", confirmLabel: "送信して作曲する", sections: [
       { title: "送り先", items: [destination, `モデル ${model.trim()}`] },
       { title: "送る内容", items: [prompt.trim()] },
       { title: "目的", items: ["作曲のためにプロンプトを送ります。"] },
     ] })) return;
-    if (!await stillApproved(approvedKey)) return;
+    if (!await stillApproved(approvedKey, revision)) return;
     const current = ++generation.current;
     setBusy(true);
-    const ok = await send({ type: "ai-song-compose", prompt: prompt.trim(), model: model.trim() }, current);
+    const ok = await send({ type: "ai-song-compose", prompt: prompt.trim(), model: model.trim(), consentTarget: approvedKey, aiRevision: revision }, current);
     if (current === generation.current) {
       setBusy(false);
       if (ok) setMessage("作った曲を保存しました。");
@@ -87,17 +93,18 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
     }
   };
   const loadModels = async () => {
-    const ai = data.settings.ai;
+    if (!ai) return;
     const approvedKey = destinationKey(ai);
+    const revision = data.settings.ai.updatedAt;
     const approved = ai.mode === "http" ? await confirmAiModels(ai.baseUrl) : await confirmDialog({
       title: "作曲モデルを取得しますか", confirmLabel: "取得する", sections: [
         { title: "送り先", items: [`AI Network ルーム ${ai.roomId}`] },
         { title: "目的", items: ["作曲に使えるモデル一覧を取得します。"] },
       ],
     });
-    if (!approved || !await stillApproved(approvedKey)) return;
+    if (!approved || !await stillApproved(approvedKey, revision)) return;
     setLoadingModels(true);
-    try { await send({ type: "ai-song-models" }); }
+    try { await send({ type: "ai-song-models", consentTarget: approvedKey, aiRevision: revision }); }
     finally { setLoadingModels(false); }
   };
   const songs = Object.values(data.aiSongs?.items ?? {}).sort((a, b) => b.createdAt - a.createdAt);
@@ -118,7 +125,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       {structure !== undefined && <details open><summary>応答の構造</summary><pre class="ai-song-structure">{typeof structure === "string" ? structure : JSON.stringify(structure, null, 2)}</pre></details>}
     </div>
     <div class="section-toolbar"><span>{songs.length} 曲</span></div>
-    <div class="track-list">{songs.map(song => <AiSongRow key={song.id} song={song} backup={data.aiSongBackup?.[song.id]} pending={busy} sharingAllowed={allowed} globalSharingAllowed={data.consent?.global === "share"} send={send}>{playlistAction(aiSongTrack(song))}</AiSongRow>)}</div>
+    <div class="track-list">{songs.map(song => <AiSongRow key={song.id} song={song} backup={data.aiSongBackup?.[song.id]} pending={busy} sharingAllowed={hasAiConsent(data)} globalSharingAllowed={data.consent?.global === "share"} send={send}>{playlistAction(aiSongTrack(song))}</AiSongRow>)}</div>
     {!songs.length && <p class="empty panel">作った曲と、フレンドから届いた AI 曲をここに保存します。</p>}
     <GlobalAiSongs songs={data.consent?.global && data.consent.global !== "off" ? globalAiSongs : []} />
   </section>;

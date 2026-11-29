@@ -6,6 +6,8 @@ import { act } from "preact/test-utils";
 import { AiSongsPanel } from "../src/dashboard/ai-songs";
 import { aiSongPreferencePrompt } from "../src/shared/ai-song-prompt";
 import { aiTarget } from "../src/shared/ai-consent";
+import { migrateAiSettings, resolveAiTarget } from "../src/shared/ai-config";
+import { createProvider, patchProvider } from "@tik-choco/mistai/llm-config";
 import { defaultSettings } from "../src/shared/storage";
 import type { LocalData } from "../src/shared/storage";
 import type { AiSong } from "../src/shared/ai-songs";
@@ -21,7 +23,7 @@ const song: AiSong = { id, title: "作った曲", prompt: "穏やかな曲", mod
   partId: `f:${"a".repeat(64)}`, createdAt: 1, updatedAt: 2, visibility: "private" };
 
 function data(enabled = true): LocalData {
-  const ai = { ...defaultSettings.ai, mode: enabled ? "http" as const : "none" as const, model: "dummy-music" };
+  const ai = migrateAiSettings({ mode: enabled ? "http" : "none", baseUrl: "http://127.0.0.1:6478/v1", model: "dummy-music" });
   return { settings: { ...defaultSettings, ai }, library: [], peers: {}, recommendations: [], overlayVisibilityTokens: {},
     player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline", friendState: emptyFriendState(),
     mixes: [], mixTracks: {}, playlists: emptyPlaylists(), consent: { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false },
@@ -73,7 +75,8 @@ it("confirms the exact submitted prompt, shows progress, and allows cancelling",
   await act(async () => { button("作曲する").click(); });
   expect(document.querySelector("dialog")?.textContent).toContain("夜に聴く穏やかな曲");
   await answerDialog(true);
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "ai-song-compose", prompt: "夜に聴く穏やかな曲", model: "dummy-music" });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "ai-song-compose", prompt: "夜に聴く穏やかな曲", model: "dummy-music",
+    consentTarget: aiTarget(resolveAiTarget(stored.settings!, "composition")!), aiRevision: stored.settings!.ai.updatedAt });
   expect(container.textContent).toContain("作曲中");
   await click("キャンセル"); expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "ai-song-cancel" });
   await act(async () => finish({ ok: false, error: "遅れて届いたキャンセル結果" })); expect(container.textContent).toContain("キャンセルしました");
@@ -83,13 +86,38 @@ it("confirms the exact submitted prompt, shows progress, and allows cancelling",
 it("does not send when the connection changes while the confirmation is open", async () => {
   await mount(); await prompt("夜に聴く穏やかな曲");
   await act(async () => { button("作曲する").click(); });
-  stored = { ...stored, settings: { ...stored.settings!, ai: { ...stored.settings!.ai, baseUrl: "https://changed.example.test/v1" } } };
+  stored = { ...stored, settings: { ...stored.settings!, ai: { ...stored.settings!.ai,
+    providers: stored.settings!.ai.providers.map(provider => ({ ...provider, baseUrl: "https://changed.example.test/v1" })) } } };
   await answerDialog(true);
   expect(sendMessage).not.toHaveBeenCalled();
   expect(container.textContent).toContain("確認中に接続先が変わったため送信しませんでした");
   await act(async () => { button("作曲モデルを取得").click(); });
   await answerDialog(true);
   expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("confirms the composition task destination instead of the default connection", async () => {
+  const value = data();
+  const providerId = createProvider(value.settings.ai, "ダミーの作曲先");
+  patchProvider(value.settings.ai, providerId, { baseUrl: "http://localhost:9000/v1" });
+  value.settings.aiLocal = { tasks: { composition: { ref: { providerId, model: "dummy-song" }, reasoningEffort: "none" } }, roomProvide: {}, recentModels: [] };
+  value.aiConsent = { at: 1, target: aiTarget(resolveAiTarget(value.settings, "composition")!) };
+  await mount(value); await prompt("ダミーの曲");
+  await act(async () => { button("作曲する").click(); });
+  expect(document.querySelector("dialog")?.textContent).toContain("http://localhost:9000/v1");
+  expect(document.querySelector("dialog")?.textContent).toContain("dummy-song");
+  await answerDialog(true);
+  expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "ai-song-compose", model: "dummy-song",
+    consentTarget: value.aiConsent.target }));
+});
+
+it("blocks composition after a task revision changes during confirmation", async () => {
+  await mount(); await prompt("ダミーの曲");
+  await act(async () => { button("作曲する").click(); });
+  stored.settings = { ...stored.settings!, ai: { ...stored.settings!.ai, updatedAt: "dummy-changed-revision" } };
+  await answerDialog(true);
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("確認中に接続先が変わった");
 });
 
 it("does not compose when confirmation is cancelled", async () => {

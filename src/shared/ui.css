@@ -2116,3 +2116,63 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Shared mistai surfaces, including portals mounted under document.body. */
+:root, :host {
+  --mistai-surface: var(--color-surface);
+  --mistai-surface-2: var(--color-surface-container-high);
+  --mistai-text: var(--color-on-surface);
+  --mistai-text-strong: var(--color-on-surface);
+  --mistai-text-muted: var(--color-on-surface-variant);
+  --mistai-border: var(--color-outline);
+  --mistai-border-strong: var(--color-outline);
+  --mistai-primary: var(--color-primary);
+  --mistai-primary-soft: var(--color-primary-container);
+  --mistai-danger-text: var(--color-error-action);
+  --mistai-success: var(--color-success);
+  --mistai-warning: var(--color-warning);
+  --mistai-focus: var(--color-focus);
+  --mistai-focus-ring: var(--color-focus);
+  --mistai-font-family: var(--font-system);
+  --mistai-radius-s: var(--shape-small);
+  --mistai-radius-m: var(--shape-medium);
+  --mistai-radius-l: var(--shape-large);
+  --mistai-shadow-1: none;
+  --mistai-shadow-2: none;
+  --mistai-shadow-3: none;
+  --mistai-shadow-menu: none;
+  --mistai-motion-fast: var(--duration-short-2);
+  --mistai-motion-base: var(--duration-short-4);
+  --mistai-ease-out: var(--ease-standard);
+}
+.mistai-surface { --primary-contrast: var(--color-on-primary); }
+.mistai-surface .model-picker-option.cached, .mistai-surface .model-source.zero-matches { opacity: 1; }
+.mistai-surface .model-source:is([aria-selected="true"], [data-active="true"]),
+.mistai-surface .model-picker-option:is(:hover, [data-active="true"]) { color: var(--color-on-primary-container); }
+.mistai-surface .model-source:is([aria-selected="true"], [data-active="true"]) :is(.model-source-count, .model-source-state),
+.mistai-surface .model-picker-option:is(:hover, [data-active="true"]) :is(.model-recent-mark, .model-row-provider) { color: inherit; }
+.mistai-surface :is(.mistai-switch, .settings-switch) span { background: var(--color-surface); }
+.mistai-surface :is(.mistai-switch, .settings-switch)[aria-checked="true"] span { background: var(--color-on-primary); }
+.ai-settings-controls { inline-size: 100%; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.ai-settings-controls > .actions { margin-block-start: 1rem; }
+.ai-settings .mistai-settings { inline-size: 100%; max-inline-size: none; }
+.ai-settings .room-header-status { display: none; }
+.ai-settings .toggle-row .mistai-switch { min-inline-size: 36px; min-block-size: 20px; }
+.ai-settings-extra { display: grid; gap: 1rem; }
+.ai-model-discovery { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; padding-block: .75rem; border-block-start: 1px solid var(--color-outline); }
+.ai-model-discovery strong { flex-basis: 100%; }
+.ai-model-discovery label { flex: 1 1 12rem; }
+@media (prefers-contrast: more) {
+  .mistai-surface { --text-muted: var(--color-on-surface); --border: var(--color-on-surface); }
+  .mistai-surface button, .mistai-surface input, .mistai-surface select { border-width: 2px; }
+}
+@media (forced-colors: active) {
+  .mistai-surface { --surface: Canvas; --surface-2: Canvas; --text: CanvasText; --text-strong: CanvasText; --text-muted: CanvasText; --border: ButtonText; --border-strong: ButtonText; --focus: Highlight; --focus-ring: Highlight; --primary: Highlight; --primary-soft: Canvas; --primary-contrast: HighlightText; --danger-text: CanvasText; --success: CanvasText; --warning: CanvasText; }
+  .mistai-surface button:is([aria-selected="true"], [aria-pressed="true"], .active):enabled,
+  .mistai-surface .model-source[data-active="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .mistai-surface .settings-tab-highlight { display: none; }
+  .mistai-surface :is(.mistai-switch, .settings-switch) { forced-color-adjust: none; background: Canvas; border: 1px solid ButtonText; }
+  .mistai-surface :is(.mistai-switch, .settings-switch) span { background: ButtonText; }
+  .mistai-surface :is(.mistai-switch, .settings-switch)[aria-checked="true"] { background: Highlight; border-color: Highlight; }
+  .mistai-surface :is(.mistai-switch, .settings-switch)[aria-checked="true"] span { background: HighlightText; }
+}
