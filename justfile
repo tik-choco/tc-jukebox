@@ -18,7 +18,7 @@ build:
 dev:
     node scripts/build.mjs --dev
 
-# 開発版をビルドしてブラウザの導入画面を開きます
+# 開発版をビルドして Chrome / Edge / Brave の導入画面を開きます (just install brave)
 install browser="chrome":
     node -e "if (!require('node:fs').existsSync('node_modules')) require('node:child_process').execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci'], { stdio: 'inherit', shell: process.platform === 'win32' })"
     node scripts/build.mjs --dev

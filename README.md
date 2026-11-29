@@ -32,7 +32,7 @@ just install edge  # Edge 向け
 just install brave # Brave 向け
 ```
 
-初回のみ、開いた拡張機能ページでデベロッパーモードを ON にし、「パッケージ化されていない拡張機能を読み込む」からコピー済みの **dist-dev の絶対パス** を貼り付けて読み込みます。クリップボードにコピーできない環境では、表示されたパスを使ってください。2 回目以降は `just install` で更新し、拡張機能が自動で再読み込みされます。`just watch` を実行している間は、変更のたびに開発版を再ビルドして反映します。
+初回のみ、開いた拡張機能ページでデベロッパーモードを ON にし、「パッケージ化されていない拡張機能を読み込む」からコピー済みの **dist-dev の絶対パス** を貼り付けて読み込みます。クリップボードにコピーできない環境では、表示されたパスを使ってください。2 回目以降は同じインストールコマンドで更新でき、拡張機能が自動で再読み込みされます。`just watch` を実行している間は、変更のたびに開発版を再ビルドして反映します。
 
 開発版の名前は **TC Jukebox (Dev)** です。リポジトリに保存した開発用公開鍵で拡張機能 ID を固定します。Spotify 連携用のアプリを準備する公開者は、[Spotify アプリの作成と設定](docs/RELEASE.md#spotify-アプリの作成と設定)に従って Redirect URI と `TCJB_SPOTIFY_CLIENT_ID` を設定してください。`just --list` でコマンド一覧、`just check` で型検査・テスト・本番ビルドを実行できます。
 
@@ -47,6 +47,14 @@ npm.cmd test
 Chrome の `chrome://extensions`、Edge の `edge://extensions`、Brave の `brave://extensions` のいずれかでデベロッパーモードを有効にします。「パッケージ化されていない拡張機能を読み込む」で **dist** を選択してください。更新後は拡張機能と、開いていた Web ページを再読み込みします。
 
 `npm.cmd run typecheck` で型検査、`npm.cmd run watch:dev` で開発版の監視ビルドを実行できます。同梱ライセンスは `dist/mistlib-LICENSE`、`dist/mistai-LICENSE`、`dist/mistseed-LICENSE` にあります。mistai と mistseed は MPL-2.0 です。
+
+### Brave で使う場合
+
+`just install brave` は Windows の Program Files または LocalAppData、macOS の `/Applications/Brave Browser.app`、Linux の PATH 上にある `brave-browser` または `brave` を探し、`brave://extensions` を開きます。自動で開かなければ、Brave のアドレスバーに `brave://extensions` を入力してください。
+
+- YouTube の埋め込みが再生できないときは、「再生のしかた」で「裏の YouTube タブ」を試してください。視聴ページでも再生できないときは、アドレスバーの Brave Shields で、そのサイトのスクリプトや Cookie のブロック設定を確認してください。[Brave Shields のサイト別設定](https://support.brave.app/hc/en-us/articles/360023646212-How-do-I-configure-global-and-site-specific-Shields-settings)
+- GLOBAL やフレンドの P2P 接続が確立しないときは、`brave://settings/privacy` の **WebRTC IP handling policy** を確認してください。「Disable non-proxied UDP」などの制限は接続に使える経路を減らします。設定を緩めるとピアに見える IP アドレスが増える場合があります。[Brave の WebRTC 設定](https://support.brave.app/hc/en-us/articles/360017989132-How-do-I-change-my-Privacy-Settings)
+- Spotify の連携には、設定画面に表示された Redirect URI を Spotify 側に登録してください。ローカルの mistl でオリジン許可が必要な場合は、AI 設定に表示される `chrome-extension://<ID>` を `ai.api_allowed_origins` に登録してください。
 
 ## 使い方
 
