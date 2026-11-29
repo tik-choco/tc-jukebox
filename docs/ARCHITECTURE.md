@@ -344,9 +344,10 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 
 ## AI 作曲・再生・フレンド共有
 
-- ダッシュボードは送信先、モデル、プロンプトを確認してから作曲を要求する。`modelInfo.metered` の候補は選択画面と確認ダイアログに「従量課金」と表示する。background と offscreen が現行の同意と接続先を照合し、offscreen が 1 件ずつ最大 5 分で処理する。
-- ルーム作曲は mistseed の `createSharedMistaiNode` を mistai の `createRoomConsumers` に渡し、既存のページ内ノードを共有する。`requestMusic` がモデルの厳密な選択、ジョブ作成、作成元の提供者に固定したポーリング、範囲取得と結合を行う。アプリは `maxBytes: 32 MiB` を渡し、進捗通知から段階・割合・受信バイト数を画面に送る。中断や同意の取り消しは `AbortSignal` で伝える。上流ジョブの後処理には進捗通知から得た `JobHandle` を使い、別の期限付きシグナルで `deleteJob` を呼ぶ。DID による `peerAuth` は設定時に有効になるため、従来のノード ID で接続する。 [mistai API リファレンス](https://github.com/tik-choco-lab/mistai/blob/v0.11.0-beta.3/docs/api.md)
-- ルームの作曲モデル候補は mistai がデコードした `modelInfo.kind === "music"` を使う。HTTP では `/models` のメタデータと既存のモデル名による互換判定を使う。beta.3 の `createMediaJob` と `requestMusic` はルーム向けなので、直接 HTTP 接続は既存の `/music` ジョブ処理、バイナリの受信上限、OpenRouter Lyria などの `/chat/completions` と SSE 音声の経路を使う。
+- ダッシュボードは送信先、モデル、プロンプトを確認してから作曲を要求する。`modelInfo.metered` の候補は選択画面と確認ダイアログに「従量課金」と表示する。background と offscreen が現行の同意と接続先を照合し、offscreen が 1 件ずつ処理する。
+- ルーム作曲は mistseed の `createSharedMistaiNode` を mistai の `createRoomConsumers` に渡し、既存のページ内ノードを共有する。`requestMusic` がモデルの厳密な選択、ジョブ作成、作成元の提供者に固定したポーリング、範囲取得と結合を行う。アプリは `maxBytes: 32 MiB` を渡し、全体の上限とポーリング間隔は mistai の既定値（3 時間と 5 秒）を使う。進捗通知から段階・割合・受信バイト数を画面に送る。中断や同意の取り消しは `AbortSignal` で伝える。上流ジョブの後処理には進捗通知から得た `JobHandle` を使い、別の期限付きシグナルで `deleteJob` を呼ぶ。DID による `peerAuth` は設定時に有効になるため、従来のノード ID で接続する。 [mistai API リファレンス](https://github.com/tik-choco-lab/mistai/blob/v0.11.0-beta.3/docs/api.md)
+- ルームの作曲モデル候補は mistai がデコードした `modelInfo.kind === "music"` を使う。HTTP では `/models` のメタデータと既存のモデル名による互換判定を使う。直接 HTTP の `/music` はジョブ作成から音声受信までを 3 時間とし、5 秒ごとにポーリングする。OpenRouter Lyria などの `/chat/completions` は単一リクエストまたは SSE で音声を返すため、5 分の上限を維持する。
+- 作曲の実行中、background は 20 秒ごとにストレージ API を呼んで service worker のアイドルタイマーをリセットする。`WEB_RTC` で起動した offscreen 文書には Chrome による理由別の寿命制限がない。進行中の要求とジョブハンドルはメモリにあり、service worker の終了で保存結果を受け取る経路を失い、offscreen 文書の終了でジョブの追跡を失う。コンテキストの再作成後に進捗や中断操作は復元できず、提供者側のジョブが残る場合がある。 [Service worker のライフサイクル](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle) · [Offscreen API](https://developer.chrome.com/docs/extensions/reference/api/offscreen)
 - `message.audio.data`、`message.content` の音声要素、文字列中の音声 data URL から base64 を取り出す。MP3、WAV、OGG、FLAC、M4A をヘッダーで判別し、32 MiB 以下を受け付ける。HTTPS URL のみの応答には理由を表示し、未対応の応答にはキーと型だけを表示する。プロンプト・応答値・API キーはログに出さない。
 - 音声は SHA-256 に基づく `f:<sha256>`、曲メタデータは `ai:<sha256>` をキーとして保存する。mistvault のメインスナップショットに曲情報と墓標、添付スロットに暗号化した音声を含める。同期時は更新日時と墓標を比較し、墓標が同時刻の場合は削除を優先する。添付上限 (32 MiB から暗号化用の余裕 64 KiB を引いた値) や mistl の制限で送れない音声は IndexedDB に残る。同期済みの表示は保管庫の確認済み添付とメタデータの版に基づく。
 - `Track.localAudioId` のある曲は `local` 出力へ送り、`WEB_RTC` で作成した常駐 offscreen document の単一の `<audio>` で再生する。無音が続いても同じ document が共有と保管庫同期を維持し、サイドパネルを開閉してもこの出力を使う。ライブラリ・プレイリストは同じ音声 ID を参照する。曲の削除は参照と一覧項目を外して墓標を作る。
@@ -386,15 +387,16 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 | background | 接続状態 | GLOBAL の `offline` / `connecting` / `online` / `error` と推移の理由。例は offscreen の起動、参加失敗、同意設定での GLOBAL 停止。 |
 | offscreen | P2P | mistlib の初期化、Nostr シグナリングの開始とリレー数、GLOBAL・ペア・招待・AI ルームの参加や退出、再試行の待ち時間、接続・切断・トポロジのイベント。エラー種別と固定の診断文。 |
 | offscreen | ワイヤ | メッセージの種類、送受信方向、バイト数、版違い・サイズ超過・形式不正などの拒否理由。 |
+| offscreen | AI | `composition-progress` は段階が変わったときの段階、割合、受信バイト数、提供者のハッシュ。`composition-error` は固定の失敗種別、取得できたエラーコードと HTTP ステータス、組み込みエラーの名前。 |
 | background / offscreen | HTTP | 既知サービスのホストと固定のパス種別、メソッド、HTTP ステータス、レスポンスヘッダーまでの所要時間、失敗の種類。 |
 
-P2P イベントは mistlib-web の公開 `EVENT_*` 定数で識別する。テキスト AI は mistai でデコード済みの型とサイズ検査の結果を `recordWire` に渡す。デコードで拒否された入力は上限内のエンベロープを確認し、版違いと形式不正を分類する。ワイヤのサイズは UTF-8 のバイト数で記録する。
+P2P イベントは mistlib-web の公開 `EVENT_*` 定数で識別する。AI ルームではデコードに失敗したときも、上限内の JSON から既知の種別を記録し、未知の種別は `unknown` に置き換える。共有ノード上の OAI トンネル・音声など、テキスト AI の担当外にある有効なメッセージは `ignored`（情報）として扱う。DID hello も mistai の公開検証を通った場合に `ignored` とする。版違いと形式不正はそれぞれ拒否理由を記録する。受信した `llm_error` は mistai と mistl の既知の固定コードを記録し、未知のコードは `other` に置き換える。テキスト要求の失敗では、background の `aiStatus` に mistai の固定コードと日本語の定訳を保存する。ワイヤのサイズは UTF-8 のバイト数で記録する。
 
 mistseed の共有ノードが出す参加・送信失敗のデバッグ出力には、ビルド時に固定メッセージだけを残す。
 
 HTTP は拡張機能が呼ぶ Spotify の OAuth・API・公開埋め込みの取得、iTunes、MusicBrainz、LRCLIB、YouTube の検索・oEmbed、HTTP AI、`data.tik-choco.com` のリレー一覧を共通の `diagnosticFetch` で計測する。ブラウザーが直接読み込む iframe・画像と、ライブラリ内部の通信は対象外。Fetch が通信障害と CORS を同じ `TypeError` として返す場合は `network-or-cors` と記録する。mistlib の公開イベントは取得する。現行版の WASM ログレベルは初期化前に設定する方式で、秘匿化できるログ受け口やシグナリング・ICE 候補単位の公開イベントがないため、内部のデバッグ出力は有効化しない。
 
-`src/shared/network-diagnostics.ts` は許可リストにある固定値と数値だけを取り込む。HTTP の本文・ヘッダー・クエリ、未知のホストと URL パス、曲名・アーティスト名、プロンプト、トークン・API キー、DID・鍵、招待コード・ルーム ID、IP・ICE 候補の詳細、自由形式のエラー文は記録しない。ピア ID は各バッファ内でだけ相関できるソルト付きの 8 桁ハッシュに置き換える。消去時にソルトも破棄する。
+`src/shared/network-diagnostics.ts` は、AI の種別とエラーコードを含む許可リスト上の固定値と、範囲を検査した数値を取り込む。HTTP の本文・ヘッダー・クエリ、未知のホストと URL パス、曲名・アーティスト名、モデル名、プロンプト、トークン・API キー、DID・鍵、招待コード・ルーム ID・ジョブ ID、IP・ICE 候補の詳細、自由形式のエラー文とスタックは記録しない。提供者を含むピア ID は各バッファ内でだけ相関できるソルト付きの 8 桁ハッシュに置き換える。消去時にソルトも破棄する。
 
 background と offscreen は別々のメモリ上のリングバッファを持つ。それぞれ最大 1,000 件・512 KiB、1 件最大 2 KiB（UTF-8 の JSON で計測）。古い項目から追い出す。service worker の停止や offscreen 文書の終了で、その発生元の記録は消える。記録と消去にストレージ書き込みを要しないよう、ログは `storage.local` にも `storage.session` にも保存しない。offscreen の記録設定は background が起動時の設定と変更時の拡張機能内メッセージで伝える。
 
