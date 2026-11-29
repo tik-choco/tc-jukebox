@@ -335,6 +335,7 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 
 - `chrome.storage.local` の `settings.ai` が mistai の `SharedLlmConfigV1`、`settings.aiLocal` が `LlmLocalSettings`。MV3 の service worker が直接読めるストレージに正本を置く。background は旧 `mode` を起動時に一度だけ変換する。旧 HTTP は接続と既定モデル、旧 room は `mist-network://` 接続、既定モデル、`network.roomId`、旧 none は空の設定になる。旧 room の空モデルは提供者の既定を使う。
 - ダッシュボードは日本語の mistai `LlmSettings` に `LlmEnvironmentProvider` の注入ポイント (`configStore`、`catalog`、`autoFetch={false}`、`fetchVoices`、`sharingPanel`) 経由で管理対象の設定を渡す。HTTP モデル一覧は同意と権限確認の後に `createModelCatalog` の `refresh` で取得する。`status` と `subscribeStatus` で取得状態を表示し、カタログのキャッシュは既存の自動保存アダプターを通す。取得関数は background RPC の前後で `AbortSignal` を確認し、両側で設定変更後の結果を破棄する。ループバックの mistl 検出は確認後に background 経由で行い、モデルが見つかったときに接続と一覧をまとめて保存する。
+- 設定の `modelInfo` は mistai の公開 API で正規化し、ルームのライブ広告は設定画面のカタログ参照に反映する。beta.3 のテキスト向け picker は音楽モデルを除外するため、作曲タスクのモデル選択は `LlmSettings` の追加欄に置く。直接 HTTP のカタログ取得はモデル ID の一覧を返すため、種別が分からない HTTP モデルも作曲タスクの設定から選択できる。
 - mistai が `configStore` と `LlmLocalSettings` の adapter に書き込んだ時点で `settings-update` を送る。1 回の操作で行われるモデル選択と最近使ったモデルの更新は同じ保存にまとめる。接続の追加はフォーム送信時、既存の接続名・URL・API キーは blur または Enter で確定する。送信同意は必要な変更の確定時に取得し、HTTPS のホスト権限は承認ボタンの click 内で要求する。
 - ダッシュボードは保存要求を直列化し、background が応答した `aiRevision` を次の保存に使う。background は `updatedAt` と照合し、設定と接続先別同意を同時に保存する。キャンセルや失敗では保存済みの値に戻し、両 adapter の購読者に通知する。エラーの理由は AI 設定に表示し、保存完了の snackbar は短時間に繰り返し表示しない。
 - `tagging`、`mix`、`name`、`composition` は `resolveModel(config, task.ref)` で解決し、未指定・無効な参照は既定モデルに従う。テキストは HTTPS / loopback HTTP の `ai-http` または `ConsumerService` を使う。background は承認済みのルーム ID を offscreen に渡す。作曲では offscreen が自分のタスクの解決済み接続と可否を background から取得し、他の接続のキーを受け取らない。作曲プロンプト案は端末内で生成する。
@@ -342,7 +343,9 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 
 ## AI 作曲・再生・フレンド共有
 
-- ダッシュボードは送信先、モデル (`<select>` による選択)、プロンプトを確認してから作曲を要求する。background と offscreen が現行の同意と接続先を確認し、offscreen が 1 件ずつ最大 5 分で処理する。mistl / ルームの音楽生成モデル (`kind: "music"` や `ace-step` / `heartmula` など) では `/music` 非同期ジョブ (`POST /music` → `GET /music/<id>` ポーリング → 8 MiB レンジ分割 / HTTP バイナリ取得、失敗・中断時の `DELETE /music/<id>`) を使い、OpenRouter Lyria などの `/chat/completions` (SSE 音声断片対応) と相互フォールバックする。ルームトンネルは mistseed の `createSharedMistaiNode` と mistai のワイヤ形式を共有し、外側の base64 に 24 MiB の上限がある。モデル候補は `provider_hello.modelInfo` と `/models` の `kind === "music"` または名前から抽出し、キャッシュ済み・接続中の候補から選択できる。生成のたびに接続先で課金される場合がある。
+- ダッシュボードは送信先、モデル、プロンプトを確認してから作曲を要求する。`modelInfo.metered` の候補は選択画面と確認ダイアログに「従量課金」と表示する。background と offscreen が現行の同意と接続先を照合し、offscreen が 1 件ずつ最大 5 分で処理する。
+- ルーム作曲は mistseed の `createSharedMistaiNode` を mistai の `createRoomConsumers` に渡し、既存のページ内ノードを共有する。`requestMusic` がモデルの厳密な選択、ジョブ作成、作成元の提供者に固定したポーリング、範囲取得と結合を行う。アプリは `maxBytes: 32 MiB` を渡し、進捗通知から段階・割合・受信バイト数を画面に送る。中断や同意の取り消しは `AbortSignal` で伝える。上流ジョブの後処理には進捗通知から得た `JobHandle` を使い、別の期限付きシグナルで `deleteJob` を呼ぶ。DID による `peerAuth` は設定時に有効になるため、従来のノード ID で接続する。 [mistai API リファレンス](https://github.com/tik-choco-lab/mistai/blob/v0.11.0-beta.3/docs/api.md)
+- ルームの作曲モデル候補は mistai がデコードした `modelInfo.kind === "music"` を使う。HTTP では `/models` のメタデータと既存のモデル名による互換判定を使う。beta.3 の `createMediaJob` と `requestMusic` はルーム向けなので、直接 HTTP 接続は既存の `/music` ジョブ処理、バイナリの受信上限、OpenRouter Lyria などの `/chat/completions` と SSE 音声の経路を使う。
 - `message.audio.data`、`message.content` の音声要素、文字列中の音声 data URL から base64 を取り出す。MP3、WAV、OGG、FLAC、M4A をヘッダーで判別し、32 MiB 以下を受け付ける。HTTPS URL のみの応答には理由を表示し、未対応の応答にはキーと型だけを表示する。プロンプト・応答値・API キーはログに出さない。
 - 音声は SHA-256 に基づく `f:<sha256>`、曲メタデータは `ai:<sha256>` をキーとして保存する。mistvault のメインスナップショットに曲情報と墓標、添付スロットに暗号化した音声を含める。同期時は更新日時と墓標を比較し、墓標が同時刻の場合は削除を優先する。添付上限 (32 MiB から暗号化用の余裕 64 KiB を引いた値) や mistl の制限で送れない音声は IndexedDB に残る。同期済みの表示は保管庫の確認済み添付とメタデータの版に基づく。
 - `Track.localAudioId` のある曲は `local` 出力へ送り、`WEB_RTC` で作成した常駐 offscreen document の単一の `<audio>` で再生する。無音が続いても同じ document が共有と保管庫同期を維持し、サイドパネルを開閉してもこの出力を使う。ライブラリ・プレイリストは同じ音声 ID を参照する。曲の削除は参照と一覧項目を外して墓標を作る。
@@ -368,8 +371,8 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - `aiTitleFallback` の曲では、正規化した候補の曲名が元の動画タイトルに含まれ、アーティスト名が動画タイトルかチャンネル名に含まれる場合に iTunes で照合する。信頼できる一致があり、両方の長さが既知なら差が 20 秒以内の候補を採用する。
 - タグ補完の完了時刻は `aiCheckedAt`、曲名照合の完了時刻は `aiNameCheckedAt` に保存する。iTunes の取得に失敗したら `aiNameLookup` に候補と次回の試行時刻を保存し、既存の定期補完で iTunes 照合だけを再試行する。待機時間は 30 秒から最大 15 分。
 - AI ルームごとに offscreen の単一ノードでリースと購読を持つ。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧はルームごとに最大 32 件とし、変更通知は 1 秒間にまとめる。
-- テキスト AI は要求モデルを広告した提供者とモデル一覧を省略した提供者に候補を絞り、mistai の `selectProvider` を呼ぶ。空配列で広告した提供者は候補から外す。`network-auto` と一覧を省略した提供者への送信では提供者の既定モデルを使う。同順位からは公開 API がランダムに 1 件を選ぶ。切断時は要求を終了し、ルーム再参加後の送信は新規要求から行う。
-- mistai の `ConsumerService` で応答を組み立て、`encode` が返す `Uint8Array` を `MistNode.sendMessage` に渡す。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はテキストタスクの選択に従い、既定は `none`。タイムアウトはルームが 200 秒、HTTP が 60 秒。
+- テキスト AI は mistai の `selectProvider` を厳密選択で呼ぶ。モデルを明示した要求はそのモデルを広告した提供者に限る。`network-auto` ではモデル一覧を省略した提供者の既定モデルも利用でき、空配列で広告した提供者は候補から外す。同順位からは公開 API がランダムに 1 件を選ぶ。
+- mistai の `ConsumerService` に要求ごとの `AbortSignal` を渡し、要求を一度だけ送信する。これは beta.3 の `ConsumerClient` の既定 `retry: false` と同じ動作で、従量課金モデルにも適用する。切断時は要求を終了し、ルーム再参加後の送信は新規要求から行う。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はテキストタスクの選択に従い、既定は `none`。タイムアウトはルームが 200 秒、HTTP が 60 秒。
 - タグ付けと曲名候補は同じ接続・モデル・認証・推論設定なら一つの要求にまとめる。条件が異なるときは曲名候補用のモデルにタイトル解析用の項目だけを送る。GLOBAL の AI 曲は既存音声の目録と試聴を行う。
 - AI へ送る楽曲データは曲名・アーティスト名・既存タグと動画タイトル照合の要否。API キーは指定 API への認証で使う。プロンプトや応答本文はログに記録しない。
 
@@ -385,6 +388,8 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 | background / offscreen | HTTP | 既知サービスのホストと固定のパス種別、メソッド、HTTP ステータス、レスポンスヘッダーまでの所要時間、失敗の種類。 |
 
 P2P イベントは mistlib-web の公開 `EVENT_*` 定数で識別する。テキスト AI は mistai でデコード済みの型とサイズ検査の結果を `recordWire` に渡す。デコードで拒否された入力は上限内のエンベロープを確認し、版違いと形式不正を分類する。ワイヤのサイズは UTF-8 のバイト数で記録する。
+
+mistseed の共有ノードが出す参加・送信失敗のデバッグ出力には、ビルド時に固定メッセージだけを残す。
 
 HTTP は拡張機能が呼ぶ Spotify の OAuth・API・公開埋め込みの取得、iTunes、MusicBrainz、LRCLIB、YouTube の検索・oEmbed、HTTP AI、`data.tik-choco.com` のリレー一覧を共通の `diagnosticFetch` で計測する。ブラウザーが直接読み込む iframe・画像と、ライブラリ内部の通信は対象外。Fetch が通信障害と CORS を同じ `TypeError` として返す場合は `network-or-cors` と記録する。mistlib の公開イベントは取得する。現行版の WASM ログレベルは初期化前に設定する方式で、秘匿化できるログ受け口やシグナリング・ICE 候補単位の公開イベントがないため、内部のデバッグ出力は有効化しない。
 
