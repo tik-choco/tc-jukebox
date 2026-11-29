@@ -1,3 +1,4 @@
+import { diagnosticFetch } from "../shared/diagnostic-fetch";
 import { OaiTunnelClient } from "@tik-choco/mistai";
 import { createSharedMistaiNode } from "@tik-choco/mistseed";
 import { normalizeAiBaseUrl } from "../shared/ai-config";
@@ -44,8 +45,8 @@ async function readCompositionJson(settings: AiSettings, path: "/models" | "/cha
   }
   const base = normalizeAiBaseUrl(settings.baseUrl);
   if (!base) throw new Error();
-  const response = await fetchImpl(`${base}${path}`, { method, body: json, signal, redirect: "error", credentials: "omit",
-    headers: { "Content-Type": "application/json", ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}) } });
+  const response = await diagnosticFetch(`${base}${path}`, { method, body: json, signal, redirect: "error", credentials: "omit",
+    headers: { "Content-Type": "application/json", ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}) } }, fetchImpl);
   if (!response.ok || !response.body) throw new Error();
   if (path === "/chat/completions" && response.headers.get("content-type")?.includes("text/event-stream")) {
     return readCompositionSse(response, signal);

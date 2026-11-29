@@ -2,6 +2,7 @@ import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_ALL_CON
 import { decodeFriendMessage, MAX_FRIEND_MESSAGE_BYTES } from "./friend-protocol";
 import { FriendStore } from "./friend-store";
 import type { Room, Received, FriendRequest } from "./friend-store";
+import { recordWire } from "./network-diagnostics";
 
 const MAX_RECEIVED = 256;
 const MAX_INVITE_REQUEST_BYTES = 4096;
@@ -35,11 +36,28 @@ export abstract class FriendAdmission extends FriendStore {
 
   protected receive(room: Room, type: number, from: string, payload: unknown): void {
     if (this.stopped || this.rooms.get(room.id) !== room) return;
-    if (from.length > 128 || from.includes("\n")) return;
+    if (from.length > 128 || from.includes("\n")) {
+      if (type === EVENT_RAW) recordWire(room.kind === "friend" ? "pair" : room.kind, "", "receive", payload, "sender");
+      return;
+    }
     if (type === EVENT_RAW) {
-      if (this.received.length + Number(this.receiving) >= MAX_RECEIVED) return;
+      if (this.received.length + Number(this.receiving) >= MAX_RECEIVED) {
+        recordWire(room.kind === "friend" ? "pair" : room.kind, from, "receive", payload, "queue-limit");
+        return;
+      }
       const limit = room.kind === "invite" ? MAX_INVITE_REQUEST_BYTES : MAX_FRIEND_MESSAGE_BYTES;
-      if (!from || from === this.peerId || !fitsWireLimit(payload, limit) || !this.admitMessage(room, from, payload)) return;
+      if (!from || from === this.peerId) {
+        recordWire(room.kind === "friend" ? "pair" : room.kind, from, "receive", payload, "sender");
+        return;
+      }
+      if (!fitsWireLimit(payload, limit)) {
+        recordWire(room.kind === "friend" ? "pair" : room.kind, from, "receive", payload, "length");
+        return;
+      }
+      if (!this.admitMessage(room, from, payload)) {
+        recordWire(room.kind === "friend" ? "pair" : room.kind, from, "receive", payload, "rate-limit");
+        return;
+      }
     } else {
       if (type === EVENT_NEIGHBORS) {
         if (from || payload !== null) return;

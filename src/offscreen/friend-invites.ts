@@ -6,6 +6,7 @@ import { createFriendExchangeKey, signFriendKeyOffer, verifyFriendKeyOffer, deri
 import { MAX_ROOM_SENDERS, cacheableProof, requestFingerprint } from "./friend-admission";
 import { FriendRooms } from "./friend-rooms";
 import type { Room, RequestRetry, FriendRequest, SavedInvite, VerifiedRequest } from "./friend-store";
+import { networkDiagnostics } from "../shared/network-diagnostics";
 
 export abstract class FriendInvites extends FriendRooms {
   protected readonly advertised = new Map<string, number>();
@@ -101,6 +102,7 @@ export abstract class FriendInvites extends FriendRooms {
     clearTimeout(this.requestRetries.get(room.id)?.timer);
     if (this.stopped || this.rooms.get(room.id) !== room) return;
     const delay = acknowledged ? 60_000 : 10_000 + Math.floor(Math.random() * 10_001);
+    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "outgoing", delayMs: delay }));
     const retry: RequestRetry = { acknowledged, nextAt: this.now() + delay };
     retry.timer = setTimeout(() => { void this.enqueue(() => this.announce(room)); }, delay);
     this.requestRetries.set(room.id, retry);

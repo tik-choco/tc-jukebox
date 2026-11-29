@@ -6,6 +6,7 @@ import { requestFingerprint } from "./friend-admission";
 import { FriendInvites } from "./friend-invites";
 import { INTERVAL } from "./friend-store";
 import type { Received } from "./friend-store";
+import { recordRoomEvent, recordWire } from "./network-diagnostics";
 
 export abstract class FriendEvents extends FriendInvites {
   protected readonly replies = new Map<string, number>();
@@ -13,6 +14,7 @@ export abstract class FriendEvents extends FriendInvites {
   protected async event(received: Received): Promise<void> {
     if (!this.isCurrent(received)) return;
     const { room, type, from, payload } = received;
+    if (type !== EVENT_RAW) recordRoomEvent(room.kind === "friend" ? "pair" : room.kind, type, from);
     const { id } = room;
     const lost = type === EVENT_ALL_CONNECTIONS_LOST || type === EVENT_ROOM_JOIN_FAILED;
     const stale = type === EVENT_NEIGHBORS && room.ready && this.node.isRoomJoined?.(id) === false;
@@ -29,13 +31,18 @@ export abstract class FriendEvents extends FriendInvites {
     if (type === EVENT_PEER_CONNECTED) { await this.announce(room, from); return; }
     if (type !== EVENT_RAW || !room.ready || !from || from === this.peerId) return;
     let message = decodeFriendMessage(payload);
+    recordWire(room.kind === "friend" ? "pair" : room.kind, from, "receive", payload, message ? undefined : "format");
     if (!message) return;
     if (room.kind === "friend") {
       if (message.t !== "friend-sealed" || !room.key) return;
       const opened = await openFriendPayload(room.key, id, from, message);
       if (!this.isCurrent(received)) return;
       message = opened && decodeFriendMessage(opened) || undefined;
-      if (!message || !["friend-hello", "lib-req", "lib", "rev", "friend-bye", "ai-song-offer", "ai-song-fetch", "ai-song-chunk", "ai-song-revoke", "ai-song-ack"].includes(message.t)) return;
+      if (!message || !["friend-hello", "lib-req", "lib", "rev", "friend-bye", "ai-song-offer", "ai-song-fetch", "ai-song-chunk", "ai-song-revoke", "ai-song-ack"].includes(message.t)) {
+        recordWire("pair", from, "receive", payload, "authentication");
+        return;
+      }
+      recordWire("pair", from, "receive", payload, undefined, message.t);
     }
     if (room.kind === "invite") {
       if (message.t !== "friend-req") return;

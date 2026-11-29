@@ -7,6 +7,8 @@ import type { AiMessage, AiProvider } from "../shared/ai-config";
 import { isTopologyRefresh, sharedRooms } from "./host";
 import type { NodeTransport, RoomManager } from "./host";
 import type { RoomLease } from "@tik-choco/mistseed";
+import { networkDiagnostics } from "../shared/network-diagnostics";
+import { recordRoomEvent, recordWire } from "./network-diagnostics";
 
 const MAX_WIRE_BYTES = 65_536;
 const MAX_RESPONSE_BYTES = 131_072;
@@ -123,6 +125,7 @@ export class AiNetwork {
 
   event(type: number, from: string, payload: unknown, room: string): void {
     if (!this.room || room !== this.room) return;
+    if (type !== EVENT_RAW) recordRoomEvent("AI", type, from);
     if (isTopologyRefresh(type, from, payload)) {
       if (this.node.isRoomJoined?.(this.room)) {
         if (this.joined) this.hello();
@@ -159,6 +162,7 @@ export class AiNetwork {
     let lease: RoomLease | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      networkDiagnostics.record("p2p", "info", () => ({ event: "join-start", room: "AI" }));
       lease = this.rooms.acquire(room);
       if (generation !== this.generation || joinGeneration !== this.joinGeneration) {
         lease.release();
@@ -171,9 +175,11 @@ export class AiNetwork {
       })]);
       if (generation !== this.generation || joinGeneration !== this.joinGeneration || this.lease !== lease) return;
       this.joined = true;
+      networkDiagnostics.record("p2p", "info", () => ({ event: "joined", room: "AI" }));
       this.hello();
       if (this.joined) this.changed(room, [...this.providers.values()], "online");
-    } catch {
+    } catch (error) {
+      networkDiagnostics.record("p2p", "warn", () => ({ event: "join-failed", room: "AI", error }));
       if (generation === this.generation && joinGeneration === this.joinGeneration && this.lease === lease) {
         this.joined = false;
         this.releaseRoom();
@@ -187,11 +193,13 @@ export class AiNetwork {
     this.joinGeneration++;
     const lease = this.lease;
     this.lease = undefined;
+    if (lease) networkDiagnostics.record("p2p", "info", () => ({ event: "leave", room: "AI" }));
     lease?.release();
   }
 
   private scheduleRetry(generation: number): void {
     if (this.retry || !this.room) return;
+    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "AI", delayMs: 5000 }));
     this.retry = setTimeout(() => {
       this.retry = undefined;
       if (generation === this.generation) void this.join(generation);
@@ -211,6 +219,7 @@ export class AiNetwork {
     if (!this.joined) throw unavailable();
     const wire = encode(message);
     if (wire.byteLength > MAX_WIRE_BYTES) throw unavailable();
+    recordWire("AI", to, "send", wire);
     this.node.sendMessage(to, new TextDecoder().decode(wire), DELIVERY_RELIABLE, this.room);
   }
 
@@ -223,11 +232,18 @@ export class AiNetwork {
   }
 
   private receive(from: string, payload: unknown): void {
-    if (!from || from.length > 200 || (typeof payload !== "string" && !(payload instanceof Uint8Array))) return;
-    if (typeof payload === "string" && payload.length > MAX_WIRE_BYTES) return;
+    if (!from || from.length > 200 || (typeof payload !== "string" && !(payload instanceof Uint8Array))) {
+      recordWire("AI", "", "receive", payload, "format");
+      return;
+    }
+    if (typeof payload === "string" && payload.length > MAX_WIRE_BYTES) {
+      recordWire("AI", from, "receive", payload, "length");
+      return;
+    }
     const bytes = typeof payload === "string" ? encoder.encode(payload).byteLength : payload.byteLength;
-    if (bytes > MAX_WIRE_BYTES) return;
+    if (bytes > MAX_WIRE_BYTES) { recordWire("AI", from, "receive", payload, "length"); return; }
     const message = decode(payload);
+    recordWire("AI", from, "receive", payload, message ? undefined : "format");
     if (!message) return;
     if (message.type === "provider_hello") {
       const now = Date.now();
