@@ -10,7 +10,7 @@ import type { LibraryEntry, PeerState, SharedTrack, Track } from "../core/types"
 import { CONSENT_VERSION, isGlobalMode } from "../shared/consent";
 import type { ConsentUpdate } from "../shared/consent";
 import type {
-  AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
+  AiModelsResult, AiSettingsUpdateResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
   FriendOffscreenRequest, OffscreenEvent, PlaybackRequest, PlaybackRequestContext, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
   PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest, PlaylistRequest,
   OffscreenNetworkReason, PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound,
@@ -1767,7 +1767,7 @@ function friendDisplayName(): string {
   return [...local.settings.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("") || defaultSettings.displayName;
 }
 
-async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashboardRequest>, origin?: PlaybackOrigin): Promise<void | FriendReply> {
+async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashboardRequest>, origin?: PlaybackOrigin): Promise<void | FriendReply | AiSettingsUpdateResult> {
   switch (message.type) {
     case "library-update": {
       const { patch, trackId } = message;
@@ -1817,6 +1817,9 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
     }
     case "settings-update":
       await updateSettings(message.settings, message);
+      if (message.settings.ai !== undefined || message.settings.aiLocal !== undefined) {
+        return { ok: true, aiRevision: local.settings.ai.updatedAt, aiConsent: local.aiConsent };
+      }
       break;
     case "consent-update":
       await updateConsent(message);

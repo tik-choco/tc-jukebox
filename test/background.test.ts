@@ -2503,7 +2503,9 @@ it("requires a new confirmation when the AI destination changes", async () => {
   const request = { type: "settings-update" as const, settings: { ai }, aiRevision: data.settings!.ai.updatedAt };
   expect(await dashboard(request)).toMatchObject({ ok: false });
   expect(data.settings?.ai.defaultModel).toEqual(aiHttpSettings.ai.defaultModel);
-  expect(await dashboard({ ...request, aiApprovals: [aiTarget(ai)] })).toEqual({ ok: true });
+  const saved = await dashboard({ ...request, aiApprovals: [aiTarget(ai)] });
+  expect(saved).toEqual({ ok: true, aiRevision: data.settings!.ai.updatedAt, aiConsent: data.aiConsent });
+  expect(data.settings!.ai.updatedAt).not.toBe(request.aiRevision);
   expect(data.aiConsent).toMatchObject({ at: expect.any(Number), target: aiTarget(ai) });
   expect(await dashboard({ ...request, aiApprovals: [aiTarget(ai)] })).toMatchObject({ ok: false, error: expect.stringContaining("変更") });
 });
@@ -2514,7 +2516,7 @@ it("removes a locally saved API key before onboarding without enabling AI", asyn
   const { chrome, dashboard, data } = await startBackground({ settings, consent: undefined, aiConsent: undefined });
   const ai = structuredClone(settings.ai);
   patchProvider(ai, ai.defaultModel!.providerId, { apiKey: "" });
-  expect(await dashboard({ type: "settings-update", settings: { ai }, aiRevision: data.settings!.ai.updatedAt })).toEqual({ ok: true });
+  expect(await dashboard({ type: "settings-update", settings: { ai }, aiRevision: data.settings!.ai.updatedAt })).toMatchObject({ ok: true, aiRevision: expect.any(String) });
   expect(resolveAiTarget(data.settings!)?.apiKey).toBe("");
   expect(data.aiConsent).toBeUndefined();
   expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
@@ -2533,7 +2535,7 @@ it("checks host permission for a new task destination and gives offscreen only t
   chrome.permissions.contains.mockResolvedValueOnce(false);
   expect(await dashboard(request)).toMatchObject({ ok: false });
   expect(data.settings?.aiLocal.tasks).toEqual({});
-  expect(await dashboard(request)).toEqual({ ok: true });
+  expect(await dashboard(request)).toMatchObject({ ok: true, aiRevision: expect.any(String) });
   const read: AiSongContextRequest = { target: "background", type: "ai-song-context", scope: "ai", task: "composition" };
   const fromOffscreen = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
   const reply = await new Promise(resolve => chrome.runtime.onMessage.emit(read, fromOffscreen, resolve));

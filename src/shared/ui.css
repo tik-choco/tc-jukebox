@@ -2155,7 +2155,6 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
 .mistai-surface :is(.mistai-switch, .settings-switch) span { background: var(--color-surface); }
 .mistai-surface :is(.mistai-switch, .settings-switch)[aria-checked="true"] span { background: var(--color-on-primary); }
 .ai-settings-controls { inline-size: 100%; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-.ai-settings-controls > .actions { margin-block-start: 1rem; }
 .ai-settings .mistai-settings { inline-size: 100%; max-inline-size: none; }
 .ai-settings .room-header-status { display: none; }
 .ai-settings .http-header-status { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }

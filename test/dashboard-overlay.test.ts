@@ -192,13 +192,29 @@ it("keeps a custom theme draft while moving between settings tabs", async () => 
   expect(sendMessage.mock.calls.some(([message]) => message.type === "settings-update")).toBe(false);
 });
 
-it("keeps a staged AI provider while moving between settings tabs", async () => {
+it("saves a mistl connection and keeps unsubmitted model text across settings tabs", async () => {
   await mount("#settings/ai");
+  const initialRevision = data.settings!.ai.updatedAt;
+  const aiRevision = "2026-01-01T00:00:00.000Z";
+  sendMessage.mockImplementationOnce(async ({ settings }) => {
+    data.settings = { ...data.settings!, ...settings, ai: { ...settings.ai, updatedAt: aiRevision } };
+    return { ok: true, aiRevision };
+  });
   await click("この端末の mistl を追加");
+  await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
+  expect(container.querySelector(".snackbar-message")?.textContent).toBe("AI の設定を保存しました");
+  const input = selectedSettingsPanel().querySelector<HTMLInputElement>(".ai-model-discovery input")!;
+  await act(async () => {
+    input.value = "unsubmitted-model";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
   await click("一般");
   await click("AI");
   expect(selectedSettingsPanel().textContent).toContain("mistl (この端末)");
-  expect(sendMessage.mock.calls.some(([message]) => message.type === "settings-update")).toBe(false);
+  expect(selectedSettingsPanel().querySelector<HTMLInputElement>(".ai-model-discovery input")?.value).toBe("unsubmitted-model");
+  expect(sendMessage.mock.calls.filter(([message]) => message.type === "settings-update")).toEqual([[expect.objectContaining({
+    target: "background", type: "settings-update", aiRevision: initialRevision,
+  })]]);
 });
 
 it("keeps outer AI selected when navigating the inner mistai tabs", async () => {

@@ -114,11 +114,12 @@ function App() {
   }, [tab]);
   const [playerState, setPlayerState] = useState<PlayerView>();
   const [similar, setSimilar] = useState<Track>();
-  const [status, setStatus] = useState<{ text: string; error?: true }>();
+  const [status, setStatus] = useState<{ text: string; error?: true; duration?: number }>();
+  const onAiSettingsSaved = useCallback(() => setStatus({ text: "AI の設定を保存しました", duration: 2400 }), []);
   const [pending, setPending] = useState(0);
   useEffect(() => {
     if (!status?.text) return;
-    const timer = setTimeout(() => setStatus(undefined), 8000);
+    const timer = setTimeout(() => setStatus(undefined), status.duration ?? 8000);
     return () => clearTimeout(timer);
   }, [status]);
   const [enriching, setEnriching] = useState<string>();
@@ -318,7 +319,7 @@ function App() {
       {tab === "プレイリスト" && <PlaylistsPanel playlists={data.playlists} smartPlaylists={data.smartPlaylistsV1} readErrors={data.playlistReadErrors} library={visibleLibrary} pending={pending > 0} send={send} />}
       {tab === "AI で作曲" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => openSettings("ai")} playlistAction={playlistAction} />}
       {tab === "好みマップ" && <TasteMap library={data.library} peers={peers} />}
-      {tab === "設定" && <SettingsForm selected={settingsTab} onSelect={openSettings} consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} />}
+      {tab === "設定" && <SettingsForm selected={settingsTab} onSelect={openSettings} consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} onAiSettingsSaved={onAiSettingsSaved} />}
     </main>
     <PlayerBar onSettings={() => openSettings("general")} onSimilar={setSimilar} onNowPlaying={() => openPage("再生中")} onState={setPlayerState} hidden={tab === "再生中"} />
     {similar && <SimilarTracks reference={similar} library={visibleLibrary} recommendations={data.recommendations}
@@ -338,7 +339,7 @@ function SettingsTabPanel({ id, selected, children }: { id: SettingsTab; selecte
   return <div id={`settings-panel-${id}`} class="settings-tabpanel" role="tabpanel" aria-labelledby={`settings-tab-${id}`} tabIndex={0} hidden={selected !== id}>{children}</div>;
 }
 
-function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, overlayFocus, aiStatus, connected, spotifyDisplayName, pending, send }: { selected: SettingsTab; onSelect: (tab: SettingsTab) => void; consent?: LocalData["consent"]; aiConsent?: LocalData["aiConsent"]; settings: Settings; did?: string; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; spotifyDisplayName?: string; pending: boolean; send: (message: Command, success?: string) => Promise<boolean> }) {
+function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, overlayFocus, aiStatus, connected, spotifyDisplayName, pending, send, onAiSettingsSaved }: { selected: SettingsTab; onSelect: (tab: SettingsTab) => void; consent?: LocalData["consent"]; aiConsent?: LocalData["aiConsent"]; settings: Settings; did?: string; overlayFocus?: OverlayFocus; aiStatus: LocalData["aiStatus"]; connected: boolean; spotifyDisplayName?: string; pending: boolean; send: (message: Command, success?: string) => Promise<boolean>; onAiSettingsSaved: () => void }) {
   const [draft, setDraft] = useState(settings);
   const [siteInput, setSiteInput] = useState("");
   const handledOverlayFocus = useRef<OverlayFocus>();
@@ -444,7 +445,7 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
       <LyricsSettings />
     </SettingsTabPanel>
     <SettingsTabPanel id="ai" selected={selected}>
-      <AiSettingsPanel consentPending={!consent} aiConsent={aiConsent} settings={settings.ai} localSettings={settings.aiLocal} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} />
+      <AiSettingsPanel consentPending={!consent} aiConsent={aiConsent} settings={settings.ai} localSettings={settings.aiLocal} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} onSaved={onAiSettingsSaved} />
     </SettingsTabPanel>
     <SettingsTabPanel id="backup" selected={selected}>
       {!consent && <p class="description" id="vault-access-help">バックアップと同期を使うには先に<a href="#settings/privacy">利用方法を選んでください</a>。</p>}
