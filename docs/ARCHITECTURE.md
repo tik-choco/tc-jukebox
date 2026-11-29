@@ -44,6 +44,20 @@ AI の送信直前には現在の同意と aiConsent.target を照合する。�
 - 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
 - `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ホーム・ライブラリ・おすすめ・フレンド・ミックス・プレイリスト・ピア・好みマップ・詳細設定を扱う。すでに開いているダッシュボードは再利用する。
 
+## テーマと外観
+
+文章と同意・OS の外観への追従は HIG、色の役割名は M3、浮いた操作の層は Liquid Glass に沿う。テーマはライトとダークの色トークン一式を持ち、明るさの選択とは独立する。`src/shared/theme-colors.ts` の `THEME_PRESETS` に ID、日本語・英語の表示名、カスタム作成用の元の色をまとめる。
+
+`src/shared/ui.css` の既定は低彩度の灰青アクセントと中立色の「標準」。面・文字・ロゴを落ち着いた色にし、アートワーク由来の環境光を無効にする。曲が変わるたびの色の変化を抑え、作業中の視覚的な負担を減らす。従来の色と発光は「ネオン」に保持し、「設定」→「外観」→「ネオン」で戻せる。
+
+CSS の `:root` と `:host` に `data-theme`、`data-appearance` を付けて色の変数を上書きする。カスタムは検査済みの元の色から生成した固定キーの CSS 変数を style 属性に設定する。ダッシュボード、ポップアップ、サイドパネルは `document.documentElement`、ミニプレーヤーは Shadow DOM のホストに共通の `installTheme` を適用する。`chrome.storage.onChanged` と `prefers-color-scheme` の変更に追従し、明るさを固定しているときは固定値を使う。CSS に標準の既定値を持ち、拡張機能の画面では描画前に検査済みのローカルキャッシュを同期的に適用し、その後 `chrome.storage.local` を確認する。ミニプレーヤーは初期設定を取得してから表示する。
+
+カスタムテーマはアクセントと面の色味の 2 色から両方の外観を生成する。面を白または暗い中立色へ混ぜ、文字・アクセント・境界の色を生成する。文字と操作部の派生色は黒または白へ明度を調整し、実際に出力する `#rrggbb` の相対輝度でコントラストを再検査する。文字は 4.5 対 1、非文字は 3 対 1 以上を保ち、変更が必要なときは編集画面で短く知らせる。アクセントがエラー色に近いときはエラー色相を離す。プレビューでライトとダークを確認でき、保存して適用するまでは編集中の色を他の画面へ送らない。
+
+`settings.theme`、`settings.appearance`、`settings.customThemes` を `chrome.storage.local` に保存する。カスタムは最大 8 件、名前は前後の空白を除いた 1〜40 文字、色は `#rrggbb` のみ。ID と名前も検査し、未知のキーを除去する。不正な設定は標準・システムに従うへ戻す。任意の CSS 文字列を受け付けず、生成した変数だけを設定する。編集画面は作成、名前の変更、複製、確認付きの削除を備える。
+
+保管庫の同期対象の設定は `vault-settings-fields.ts` の明示的なリストで決まる。テーマ、カスタムテーマ、明るさは端末ごとの表示環境と好みを保つため端末内に保存する。公開前の既存データでもテーマが未設定なら標準へ移行する。`prefers-contrast: more`、`forced-colors`、`prefers-reduced-transparency` の既存の配慮を全テーマで使い、コントラストのテストは全プリセットと極端な元の色から生成したカスタムをライト・ダークの両方で検査する。
+
 ## 定数 (src/core/constants.ts)
 
 | 名前 | 値 | 意味 |
@@ -182,7 +196,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 ### popup → background とキーボード操作
 
-- `action.default_popup` は `popup.html`。幅約 320px の Preact UI に現在の曲、再生操作、ダッシュボードとサイドパネルへの入口、クイック設定を置く。ポップアップを持つ action では `action.onClicked` が発火しないため、メニュー内の操作から遷移する。[Chrome の Action API](https://developer.chrome.com/docs/extensions/reference/api/action)
+- `action.default_popup` は `popup.html`。幅 384px を基本に表示領域へ収まる Preact UI に現在の曲、再生操作、ダッシュボードとサイドパネルへの入口、クイック設定を置く。ポップアップを持つ action では `action.onClicked` が発火しないため、メニュー内の操作から遷移する。[Chrome の Action API](https://developer.chrome.com/docs/extensions/reference/api/action)
 - ポップアップは `activeTab` 権限で `chrome.tabs.query({ active: true, currentWindow: true })` の URL を取得し、HTTP(S) のホスト名を表示する。取得できないページではタブ・サイトに対応する表示設定を無効化して理由を示す。権限はアイコンの操作による一時的なアクセスに使う。マニフェストの権限は `activeTab` を追加し、`tabs` を含めない。[Chrome の activeTab 権限](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)
 - `popup-state` は現在の再生・設定・対象タブの状態を取得し、`popup-overlay` はタブ・サイトの表示を変更する。サイト単位の変更では、ポップアップに表示したホスト名と現在のホスト名の一致を background が確認する。`player-command` は既存の再生コマンドを呼び出し、`play` はおすすめミックスを開始する。`open-dashboard` は既存の再利用処理を使う。background は拡張機能のポップアップからの要求を検証する。
 - 共有設定は dashboard と同じ `settings-update` で保存し、ストレージの変更通知で両方の画面に反映する。AI タグ付けのスイッチは `settings.aiTaggingEnabled` を使い、AI の接続設定を保持する。再生方法は `settings.playbackTarget` で選択する。サイドパネルはユーザーのクリックから `chrome.sidePanel.open` を呼ぶ。
