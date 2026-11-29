@@ -2,6 +2,7 @@ import { createVisualizerRouter } from "./visualizer";
 import { selectSharedEntries } from "./shared-selection";
 import { normalizeThemeSettings } from "../shared/theme-settings";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
+import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
 import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
 import { trackKeys } from "../core/recommender";
@@ -16,9 +17,9 @@ import type {
 } from "../shared/messages";
 import type { FriendOffscreenCommand, FriendReply } from "../shared/friends";
 import { MAX_FRIEND_NAME } from "../shared/friends";
-import { MISTL_BASE_URL, normalizeAiBaseUrl, parseAiSettings } from "../shared/ai-config";
-import type { AiEnrichment } from "../shared/ai-config";
-import { aiTarget, hasAiConsent } from "../shared/ai-consent";
+import { AI_TASKS, defaultAiSettings, MISTL_BASE_URL, normalizeAiBaseUrl, parseAiConfig, parseAiLocalSettings, parseAiSettings, resolveAiTarget } from "../shared/ai-config";
+import type { AiEnrichment, AiStatus, AiTarget, AiTaskId } from "../shared/ai-config";
+import { aiTarget, aiTargetRequiresApproval, hasAiConsent } from "../shared/ai-consent";
 import { listAiModels } from "../shared/ai-http";
 import { isYouTubeMusicMetadata } from "../shared/listening";
 import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry } from "../shared/metadata";
@@ -277,10 +278,17 @@ async function aiSongContext(request: AiSongContextRequest): Promise<AiSongConte
     return { ok: true, sharing: { enabled, ids } };
   }
   if (request.scope !== "ai") return { ok: false };
-  const { ai } = data.settings;
-  const httpAllowed = enabled && (ai.mode !== "http" || await requireAiHost(ai.baseUrl).then(() => true, () => false));
-  return { ok: true, ai: { settings: { ai: enabled && httpAllowed ? ai : { ...ai, apiKey: "" } },
-    consent: data.consent, aiConsent: data.aiConsent, httpAllowed } };
+  const task = request.task ?? "composition";
+  if (!AI_TASKS.some(item => item.id === task)) return { ok: false };
+  const approved = hasAiConsent(data, task) ? resolveAiTarget(data.settings, task) : undefined;
+  const httpAllowed = !!approved && (approved.mode !== "http" || await requireAiHost(approved.baseUrl).then(() => true, () => false));
+  if (data.settings.ai.updatedAt !== local.settings.ai.updatedAt || data.consent !== local.consent || data.aiConsent !== local.aiConsent) {
+    return { ok: false };
+  }
+  const ai = approved ?? defaultAiSettings;
+  return { ok: true, ai: { settings: { ai: httpAllowed ? ai : { ...ai, apiKey: "" } },
+    consent: data.consent, aiConsent: approved && data.aiConsent ? { at: data.aiConsent.at, target: aiTarget(approved) } : undefined,
+    httpAllowed, aiRevision: data.settings.ai.updatedAt } };
 }
 
 const panelReadyWaiters = new Set<() => void>();
@@ -329,7 +337,7 @@ const aiQueue = createAiQueue({
   metadataAllowed,
   apply: (entry, result) => applyMetadata(entry, {
     ...entry.track,
-    ...("tags" in result ? { tags: result.tags } : result.name),
+    ...("tags" in result ? { tags: result.tags } : "name" in result ? result.name : undefined),
   }, false, undefined, undefined, result),
 });
 const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
@@ -527,6 +535,20 @@ async function publishGlobalAiChanges(): Promise<void> {
   catch { await syncOffscreen(true); }
 }
 
+const aiTaskIds = AI_TASKS.map(({ id }) => id as AiTaskId);
+
+function approvedAiRooms(data: LocalData): string[] {
+  const ids = aiTaskIds.map(task => hasAiConsent(data, task) ? resolveAiTarget(data.settings, task)?.roomId : undefined);
+  return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
+function aiRoomStatus(roomIds: string[], previous?: AiStatus): AiStatus {
+  const rooms = Object.fromEntries(roomIds.map(id => [id, (previous?.rooms && Object.hasOwn(previous.rooms, id)
+    ? previous.rooms[id] : undefined) ?? { providers: [], roomStatus: "connecting" as const }]));
+  const first = rooms[roomIds[0]];
+  return { ...previous, rooms, providers: first?.providers ?? [], roomStatus: first?.roomStatus };
+}
+
 async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
   if (!local.consent) {
     if (await findOffscreen()) await chrome.offscreen.closeDocument();
@@ -547,9 +569,8 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
         friendState: { ...local.friendState, friends: local.friendState.friends.map(friend => ({ ...friend, online: false })) },
       });
       if (recommendationsEnabled()) await networkStatus("connecting", "offscreen-start");
-      if (local.settings.ai.mode === "room" && hasAiConsent(local)) await save({
-        aiStatus: { ...local.aiStatus, providers: [], roomStatus: "connecting" },
-      });
+      const rooms = approvedAiRooms(local);
+      if (rooms.length) await save({ aiStatus: aiRoomStatus(rooms) });
       await chrome.offscreen.createDocument({
         url: "offscreen.html", reasons: [chrome.offscreen.Reason.WEB_RTC],
         justification: "WebRTC でピアに接続し、共有と保管庫の同期を維持するため",
@@ -608,7 +629,7 @@ async function publish(force = false): Promise<void> {
     ...(share ? { globalAiSongs: Object.values(local.aiSongs?.items ?? {})
       .filter(song => !song.source && song.globalShare === true && song.bytes <= MAX_GLOBAL_AI_SONG_BYTES)
       .map(({ id, partId, title, mime, bytes, durationSec, globalShare }) => ({ id, partId, title, mime, bytes, durationSec, globalShare })) } : {}),
-    ...(local.settings.ai.mode === "room" && hasAiConsent(local) ? { aiRoomId: local.settings.ai.roomId } : {}),
+    aiRoomIds: approvedAiRooms(local),
     ...(networkDiagnostics.enabled ? { diagnosticsEnabled: true } : {}),
   };
   const serialized = JSON.stringify(message);
@@ -635,7 +656,7 @@ async function publishFriends(force = false): Promise<void> {
 }
 
 async function initialize(): Promise<void> {
-  local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true, migratePeers: true });
+  local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true, migratePeers: true, migrateAi: true });
   await diagnosticsReady;
   if (networkDiagnostics.enabled) {
     networkDiagnostics.record("status", "info", () => ({ event: "state", status: local.network, reason: "worker-start" }));
@@ -793,12 +814,10 @@ async function applyMetadata(
     metaCheckedAt: complete ? Date.now() : current.metaCheckedAt,
     youtubeLookup: youtubeLookup ?? current.youtubeLookup,
   };
-  if (ai && "checkedAt" in ai) {
-    updated.aiCheckedAt = ai.checkedAt;
-    if (current.aiTitleFallback && ai.nameProposal !== undefined) {
-      if (ai.nameProposal) updated.aiNameLookup = { ...ai.nameProposal, failures: 0, retryAt: 0 };
-      else updated.aiNameCheckedAt = ai.checkedAt;
-    }
+  if (ai && "checkedAt" in ai) updated.aiCheckedAt = ai.checkedAt;
+  if (ai && "nameProposal" in ai && ai.nameProposal !== undefined && current.aiTitleFallback) {
+    if (ai.nameProposal) updated.aiNameLookup = { ...ai.nameProposal, failures: 0, retryAt: 0 };
+    else updated.aiNameCheckedAt = "checkedAt" in ai ? ai.checkedAt : Date.now();
   }
   if (ai && "nameCheckedAt" in ai) {
     updated.aiNameCheckedAt = ai.nameCheckedAt;
@@ -997,12 +1016,16 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
     return;
   }
   if (event.type === "ai-providers") {
-    if (!hasAiConsent(local) || local.settings.ai.mode !== "room" || event.roomId !== local.settings.ai.roomId) return;
-    const previous = local.aiStatus;
+    const roomIds = approvedAiRooms(local);
+    if (!roomIds.includes(event.roomId)) return;
+    const status = local.aiStatus;
+    const previous = status?.rooms && Object.hasOwn(status.rooms, event.roomId) ? status.rooms[event.roomId] : undefined;
     const becameAvailable = event.roomStatus === "online" && event.providers.length &&
       (previous?.roomStatus !== "online" || !previous.providers.length);
     if (previous?.roomStatus === event.roomStatus && JSON.stringify(previous.providers) === JSON.stringify(event.providers)) return;
-    await save({ aiStatus: { ...previous, providers: event.providers, roomStatus: event.roomStatus } });
+    await save({ aiStatus: aiRoomStatus(roomIds, { ...status, providers: status?.providers ?? [], rooms: {
+      ...status?.rooms, [event.roomId]: { providers: event.providers, roomStatus: event.roomStatus },
+    } }) });
     if (becameAvailable) aiQueue.schedule();
     return;
   }
@@ -1439,7 +1462,62 @@ async function spotifyConnect(): Promise<void> {
   } finally { spotifyConnecting = false; }
 }
 
-async function updateSettings(patch: Partial<Settings>, confirmAi: boolean = false): Promise<void> {
+function assertAiRevision(revision: string | undefined): void {
+  if (revision !== local.settings.ai.updatedAt) throw new Error("AI の設定が変更されました。もう一度確認してください。");
+}
+
+function configuredAiTargets(settings: Settings): AiTarget[] {
+  return aiTaskIds.flatMap(task => {
+    const target = resolveAiTarget(settings, task);
+    return target ? [target] : [];
+  });
+}
+
+async function updateAiSettings(settings: Settings, request: Extract<DashboardRequest, { type: "settings-update" }>, updates: Partial<LocalData>): Promise<void> {
+  assertAiRevision(request.aiRevision);
+  const patch = request.settings;
+  if (patch.ai !== undefined) settings.ai = parseAiConfig(patch.ai);
+  if (patch.aiLocal !== undefined) settings.aiLocal = parseAiLocalSettings(patch.aiLocal);
+  const previous = local.settings;
+  const targets = configuredAiTargets(settings);
+  const approved = configuredAiTargets(previous).filter(target => hasAiConsent({
+    ...local, settings: { ai: target },
+  }));
+  const approvals = Array.isArray(request.aiApprovals) ? request.aiApprovals : [];
+  const newlyApproved = (target: AiTarget) => !approved.some(old => !aiTargetRequiresApproval(old, target));
+  const nextConfig = { ...settings.ai, updatedAt: previous.ai.updatedAt };
+  const localChanged = JSON.stringify(settings.aiLocal) !== JSON.stringify(previous.aiLocal);
+  const keyRemoval = !localChanged && nextConfig.providers.some(provider => !provider.apiKey
+    && previous.ai.providers.some(old => old.id === provider.id && !!old.apiKey))
+    && JSON.stringify({
+      ...nextConfig, providers: nextConfig.providers.map(provider => ({
+        ...provider, apiKey: provider.apiKey || previous.ai.providers.find(old => old.id === provider.id)?.apiKey || "",
+      })),
+    }) === JSON.stringify(previous.ai);
+  if (!keyRemoval && targets.some(target => !local.consent || newlyApproved(target) && !approvals.includes(aiTarget(target)))) {
+    throw new Error("AI への送信内容と接続先を確認してください。");
+  }
+  const origins = new Set(targets.filter(target => !keyRemoval && target.mode === "http" && newlyApproved(target)).map(target => target.baseUrl));
+  for (const provider of settings.ai.providers) {
+    const old = previous.ai.providers.find(item => item.id === provider.id);
+    if (provider.enabled !== false && normalizeAiBaseUrl(provider.baseUrl)
+      && (old?.baseUrl !== provider.baseUrl || old.enabled === false)) origins.add(provider.baseUrl);
+  }
+  for (const baseUrl of origins) await requireAiHost(baseUrl);
+  const targetKeys = [...new Set(targets.filter(target => !keyRemoval || !newlyApproved(target)).map(aiTarget))];
+  const consentChanged = !keyRemoval && targets.some(newlyApproved)
+    || JSON.stringify(targetKeys) !== JSON.stringify(local.aiConsent?.targets ?? (local.aiConsent ? [local.aiConsent.target] : []));
+  const changed = JSON.stringify(nextConfig) !== JSON.stringify(previous.ai) || localChanged;
+  if (!changed && !consentChanged) {
+    settings.ai = previous.ai;
+    settings.aiLocal = previous.aiLocal;
+    return;
+  }
+  settings.ai = { ...settings.ai, updatedAt: new Date(Math.max(Date.now(), (Date.parse(previous.ai.updatedAt) || 0) + 1)).toISOString() };
+  if (consentChanged) updates.aiConsent = targetKeys.length ? { at: Date.now(), target: targetKeys[0], targets: targetKeys } : undefined;
+}
+
+async function updateSettings(patch: Partial<Settings>, request?: Extract<DashboardRequest, { type: "settings-update" }>): Promise<void> {
   const settings = { ...local.settings };
   Object.assign(settings, normalizeThemeSettings({ ...settings,
     ...(Object.hasOwn(patch, "theme") ? { theme: patch.theme } : {}),
@@ -1453,17 +1531,7 @@ async function updateSettings(patch: Partial<Settings>, confirmAi: boolean = fal
   }
   if (patch.playbackTarget === "panel" || patch.playbackTarget === "tab") settings.playbackTarget = patch.playbackTarget;
   const updates: Partial<LocalData> = { settings };
-  if (patch.ai !== undefined) {
-    const ai = parseAiSettings(patch.ai);
-    const removingKey = settings.ai.apiKey && !ai.apiKey && JSON.stringify({ ...settings.ai, apiKey: "" }) === JSON.stringify(ai);
-    if (ai.mode !== "none" && !removingKey && !(local.consent && (confirmAi || hasAiConsent({ ...local, settings: { ai } })))) {
-      throw new Error("AI への送信内容と接続先を確認してください。");
-    }
-    if (ai.mode === "http" && !removingKey) await requireAiHost(ai.baseUrl);
-    if (JSON.stringify(ai) !== JSON.stringify(settings.ai)) settings.ai = ai;
-    if (ai.mode === "none") updates.aiConsent = undefined;
-    else if (confirmAi && local.consent) updates.aiConsent = { at: Date.now(), target: aiTarget(ai) };
-  }
+  if (request && (patch.ai !== undefined || patch.aiLocal !== undefined)) await updateAiSettings(settings, request, updates);
   if (settings.overlayEnabled !== local.settings.overlayEnabled) {
     const tokens = { ...local.overlayVisibilityTokens };
     delete tokens.all;
@@ -1474,9 +1542,11 @@ async function updateSettings(patch: Partial<Settings>, confirmAi: boolean = fal
   if (aiChanged) {
     aiQueue.cancel();
     aiSongs.stopActive();
-    const sameRoom = settings.ai.mode === "room" && local.settings.ai.mode === "room" && settings.ai.roomId === local.settings.ai.roomId;
-    updates.aiStatus = sameRoom ? { ...local.aiStatus, providers: local.aiStatus?.providers ?? [], running: false, error: undefined }
-      : { providers: [], ...(settings.ai.mode === "room" ? { roomStatus: "connecting" } : {}) };
+    aiDiscovery.abort();
+    aiDiscovery = new AbortController();
+    updates.aiStatus = aiRoomStatus(approvedAiRooms({ ...local, ...updates, settings }), local.aiStatus);
+    updates.aiStatus.running = false;
+    updates.aiStatus.error = undefined;
   }
   if (resolveSpotifyClientId(settings.spotifyClientId) !== resolveSpotifyClientId(local.settings.spotifyClientId)) {
     spotifyGeneration++;
@@ -1487,7 +1557,7 @@ async function updateSettings(patch: Partial<Settings>, confirmAi: boolean = fal
   if (taggingChanged && !settings.aiTaggingEnabled) aiQueue.stopTagging();
   await save(updates);
   if (aiChanged) await syncOffscreen();
-  if ((aiChanged || taggingChanged) && settings.aiTaggingEnabled && hasAiConsent(local)) aiQueue.schedule();
+  if (aiChanged || taggingChanged) aiQueue.schedule();
 }
 
 async function reconcileAllSites(): Promise<void> {
@@ -1746,7 +1816,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       break;
     }
     case "settings-update":
-      await updateSettings(message.settings, message.confirmAi === true);
+      await updateSettings(message.settings, message);
       break;
     case "consent-update":
       await updateConsent(message);
@@ -1759,7 +1829,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       break;
     }
     case "ai-tag-now":
-      if (!hasAiConsent(local)) throw new Error("設定で AI の接続先と送信内容を確認してください。");
+      if (!hasAiConsent(local, "tagging") && !hasAiConsent(local, "name")) throw new Error("設定で AI の接続先と送信内容を確認してください。");
       if (!local.settings.aiTaggingEnabled) throw new Error("設定で AI タグ付けを有効にしてください。");
       scheduleMetadataBatch(true);
       aiQueue.schedule();
@@ -1782,13 +1852,16 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
 async function dashboardAiModels(request: Extract<DashboardRequest, { type: "ai-probe-mistl" | "ai-models" }>): Promise<AiModelsResult> {
   const signal = await run(async () => {
     if (!local.consent || request.consent !== true) throw new Error("AI の接続先を確認してください。");
+    assertAiRevision(request.aiRevision);
     return aiDiscovery.signal;
   });
-  if (request.type === "ai-probe-mistl") return { ok: true, models: await listAiModels({ baseUrl: MISTL_BASE_URL }, fetch, signal) };
-  const baseUrl = normalizeAiBaseUrl(request.baseUrl);
+  const probe = request.type === "ai-probe-mistl";
+  const baseUrl = probe ? MISTL_BASE_URL : normalizeAiBaseUrl(request.baseUrl);
   if (!baseUrl) throw new Error("API の Base URL を確認してください。");
-  const { apiKey } = parseAiSettings({ mode: "none", apiKey: request.apiKey });
+  const { apiKey } = parseAiSettings({ mode: "none", apiKey: probe ? undefined : request.apiKey });
   await requireAiHost(baseUrl);
+  assertAiRevision(request.aiRevision);
+  signal.throwIfAborted();
   return { ok: true, models: await listAiModels({ baseUrl, apiKey }, fetch, signal) };
 }
 
@@ -1819,7 +1892,7 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
 async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Promise<PopupStateResult | void> {
   switch (message.type) {
     case "popup-state": {
-      const { overlayEnabled, overlayHiddenSites, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled, ai } = local.settings;
+      const { overlayEnabled, overlayHiddenSites, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled } = local.settings;
       return {
         ok: true,
         state: await playerView(),
@@ -1827,7 +1900,7 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin): Pro
           clientId: local.settings.spotifyClientId, error: spotifyError },
         tabHidden: isTabId(message.tabId) && overlayTabs.get(message.tabId).hidden,
         settings: { overlayEnabled, overlayHiddenSites, playbackTarget, autoImport, shareByDefault, aiTaggingEnabled,
-          consent: local.consent, aiConfigured: ai.mode !== "none" && hasAiConsent(local) },
+          consent: local.consent, aiConfigured: hasAiConsent(local, "tagging") || hasAiConsent(local, "name") },
       };
     }
     case "popup-overlay": {
@@ -2162,7 +2235,8 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   if (page !== dashboardUrl) return;
   const request = message as DashboardRequest;
   if (request.type === "ai-probe-mistl" || request.type === "ai-models") {
-    void dashboardAiModels(request).then(reply, () => reply({ ok: false, error: "AI のモデル一覧を取得できませんでした。" }));
+    void dashboardAiModels(request).then(reply, () => reply({ ok: false,
+      error: formatMistaiError(undefined, MESSAGES_JA, "AI のモデル一覧を取得できませんでした。") }));
     return true;
   }
   if (request.type === "mix-create" || request.type === "mix-remake" || request.type === "mix-rename" || request.type === "mix-delete") {

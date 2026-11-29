@@ -81,6 +81,19 @@ describe("AI Network consumer", () => {
     ai.disconnect();
   });
 
+  it("提供者が返したエラーの本文を表示しない", async () => {
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
+    const response = ai.request(messages);
+    const request = JSON.parse(node.sendMessage.mock.calls.at(-1)![1]);
+    const rejection = expect(response).rejects.toThrow("AI の提供者に接続できませんでした");
+    ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_error", id: request.id, message: "dummy-key dummy-private-prompt" }), room);
+    await rejection;
+    ai.disconnect();
+  });
+
   it("中断済みの要求を送らず、応答待ちの要求をタイムアウト前に終了する", async () => {
     vi.useFakeTimers();
     const { node, rooms } = fakeNode();
@@ -344,6 +357,48 @@ describe("AI Network consumer", () => {
 });
 
 describe("既存ルームとの配送分離", () => {
+  it("タスクごとの AI ルームへ配送し、解除したルームの要求と購読を停止する", async () => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = fakeNode();
+    const notify = vi.fn();
+    const host = new OffscreenHost(node, notify, rooms);
+    const otherRoom = "dummy-second-ai-room";
+    const publication: PublishMessage = { target: "offscreen", type: "publish", nodeId: "dummy-local", global: "off",
+      rev: 1, tracks: [], profile: { vector: [], position: [0, 0, 0] }, aiRoomIds: [room, otherRoom, room] };
+    host.publish(publication);
+    await host.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(node.joinRoomAsync.mock.calls.map(([id]) => id)).toEqual([room, otherRoom]);
+    emit(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello", models: ["dummy-model"] }), room);
+    emit(EVENT_RAW, "dummy-second-peer", wire({ type: "provider_hello", models: ["dummy-model"] }), otherRoom);
+    const first = host.requestAi(room, messages, "dummy-model", undefined, "high");
+    const firstCall = node.sendMessage.mock.calls.at(-1)!;
+    const firstRequest = JSON.parse(firstCall[1]);
+    expect(firstCall[0]).toBe("dummy-peer");
+    expect(firstCall[3]).toBe(room);
+    expect(firstRequest.reasoning_effort).toBe("high");
+    const second = host.requestAi(otherRoom, messages, "dummy-model");
+    const secondCall = node.sendMessage.mock.calls.at(-1)!;
+    const secondRequest = JSON.parse(secondCall[1]);
+    expect(secondCall[0]).toBe("dummy-second-peer");
+    expect(secondCall[3]).toBe(otherRoom);
+    // A matching ID received in another room cannot satisfy the first consumer.
+    emit(EVENT_RAW, "dummy-peer", wire({ type: "llm_response_done", id: firstRequest.id, content: "wrong room" }), otherRoom);
+    emit(EVENT_RAW, "dummy-peer", wire({ type: "llm_response_done", id: firstRequest.id, content: "first" }), room);
+    await expect(first).resolves.toBe("first");
+    const rejection = expect(second).rejects.toThrow();
+    host.publish({ ...publication, aiRoomIds: [room] });
+    await rejection;
+    expect(node.leaveRoom).toHaveBeenCalledWith(otherRoom);
+    await expect(host.requestAi(otherRoom, messages)).rejects.toThrow();
+    notify.mockClear();
+    emit(EVENT_RAW, "dummy-second-peer", wire({ type: "llm_response_done", id: secondRequest.id, content: "late" }), otherRoom);
+    expect(notify).not.toHaveBeenCalled();
+    host.stop();
+    expect(node.leaveRoom).toHaveBeenCalledWith(room);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("AI と jukebox の peer/raw/AOI イベントを各ルームに隔離する", async () => {
     vi.useFakeTimers();
     const { node, rooms, emit } = fakeNode();

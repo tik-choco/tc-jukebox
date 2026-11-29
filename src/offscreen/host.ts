@@ -51,8 +51,8 @@ const statusReasons = { offline: "global-left", connecting: "global-joining", on
 export class OffscreenHost {
   readonly globalAi: GlobalAiSongs;
   private readonly protocol: ProtocolHost;
-  private readonly ai: AiNetwork;
-  private aiRoomId = "";
+  private readonly ai = new Map<string, AiNetwork>();
+  private aiRoomIds: string[] = [];
   private joined = false;
   private stopped = false;
   private joining = false;
@@ -80,9 +80,6 @@ export class OffscreenHost {
         networkDiagnostics.record("p2p", "warn", () => ({ event: "send-failed", room: "GLOBAL", error }));
       }
     }, globalAiOptions ?? { read: async () => undefined, onCatalog: () => {} });
-    this.ai = new AiNetwork(node, (roomId, providers, roomStatus) => {
-      notify({ target: "background", type: "ai-providers", roomId, providers, roomStatus });
-    }, rooms);
     this.protocol = new ProtocolHost({
       sendMessage: (to, payload) => {
         if (this.joined) node.sendMessage(to, payload, DELIVERY_RELIABLE, JUKEBOX_ROOM_ID);
@@ -109,8 +106,8 @@ export class OffscreenHost {
     this.global = message.global ?? "off";
     this.globalAi.publish(this.global, message.globalAiSongs ?? []);
     this.protocol.publish(message);
-    this.aiRoomId = message.aiRoomId ?? "";
-    if (this.initialized) this.ai.setRoom(this.aiRoomId);
+    this.aiRoomIds = [...new Set(message.aiRoomIds ?? (message.aiRoomId ? [message.aiRoomId] : []))];
+    if (this.initialized) this.reconcileAiRooms();
     if (this.global === "off") {
       this.joined = false;
       this.globalAi.stopSession();
@@ -124,9 +121,27 @@ export class OffscreenHost {
     } else if (previous === "off" && this.started) void this.join();
   }
 
-  requestAi(roomId: string, messages: AiMessage[], model?: string, signal?: AbortSignal): Promise<string> {
-    if (roomId !== this.ai.roomId) return Promise.reject(new Error("AI ルームに接続されていません"));
-    return this.ai.request(messages, model, signal);
+  requestAi(roomId: string, messages: AiMessage[], model?: string, signal?: AbortSignal, reasoningEffort?: string): Promise<string> {
+    const consumer = this.ai.get(roomId);
+    if (!consumer) return Promise.reject(new Error("AI ルームに接続されていません"));
+    return consumer.request(messages, model, signal, reasoningEffort);
+  }
+
+  private reconcileAiRooms(): void {
+    const rooms = new Set(this.aiRoomIds.filter(room => room && room.length <= 128 && room !== JUKEBOX_ROOM_ID));
+    for (const [room, consumer] of this.ai) {
+      if (rooms.has(room)) continue;
+      this.ai.delete(room);
+      consumer.disconnect();
+    }
+    for (const room of rooms) {
+      if (this.ai.has(room)) continue;
+      const consumer = new AiNetwork(this.node, (roomId, providers, roomStatus) => {
+        this.notify({ target: "background", type: "ai-providers", roomId, providers, roomStatus });
+      }, this.rooms);
+      this.ai.set(room, consumer);
+      void consumer.setRoom(room);
+    }
   }
 
   stop(): void {
@@ -134,7 +149,8 @@ export class OffscreenHost {
     this.joined = false;
     this.globalAi.stopSession();
     this.protocol.disconnect();
-    this.ai.disconnect();
+    for (const consumer of this.ai.values()) consumer.disconnect();
+    this.ai.clear();
     clearTimeout(this.retry);
     clearInterval(this.announce);
     this.releaseRoom();
@@ -162,7 +178,7 @@ export class OffscreenHost {
         if (generation !== this.joinGeneration) return;
         this.initialized = true;
         networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-ready", room: "GLOBAL" }));
-        if (!this.stopped) this.ai.setRoom(this.aiRoomId);
+        if (!this.stopped) this.reconcileAiRooms();
       }
       if (generation !== this.joinGeneration) return;
       if (this.global === "off") return;

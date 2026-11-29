@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MAX_STORED_PEERS, PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
+import { createProvider, patchProvider, setDefaultModel } from "@tik-choco/mistai/llm-config";
 import { cosine, distance3, tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
 import type { LibraryEntry, Track } from "../src/core/types";
-import { defaultAiSettings } from "../src/shared/ai-config";
+import { defaultAiSettings, migrateAiSettings, resolveAiTarget } from "../src/shared/ai-config";
 import { aiTarget } from "../src/shared/ai-consent";
 import { aiSongTrack } from "../src/shared/ai-songs";
 import type { AiSong } from "../src/shared/ai-songs";
@@ -503,8 +504,8 @@ it.each(["API rejection", "no ready message"])("plays in a YouTube tab after %s"
   expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: false, pinned: true, windowId: 7 });
 });
 
-const aiHttpSettings = { ...defaultSettings, ai: { ...defaultAiSettings, mode: "http" as const,
-  baseUrl: "https://ai.example.invalid/v1", model: "dummy-model" } };
+const aiHttpSettings = { ...defaultSettings, ai: migrateAiSettings({ ...defaultAiSettings, mode: "http",
+  baseUrl: "https://ai.example.invalid/v1", model: "dummy-model" }) };
 
 function aiCompletion(content: string): Response {
   return Response.json({ choices: [{ message: { content } }] });
@@ -782,7 +783,7 @@ it("waits for the tagging request and shares its hourly rate limit", async () =>
 it("uses the AI room for mixes and cannot restore a mix deleted during an AI remake", async () => {
   const { friendState, members } = mixFixture();
   const { chrome, data, dashboard } = await startBackground({ friendState,
-    settings: { ...defaultSettings, ai: { ...defaultAiSettings, mode: "room", roomId: "dummy-room" } },
+    settings: { ...defaultSettings, ai: migrateAiSettings({ ...defaultAiSettings, mode: "room", roomId: "dummy-room" }) },
     aiStatus: { roomStatus: "online", providers: [{ peerId: "dummy-peer", models: ["dummy-model"] }] },
   });
   const remake = deferred<{ ok: true; content: string }>();
@@ -2234,7 +2235,7 @@ it("leaves a private AI song out of GLOBAL tracks and taste profile and the ordi
 
 it("composes through the dashboard and serves AI song context exclusively to the offscreen document", async () => {
   const ai = { ...defaultAiSettings, mode: "http" as const, baseUrl: "http://localhost:6478/v1", model: "dummy-music" };
-  const { chrome } = await startBackground({ settings: { ...defaultSettings, ai } });
+  const { chrome } = await startBackground({ settings: { ...defaultSettings, ai: migrateAiSettings(ai) } });
   const hash = "0".repeat(64);
   const song: AiSong = { id: `ai:${hash}`, partId: `f:${hash}`, title: "試験曲", prompt: "試験の音楽",
     model: ai.model, bytes: 12, mime: "audio/wav", createdAt: 1, updatedAt: 1, visibility: "private" };
@@ -2490,21 +2491,51 @@ it("keeps an undecided install silent and creates persistent offscreen after con
 
 it("requires a new confirmation when the AI destination changes", async () => {
   const { dashboard, data } = await startBackground({ settings: aiHttpSettings });
-  const ai = { ...aiHttpSettings.ai, model: "other-fixture-model" };
-  expect(await dashboard({ type: "settings-update", settings: { ai } })).toMatchObject({ ok: false });
-  expect(data.settings?.ai.model).toBe(aiHttpSettings.ai.model);
-  expect(await dashboard({ type: "settings-update", settings: { ai }, confirmAi: true })).toEqual({ ok: true });
+  const ai = structuredClone(aiHttpSettings.ai);
+  setDefaultModel(ai, { providerId: ai.defaultModel!.providerId, model: "other-fixture-model" });
+  const request = { type: "settings-update" as const, settings: { ai }, aiRevision: data.settings!.ai.updatedAt };
+  expect(await dashboard(request)).toMatchObject({ ok: false });
+  expect(data.settings?.ai.defaultModel).toEqual(aiHttpSettings.ai.defaultModel);
+  expect(await dashboard({ ...request, aiApprovals: [aiTarget(ai)] })).toEqual({ ok: true });
   expect(data.aiConsent).toMatchObject({ at: expect.any(Number), target: aiTarget(ai) });
+  expect(await dashboard({ ...request, aiApprovals: [aiTarget(ai)] })).toMatchObject({ ok: false, error: expect.stringContaining("変更") });
 });
 
 it("removes a locally saved API key before onboarding without enabling AI", async () => {
-  const settings = { ...aiHttpSettings, ai: { ...aiHttpSettings.ai, apiKey: "fixture" } };
+  const settings = structuredClone(aiHttpSettings);
+  patchProvider(settings.ai, settings.ai.defaultModel!.providerId, { apiKey: "dummy-key" });
   const { chrome, dashboard, data } = await startBackground({ settings, consent: undefined, aiConsent: undefined });
-  const ai = { ...settings.ai, apiKey: "" };
-  expect(await dashboard({ type: "settings-update", settings: { ai } })).toEqual({ ok: true });
-  expect(data.settings?.ai.apiKey).toBe("");
+  const ai = structuredClone(settings.ai);
+  patchProvider(ai, ai.defaultModel!.providerId, { apiKey: "" });
+  expect(await dashboard({ type: "settings-update", settings: { ai }, aiRevision: data.settings!.ai.updatedAt })).toEqual({ ok: true });
+  expect(resolveAiTarget(data.settings!)?.apiKey).toBe("");
   expect(data.aiConsent).toBeUndefined();
   expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
+});
+
+it("checks host permission for a new task destination and gives offscreen only that task's approved settings", async () => {
+  const { chrome, dashboard, data } = await startBackground({ settings: aiHttpSettings });
+  const ai = structuredClone(data.settings!.ai);
+  const providerId = createProvider(ai, "試験の作曲接続");
+  patchProvider(ai, providerId, { baseUrl: "https://music.example.invalid/v1", apiKey: "dummy-composition-key" });
+  const aiLocal = { ...data.settings!.aiLocal, tasks: {
+    composition: { ref: { providerId, model: "dummy-music" }, reasoningEffort: "none" as const },
+  } };
+  const target = resolveAiTarget({ ai, aiLocal }, "composition")!;
+  const request = { type: "settings-update" as const, settings: { ai, aiLocal }, aiApprovals: [aiTarget(target)], aiRevision: ai.updatedAt };
+  chrome.permissions.contains.mockResolvedValueOnce(false);
+  expect(await dashboard(request)).toMatchObject({ ok: false });
+  expect(data.settings?.aiLocal.tasks).toEqual({});
+  expect(await dashboard(request)).toEqual({ ok: true });
+  const read: AiSongContextRequest = { target: "background", type: "ai-song-context", scope: "ai", task: "composition" };
+  const fromOffscreen = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  const reply = await new Promise(resolve => chrome.runtime.onMessage.emit(read, fromOffscreen, resolve));
+  expect(reply).toMatchObject({ ok: true, ai: { settings: { ai: target }, httpAllowed: true } });
+  expect(JSON.stringify(reply)).not.toContain("試験の作曲接続");
+  const revoked = chrome.permissions.contains.mockResolvedValueOnce(false);
+  const denied = await new Promise(resolve => chrome.runtime.onMessage.emit(read, fromOffscreen, resolve));
+  expect(revoked).toHaveBeenCalledWith({ origins: ["https://music.example.invalid/*"] });
+  expect(denied).toMatchObject({ ok: true, ai: { settings: { ai: { apiKey: "" } }, httpAllowed: false } });
 });
 
 it("opens onboarding on update when the stored disclosure version is obsolete", async () => {

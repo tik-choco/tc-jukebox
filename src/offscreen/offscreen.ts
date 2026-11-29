@@ -13,6 +13,7 @@ import { OffscreenHost, deadline, retryDelay, sharedRooms } from "./host";
 import { resolveRelays } from "./relays";
 import { createVaultRuntime } from "./vault-runtime";
 import { hasAiConsent } from "../shared/ai-consent";
+import { resolveAiTarget } from "../shared/ai-config";
 import { readAiSongAiContext, readAiSongSharingContext } from "./ai-song-context";
 import { createPrivateStorage } from "./private-storage";
 import { createLocalAudio } from "./local-audio";
@@ -332,13 +333,16 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
     }
     const controller = new AbortController();
     aiRequests.set(message.requestId, controller);
-    void readAiSongAiContext().then(data => {
+    const task = message.task ?? "tagging";
+    void readAiSongAiContext(task).then(data => {
       controller.signal.throwIfAborted();
-      if (closing || !host || !hasAiConsent(data) || data.settings.ai.mode !== "room"
-        || data.settings.ai.roomId !== message.roomId || data.settings.ai.model !== (message.model ?? "")) {
+      const target = resolveAiTarget(data.settings, task);
+      if (closing || !host || !hasAiConsent(data, task) || target?.mode !== "room"
+        || target.roomId !== message.roomId || target.model !== (message.model ?? "")
+        || (target.reasoningEffort ?? "none") !== (message.reasoningEffort ?? "none")) {
         throw new Error("AI への送信に同意してください");
       }
-      return host.requestAi(message.roomId, message.messages, message.model, controller.signal);
+      return host.requestAi(message.roomId, message.messages, message.model, controller.signal, message.reasoningEffort);
     }).finally(() => {
       aiRequests.delete(message.requestId);
     }).then(
