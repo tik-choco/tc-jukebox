@@ -85,9 +85,9 @@ export type PanelOutbound =
 export type OverlayInbound =
   | { type: "cmd"; cmd: PlayerCommand; value?: number }
   | { type: "open-dashboard"; welcome?: boolean }
-  | { type: "add-current" }
-  | { type: "add-page"; liked?: boolean }
-  | { type: "add-page-url" }
+  | { type: "add-current"; requestId?: number }
+  | { type: "add-page"; liked?: boolean; requestId?: number }
+  | { type: "add-page-url"; requestId?: number }
   | OverlayVisibilityRequest
   | { type: "overlay-ui"; overlayUi: OverlayUi; requestId: number };
 
@@ -104,6 +104,7 @@ export interface OverlayPage {
 
 export interface OverlayState {
   type: "state";
+  addedToLibrary?: boolean;
   state: PlayerView;
   siteHidden: boolean;
   tabHidden?: boolean;
@@ -140,7 +141,7 @@ export type OverlayVisibilityResult = {
 
 export type OverlayOutbound = OverlayState | OverlayVisibilityResult
   | { type: "overlay-ui-saved"; requestId: number }
-  | ({ type: "overlay-result" } & DashboardResult);
+  | ({ type: "overlay-result"; requestId?: number } & DashboardResult);
 
 export interface VideoMetadata {
   title: string;
@@ -239,6 +240,7 @@ export type FriendOffscreenRequest = { target: "offscreen"; nodeId: string } & (
 export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "net-status"; status: NetworkStatus; reason?: OffscreenNetworkReason }
   | { type: "peer-hello"; id: string; profile: TasteProfile; rev: number; count: number }
+  | { type: "peer-version"; id: string; version: number }
   | { type: "peer-list"; id: string; rev: number; tracks: SharedTrack[] }
   | { type: "peer-aoi"; id: string; nearby: boolean }
   | { type: "peer-left"; id: string }

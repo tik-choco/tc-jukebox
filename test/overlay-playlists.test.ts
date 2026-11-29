@@ -79,6 +79,8 @@ it("adds provider page songs while previewing and while another song plays", asy
   root.querySelector<HTMLInputElement>('.playlist-picker input[type="checkbox"]')!.click();
   await flush();
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "playlist-add-page", id: "dummy-list", trackId: page.trackId });
+  expect(root.querySelector('.playlist-picker [role="status"]')?.textContent).toBe("選ぶに追加しました");
+  expect(root.querySelector('.completion-snackbar[role="status"]')?.textContent).toBe("選ぶに追加しました");
 });
 
 it("offers the Spotify track URL before the page reports media playback", async () => {

@@ -684,9 +684,9 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node<HTMLElement>(".page-row").hidden).toBe(true);
     expect(node(".heart").textContent).toBe("♡ いいね");
     node<HTMLButtonElement>(".page-add").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page" });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page" }));
     node<HTMLButtonElement>(".heart").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page", liked: true });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: true }));
   });
 
   it("TC再生中は曲表示を保ち、ヘッダー下のページ行から操作する", async () => {
@@ -697,9 +697,9 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".page-row span").textContent).toBe("Spotify で再生中: ページの曲 — ページの歌手");
     expect(node<HTMLElement>(".controls").hidden).toBe(false);
     node<HTMLButtonElement>(".page-row button").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page" });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page" }));
     node<HTMLButtonElement>(".page-row button:last-child").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page", liked: true });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: true }));
     node<HTMLButtonElement>(".heart").click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "like", value: undefined });
     update({ current, playing: false }, { ...page, playing: false });
@@ -717,15 +717,15 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await mount();
     update({}, { ...page, inLibrary: true, liked: true });
     expect(node<HTMLButtonElement>(".page-add").disabled).toBe(true);
-    expect(node(".page-add").textContent).toBe("追加済み");
+    expect(node(".page-add").textContent).toBe("✓ 追加済み");
     expect(node(".heart").getAttribute("aria-pressed")).toBe("true");
     node<HTMLButtonElement>(".heart").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page", liked: false });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: false }));
     update({ current, playing: true }, { ...page, inLibrary: true, liked: true });
     expect(node<HTMLButtonElement>(".page-row button").disabled).toBe(true);
     expect(node(".page-row button:last-child").getAttribute("aria-pressed")).toBe("true");
     node<HTMLButtonElement>(".page-row button:last-child").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page", liked: false });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: false }));
     receive({ type: "overlay-result", ok: true });
     expect(node('.completion-snackbar[role="status"]').textContent).toBe("ライブラリを更新しました");
   });
@@ -758,7 +758,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(add.hidden).toBe(false);
     expect(add.textContent).toBe(`＋ ${label}を追加`);
     add.click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page-url" });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page-url" }));
     receive({ type: "overlay-result", ok: false, error: "取得失敗" });
     expect(node('[role="status"]').textContent).toBe("取得失敗");
   });
@@ -781,13 +781,86 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(add.hidden).toBe(true);
   });
 
+  it.each(["album", "playlist"])("Spotify %sの一括追加は検出中の曲に置き換えない", async kind => {
+    await mount(`https://open.spotify.com/${kind}/${spotifyId}`);
+    update({}, { ...page, inLibrary: true });
+    const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
+    expect(add.disabled).toBe(false);
+    add.click();
+    expect(postMessage.mock.lastCall![0]).toMatchObject({ type: "add-page-url" });
+  });
+
+  it("URLの曲の追加成功を保持し、次の曲では登録状態を反映する", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    update({ current }, null);
+    const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
+    add.click();
+    const requestId = postMessage.mock.lastCall![0].requestId;
+    receive({ type: "overlay-result", requestId, ok: true });
+    expect(add.textContent).toBe("✓ 追加済み");
+    expect(add.disabled).toBe(true);
+    update({ current, position: 10 }, null);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(add.textContent).toBe("✓ 追加済み");
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(add.textContent).toBe("＋ この曲を追加");
+    update({ current }, null, { addedToLibrary: true });
+    expect(add.textContent).toBe("✓ 追加済み");
+  });
+
+  it("追加失敗をボタンの隣に表示して再試行でき、古い応答を次の曲に適用しない", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    update({ current }, null);
+    const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
+    add.click();
+    const requestId = postMessage.mock.lastCall![0].requestId;
+    receive({ type: "overlay-result", requestId, ok: false, error: "内部の失敗" });
+    expect(add.nextElementSibling?.textContent).toBe("追加できませんでした");
+    expect(add.disabled).toBe(false);
+    add.click();
+    const retryId = postMessage.mock.lastCall![0].requestId;
+    expect(retryId).not.toBe(requestId);
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    receive({ type: "overlay-result", requestId: retryId, ok: true });
+    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(add.nextElementSibling?.textContent).toBe("");
+  });
+
+  it("検出したページ曲の追加結果を保ち、同じURLのミックス曲変更でリセットする", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    update({ current, playing: true }, { ...page, trackId: "yt:dummyVid001" });
+    const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
+    add.click();
+    expect(postMessage.mock.lastCall![0]).toMatchObject({ type: "add-page" });
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
+    expect(add.textContent).toBe("✓ 追加済み");
+    expect(node(".page-row button").textContent).toBe("✓ 追加済み");
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(add.textContent).toBe("✓ 追加済み");
+    update({ current, playing: true }, { ...page, trackId: "yt:dummyVid002", inLibrary: false }, { addedToLibrary: true });
+    expect(add.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(add.disabled).toBe(false);
+    node<HTMLButtonElement>(".page-row button").click();
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: false, error: "失敗" });
+    expect(node(".page-row").nextElementSibling?.textContent).toBe("追加できませんでした");
+    update({ current, playing: true }, { ...page, trackId: "yt:dummyVid003", inLibrary: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(add.textContent).toBe("✓ 追加済み");
+    expect(node(".page-row").nextElementSibling?.textContent).toBe("");
+  });
+
   it("YouTube視聴ページの追加と最小化を維持し、再生タブではページ操作を隠す", async () => {
     await mount("https://www.youtube.com/watch?v=dummyVid001");
     update({ current }, null);
     const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
     expect(add.hidden).toBe(false);
     add.click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-current" });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-current" }));
     node<HTMLButtonElement>(".header button").click();
     expect(node(".player").classList.contains("minimized")).toBe(true);
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "overlay-ui", overlayUi: expect.objectContaining({ minimized: true }) }));
@@ -916,7 +989,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     update({ current, playing: true });
     await vi.advanceTimersByTimeAsync(500);
     node<HTMLButtonElement>(".page-row:not(.row-old) button").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "add-page" });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page" }));
   });
 
   it.each([

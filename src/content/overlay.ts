@@ -181,6 +181,12 @@ let detachPort: (() => void) | undefined;
 let state: PlayerView | undefined;
 let page: OverlayState["page"];
 let latestPage: OverlayState["page"];
+let libraryUrlKey = "";
+let urlInLibrary = false;
+let addedKey = "";
+let addRequestId = 0;
+let pendingAdd: { requestId: number; key: string; page: boolean } | undefined;
+let addContext = "";
 let pageInitialized = false;
 let pagePaused = false;
 let pageUpdateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -304,10 +310,10 @@ const pageSummary = element("span");
 const rowAdd = button("＋ 追加", () => addPage());
 const rowHeart = button("♡ いいね", () => { animateHeart(rowHeart); addPage(!page?.liked); });
 pageRow.append(pageSummary, rowAdd, rowHeart);
-const pageAdd = button("＋ 追加", () => addPage(), undefined, "add page-add");
-const playlistPickerOptions = { notify: showResult, animate: (node: HTMLElement) => animateElement(node,
+const pageAdd = button("＋ この曲を追加", () => addPage(), undefined, "add page-add");
+const playlistPickerOptions = { notify: showResult, nameInAddResult: true, animate: (node: HTMLElement) => animateElement(node,
   [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]) };
-const playlistAdd = button("＋ プレイリストに追加", () => {
+const playlistAdd = button("＋ この曲をプレイリストに追加", () => {
   if (preview && pageKey(page) !== pageKey(latestPage)) return;
   const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId }
     : state?.current ? [state.current.track] : undefined;
@@ -374,8 +380,8 @@ const completion = createSnackbar();
 result.hidden = true;
 result.setAttribute("role", "status");
 const add = button("＋ この曲を追加", () => {
-  showResult("追加しています…");
-  send({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" });
+  if (usesPageAdd() && latestPage) { addPage(); return; }
+  requestAdd({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" }, urlAddKey(), false);
 }, undefined, "add");
 const consentNotice = element("p", "consent-notice", "ネットワーク機能を使う前に設定してください。");
 const welcome = button("はじめに", () => send({ type: "open-dashboard", welcome: true }));
@@ -698,12 +704,40 @@ function isWatchPage(): boolean {
 
 function addPage(liked?: boolean): void {
   if (pageKey(page) !== pageKey(latestPage)) return;
-  showResult("更新しています…");
-  send(liked === undefined ? { type: "add-page" } : { type: "add-page", liked });
+  requestAdd(liked === undefined ? { type: "add-page" } : { type: "add-page", liked }, pageKey(page), true);
+}
+
+function urlAddKey(): string {
+  return playlistPageTrackId(location.href) ?? location.href;
+}
+
+function usesPageAdd(): boolean {
+  const spotify = parseSpotifyUrl(location.href);
+  return spotify?.type !== "album" && spotify?.type !== "playlist";
+}
+
+function requestAdd(message: Extract<OverlayInbound, { type: "add-current" | "add-page" | "add-page-url" }>, key: string, page: boolean): void {
+  const requestId = ++addRequestId;
+  pendingAdd = { requestId, key, page };
+  (page ? preview ? pageAdd : pageRow : add).after(result);
+  showResult("追加しています…");
+  if (!send({ ...message, requestId })) {
+    pendingAdd = undefined;
+    showResult("追加できませんでした");
+  }
 }
 
 function render(): void {
   if (stopped) return;
+  const context = usesPageAdd() && page ? `page:${pageKey(page)}` : `url:${urlAddKey()}`;
+  if (addContext !== context) {
+    addContext = context;
+    addedKey = "";
+    result.textContent = "";
+    result.hidden = true;
+    completion.dismiss();
+    deferredResult = undefined;
+  }
   volumeControl.update(state?.volume, state?.muted);
   pillVolume.update(state?.volume, state?.muted);
   if (!state) return;
@@ -753,8 +787,11 @@ function render(): void {
   playlistAdd.hidden = !!globalPreview || (preview ? !visiblePage?.trackId : !current);
   pagePlaylistAdd.hidden = !visiblePage?.trackId || preview;
   for (const addButton of [pageAdd, rowAdd]) {
-    addButton.textContent = visiblePage?.inLibrary ? "追加済み" : "＋ 追加";
-    addButton.disabled = !!visiblePage?.inLibrary;
+    const added = !!visiblePage?.inLibrary || !!visiblePage && addedKey === pageKey(visiblePage);
+    addButton.textContent = added ? "✓ 追加済み" : addButton === pageAdd ? "＋ この曲を追加" : "＋ 追加";
+    addButton.title = addButton.textContent;
+    addButton.setAttribute("aria-label", addButton.textContent);
+    addButton.disabled = added;
   }
   rowHeart.textContent = visiblePage?.liked ? "♥ いいね" : "♡ いいね";
   rowHeart.setAttribute("aria-pressed", String(!!visiblePage?.liked));
@@ -828,9 +865,13 @@ function render(): void {
   const urlTrackId = playlistPageTrackId(location.href);
   urlPlaylistAdd.hidden = isPlayerTab || !urlTrackId || visiblePage?.trackId === urlTrackId;
   add.hidden = isPlayerTab || (!isWatchPage() && !spotify);
-  const addLabel = spotify?.type === "album" ? "＋ このアルバムを追加"
+  const added = usesPageAdd() && visiblePage ? !!visiblePage.inLibrary || addedKey === pageKey(visiblePage)
+    : addedKey === urlAddKey() || libraryUrlKey === urlAddKey() && urlInLibrary;
+  add.disabled = usesPageAdd() && !!latestPage && pageKey(page) !== pageKey(latestPage);
+  const addLabel = added ? "✓ 追加済み" : spotify?.type === "album" ? "＋ このアルバムを追加"
     : spotify?.type === "playlist" ? "＋ このプレイリストを追加" : "＋ この曲を追加";
   add.textContent = addLabel;
+  add.disabled ||= added;
   add.title = addLabel;
   add.setAttribute("aria-label", addLabel);
   player.classList.toggle("minimized", ui?.minimized || false);
@@ -1071,11 +1112,23 @@ function receive(message: OverlayOutbound): void {
     return;
   }
   if (message.type === "overlay-result") {
+    if (message.requestId !== undefined) {
+      if (message.requestId !== pendingAdd?.requestId) return;
+      const pending = pendingAdd;
+      pendingAdd = undefined;
+      if (pending.key !== (pending.page ? pageKey(latestPage) : urlAddKey())) return;
+      if (message.ok) addedKey = pending.key;
+      render();
+      showResult(message.ok ? "ライブラリを更新しました" : "追加できませんでした", message.ok);
+      return;
+    }
     showResult(message.ok ? "ライブラリを更新しました" : message.error, message.ok);
     return;
   }
   if (message.type !== "state" || !message.state) return;
   state = message.state;
+  libraryUrlKey = urlAddKey();
+  urlInLibrary = message.addedToLibrary === true;
   playbackModes.update(state);
   siteHidden = message.siteHidden || false;
   tabHidden = message.tabHidden || false;

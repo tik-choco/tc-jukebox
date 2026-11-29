@@ -1,23 +1,24 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { until } from "./ui-cdp.mjs";
 
 // Run the actual bundled content script against local fixtures, with a local-only
 // runtime stand-in. The production shadow root remains closed.
-export async function captureOverlayFixtures({ call, run, capture, screenSize, extension, scheme }) {
+export async function captureOverlayFixtures({ call, run, capture, screenSize, extension, scheme, addResultsOnly = false }) {
   const bundle = await readFile(join(extension, "overlay.js"), "utf8");
-  for (const background of ["bright", "dark", "colorful"]) {
+  for (const background of addResultsOnly ? ["bright"] : ["bright", "dark", "colorful"]) {
     const { targetId } = await call("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
     await call("Page.enable", {}, sessionId);
     await call("Network.enable", {}, sessionId);
     await call("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }, sessionId);
-    await screenSize(sessionId, 960, 720);
+    await screenSize(sessionId, addResultsOnly ? 560 : 960, addResultsOnly ? 500 : 720);
     const media = [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" }];
     await call("Emulation.setEmulatedMedia", { features: media }, sessionId);
     const paint = { bright: "#ffffff", dark: "#000000", colorful: "repeating-conic-gradient(#ff3172 0% 25%, #16cddd 0% 50%) 0 / 120px 120px" }[background];
     await call("Page.setDocumentContent", { frameId: (await call("Page.getFrameTree", {}, sessionId)).frameTree.frame.id,
-      html: `<!doctype html><html style="color-scheme:${scheme}"><head><meta charset="utf-8"><title>Local glass fixture</title></head><body style="margin:0;min-height:100vh;background:${paint};font:16px system-ui"><p style="margin:24px;padding:16px;background:#ffffff;color:#1c1b1e;display:inline-block">ローカル表示テスト · ${background}</p></body></html>` }, sessionId);
+      html: `<!doctype html><html style="color-scheme:${scheme}"><head><meta charset="utf-8"><title>Local overlay fixture</title></head><body style="margin:0;min-height:100vh;background:${paint};font:16px system-ui"><p style="margin:24px;padding:16px;background:#ffffff;color:#1c1b1e;display:inline-block">${addResultsOnly ? "YouTube の曲を追加 · オフライン表示テスト" : `ローカル表示テスト · ${background}`}</p></body></html>` }, sessionId);
     await run(sessionId, `(() => {
       const original = Element.prototype.attachShadow;
       Element.prototype.attachShadow = function(options) {
@@ -28,11 +29,21 @@ export async function captureOverlayFixtures({ call, run, capture, screenSize, e
       chrome.runtime = { id: "local-ui-fixture", getURL: path => path, sendMessage: async () => ({ ok: true, playlists: [] }),
         connect: () => ({ postMessage(message) {
           if (message.type === "overlay-hide") queueMicrotask(() => fixtureReceive({ type: "overlay-visibility-result", request: "overlay-hide", scope: message.scope, ok: true, changed: true }));
+          if (${addResultsOnly} && message.type === "add-page") {
+            const ok = globalThis.fixtureAddSucceeded === true;
+            queueMicrotask(() => fixtureReceive({ type: "overlay-result",
+              requestId: message.requestId, ok, ...(ok ? {} : { error: "追加できませんでした" }) }));
+          }
         }, onMessage: { addListener: listener => globalThis.fixtureReceive = listener }, onDisconnect: { addListener() {} } }) };
       chrome.storage = { local: { get: async () => ({settings: {theme: "neon"}}) },
         onChanged: { addListener() {}, removeListener() {} } };
     })()`);
     await run(sessionId, bundle);
+    if (addResultsOnly) {
+      await captureAddResults({ run, capture, sessionId, scheme });
+      await call("Target.closeTarget", { targetId });
+      continue;
+    }
     await run(sessionId, `fixtureReceive({ type: "state", overlayUi: { x: 120, y: 110, minimized: false }, state: {
       volume: 65, muted: false, playing: false, position: 64, duration: 240, queueIndex: 0, queueLength: 3,
       nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true, allSitesEnabled: true,
@@ -91,4 +102,36 @@ export async function captureOverlayFixtures({ call, run, capture, screenSize, e
     }
     await call("Target.closeTarget", { targetId });
   }
+}
+
+async function captureAddResults({ run, capture, sessionId, scheme }) {
+  await until(() => run(sessionId, "typeof fixtureReceive === 'function'"), "overlay connection");
+  await run(sessionId, `(() => {
+    globalThis.fixtureAddSucceeded = false;
+    globalThis.fixturePageState = {
+      type: "state", overlayUi: { x: 118, y: 94, minimized: false }, state: {
+        volume: 65, muted: false, playing: false, position: 0, duration: 0, queueIndex: 0, queueLength: 0,
+        nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true, allSitesEnabled: true,
+      },
+      page: { trackId: "yt:dummyVid001", site: "YouTube", title: "静かな午後", artist: "表示用アーティスト",
+        playing: true, inLibrary: false, liked: false },
+    };
+    fixtureReceive(fixturePageState);
+  })()`);
+  const button = "fixtureRoot.querySelector('.page-add')";
+  await until(() => run(sessionId, `${button}?.textContent === "＋ この曲を追加" &&
+    !${button}.hidden && !${button}.disabled`), "add button");
+  await run(sessionId, `${button}.click()`);
+  await until(() => run(sessionId, `(() => {
+    const error = ${button}.nextElementSibling;
+    return error?.getAttribute("role") === "status" &&
+      error.textContent === "追加できませんでした" && error.getClientRects().length > 0;
+  })()`), "visible add error next to the button");
+  assert.equal(await run(sessionId, `${button}.disabled`), false, "Failed addition must be retryable");
+  await capture(sessionId, "overlay-add-failed", scheme, true);
+  await run(sessionId, `globalThis.fixtureAddSucceeded = true; ${button}.click()`);
+  await until(() => run(sessionId, `${button}.textContent === "✓ 追加済み" && ${button}.disabled`), "added button");
+  await run(sessionId, "fixtureReceive(fixturePageState)");
+  assert.equal(await run(sessionId, `${button}.textContent`), "✓ 追加済み", "Same-track state refresh must preserve the result");
+  await capture(sessionId, "overlay-add-completed", scheme, true);
 }

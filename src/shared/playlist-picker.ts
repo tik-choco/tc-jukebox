@@ -6,6 +6,7 @@ type PickerTarget = Track[] | { page: true; trackId: string };
 interface PickerOptions {
   notify?(message: string, completed: boolean): void;
   animate?(node: HTMLElement): void;
+  nameInAddResult?: boolean;
 }
 
 /** Mount inside the caller's document or closed shadow root. */
@@ -98,7 +99,11 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
       checkbox.addEventListener("change", () => {
         checkbox.disabled = true;
         void request(page ? { type: "playlist-add-page", id: playlist.id, trackId: page.trackId }
-          : { type: "playlist-add", id: playlist.id, tracks }).then(() => report("プレイリストに追加しました。", true))
+          : { type: "playlist-add", id: playlist.id, tracks }).then(() => {
+          const message = options.nameInAddResult
+            ? `${playlist.name || "無題のプレイリスト"}に追加しました` : "プレイリストに追加しました。";
+          report(message, true);
+        })
           .catch(error => { checkbox.checked = false; checkbox.disabled = false; report(error instanceof Error ? error.message : "追加に失敗しました。"); });
       });
       const labelText = `${playlist.name || "無題のプレイリスト"}${playlist.containsTrack ? "（すでに入っています）" : ""}`;

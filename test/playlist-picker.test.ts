@@ -18,7 +18,7 @@ beforeEach(() => {
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
 it("lists existing playlists as text and sends the selected track snapshot", async () => {
-  await openPlaylistPicker(document.body, [track]);
+  await openPlaylistPicker(document.body, [track], { nameInAddResult: true });
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-list", track });
   expect(document.querySelector("label")?.textContent).toBe("<img src=x>");
   expect(document.querySelector("label img")).toBeNull();
@@ -29,7 +29,8 @@ it("lists existing playlists as text and sends the selected track snapshot", asy
   checkboxes[0].click();
   await flush();
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "playlist-add", id: "dummy-list", tracks: [track] });
-  expect(document.querySelector('[role="status"]')?.textContent).toBe("プレイリストに追加しました。");
+  expect(document.querySelector('[role="status"]')?.textContent).toBe("<img src=x>に追加しました");
+  expect(document.querySelector('[role="status"] img')).toBeNull();
 });
 
 it("creates a playlist with an empty name and the current track", async () => {

@@ -8,13 +8,15 @@ import { connect, evaluate, until } from "./ui-cdp.mjs";
 import { captureOverlayFixtures } from "./ui-glass-screenshots.mjs";
 import { capturePlaybackFixtures } from "./ui-playback-screenshots.mjs";
 
-const [chromePath, extensionPath = "dist-dev"] = process.argv.slice(2);
-if (!chromePath) throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev]");
+const [chromePath, extensionPath = "dist-dev", mode] = process.argv.slice(2);
+if (!chromePath || (mode && mode !== "--overlay-add-results")) {
+  throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev] [--overlay-add-results]");
+}
 const chrome = await realpath(chromePath);
 const extension = await realpath(extensionPath);
 const output = resolve("ui-screenshots");
 await mkdir(output, { recursive: true });
-const profileRoot = await realpath(tmpdir());
+const profileRoot = await realpath(mode ? "." : tmpdir());
 const profile = await mkdtemp(join(profileRoot, "tc-jukebox-ui-"));
 const browser = spawn(chrome, ["--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
   `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking",
@@ -164,7 +166,7 @@ async function verifyAccessibility(sessionId, scheme) {
   assert.deepEqual(undersized, [], "Touch buttons must be at least 48px in both dimensions");
 }
 
-try {
+async function captureAll() {
   const { product } = await call("Browser.getVersion");
   const { id } = await call("Extensions.loadUnpacked", { path: extension });
   const origin = `chrome-extension://${id}`;
@@ -290,6 +292,14 @@ try {
   console.log("Home shelves, filtered library search and smart playlist editor captured offline in both themes; 320px layouts verified");
   console.log("Now Playing and panel lyrics captured offline in both themes; 320px, plain and missing lyrics, active line and seek verified");
   console.log(`Saved ${screenshotCount} screenshots to ${output}`);
+}
+
+try {
+  if (mode === "--overlay-add-results") {
+    await captureOverlayFixtures({ call, run, capture, screenSize, extension, scheme: "light", addResultsOnly: true });
+  } else {
+    await captureAll();
+  }
 } finally {
   await call("Browser.close").catch(() => browser.kill());
   await exited.catch(() => {});
