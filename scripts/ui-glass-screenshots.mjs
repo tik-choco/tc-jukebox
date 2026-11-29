@@ -29,7 +29,8 @@ export async function captureOverlayFixtures({ call, run, capture, screenSize, e
         connect: () => ({ postMessage(message) {
           if (message.type === "overlay-hide") queueMicrotask(() => fixtureReceive({ type: "overlay-visibility-result", request: "overlay-hide", scope: message.scope, ok: true, changed: true }));
         }, onMessage: { addListener: listener => globalThis.fixtureReceive = listener }, onDisconnect: { addListener() {} } }) };
-      chrome.storage = { local: { get: async () => ({}) }, onChanged: { addListener() {} } };
+      chrome.storage = { local: { get: async () => ({settings: {theme: "neon"}}) },
+        onChanged: { addListener() {}, removeListener() {} } };
     })()`);
     await run(sessionId, bundle);
     await run(sessionId, `fixtureReceive({ type: "state", overlayUi: { x: 120, y: 110, minimized: false }, state: {

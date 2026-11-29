@@ -188,7 +188,8 @@ try {
     const playlist = { id: "00000000-0000-4000-8000-000000000001", name: "午後のプレイリスト",
       tracks, createdAt: now, updatedAt: now, visibility: "private" };
     const songId = 'ai:' + 'a'.repeat(64);
-    return chrome.storage.local.set({
+    return chrome.storage.local.get("settings").then(({ settings }) => chrome.storage.local.set({
+      settings: { ...settings, theme: "neon", appearance: "system" },
       library: tracks.map((track, index) => ({ track, liked: index !== 1, disliked: false,
         plays: 12 - index * 4, skips: 0, addedAt: now - index * 86400000, lastPlayedAt: now - index * 3600000,
         shared: false, metadataPermission: "manual", metaCheckedAt: now })),
@@ -196,7 +197,7 @@ try {
       aiSongs: { items: { [songId]: { id: songId, title: "雨上がりのメロディ", prompt: "",
         model: "dummy-model", mime: "audio/wav", bytes: 44, partId: 'f:' + 'a'.repeat(64),
         createdAt: now, updatedAt: now, visibility: "private" } }, deleted: {} },
-    });
+    }));
   })()`);
   await call("Target.closeTarget", { targetId: seed.targetId });
   console.log(`${product}; offline extension ${id}`);

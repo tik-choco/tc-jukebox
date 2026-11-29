@@ -1,0 +1,324 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { connect, evaluate, until } from "./ui-cdp.mjs";
+
+const [chromePath, extensionPath = "dist", mode = "after"] = process.argv.slice(2);
+assert.ok(chromePath && ["before", "after"].includes(mode),
+  "Usage: node scripts/ui-theme-screenshots.mjs <chrome.exe> [dist] [before|after]");
+const chrome = await realpath(chromePath);
+const extension = await realpath(extensionPath);
+const output = resolve("ui-screenshots", "theme", mode);
+await mkdir(output, { recursive: true });
+const profileRoot = await realpath(tmpdir());
+const profile = await mkdtemp(join(profileRoot, "tc-jukebox-theme-"));
+const browser = spawn(chrome, ["--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
+  `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking",
+  "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+  "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"],
+{ stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true });
+const exited = once(browser, "exit");
+void exited.catch(() => {});
+const call = connect(browser);
+const run = (sessionId, expression) => evaluate(call, sessionId, expression);
+const themeSettings = {
+  standard: { theme: "standard", appearance: "system", customThemes: [] },
+  neon: { theme: "neon", appearance: "system", customThemes: [] },
+  custom: { theme: "custom-10000000-0000-4000-8000-000000000001", appearance: "system", customThemes: [{
+    id: "custom-10000000-0000-4000-8000-000000000001", name: "静かな緑", accent: "#687a45", surface: "#b0a38b",
+  }] },
+};
+const tracks = {
+  ja: { title: "雨上がりの空を見ながら、まだ名前のない街までゆっくり歩く", artist: "演奏者の表示を確かめるための架空のアーティスト" },
+  en: { title: "The Very Long Story of a Quiet Afternoon and the UninterruptedJourneyAcrossTheEntireHorizon",
+    artist: "The International Ensemble With an Unusually Long Artist Name" },
+};
+const ready = "document.readyState === 'complete' && !!document.querySelector('#app')?.children.length";
+const settle = "document.fonts.ready.then(() => new Promise(resolve => setTimeout(resolve, 100)))";
+
+function media(sessionId, scheme, extra = []) {
+  return call("Emulation.setEmulatedMedia", { features: [
+    { name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" }, ...extra,
+  ] }, sessionId);
+}
+
+async function attach(targetId) {
+  const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
+  await call("Page.enable", {}, sessionId);
+  return sessionId;
+}
+
+async function tab(url, scheme, width, height = 900) {
+  const { targetId } = await call("Target.createTarget", { url: "about:blank" });
+  const sessionId = await attach(targetId);
+  await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await media(sessionId, scheme);
+  if (url) {
+    await call("Page.navigate", { url }, sessionId);
+    await until(() => run(sessionId, ready), url);
+  }
+  return { sessionId, targetId };
+}
+
+async function capture(sessionId, name) {
+  await run(sessionId, settle);
+  const { data } = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, sessionId);
+  const path = join(output, `${name}.png`);
+  await writeFile(path, Buffer.from(data, "base64"));
+  console.log(path);
+}
+
+function appearance(sessionId, root = "document.documentElement", palette = root) {
+  return run(sessionId, `(() => {
+    const element = ${root}; const style = getComputedStyle(${palette});
+    return { theme: element.getAttribute('data-theme'), scheme: style.colorScheme,
+      primary: style.getPropertyValue('--color-primary').trim(), background: style.getPropertyValue('--color-background').trim() };
+  })()`);
+}
+
+async function popup(origin, controller, data, scheme, theme, language, full, checkLive) {
+  // Chrome allocates this target from its action button, including its native size cap.
+  await until(() => run(controller, "chrome.action.openPopup().then(() => true, () => false)"), "opening native action popup");
+  const target = await until(async () => (await call("Target.getTargets")).targetInfos
+    .find(item => item.url === `${origin}/popup.html`), "native action popup");
+  const sessionId = await attach(target.targetId);
+  try {
+    await media(sessionId, scheme);
+    await until(() => run(sessionId, "!!document.querySelector('#quick-settings')"), "quick settings");
+    const track = { id: "yt:dummyVid001", youtubeId: "dummyVid001", tags: [], ...tracks[language] };
+    await run(sessionId, `(() => {
+      const original = chrome.runtime.sendMessage.bind(chrome.runtime);
+      const fixture = ${JSON.stringify({ ...data, state: { ...data.state, current: { track, liked: true, likedBy: 1 },
+        playing: true, position: 64, duration: 240, queueIndex: 0, queueLength: 2 } })};
+      chrome.runtime.sendMessage = request => request.type === 'popup-state' ? Promise.resolve(fixture) : original(request);
+      return chrome.storage.local.get('settings').then(({settings}) => chrome.storage.local.set({
+        settings: {...settings, qaPopupFixture: ${JSON.stringify(`${scheme}-${theme}-${language}`)}}
+      }));
+    })()`);
+    await until(() => run(sessionId, `document.querySelector('.title')?.textContent === ${JSON.stringify(track.title)}`), "fixture track");
+    await until(async () => (await appearance(sessionId)).scheme === scheme, "popup appearance");
+    await run(sessionId, settle);
+    const measure = `(() => {
+      const {clientWidth, scrollWidth, scrollHeight} = document.documentElement;
+      const controls = [...document.querySelectorAll('.controls button')].map(button => button.offsetTop);
+      return {width:innerWidth,height:innerHeight,clientWidth,scrollWidth,scrollHeight,controlRows:new Set(controls).size,
+        playbackChoiceHeights:[...document.querySelectorAll('.segmented button')].map(button => Math.round(button.getBoundingClientRect().height))};
+    })()`;
+    const initial = await run(sessionId, measure);
+    console.log(`Native popup ${mode} ${theme} ${scheme} ${language}`, initial);
+    assert.ok(initial.height <= 600 && initial.width <= 800);
+    if (mode === "after") {
+      assert.ok(initial.width >= 360, "Chrome shrank the popup below the intended width");
+      assert.equal(initial.scrollWidth, initial.clientWidth, "Native popup must not scroll sideways");
+      assert.equal(initial.controlRows, 1, "Playback controls should fit on one row at the preferred width");
+    }
+    await capture(sessionId, `popup-${theme}-${scheme}-${language}`);
+    if (full) {
+      for (const section of ["privacy-settings", "spotify-details"]) {
+        await run(sessionId, `(() => {
+          const details = document.querySelector('.${section}');
+          if (!details.open) details.querySelector('summary').click();
+          details.scrollIntoView({block:'start'});
+        })()`);
+        const opened = await run(sessionId, measure);
+        if (mode === "after") assert.equal(opened.scrollWidth, opened.clientWidth, `${section} must not scroll sideways`);
+        await capture(sessionId, `popup-${theme}-${scheme}-${language}-${section}`);
+      }
+      if (mode === "after") {
+        await run(sessionId, "document.documentElement.style.fontSize = '150%'");
+        await run(sessionId, settle);
+        const large = await run(sessionId, measure);
+        assert.equal(large.scrollWidth, large.clientWidth, "Large text must not cause horizontal scrolling");
+        const bottomReachable = await run(sessionId, `(() => {
+          const end = document.querySelector('.shortcuts');
+          end.scrollIntoView({block:'end'});
+          return Math.ceil(end.getBoundingClientRect().bottom) <= innerHeight;
+        })()`);
+        assert.equal(bottomReachable, true, "Bottom controls must remain reachable with large text");
+        await run(sessionId, "document.documentElement.style.removeProperty('font-size')");
+      }
+    }
+    if (checkLive) await checkLive(sessionId);
+    return appearance(sessionId);
+  } finally {
+    await run(sessionId, "window.close()").catch(() => {});
+    await until(async () => !(await call("Target.getTargets")).targetInfos
+      .some(item => item.targetId === target.targetId), "closing native action popup");
+  }
+}
+
+async function overlay(bundle, data, settings, scheme) {
+  const page = await tab(null, scheme, 960, 720);
+  const { sessionId } = page;
+  const frameId = (await call("Page.getFrameTree", {}, sessionId)).frameTree.frame.id;
+  await call("Page.setDocumentContent", { frameId,
+    html: `<!doctype html><html style="color-scheme:${scheme}"><meta charset="utf-8"><title>Local overlay fixture</title>
+      <body style="margin:0;min-height:100vh;background:linear-gradient(145deg,#e5e2df,#5d686a);font:16px system-ui">
+      <p style="margin:24px;padding:16px;background:white;color:#202020;display:inline-block">ローカル表示テスト</p></body></html>` }, sessionId);
+  await run(sessionId, `(() => {
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function(options) {
+      const root = attach.call(this, options);
+      if (this.hasAttribute('data-tc-jukebox-player')) globalThis.fixtureRoot = root;
+      return root;
+    };
+    chrome.runtime = { id: 'theme-fixture', getURL: path => path, sendMessage: async () => ({ok:true,playlists:[]}),
+      connect: () => ({postMessage() {},onMessage:{addListener: listener => globalThis.fixtureReceive = listener},onDisconnect:{addListener(){}}}) };
+    chrome.storage = { local: {get: async () => ({settings:${JSON.stringify(settings)}})},
+      onChanged: {addListener: listener => (globalThis.fixtureStorageListeners ??= []).push(listener), removeListener() {}} };
+    globalThis.fixtureSettings = settings => fixtureStorageListeners.forEach(listener => listener({settings:{newValue:settings}}, 'local'));
+  })()`);
+  await run(sessionId, bundle);
+  await until(() => run(sessionId, "typeof fixtureReceive === 'function'"), "overlay connection");
+  await run(sessionId, `fixtureReceive({ type:'state', overlayUi:{x:120,y:110,minimized:false}, state:${JSON.stringify({
+    ...data.state, volume: 65, playing: false, position: 64, duration: 240, queueIndex: 0, queueLength: 2,
+    overlayEnabled: true, allSitesEnabled: true,
+    current: { track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "静かな午後", artist: "ローカルの表示用アーティスト", tags: [] },
+      liked: true, likedBy: 1 },
+  })} })`);
+  await until(() => run(sessionId, "!!fixtureRoot.querySelector('.player') && !fixtureRoot.querySelector('.player').hidden"), "visible overlay");
+  return page;
+}
+
+async function checkPopupZoom(origin, scheme) {
+  // A regular target supports metrics override and Chrome's tab zoom API.
+  const page = await tab(`${origin}/popup.html`, scheme, 320, 510);
+  const { sessionId } = page;
+  try {
+    await until(() => run(sessionId, "!!document.querySelector('#quick-settings')"), "compact popup settings");
+    await run(sessionId, `(async () => {
+      const tab = await chrome.tabs.getCurrent();
+      await chrome.tabs.setZoomSettings(tab.id, { scope: 'per-tab' });
+      await chrome.tabs.setZoom(tab.id, 1.5);
+      document.querySelector('.privacy-settings').open = true;
+      document.querySelector('.spotify-details').open = true;
+    })()`);
+    await run(sessionId, settle);
+    const zoom = await run(sessionId, `(async () => {
+      const end = document.querySelector('.shortcuts');
+      end.scrollIntoView({block:'end'});
+      const root = document.documentElement;
+      const tab = await chrome.tabs.getCurrent();
+      return {zoom: await chrome.tabs.getZoom(tab.id), pixelRatio: devicePixelRatio,
+        clientWidth:root.clientWidth, scrollWidth:root.scrollWidth, viewHeight:innerHeight,
+        footerBottom:end.getBoundingClientRect().bottom};
+    })()`);
+    console.log(`Popup ${scheme} at browser zoom`, zoom);
+    assert.equal(zoom.zoom, 1.5);
+    assert.equal(zoom.scrollWidth, zoom.clientWidth, "Horizontal scrolling at 150% browser zoom");
+    assert.ok(zoom.footerBottom <= zoom.viewHeight + 1, "Popup footer unreachable at 150% browser zoom");
+    await capture(sessionId, `popup-standard-${scheme}-zoom150`);
+  } finally {
+    await call("Target.closeTarget", { targetId: page.targetId });
+  }
+}
+
+async function checkLiveAppearance(sessionId, root, update, name) {
+  const check = (theme, scheme) => until(async () => {
+    const state = await appearance(sessionId, root);
+    return state.theme === theme && state.scheme === scheme;
+  }, `${name} live ${theme} ${scheme}`);
+  await media(sessionId, "dark");
+  await check("standard", "dark");
+  await update({ ...themeSettings.custom, appearance: "light" });
+  await check("custom", "light");
+  await media(sessionId, "light");
+  await media(sessionId, "dark");
+  await check("custom", "light");
+  await update(themeSettings.standard);
+  await check("standard", "dark");
+  await media(sessionId, "light");
+  await check("standard", "light");
+}
+
+try {
+  const { product } = await call("Browser.getVersion");
+  const { id } = await call("Extensions.loadUnpacked", { path: extension });
+  const origin = `chrome-extension://${id}`;
+  const controller = await tab(`${origin}/dashboard.html`, "light", 1280);
+  const seeded = await run(controller.sessionId, "chrome.runtime.sendMessage({target:'background',type:'consent-update',global:'off',autoImport:false,allSites:false})");
+  assert.equal(seeded?.ok, true);
+  const data = await run(controller.sessionId, "chrome.runtime.sendMessage({target:'background',type:'popup-state'})");
+  assert.equal(data?.ok, true);
+  const setSettings = settings => run(controller.sessionId, `chrome.storage.local.get('settings').then(({settings}) =>
+    chrome.storage.local.set({settings:{...settings,...${JSON.stringify(settings)}}}))`);
+  const overlayBundle = await readFile(join(extension, "overlay.js"), "utf8");
+  console.log(`${product}; ${mode}; fixture network disabled by host resolver`);
+  if (mode === "after") {
+    await setSettings(themeSettings.standard);
+    for (const scheme of ["light", "dark"]) await checkPopupZoom(origin, scheme);
+  }
+
+  for (const theme of mode === "before" ? ["neon"] : Object.keys(themeSettings)) {
+    if (mode === "after") await setSettings(themeSettings[theme]);
+    for (const scheme of ["light", "dark"]) {
+      const dashboard = await tab(`${origin}/dashboard.html`, scheme, 1280);
+      const panel = await tab(`${origin}/player.html`, scheme, 360);
+      const mini = await overlay(overlayBundle, data, themeSettings[theme], scheme);
+      const open = [["dashboard", dashboard, "document.documentElement"], ["panel", panel, "document.documentElement"],
+        ["mini-player", mini, "fixtureRoot.querySelector('.theme-root')"]];
+      const expectedTheme = theme === "custom" ? "custom" : theme;
+      let expected;
+      for (const [name, page, root] of open) {
+        const palette = name === "mini-player" && mode === "before" ? "fixtureRoot.querySelector('.player')" : root;
+        await until(async () => {
+          const state = await appearance(page.sessionId, root, palette);
+          return state.scheme === scheme && (mode === "before" || state.theme === expectedTheme);
+        }, `${name} ${theme} ${scheme}`);
+        const actual = await appearance(page.sessionId, root, palette);
+        if (expected) assert.deepEqual(actual, expected, `${name} palette differs from dashboard`);
+        expected = actual;
+        await call("Target.activateTarget", { targetId: page.targetId });
+        if (name === "mini-player") await until(() => run(page.sessionId,
+          "fixtureRoot.querySelector('.progress').getAttribute('aria-valuenow') === '64'"), "overlay playback position");
+        if (name === "mini-player" && mode === "after" && theme !== "neon") {
+          assert.equal(await run(page.sessionId,
+            "getComputedStyle(fixtureRoot.querySelector('.rail')).outlineStyle"), "solid", "Quiet progress rail must retain a visible boundary");
+        }
+        await capture(page.sessionId, `${name}-${theme}-${scheme}`);
+      }
+      if (mode === "after") {
+        await call("Target.activateTarget", { targetId: dashboard.targetId });
+        await run(dashboard.sessionId, "[...document.querySelectorAll('nav button')].find(button => button.textContent === '設定').click()");
+        await until(() => run(dashboard.sessionId, "!!document.querySelector('.appearance-settings')"), "appearance settings");
+        if (theme === "custom") {
+          await run(dashboard.sessionId, "[...document.querySelectorAll('.appearance-settings button')].find(button => button.textContent === '編集').click()");
+          if (scheme === "dark") await run(dashboard.sessionId,
+            "document.querySelector('[aria-label=\"プレビューの明るさ\"] button:last-child').click()");
+        }
+        await capture(dashboard.sessionId, `appearance-settings-${theme}-${scheme}`);
+      }
+      const live = mode === "after" && theme === "standard" && scheme === "light";
+      if (live) {
+        for (const [name, page, root] of open) {
+          const update = name === "mini-player"
+            ? settings => run(page.sessionId, `fixtureSettings(${JSON.stringify(settings)})`) : setSettings;
+          await call("Target.activateTarget", { targetId: page.targetId });
+          await checkLiveAppearance(page.sessionId, root, update, name);
+        }
+      }
+      await call("Target.activateTarget", { targetId: controller.targetId });
+      const full = theme !== "custom";
+      const checkLive = live ? async popupSession => {
+        await checkLiveAppearance(popupSession, "document.documentElement", setSettings, "popup");
+        console.log("Live storage changes and system/explicit appearance verified in all four surfaces");
+      } : undefined;
+      const actual = await popup(origin, controller.sessionId, data, scheme, theme, "ja", full, checkLive);
+      assert.deepEqual(actual, expected, "Popup palette differs from dashboard");
+      if (full) {
+        await call("Target.activateTarget", { targetId: controller.targetId });
+        assert.deepEqual(await popup(origin, controller.sessionId, data, scheme, theme, "en", true), expected);
+      }
+      for (const [, page] of open) await call("Target.closeTarget", { targetId: page.targetId });
+    }
+  }
+} finally {
+  await call("Browser.close").catch(() => browser.kill());
+  await exited.catch(() => {});
+  const target = await realpath(profile);
+  assert.ok(target === profile && dirname(target) === profileRoot && basename(target).startsWith("tc-jukebox-theme-"));
+  await rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+}

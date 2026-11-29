@@ -82,7 +82,8 @@ function fixtureScript(popupData, overlay, fixtureUrl) {
         return root;
       };
       chrome.runtime = { id: 'local-playback-fixture', getURL: path => path, sendMessage: send, connect };
-      chrome.storage = { local: { get: async () => ({}) }, onChanged: { addListener() {} } };
+      chrome.storage = { local: { get: async () => ({settings: {theme: "neon"}}) },
+        onChanged: { addListener() {}, removeListener() {} } };
     } else {
       chrome.runtime.sendMessage = send;
       chrome.runtime.connect = connect;
