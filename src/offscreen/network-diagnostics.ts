@@ -1,11 +1,19 @@
 import { networkDiagnostics, sanitizeDiagnosticMessageType } from "../shared/network-diagnostics";
 import { PROTOCOL_VERSION } from "../core/constants";
+import {
+  EVENT_OVERLAY, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_NEIGHBORS,
+  EVENT_AOI_ENTERED, EVENT_AOI_LEFT, EVENT_NODE_POSITION_UPDATED, EVENT_AOI_NODES,
+  EVENT_ALL_CONNECTIONS_LOST, EVENT_ROOM_JOINED, EVENT_ROOM_JOIN_FAILED, EVENT_ROOM_LEFT,
+} from "@tik-choco/mistlib-web";
 
 let encoder: TextEncoder | undefined;
 const events: Record<number, string> = {
-  1: "topology", 2: "peer-connected", 3: "peer-disconnected", 4: "topology",
-  5: "aoi-entered", 6: "aoi-left", 7: "topology", 8: "topology",
-  9: "all-connections-lost", 10: "joined", 11: "room-join-failed", 12: "leave",
+  [EVENT_OVERLAY]: "topology", [EVENT_PEER_CONNECTED]: "peer-connected",
+  [EVENT_PEER_DISCONNECTED]: "peer-disconnected", [EVENT_NEIGHBORS]: "topology",
+  [EVENT_AOI_ENTERED]: "aoi-entered", [EVENT_AOI_LEFT]: "aoi-left",
+  [EVENT_NODE_POSITION_UPDATED]: "topology", [EVENT_AOI_NODES]: "topology",
+  [EVENT_ALL_CONNECTIONS_LOST]: "all-connections-lost", [EVENT_ROOM_JOINED]: "joined",
+  [EVENT_ROOM_JOIN_FAILED]: "room-join-failed", [EVENT_ROOM_LEFT]: "leave",
 };
 
 /** Only envelope metadata reaches the shared sanitizer. Bodies never enter a log entry. */
@@ -17,7 +25,7 @@ export function recordWire(room: string, peerId: string, direction: "send" | "re
     else if (payload instanceof Uint8Array || payload instanceof ArrayBuffer) bytes = payload.byteLength;
     let rejection = reason;
     if (bytes > 65_536 && rejection) rejection = "length";
-    if (bytes <= 65_536) {
+    if (decodedType === undefined && bytes <= 65_536) {
       try {
         if (typeof payload === "string") envelope = JSON.parse(payload);
         else if (payload instanceof Uint8Array || payload instanceof ArrayBuffer) envelope = JSON.parse(new TextDecoder().decode(payload));
@@ -33,7 +41,7 @@ export function recordWire(room: string, peerId: string, direction: "send" | "re
 }
 
 export function recordRoomEvent(room: string, type: number, peerId: string): void {
-  networkDiagnostics.record("p2p", type === 9 || type === 11 ? "warn" : "info", () => ({
+  networkDiagnostics.record("p2p", type === EVENT_ALL_CONNECTIONS_LOST || type === EVENT_ROOM_JOIN_FAILED ? "warn" : "info", () => ({
     event: events[type] ?? "event", room, peerId,
   }));
 }

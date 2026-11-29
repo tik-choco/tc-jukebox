@@ -200,7 +200,7 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 `library-add` / `library-update` / `library-remove` / `play` {source, index | trackId} / `settings-update` / `overlay-hide`・`overlay-unhide` {scope: "site", host} / `spotify-connect` / `spotify-disconnect` / `spotify-import` / `enrich` / `clear-data`。
 dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage.onChanged` で再描画する (書き込みは background だけ)。
 設定の保存はポップアップと共通の `settings-update` を使う。サイト別の非表示と再表示はホスト名を指定し、ポップアップと同じ `settings.overlayHiddenSites` を更新する。
-`ai-tag-now` はタグ付けキューを起動する。`ai-probe-mistl` は利用者が「この端末の mistl を検出」を押して送信内容を確認した後に送信し、固定のループバック先でモデル一覧を確認する。`ai-models` {baseUrl, apiKey?} は選択した API の一覧を取得する。モデル取得の成功時は `{ ok: true, models }` を返す。
+`ai-tag-now` はタグ付けキューを起動する。`ai-probe-mistl` は利用者が「この端末の mistl を検出」を押して送信内容を確認した後に送信し、固定のループバック先でモデル一覧を確認する。`ai-models` {baseUrl, apiKey?} は選択した API の一覧を取得する。モデル取得の成功時は `{ ok: true, models }` を返す。モデル取得と offscreen のテキスト AI 応答の失敗時は、既知の `MistaiError.code` と定型文を返す。受け手はコードからエラーを再構成し、`formatMistaiError` と `MESSAGES_JA` で表示文を取得する。
 
 `friend-create-invite` / `friend-preview-invite` / `friend-request` / `friend-revoke-invite` / `friend-approve` / `friend-reject` / `friend-remove` / `friend-play` はフレンドタブで使う。`library-update` の `friendHidden` はフレンド向けの掲載を制御する。
 
@@ -328,7 +328,7 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 ## AI 接続とタスク設定
 
 - `chrome.storage.local` の `settings.ai` が mistai の `SharedLlmConfigV1`、`settings.aiLocal` が `LlmLocalSettings`。MV3 の service worker が直接読めるストレージに正本を置く。background は旧 `mode` を起動時に一度だけ変換する。旧 HTTP は接続と既定モデル、旧 room は `mist-network://` 接続、既定モデル、`network.roomId`、旧 none は空の設定になる。旧 room の空モデルは提供者の既定を使う。
-- ダッシュボードは日本語の mistai `LlmSettings` に `LlmEnvironmentProvider` の注入ポイント (`configStore`、`catalog`、`autoFetch={false}`、`fetchVoices`、`sharingPanel`) 経由で管理対象の設定を渡し、拡張機能の同意・権限フローを維持する。HTTP モデル一覧や mistl の検出は確認後に background 経由で行う。
+- ダッシュボードは日本語の mistai `LlmSettings` に `LlmEnvironmentProvider` の注入ポイント (`configStore`、`catalog`、`autoFetch={false}`、`fetchVoices`、`sharingPanel`) 経由で管理対象の設定を渡す。HTTP モデル一覧は同意と権限確認の後に `createModelCatalog` の `refresh` で取得する。`status` と `subscribeStatus` で取得状態を表示し、カタログのキャッシュは既存の自動保存アダプターを通す。取得関数は background RPC の前後で `AbortSignal` を確認し、両側で設定変更後の結果を破棄する。ループバックの mistl 検出は確認後に background 経由で行い、モデルが見つかったときに接続と一覧をまとめて保存する。
 - mistai が `configStore` と `LlmLocalSettings` の adapter に書き込んだ時点で `settings-update` を送る。1 回の操作で行われるモデル選択と最近使ったモデルの更新は同じ保存にまとめる。接続の追加はフォーム送信時、既存の接続名・URL・API キーは blur または Enter で確定する。送信同意は必要な変更の確定時に取得し、HTTPS のホスト権限は承認ボタンの click 内で要求する。
 - ダッシュボードは保存要求を直列化し、background が応答した `aiRevision` を次の保存に使う。background は `updatedAt` と照合し、設定と接続先別同意を同時に保存する。キャンセルや失敗では保存済みの値に戻し、両 adapter の購読者に通知する。エラーの理由は AI 設定に表示し、保存完了の snackbar は短時間に繰り返し表示しない。
 - `tagging`、`mix`、`name`、`composition` は `resolveModel(config, task.ref)` で解決し、未指定・無効な参照は既定モデルに従う。テキストは HTTPS / loopback HTTP の `ai-http` または `ConsumerService` を使う。background は承認済みのルーム ID を offscreen に渡す。作曲では offscreen が自分のタスクの解決済み接続と可否を background から取得し、他の接続のキーを受け取らない。作曲プロンプト案は端末内で生成する。
@@ -361,7 +361,9 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - `shared/ai-tagging.ts` は静的語彙の正規名だけを選択肢としてプロンプトに含める。曲の対象判定と応答検査は同じ `resolveTag` の直接一致を使う。応答から得た正規名を重複を除いて 1 曲あたり最大 5 タグまで既存タグに合成する。壊れた JSON は 1 回だけ再試行し、その後は未処理として次回に回す。
 - `aiTitleFallback` の曲では、正規化した候補の曲名が元の動画タイトルに含まれ、アーティスト名が動画タイトルかチャンネル名に含まれる場合に iTunes で照合する。信頼できる一致があり、両方の長さが既知なら差が 20 秒以内の候補を採用する。
 - タグ補完の完了時刻は `aiCheckedAt`、曲名照合の完了時刻は `aiNameCheckedAt` に保存する。iTunes の取得に失敗したら `aiNameLookup` に候補と次回の試行時刻を保存し、既存の定期補完で iTunes 照合だけを再試行する。待機時間は 30 秒から最大 15 分。
-- AI ルームごとに offscreen の単一ノードでリースと購読を持つ。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧はルームごとに最大 32 件とし、変更通知は 1 秒間にまとめる。mistai の `ConsumerService` で応答を組み立てる。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はテキストタスクの選択に従い、既定は `none`。タイムアウトはルームが 200 秒、HTTP が 60 秒。
+- AI ルームごとに offscreen の単一ノードでリースと購読を持つ。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧はルームごとに最大 32 件とし、変更通知は 1 秒間にまとめる。
+- テキスト AI は要求モデルを広告した提供者とモデル一覧を省略した提供者に候補を絞り、mistai の `selectProvider` を呼ぶ。空配列で広告した提供者は候補から外す。`network-auto` と一覧を省略した提供者への送信では提供者の既定モデルを使う。同順位からは公開 API がランダムに 1 件を選ぶ。切断時は要求を終了し、ルーム再参加後の送信は新規要求から行う。
+- mistai の `ConsumerService` で応答を組み立て、`encode` が返す `Uint8Array` を `MistNode.sendMessage` に渡す。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はテキストタスクの選択に従い、既定は `none`。タイムアウトはルームが 200 秒、HTTP が 60 秒。
 - タグ付けと曲名候補は同じ接続・モデル・認証・推論設定なら一つの要求にまとめる。条件が異なるときは曲名候補用のモデルにタイトル解析用の項目だけを送る。GLOBAL の AI 曲は既存音声の目録と試聴を行う。
 - AI へ送る楽曲データは曲名・アーティスト名・既存タグと動画タイトル照合の要否。API キーは指定 API への認証で使う。プロンプトや応答本文はログに記録しない。
 
@@ -375,6 +377,8 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 | offscreen | P2P | mistlib の初期化、Nostr シグナリングの開始とリレー数、GLOBAL・ペア・招待・AI ルームの参加や退出、再試行の待ち時間、接続・切断・トポロジのイベント。エラー種別と固定の診断文。 |
 | offscreen | ワイヤ | メッセージの種類、送受信方向、バイト数、版違い・サイズ超過・形式不正などの拒否理由。 |
 | background / offscreen | HTTP | 既知サービスのホストと固定のパス種別、メソッド、HTTP ステータス、レスポンスヘッダーまでの所要時間、失敗の種類。 |
+
+P2P イベントは mistlib-web の公開 `EVENT_*` 定数で識別する。テキスト AI は mistai でデコード済みの型とサイズ検査の結果を `recordWire` に渡す。デコードで拒否された入力は上限内のエンベロープを確認し、版違いと形式不正を分類する。ワイヤのサイズは UTF-8 のバイト数で記録する。
 
 HTTP は拡張機能が呼ぶ Spotify の OAuth・API・公開埋め込みの取得、iTunes、MusicBrainz、LRCLIB、YouTube の検索・oEmbed、HTTP AI、`data.tik-choco.com` のリレー一覧を共通の `diagnosticFetch` で計測する。ブラウザーが直接読み込む iframe・画像と、ライブラリ内部の通信は対象外。Fetch が通信障害と CORS を同じ `TypeError` として返す場合は `network-or-cors` と記録する。mistlib の公開イベントは取得する。現行版の WASM ログレベルは初期化前に設定する方式で、秘匿化できるログ受け口やシグナリング・ICE 候補単位の公開イベントがないため、内部のデバッグ出力は有効化しない。
 

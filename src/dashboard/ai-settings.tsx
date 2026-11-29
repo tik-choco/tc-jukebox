@@ -3,9 +3,10 @@ import { LlmEnvironmentProvider, LlmSettings, Switch } from "@tik-choco/mistai/p
 import type { LlmLocalSettings } from "@tik-choco/mistai/preact";
 import { createProvider, emptyLlmConfig, isNetworkProviderBaseUrl, patchProvider, roomIdFromBaseUrl, setDefaultModel } from "@tik-choco/mistai/llm-config";
 import type { LlmProviderV1, SharedLlmConfigV1 } from "@tik-choco/mistai/llm-config";
-import { MESSAGES_JA, formatMistaiError, releaseRoomConsumersForCatalog } from "@tik-choco/mistai";
-import type { ModelCatalog, ModelFetchStatus } from "@tik-choco/mistai";
+import { MESSAGES_JA, MistaiError, createModelCatalog, formatMistaiError, releaseRoomConsumersForCatalog } from "@tik-choco/mistai";
+import type { MistaiErrorCode, ModelCatalog, ModelListFetcher } from "@tik-choco/mistai";
 import { AI_ROOM_DEFAULT_MODEL, AI_TASKS, MISTL_BASE_URL, normalizeAiBaseUrl, resolveAiTarget } from "../shared/ai-config";
+import { aiErrorFromCode } from "../shared/ai-errors";
 import { aiTarget, confirmAiModels } from "../shared/ai-consent";
 import type { AiConsent } from "../shared/ai-consent";
 import type { DashboardRequest } from "../shared/messages";
@@ -16,7 +17,6 @@ export { requestAiOrigin } from "./ai-settings-store";
 
 type Command<T = DashboardRequest> = T extends DashboardRequest ? Omit<T, "target"> : never;
 const noFetchVoices = async (): Promise<string[]> => [];
-const providerConnectionKey = (provider: LlmProviderV1) => JSON.stringify([provider.baseUrl, provider.apiKey, provider.enabled !== false]);
 type Props = {
   settings?: SharedLlmConfigV1;
   localSettings?: LlmLocalSettings;
@@ -33,7 +33,24 @@ function modelList(reply: unknown): string[] | undefined {
   if (!reply || typeof reply !== "object") return;
   const result = reply as { ok?: unknown; models?: unknown };
   if (result.ok !== true || !Array.isArray(result.models)) return;
-  return [...new Set(result.models.filter((model): model is string => typeof model === "string" && model.length > 0 && model.length <= 200))].slice(0, 1000);
+  return result.models.filter((model): model is string => typeof model === "string" && model.length > 0 && model.length <= 200).slice(0, 1000);
+}
+
+function modelFetchError(code: MistaiErrorCode): MistaiError {
+  // The catalog stores the error's message for its status component.
+  return new MistaiError(code, formatMistaiError(new MistaiError(code, ""), MESSAGES_JA));
+}
+
+async function requestModelList(message: Extract<Command, { type: "ai-models" | "ai-probe-mistl" }>): Promise<string[]> {
+  let reply: unknown;
+  try { reply = await chrome.runtime.sendMessage({ target: "background", ...message }); }
+  catch { throw modelFetchError("UPSTREAM_REQUEST_FAILED"); }
+  const found = modelList(reply);
+  if (!found) {
+    const code = reply && typeof reply === "object" && "code" in reply ? aiErrorFromCode(reply.code)?.code : undefined;
+    throw modelFetchError(code ?? "UPSTREAM_BAD_RESPONSE");
+  }
+  return found;
 }
 
 export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true, status, pending, send, onSaved, consentPending = true, aiConsent }: Props) {
@@ -41,8 +58,8 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [saveNotice, setSaveNotice] = useState("");
-  const current = useRef({ consentPending, busy });
-  current.current = { consentPending, busy };
+  const current = useRef({ consentPending, busy: false });
+  current.current.consentPending = consentPending;
   const { configStore, adapter, view, get, saving, editConfig } = useAiSettingsStore({ settings, localSettings, aiConsent, consentPending, status, onSaved, setNotice: setSaveNotice });
   const disabled = pending || busy || consentPending;
   const approvedTargets = new Set([aiConsent?.target, ...(aiConsent?.targets ?? [])]);
@@ -59,62 +76,47 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     return allowed;
   };
 
-  const fetchStatuses = useRef(new Map<string, { connection: string; status: ModelFetchStatus }>());
-  const statusListeners = useMemo(() => new Set<() => void>(), []);
-  const modelFetches = useRef(new Map<string, { connection: string; promise: Promise<void> }>());
-  const loadModelsRef = useRef<(provider: LlmProviderV1) => Promise<void>>(async () => {});
-
-  const loadModels = async (provider: LlmProviderV1): Promise<void> => {
-    if (current.current.consentPending) return;
+  const fetchModelsRef = useRef<ModelListFetcher>(async () => []);
+  const loadModelsRef = useRef<(provider: LlmProviderV1, options?: { force?: boolean }) => Promise<void>>(async () => {});
+  const modelCatalog = useMemo(() => createModelCatalog({
+    store: configStore,
+    fetchModels: (provider, options) => fetchModelsRef.current(provider, options),
+  }), [configStore]);
+  fetchModelsRef.current = async (provider, { signal }) => {
+    const snapshot = get();
+    signal.throwIfAborted();
+    if (current.current.consentPending) throw new Error("AI の接続先を確認してください。");
+    const found = await requestModelList({
+      type: "ai-models", baseUrl: provider.baseUrl, apiKey: provider.apiKey,
+      consent: true, aiRevision: snapshot.ai.updatedAt,
+    });
+    signal.throwIfAborted();
+    if (!unchanged(snapshot)) throw new Error("AI の設定が変更されました。接続先を確認してください。");
+    if (!found.length) throw modelFetchError("UPSTREAM_BAD_RESPONSE");
+    return found;
+  };
+  const loadModels = async (provider: LlmProviderV1, options: { force?: boolean } = { force: true }): Promise<void> => {
+    if (current.current.consentPending || isNetworkProviderBaseUrl(provider.baseUrl) || provider.enabled === false) return;
     const baseUrl = normalizeAiBaseUrl(provider.baseUrl);
     if (!baseUrl) {
       setNotice("HTTPS または localhost / 127.0.0.1 の API URL を入力してください。");
       return;
     }
-    const connKey = providerConnectionKey(provider);
-    const existingFetch = modelFetches.current.get(provider.id);
-    if (existingFetch) {
-      if (existingFetch.connection === connKey) return existingFetch.promise;
-      return;
-    }
     if (current.current.busy || saving()) return;
-    const snapshot = get(), revision = snapshot.ai.updatedAt;
-    const previousStatus = fetchStatuses.current.get(provider.id);
-    const setFetchStatus = (next?: ModelFetchStatus) => {
-      if (next) fetchStatuses.current.set(provider.id, { connection: connKey, status: next });
-      else fetchStatuses.current.delete(provider.id);
-      statusListeners.forEach(cb => cb());
-    };
-    const task = (async () => {
-      setBusy(true); setNotice(""); setFetchStatus({ phase: "fetching" });
-      try {
-        if (!await confirmAiModels(baseUrl, () => allowOrigin(baseUrl))) {
-          setFetchStatus(previousStatus?.connection === connKey ? previousStatus.status : undefined);
-          return;
-        }
-        if (!unchanged(snapshot)) {
-          throw new Error("AI の設定が変更されました。接続先を確認してください。");
-        }
-        const found = modelList(await chrome.runtime.sendMessage({ target: "background", type: "ai-models", baseUrl, apiKey: provider.apiKey, consent: true, aiRevision: revision }));
-        if (!found?.length) throw new Error("モデルを取得できませんでした。接続先を確認してください。");
-        if (!unchanged(snapshot)) {
-          setFetchStatus(previousStatus?.connection === connKey ? previousStatus.status : undefined);
-          return;
-        }
-        editConfig(next => patchProvider(next, provider.id, { models: found, modelsFetchedAt: new Date().toISOString() }));
-        setFetchStatus({ phase: "ok" });
-        setNotice(`${found.length} 件のモデルを取得しました。`);
-      } catch (error) {
-        const message = formatMistaiError(error, MESSAGES_JA, "AI の設定を確認してください。");
-        setFetchStatus({ phase: "error", error: message });
-        setNotice(message);
-      } finally {
-        modelFetches.current.delete(provider.id);
-        setBusy(false);
-      }
-    })();
-    modelFetches.current.set(provider.id, { connection: connKey, promise: task });
-    return task;
+    const snapshot = get();
+    current.current.busy = true;
+    setBusy(true); setNotice("");
+    try {
+      if (!await confirmAiModels(baseUrl, () => allowOrigin(baseUrl))) return;
+      if (!unchanged(snapshot)) throw new Error("AI の設定が変更されました。接続先を確認してください。");
+      await modelCatalog.refresh(provider, options);
+      const latestProvider = configStore.get()?.providers.find(item => item.id === provider.id);
+      if (current.current.consentPending || !latestProvider || latestProvider.baseUrl !== provider.baseUrl || latestProvider.apiKey !== provider.apiKey || latestProvider.enabled === false) return;
+      const result = modelCatalog.status(provider);
+      if (result?.phase === "error") setNotice(result.error ?? "モデルを取得できませんでした。接続先を確認してください。");
+      else if (result?.phase === "ok") setNotice(`${latestProvider.models?.length ?? 0} 件のモデルを取得しました。`);
+    } catch (error) { report(error); }
+    finally { current.current.busy = false; setBusy(false); }
   };
   loadModelsRef.current = loadModels;
 
@@ -127,12 +129,13 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
   const probeMistl = async () => {
     if (current.current.busy || saving()) return;
     const snapshot = get(), revision = snapshot.ai.updatedAt;
+    current.current.busy = true;
     setBusy(true); setNotice("");
     try {
       if (!await confirmAiModels(MISTL_BASE_URL)) return;
       if (!unchanged(snapshot)) throw new Error("AI の設定が変更されました。接続先を確認してください。");
-      const models = modelList(await chrome.runtime.sendMessage({ target: "background", type: "ai-probe-mistl", consent: true, aiRevision: revision }));
-      if (!models?.length) throw new Error("この端末の mistl を検出できませんでした。");
+      const models = await requestModelList({ type: "ai-probe-mistl", consent: true, aiRevision: revision });
+      if (!models.length) throw new Error("この端末の mistl を検出できませんでした。");
       if (!unchanged(snapshot)) return;
       editConfig(next => {
         const id = next.providers.find(provider => provider.baseUrl === MISTL_BASE_URL)?.id ?? createProvider(next, "mistl (この端末)");
@@ -140,7 +143,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
       });
       setNotice(`mistl を検出しました。${models.length} 件のモデルを取得しました。`);
     } catch (error) { report(error); }
-    finally { setBusy(false); }
+    finally { current.current.busy = false; setBusy(false); }
   };
   const addModel = (provider: LlmProviderV1, model: string, useDefault = false) => {
     if (!model.trim()) return;
@@ -156,27 +159,17 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     const rooms = status?.rooms;
     return rooms && Object.hasOwn(rooms, roomId) ? rooms[roomId] : undefined;
   };
+  // Room discovery belongs to offscreen. Every HTTP refresh requires the host's consent flow.
   const catalog = useMemo<ModelCatalog>(() => ({
-    store: configStore,
-    async refresh(input) {
-      if (typeof input !== "string" && "providers" in input) {
-        await Promise.all(input.providers.map(item => this.refresh(item)));
-        return;
-      }
-      const provider = typeof input === "string" ? configStore.get()?.providers.find(item => item.id === input) : input;
-      if (!provider || provider.enabled === false || isNetworkProviderBaseUrl(provider.baseUrl)) return;
-      await loadModelsRef.current(provider);
+    ...modelCatalog,
+    async refresh(input, options = {}) {
+      if (typeof input !== "string" && "providers" in input) return;
+      const provider = configStore.get()?.providers.find(item => item.id === (typeof input === "string" ? input : input.id));
+      if (provider) await loadModelsRef.current(provider, options);
     },
     revalidate: async () => {},
-    status(input) {
-      const provider = typeof input === "string" ? configStore.get()?.providers.find(item => item.id === input) : input;
-      if (!provider) return undefined;
-      const entry = fetchStatuses.current.get(provider.id);
-      return entry?.connection === providerConnectionKey(provider) ? entry.status : undefined;
-    },
-    subscribeStatus(cb) { statusListeners.add(cb); return () => { statusListeners.delete(cb); }; },
     cacheRoomModels() {},
-  }), [configStore, statusListeners]);
+  }), [configStore, modelCatalog]);
   useEffect(() => () => releaseRoomConsumersForCatalog(catalog), [catalog]);
   return <section class="panel settings-panel ai-settings">
     <p id="ai-settings-availability" class="description">{consentPending ? <><a href="#settings/privacy">利用方法を選択</a>すると設定できます。</> : "変更はそのつど保存されます。新しい送信先への送信とモデル一覧の取得は事前に確認します。"}</p>

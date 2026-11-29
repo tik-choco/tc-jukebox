@@ -48,9 +48,40 @@ describe("offscreen network diagnostics", () => {
     expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("dummy-ciphertext");
   });
 
+  it("reuses decoded message types without parsing wire bytes again", () => {
+    networkDiagnostics.setEnabled(true);
+    const payload = new TextEncoder().encode(JSON.stringify({ v: 1, type: "llm_request", prompt: "非公開" }));
+    const parse = vi.spyOn(JSON, "parse");
+    recordWire("AI", "dummy-peer", "send", payload, undefined, "llm_request");
+    expect(parse).not.toHaveBeenCalled();
+    expect(networkDiagnostics.snapshot()[0].details).toMatchObject({
+      event: "send", messageType: "llm_request", bytes: payload.byteLength,
+    });
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("非公開");
+  });
+
+  it("preserves UTF-8 byte counts across text and byte transports", () => {
+    networkDiagnostics.setEnabled(true);
+    const payload = JSON.stringify({ v: 1, type: "llm_request", prompt: "曲を推薦" });
+    const bytes = new TextEncoder().encode(payload);
+    recordWire("AI", "dummy-peer", "send", payload, undefined, "llm_request");
+    recordWire("AI", "dummy-peer", "send", bytes, undefined, "llm_request");
+    expect(networkDiagnostics.snapshot().map(entry => entry.details.bytes)).toEqual([bytes.byteLength, bytes.byteLength]);
+  });
+
   it("records topology events without external payloads", () => {
     networkDiagnostics.setEnabled(true);
     recordRoomEvent("pair", 4, "dummy-peer");
     expect(networkDiagnostics.snapshot()[0].details).toMatchObject({ event: "topology", room: "pair" });
+  });
+
+  it("preserves the event names and levels for every public room event number", () => {
+    networkDiagnostics.setEnabled(true);
+    for (let type = 1; type <= 12; type++) recordRoomEvent("AI", type, "dummy-peer");
+    expect(networkDiagnostics.snapshot().map(entry => [entry.details.event, entry.level])).toEqual([
+      ["topology", "info"], ["peer-connected", "info"], ["peer-disconnected", "info"], ["topology", "info"],
+      ["aoi-entered", "info"], ["aoi-left", "info"], ["topology", "info"], ["topology", "info"],
+      ["all-connections-lost", "warn"], ["joined", "info"], ["room-join-failed", "warn"], ["leave", "info"],
+    ]);
   });
 });

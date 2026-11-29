@@ -426,3 +426,83 @@ it("handles room ModelRefreshButton clicks without calling fetch or consumer con
   expect(fetchMock).not.toHaveBeenCalled();
   expect(sendMessage).not.toHaveBeenCalled();
 });
+
+it("forces the catalog to refresh on each explicitly confirmed manual request", async () => {
+  const config = httpConfig(); await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  await click("モデル一覧を取得");
+  await click("モデル一覧を取得");
+  expect(sendMessage.mock.calls.filter(([message]) => message.type === "ai-models")).toHaveLength(2);
+  expect(saves().length).toBeGreaterThanOrEqual(1);
+  expect(saves()[0].settings.ai.providers[0].models).toEqual(["dummy-second"]);
+});
+
+it("preserves cached models when a confirmed HTTP model list is empty", async () => {
+  const config = httpConfig(); await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  sendMessage.mockImplementation(async message => message.type === "ai-models"
+    ? { ok: true, models: [] }
+    : { ok: true, aiRevision: "empty-catalog", aiConsent: undefined });
+  await click("モデル一覧を取得");
+  expect(saves()).toHaveLength(0);
+  expect(container.textContent).toContain("LLM API の応答形式が不正です。");
+});
+
+it.each(["baseUrl", "apiKey"] as const)("discards a catalog result after the provider %s changes", async field => {
+  const config = httpConfig(); await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  let finish!: (reply: unknown) => void;
+  sendMessage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click("モデル一覧を取得");
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  const next = structuredClone(config); next.updatedAt = "changed-connection";
+  next.providers[0][field] = field === "baseUrl" ? "http://localhost:9999/v1" : "replacement-key";
+  await mount(next);
+  await act(async () => { finish({ ok: true, models: ["obsolete-model"] }); await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(saves()).toHaveLength(0);
+  expect(container.textContent).not.toContain("obsolete-model");
+  expect(container.textContent).not.toContain("1 件のモデルを取得しました。");
+});
+
+it("deduplicates catalog models and preserves automatic saving", async () => {
+  const config = httpConfig(); await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  sendMessage.mockImplementation(async message => message.type === "ai-models"
+    ? { ok: true, models: ["z-model", "a-model", "z-model"] }
+    : { ok: true, aiRevision: "deduplicated-catalog", aiConsent: undefined });
+  await click("モデル一覧を取得");
+  expect(saves()).toHaveLength(1);
+  expect(saves()[0].settings.ai.providers[0].models).toEqual(["a-model", "z-model"]);
+  expect(onSaved).toHaveBeenCalledTimes(1);
+});
+
+it("formats model RPC error codes while discarding remote error text", async () => {
+  const config = httpConfig(); await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  sendMessage.mockResolvedValueOnce({ ok: false, code: "UPSTREAM_REQUEST_FAILED", error: "private-key-and-prompt" });
+  await click("モデル一覧を取得");
+  expect(container.textContent).not.toContain("private-key-and-prompt");
+  expect(container.textContent).toContain("LLM API へのリクエストに失敗しました。");
+  expect(saves()).toHaveLength(0);
+});
+
+it("does not publish a catalog response after its AbortSignal times out", async () => {
+  const config = httpConfig(); await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  let finish!: (reply: unknown) => void;
+  sendMessage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click("モデル一覧を取得");
+  vi.useFakeTimers();
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_001); });
+    await act(async () => { finish({ ok: true, models: ["late-model"] }); await Promise.resolve(); });
+    expect(saves()).toHaveLength(0);
+    expect(container.textContent).not.toContain("late-model");
+  } finally { vi.useRealTimers(); }
+});
+
+it("sanitizes rejected model RPC promises and mistl probe failures", async () => {
+  const config = httpConfig(); await mount(config);
+  sendMessage.mockRejectedValueOnce(new Error("private-key-and-prompt"));
+  await click("モデル一覧を取得");
+  expect(container.textContent).not.toContain("private-key-and-prompt");
+  expect(container.textContent).toContain("LLM API へのリクエストに失敗しました。");
+  sendMessage.mockResolvedValueOnce({ ok: false, code: "UPSTREAM_BAD_RESPONSE", error: "private-probe-data" });
+  await click("この端末の mistl を検出");
+  expect(container.textContent).not.toContain("private-probe-data");
+  expect(saves()).toHaveLength(0);
+});

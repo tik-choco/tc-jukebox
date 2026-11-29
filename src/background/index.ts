@@ -2,7 +2,6 @@ import { createVisualizerRouter } from "./visualizer";
 import { selectSharedEntries } from "./shared-selection";
 import { normalizeThemeSettings } from "../shared/theme-settings";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
-import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
 import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
 import { trackKeys } from "../core/recommender";
@@ -20,6 +19,7 @@ import { MAX_FRIEND_NAME } from "../shared/friends";
 import { AI_TASKS, defaultAiSettings, MISTL_BASE_URL, normalizeAiBaseUrl, parseAiConfig, parseAiLocalSettings, parseAiSettings, resolveAiTarget } from "../shared/ai-config";
 import type { AiEnrichment, AiStatus, AiTarget, AiTaskId } from "../shared/ai-config";
 import { aiTarget, aiTargetRequiresApproval, hasAiConsent } from "../shared/ai-consent";
+import { aiRpcFailure } from "../shared/ai-errors";
 import { listAiModels } from "../shared/ai-http";
 import { isYouTubeMusicMetadata } from "../shared/listening";
 import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry } from "../shared/metadata";
@@ -1865,7 +1865,10 @@ async function dashboardAiModels(request: Extract<DashboardRequest, { type: "ai-
   await requireAiHost(baseUrl);
   assertAiRevision(request.aiRevision);
   signal.throwIfAborted();
-  return { ok: true, models: await listAiModels({ baseUrl, apiKey }, fetch, signal) };
+  const models = await listAiModels({ baseUrl, apiKey }, fetch, signal);
+  signal.throwIfAborted();
+  assertAiRevision(request.aiRevision);
+  return { ok: true, models };
 }
 
 function acceptPageState(message: NowPlayingState, sender: chrome.runtime.MessageSender): Promise<boolean> {
@@ -2240,8 +2243,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   if (page !== dashboardUrl) return;
   const request = message as DashboardRequest;
   if (request.type === "ai-probe-mistl" || request.type === "ai-models") {
-    void dashboardAiModels(request).then(reply, () => reply({ ok: false,
-      error: formatMistaiError(undefined, MESSAGES_JA, "AI のモデル一覧を取得できませんでした。") }));
+    void dashboardAiModels(request).then(reply, error => reply(aiRpcFailure(error, "AI のモデル一覧を取得できませんでした。")));
     return true;
   }
   if (request.type === "mix-create" || request.type === "mix-remake" || request.type === "mix-rename" || request.type === "mix-delete") {

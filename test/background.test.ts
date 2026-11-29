@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MAX_STORED_PEERS, PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
+import { MESSAGES_JA } from "@tik-choco/mistai";
 import { createProvider, patchProvider, setDefaultModel } from "@tik-choco/mistai/llm-config";
 import { cosine, distance3, tasteProfile } from "../src/core/features";
 import { toWireTrack } from "../src/core/protocol";
@@ -802,6 +803,17 @@ it("uses the AI room for mixes and cannot restore a mix deleted during an AI rem
   expect(data.mixes).toEqual([]);
   expect(data.mixTracks).toEqual({});
   expect(data.aiStatus?.running).toBe(false);
+});
+
+it("returns the MistaiError code to the dashboard without the upstream response body", async () => {
+  const { data, dashboard } = await startBackground();
+  const fetchImpl = vi.fn(async () => new Response("private upstream detail", { status: 401 }));
+  vi.stubGlobal("fetch", fetchImpl);
+  const response = await dashboard({
+    type: "ai-models", baseUrl: "https://ai.example.invalid/v1", consent: true, aiRevision: data.settings!.ai.updatedAt,
+  });
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  expect(response).toEqual({ ok: false, code: "UPSTREAM_HTTP_ERROR", error: MESSAGES_JA.errors.UPSTREAM_HTTP_ERROR });
 });
 
 it("never sends an AI request with AI disabled, including on an enrichment alarm or manual action", async () => {
