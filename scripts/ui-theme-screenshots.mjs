@@ -7,8 +7,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { connect, evaluate, until } from "./ui-cdp.mjs";
 
 const [chromePath, extensionPath = "dist", mode = "after"] = process.argv.slice(2);
+const compareLegacy = process.argv.includes("--compare");
 assert.ok(chromePath && ["before", "after"].includes(mode),
-  "Usage: node scripts/ui-theme-screenshots.mjs <chrome.exe> [dist] [before|after]");
+  "Usage: node scripts/ui-theme-screenshots.mjs <chrome.exe> [dist] [before|after] [--compare]");
 const chrome = await realpath(chromePath);
 const extension = await realpath(extensionPath);
 const output = resolve("ui-screenshots", "theme", mode);
@@ -27,6 +28,9 @@ const run = (sessionId, expression) => evaluate(call, sessionId, expression);
 const themeSettings = {
   standard: { theme: "standard", appearance: "system", customThemes: [] },
   neon: { theme: "neon", appearance: "system", customThemes: [] },
+  ...Object.fromEntries(["miami-neon-86", "new-york-concrete", "los-angeles-92", "san-francisco-fog",
+    "las-vegas-jackpot", "los-angeles-money", "miami-sunset"].map(theme =>
+    [theme, { theme, appearance: "system", customThemes: [] }])),
   custom: { theme: "custom-10000000-0000-4000-8000-000000000001", appearance: "system", customThemes: [{
     id: "custom-10000000-0000-4000-8000-000000000001", name: "静かな緑", accent: "#687a45", surface: "#b0a38b",
   }] },
@@ -38,6 +42,18 @@ const tracks = {
 };
 const ready = "document.readyState === 'complete' && !!document.querySelector('#app')?.children.length";
 const settle = "document.fonts.ready.then(() => new Promise(resolve => setTimeout(resolve, 100)))";
+const captures = [];
+const comparisons = [];
+const surfaces = [];
+const expectedColors = {
+  "miami-neon-86": { light: ["#d81b7a", "#fff5fa"], dark: ["#ff2e97", "#120a2a"] },
+  "new-york-concrete": { light: ["#44596b", "#f1f2f3"], dark: ["#7c96ab", "#1e2226"] },
+  "los-angeles-92": { light: ["#b85f0e", "#f8efdd"], dark: ["#e8892b", "#141210"] },
+  "san-francisco-fog": { light: ["#3f6b80", "#eef3f5"], dark: ["#7fa3b5", "#141c22"] },
+  "las-vegas-jackpot": { light: ["#9a6f00", "#fff9e8"], dark: ["#ffc72c", "#0d0b0b"] },
+  "los-angeles-money": { light: ["#3d7a27", "#f4f7f2"], dark: ["#6db84f", "#16181a"] },
+  "miami-sunset": { light: ["#c81e70", "#fff3ea"], dark: ["#f0338d", "#1a0b2e"] },
+};
 
 function media(sessionId, scheme, extra = []) {
   return call("Emulation.setEmulatedMedia", { features: [
@@ -64,17 +80,51 @@ async function tab(url, scheme, width, height = 900) {
 }
 
 async function capture(sessionId, name) {
+  if (name.endsWith("-spotify-details")) {
+    // Unpacked extension IDs depend on their filesystem path. Keep this display-only fixture reproducible.
+    await run(sessionId, `document.querySelector('.spotify-details input[readonly]').value =
+      'https://tc-jukebox-fixture.chromiumapp.org/spotify'`);
+  }
   await run(sessionId, settle);
   const { data } = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: false }, sessionId);
   const path = join(output, `${name}.png`);
   await writeFile(path, Buffer.from(data, "base64"));
+  captures.push(path);
   console.log(path);
+  if (compareLegacy && mode === "after" && /^(dashboard|panel|mini-player|popup)-(standard|neon)-/.test(name)
+    && !name.endsWith("-zoom150")) {
+    const before = await readFile(resolve("ui-screenshots", "theme", "before", `${name}.png`));
+    // Chrome decodes both PNGs into RGBA pixels so compression metadata cannot hide a visual change.
+    const difference = await run(sessionId, `(async () => {
+      const decode = source => new Promise((resolve, reject) => {
+        const image = new Image(); image.onload = () => {
+          const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+          const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+          resolve({width:image.width,height:image.height,pixels:context.getImageData(0,0,image.width,image.height).data});
+        }; image.onerror = reject; image.src = source;
+      });
+      const [before, after] = await Promise.all([decode('data:image/png;base64,${before.toString("base64")}'),
+        decode('data:image/png;base64,${data}')]);
+      if (before.width !== after.width || before.height !== after.height) return {dimensionsMatch:false};
+      let changedPixels = 0; const bounds = [before.width,before.height,0,0];
+      for (let index=0; index<before.pixels.length; index+=4) {
+        if (before.pixels.subarray(index,index+4).some((value,channel) => value !== after.pixels[index+channel])) {
+          changedPixels++; const x=(index/4)%before.width, y=Math.floor(index/4/before.width);
+          bounds[0]=Math.min(bounds[0],x); bounds[1]=Math.min(bounds[1],y);
+          bounds[2]=Math.max(bounds[2],x); bounds[3]=Math.max(bounds[3],y);
+        }
+      }
+      return {dimensionsMatch:true,changedPixels,bounds:changedPixels ? bounds : null};
+    })()`);
+    comparisons.push({ name, ...difference });
+    console.log("Legacy screenshot comparison", name, difference);
+  }
 }
 
 function appearance(sessionId, root = "document.documentElement", palette = root) {
   return run(sessionId, `(() => {
     const element = ${root}; const style = getComputedStyle(${palette});
-    return { theme: element.getAttribute('data-theme'), scheme: style.colorScheme,
+    return { theme: element.getAttribute('data-theme'), appearance: element.getAttribute('data-appearance'), scheme: style.colorScheme,
       primary: style.getPropertyValue('--color-primary').trim(), background: style.getPropertyValue('--color-background').trim() };
   })()`);
 }
@@ -234,6 +284,75 @@ async function checkLiveAppearance(sessionId, root, update, name) {
   await check("standard", "light");
 }
 
+async function checkThemePicker(page) {
+  const { sessionId } = page;
+  await run(sessionId, `document.querySelector('input[name="appearance-theme"][value="standard"]').focus()`);
+  const key = async (name, code) => {
+    await call("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name, windowsVirtualKeyCode: code }, sessionId);
+    await call("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: name, windowsVirtualKeyCode: code }, sessionId);
+  };
+  const checked = theme => until(() => run(sessionId, `(() => {
+    const input = document.querySelector('input[name="appearance-theme"]:checked');
+    return input?.value === ${JSON.stringify(theme)} && document.documentElement.dataset.theme === ${JSON.stringify(theme)}
+      && input.getAttribute('aria-disabled') !== 'true';
+  })()`), `keyboard selection ${theme}`);
+  for (const theme of Object.keys(themeSettings).filter(id => id !== "standard" && id !== "custom")) {
+    await key("ArrowRight", 39);
+    await checked(theme);
+    assert.equal(await run(sessionId, "document.activeElement?.value"), theme, "Arrow selection must retain focus");
+  }
+  await key("ArrowRight", 39);
+  await checked("standard");
+  await key("ArrowLeft", 37);
+  await checked("miami-sunset");
+  await key("Home", 36);
+  await checked("standard");
+  await key("End", 35);
+  await checked("miami-sunset");
+  await call("Emulation.setDeviceMetricsOverride", { width: 360, height: 1000, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await until(() => run(sessionId, "!document.querySelector('.status.snackbar')?.textContent"), "theme saved notice cleared");
+  await run(sessionId, `(() => {
+    document.querySelector('.appearance-settings').scrollIntoView({block:'start'});
+    window.scrollBy(0, -document.querySelector('.sidebar').getBoundingClientRect().height - 8);
+  })()`);
+  await run(sessionId, settle);
+  const compact = await run(sessionId, `(() => {
+    const root = document.documentElement, grid = document.querySelector('.theme-grid');
+    const rows = new Set([...grid.querySelectorAll('.theme-choice')].map(card => Math.round(card.getBoundingClientRect().top)));
+    return {clientWidth:root.clientWidth,scrollWidth:root.scrollWidth,rows:rows.size};
+  })()`);
+  assert.equal(compact.scrollWidth, compact.clientWidth, "Compact theme picker must fit the viewport");
+  assert.ok(compact.rows > 1, "Compact theme cards must wrap");
+  await capture(sessionId, "appearance-settings-compact-keyboard");
+  console.log("Theme picker native arrow/Home/End keys and 360px wrapping verified", compact);
+  await call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+}
+
+async function checkAccessibleMedia(page, scheme) {
+  const { sessionId } = page;
+  await media(sessionId, scheme, [{ name: "forced-colors", value: "active" }]);
+  const forced = await run(sessionId, `(() => {
+    const probe = document.createElement('span'); probe.style.color = 'CanvasText'; document.body.append(probe);
+    const canvasText = getComputedStyle(probe).color; probe.remove();
+    return {canvasText,fills:[...document.querySelectorAll('.brand-logo path')].map(path => getComputedStyle(path).fill)};
+  })()`);
+  assert.ok(forced.fills.length > 0 && forced.fills.every(fill => fill === forced.canvasText),
+    "Forced colors must render every logo path in CanvasText");
+  await capture(sessionId, "appearance-settings-miami-sunset-forced-colors");
+  await media(sessionId, scheme, [{ name: "prefers-contrast", value: "more" }]);
+  const contrast = await run(sessionId, `(() => {
+    const style = getComputedStyle(document.documentElement);
+    return {outline:style.getPropertyValue('--color-outline').trim(),text:style.getPropertyValue('--color-on-surface').trim()};
+  })()`);
+  assert.equal(contrast.outline, contrast.text, "Increased contrast must promote outlines to the text color");
+  await media(sessionId, scheme, [{ name: "prefers-reduced-transparency", value: "reduce" }]);
+  const backdrop = await run(sessionId,
+    "[...document.querySelectorAll('.glass')].map(element => getComputedStyle(element).backdropFilter)");
+  assert.ok(backdrop.every(filter => filter === "none"), "Reduced transparency must remove glass backdrop filters");
+  console.log("New preset forced-colors logo, increased-contrast outline and reduced-transparency verified", {forced,contrast,backdrop});
+  await media(sessionId, scheme);
+}
+
 try {
   const { product } = await call("Browser.getVersion");
   const { id } = await call("Extensions.loadUnpacked", { path: extension });
@@ -252,8 +371,8 @@ try {
     for (const scheme of ["light", "dark"]) await checkPopupZoom(origin, scheme);
   }
 
-  for (const theme of mode === "before" ? ["neon"] : Object.keys(themeSettings)) {
-    if (mode === "after") await setSettings(themeSettings[theme]);
+  for (const theme of mode === "before" ? ["standard", "neon"] : Object.keys(themeSettings)) {
+    await setSettings(themeSettings[theme]);
     for (const scheme of ["light", "dark"]) {
       const dashboard = await tab(`${origin}/dashboard.html`, scheme, 1280);
       const panel = await tab(`${origin}/player.html`, scheme, 360);
@@ -263,12 +382,17 @@ try {
       const expectedTheme = theme === "custom" ? "custom" : theme;
       let expected;
       for (const [name, page, root] of open) {
-        const palette = name === "mini-player" && mode === "before" ? "fixtureRoot.querySelector('.player')" : root;
+        const palette = root;
         await until(async () => {
           const state = await appearance(page.sessionId, root, palette);
-          return state.scheme === scheme && (mode === "before" || state.theme === expectedTheme);
+          return state.scheme === scheme && state.appearance === scheme && state.theme === expectedTheme;
         }, `${name} ${theme} ${scheme}`);
         const actual = await appearance(page.sessionId, root, palette);
+        surfaces.push({ surface: name, theme, scheme, actual });
+        if (expectedColors[theme]) {
+          assert.deepEqual([actual.primary.toLowerCase(), actual.background.toLowerCase()], expectedColors[theme][scheme],
+            `${name} must retain the specified primary and background fills`);
+        }
         if (expected) assert.deepEqual(actual, expected, `${name} palette differs from dashboard`);
         expected = actual;
         await call("Target.activateTarget", { targetId: page.targetId });
@@ -284,12 +408,22 @@ try {
         await call("Target.activateTarget", { targetId: dashboard.targetId });
         await run(dashboard.sessionId, "[...document.querySelectorAll('nav button')].find(button => button.textContent === '設定').click()");
         await until(() => run(dashboard.sessionId, "!!document.querySelector('.appearance-settings')"), "appearance settings");
+        await run(dashboard.sessionId, "document.querySelector('.appearance-settings').scrollIntoView({block:'start'})");
         if (theme === "custom") {
           await run(dashboard.sessionId, "[...document.querySelectorAll('.appearance-settings button')].find(button => button.textContent === '編集').click()");
           if (scheme === "dark") await run(dashboard.sessionId,
             "document.querySelector('[aria-label=\"プレビューの明るさ\"] button:last-child').click()");
         }
         await capture(dashboard.sessionId, `appearance-settings-${theme}-${scheme}`);
+        if (theme === "miami-sunset" && scheme === "dark") {
+          // Restore Standard before walking all nine presets through the real radio inputs.
+          await setSettings(themeSettings.standard);
+          await until(() => run(dashboard.sessionId,
+            "document.querySelector('input[name=\"appearance-theme\"][value=\"standard\"]').checked"), "standard picker selection");
+          await checkThemePicker(dashboard);
+          await setSettings(themeSettings[theme]);
+          await checkAccessibleMedia(dashboard, scheme);
+        }
       }
       const live = mode === "after" && theme === "standard" && scheme === "light";
       if (live) {
@@ -301,12 +435,13 @@ try {
         }
       }
       await call("Target.activateTarget", { targetId: controller.targetId });
-      const full = theme !== "custom";
+      const full = theme === "standard" || theme === "neon";
       const checkLive = live ? async popupSession => {
         await checkLiveAppearance(popupSession, "document.documentElement", setSettings, "popup");
         console.log("Live storage changes and system/explicit appearance verified in all four surfaces");
       } : undefined;
       const actual = await popup(origin, controller.sessionId, data, scheme, theme, "ja", full, checkLive);
+      surfaces.push({ surface: "popup", theme, scheme, actual });
       assert.deepEqual(actual, expected, "Popup palette differs from dashboard");
       if (full) {
         await call("Target.activateTarget", { targetId: controller.targetId });
@@ -315,6 +450,10 @@ try {
       for (const [, page] of open) await call("Target.closeTarget", { targetId: page.targetId });
     }
   }
+  await writeFile(join(output, "capture-manifest.json"), JSON.stringify({ mode, product, captures, surfaces, comparisons }, null, 2) + "\n");
+  assert.ok(comparisons.every(result => result.dimensionsMatch && result.changedPixels === 0),
+    "Standard/Neon screenshots changed. Inspect capture-manifest.json for pixel differences.");
+  console.log(`Theme verification passed: ${captures.length} captures, ${surfaces.length} surface checks, ${comparisons.length} unchanged legacy images.`);
 } finally {
   await call("Browser.close").catch(() => browser.kill());
   await exited.catch(() => {});

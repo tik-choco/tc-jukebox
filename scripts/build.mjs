@@ -67,6 +67,8 @@ async function copyAssets() {
     rm(resolve(dist, file), { force: true })));
   await cp(publicDirectory, dist, { recursive: true, filter: (source) => !dev || source !== publicManifest });
   await Promise.all([
+    cp(resolve(root, "docs/licenses"), resolve(dist, "licenses"), { recursive: true }),
+    copyFile(resolve(root, "docs/THIRD_PARTY_NOTICES.md"), resolve(dist, "THIRD_PARTY_NOTICES.md")),
     copyFile(resolve(mistlib, "mistlib_wasm_bg.wasm"), resolve(dist, "mistlib_wasm_bg.wasm")),
     copyFile(resolve(mistlib, "LICENSE"), resolve(dist, "mistlib-LICENSE")),
     copyFile(resolve(mistai, "LICENSE"), resolve(dist, "mistai-LICENSE")),
