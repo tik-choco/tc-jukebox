@@ -17,7 +17,7 @@ GLOBAL は `off`、`receive`、`share` の選択を必須とする。`off` は�
 
 `content/nowplaying.ts` は consent.autoImport が有効になるまで Media Session を参照せず、storage.onChanged で即座に停止する。対象ページの DOM・URL を収集せず、Media Session の曲情報と再生状態を用いる。無効化した後の再開は聴取カウンターを初期化する。
 
-AI の送信直前には現在の同意と aiConsent.target を照合する。接続先またはモデルを変更した場合は再確認する。API キーの平文保存を設定画面に説明する。データ消去時は通信とキューを停止したうえで chrome.storage.local / session、拡張機能オリジンの IndexedDB、offscreen の localStorage を消去する。DID、フレンドの鍵と招待、保管庫のコードも削除し、未同意の「はじめに」へ戻る。
+AI の送信直前にはタスクで解決した接続先とモデルを `aiConsent` と照合する。接続先・モデルまたは使用する API キーを変更した場合は再確認する。API キーの平文保存を設定画面に説明する。データ消去時は通信とキューを停止したうえで chrome.storage.local / session、拡張機能オリジンの IndexedDB、offscreen の localStorage を消去する。DID、フレンドの鍵と招待、保管庫のコードも削除し、未同意の「はじめに」へ戻る。
 
 ```text
  [任意のWebページ]                         [YouTube 再生タブ (拡張が開く)]
@@ -192,7 +192,7 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 `library-add` / `library-update` / `library-remove` / `play` {source, index | trackId} / `settings-update` / `overlay-hide`・`overlay-unhide` {scope: "site", host} / `spotify-connect` / `spotify-disconnect` / `spotify-import` / `enrich` / `clear-data`。
 dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage.onChanged` で再描画する (書き込みは background だけ)。
 設定の保存はポップアップと共通の `settings-update` を使う。サイト別の非表示と再表示はホスト名を指定し、ポップアップと同じ `settings.overlayHiddenSites` を更新する。
-`ai-tag-now` はタグ付けキューを起動する。`ai-probe-mistl` は設定を開くたびに 1 回だけ送信し、固定のループバック先でモデル一覧を確認する。`ai-models` {baseUrl, apiKey?} は選択した API の一覧を取得する。モデル取得の成功時は `{ ok: true, models }` を返す。
+`ai-tag-now` はタグ付けキューを起動する。`ai-probe-mistl` は利用者が「この端末の mistl を検出」を押して送信内容を確認した後に送信し、固定のループバック先でモデル一覧を確認する。`ai-models` {baseUrl, apiKey?} は選択した API の一覧を取得する。モデル取得の成功時は `{ ok: true, models }` を返す。
 
 `friend-create-invite` / `friend-preview-invite` / `friend-request` / `friend-revoke-invite` / `friend-approve` / `friend-reject` / `friend-remove` / `friend-play` はフレンドタブで使う。`library-update` の `friendHidden` はフレンド向けの掲載を制御する。
 
@@ -317,6 +317,13 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - `createMistVaultTransport` はルームごとに mistseed の単一ノードの新しい共有ハンドルを受け取る。mistlib のノードストレージを使う `storageAdd` / `storageGet` が扱う本体は暗号化済み。mistl の「Storage → 分散保管庫」で設定画面に表示されたルームを登録する (`mistl escrow rooms add <room>`)。mistl の再起動と外部接続が必要。コードの所持者は保管庫を読み書きできるため、安全に保管する。 [mistl の分散保管庫の設定](https://github.com/tik-choco/mistl/blob/main/docs/escrow.md)
 - 添付ファイルは拡張機能オリジンの IndexedDB `tc-jukebox-parts` に置く。`f:` と SHA-256 の 16 進表記を連結した ID を使い、書き込み時に内容と照合する。保管庫の `parts.list` はスナップショットの `aiSongs.items` から音声の添付 ID と実サイズを取得する。
 
+## AI 接続とタスク設定
+
+- `chrome.storage.local` の `settings.ai` が mistai の `SharedLlmConfigV1`、`settings.aiLocal` が `LlmLocalSettings`。MV3 の service worker が直接読めるストレージに正本を置く。background は旧 `mode` を起動時に一度だけ変換する。旧 HTTP は接続と既定モデル、旧 room は `mist-network://` 接続、既定モデル、`network.roomId`、旧 none は空の設定になる。旧 room の空モデルは提供者の既定を使う。
+- ダッシュボードは日本語の mistai `LlmSettings` に管理対象の設定を渡す。ビルド時のアダプターでライブラリの自動モデル・音声一覧取得、`localStorage` 読み書きを無効にする。HTTP モデル一覧や mistl の検出は確認ボタンから起動し、HTTPS のホスト権限もユーザーの操作内で要求する。ダイアログ後と background で設定の版を照合する。background は保存を直列化し、設定と接続先別同意を同時に書き込む。
+- `tagging`、`mix`、`name`、`composition` は `resolveModel(config, task.ref)` で解決し、未指定・無効な参照は既定モデルに従う。テキストは HTTPS / loopback HTTP の `ai-http` または `ConsumerService` を使う。background は承認済みのルーム ID を offscreen に渡す。作曲では offscreen が自分のタスクの解決済み接続と可否を background から取得し、他の接続のキーを受け取らない。作曲プロンプト案は端末内で生成する。
+- モデル提供は未対応。mistai のプロバイダーを単一ノードに載せることは可能だが、費用上限・レート制限・停止処理を拡張側に組み込む必要がある。共有タブに未対応と表示し、保管庫の設定スナップショットには接続・タスク設定・送信同意・API キーを含めない。
+
 ## AI 作曲・再生・フレンド共有
 
 - ダッシュボードは送信先、モデル、プロンプトを確認してから作曲を要求する。background と offscreen が現行の同意と接続先を確認し、offscreen が `POST /chat/completions` を 1 件ずつ最大 5 分で処理する。直接 HTTP の OpenRouter Lyria では SSE の音声断片も扱う。mistai のルームトンネルはバッファ済み応答を運び、外側の base64 に 24 MiB の上限がある。モデル候補は `/models` から名前に `lyria`、`music`、`song` を含むものを抽出する。生成のたびに接続先で課金される場合がある。
@@ -344,7 +351,8 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - `shared/ai-tagging.ts` は静的語彙の正規名だけを選択肢としてプロンプトに含める。曲の対象判定と応答検査は同じ `resolveTag` の直接一致を使う。応答から得た正規名を重複を除いて 1 曲あたり最大 5 タグまで既存タグに合成する。壊れた JSON は 1 回だけ再試行し、その後は未処理として次回に回す。
 - `aiTitleFallback` の曲では、正規化した候補の曲名が元の動画タイトルに含まれ、アーティスト名が動画タイトルかチャンネル名に含まれる場合に iTunes で照合する。信頼できる一致があり、両方の長さが既知なら差が 20 秒以内の候補を採用する。
 - タグ補完の完了時刻は `aiCheckedAt`、曲名照合の完了時刻は `aiNameCheckedAt` に保存する。iTunes の取得に失敗したら `aiNameLookup` に候補と次回の試行時刻を保存し、既存の定期補完で iTunes 照合だけを再試行する。待機時間は 30 秒から最大 15 分。
-- AI ルームは offscreen の単一ノードで専用のリースと購読を持ち、好み座標は GLOBAL でのみ更新する。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧は最大 32 件とし、変更通知は 1 秒間にまとめる。mistai の `ConsumerService` で応答を組み立てる。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はどちらも `reasoning_effort: "none"`、タイムアウトはそれぞれ 200 秒と 60 秒。
+- AI ルームごとに offscreen の単一ノードでリースと購読を持つ。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧はルームごとに最大 32 件とし、変更通知は 1 秒間にまとめる。mistai の `ConsumerService` で応答を組み立てる。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はテキストタスクの選択に従い、既定は `none`。タイムアウトはルームが 200 秒、HTTP が 60 秒。
+- タグ付けと曲名候補は同じ接続・モデル・認証・推論設定なら一つの要求にまとめる。条件が異なるときは曲名候補用のモデルにタイトル解析用の項目だけを送る。GLOBAL の AI 曲は既存音声の目録と試聴を行う。
 - AI へ送る楽曲データは曲名・アーティスト名・既存タグと動画タイトル照合の要否。API キーは指定 API への認証で使う。プロンプトや応答本文はログに記録しない。
 
 ## ネットワーク診断ログ
@@ -380,7 +388,7 @@ background と offscreen は別々のメモリ上のリングバッファを持�
 | `playlists` | UUID ごとのプレイリスト本体 `items`、削除時刻 `deleted`、墓標掃除の境界 `prunedBefore` |
 | `smartPlaylistsV1` | 自分用のスマートプレイリスト条件、削除時刻、墓標掃除の境界。曲の配列は保存しない |
 | `recommendations` | `Recommendation[]` |
-| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai }`。`displayName` はフレンドで使う名前、`shareByDefault` と `autoImport` の既定は `false`、`aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `{ mode, roomId, baseUrl, model, apiKey }` で、`mode` の既定は `none` |
+| `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai, aiLocal }`。`displayName` はフレンドで使う名前、`shareByDefault` と `autoImport` の既定は `false`、`aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `SharedLlmConfigV1`、`settings.aiLocal` は `LlmLocalSettings` |
 | `settingsUpdatedAt` | バックアップ対象の設定が変更された時刻 |
 | `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
 | `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained?, queueOrder? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>`。`queueOrder` はシャッフル前の各項目の位置 |
@@ -388,12 +396,12 @@ background と offscreen は別々のメモリ上のリングバッファを持�
 | `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない |
 | `migrations.anonShareV2` | 全曲の shared と settings.shareByDefault を false に戻す適用済みフラグ。旧 anonShareV1 の自動共有を取り消す |
 | `consent` | version、decidedAt、global (`off` / `receive` / `share`)、autoImport、allSites。未保存・旧版は未同意 |
-| `aiConsent` | AI の送信前確認を行った at と target。接続先・モデルの変更時は再確認 |
+| `aiConsent` | AI の送信前確認を行った時刻と承認済みの接続先・モデルの一覧。旧版の単一承認も同じ接続先・モデルで有効 |
 | `spotifyAuth` | `{ accessToken, refreshToken, expiresAt }` |
 | `metaCache` | 正規化された曲キーごとの補完結果。TTL 30 日、最大 500 件 LRU |
 | `aiTagCache` | `trackKeys` の `ta:` キーごとの検証済みタグと曲名候補。直近の書き込み最大 500 キー |
 | `aiRequestTimes` | 直近 1 時間の送信予約時刻。worker 再起動後もレート上限を維持 |
-| `aiStatus` | AI ルームの提供者、進行状態、最後の成功・失敗時刻 |
+| `aiStatus` | 承認済み AI ルームごとの提供者と接続状態、進行状態、最後の成功・失敗時刻 |
 | `aiSongs` | 音声ハッシュから曲情報への `items` と、削除時刻の `deleted`。曲情報は名前・プロンプト・モデル・形式・サイズ・添付参照・日時・公開範囲と受信元を保持する |
 | `aiSongBackup` | 曲ごとの確認済みバックアップ状態と曲の更新日時 |
 
