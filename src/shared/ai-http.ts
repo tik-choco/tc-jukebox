@@ -3,6 +3,7 @@ import { AI_RESPONSE_LIMIT } from "./ai-tagging";
 import { normalizeAiBaseUrl } from "./ai-config";
 import type { AiMessage } from "./ai-config";
 import { MistaiError } from "@tik-choco/mistai";
+import { isMistlOriginDenied, MistlOriginNotAllowedError } from "./ai-errors";
 
 export interface AiHttpConfig {
   baseUrl: string;
@@ -23,7 +24,10 @@ async function aiJson(path: string, config: AiHttpConfig, init: RequestInit, fet
       headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
     }, fetchImpl);
     requestSignal.throwIfAborted();
-    if (!response.ok) throw new MistaiError("UPSTREAM_HTTP_ERROR", "");
+    if (!response.ok) {
+      if (await isMistlOriginDenied(response, baseUrl, requestSignal)) throw new MistlOriginNotAllowedError();
+      throw new MistaiError("UPSTREAM_HTTP_ERROR", "");
+    }
     const limit = path === "models" ? 1_048_576 : AI_RESPONSE_LIMIT * 4;
     if (Number(response.headers.get("content-length")) > limit || !response.body) {
       throw new MistaiError("UPSTREAM_BAD_RESPONSE", "");
@@ -53,6 +57,7 @@ async function aiJson(path: string, config: AiHttpConfig, init: RequestInit, fet
     if (requestSignal.aborted) {
       throw new MistaiError(timeout.aborted && requestSignal.reason === timeout.reason ? "REQUEST_TIMEOUT" : "UPSTREAM_REQUEST_FAILED", "");
     }
+    if (error instanceof MistlOriginNotAllowedError) throw new MistlOriginNotAllowedError();
     throw new MistaiError(error instanceof MistaiError ? error.code : "UPSTREAM_REQUEST_FAILED", "");
   }
 }

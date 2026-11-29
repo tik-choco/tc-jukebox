@@ -5,7 +5,7 @@ import { aiHttpsPermission } from "../shared/ai-config";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import type { AiConsent } from "../shared/ai-consent";
 import { networkDiagnostics } from "../shared/network-diagnostics";
-import { redactMistaiError } from "../shared/ai-errors";
+import { MistlOriginNotAllowedError, redactMistaiError } from "../shared/ai-errors";
 import {
   AiSongResponseError,
   filterMusicModels,
@@ -169,6 +169,7 @@ export function createAiComposition(deps: CompositionDeps) {
     } catch (error) {
       if (error instanceof AiSongResponseError) throw error;
       if (controller.signal.aborted) throw timedOut ? new Error("作曲が 5 分でタイムアウトしました。") : cancelled();
+      if (error instanceof MistlOriginNotAllowedError) throw error;
       if (error instanceof MistaiError) {
         if (error.code === "REQUEST_TOO_LARGE") throw new Error("音声は 32 MiB 以下にしてください。");
         throw new Error(formatMistaiError(redactMistaiError(error), MESSAGES_JA, "AI の作曲応答を取得できませんでした。"));

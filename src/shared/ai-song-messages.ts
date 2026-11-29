@@ -3,6 +3,7 @@ import type { AiSettings, AiTaskId } from "./ai-config";
 import type { AiConsent } from "./ai-consent";
 import type { Consent } from "./consent";
 import type { MusicModelEntry } from "./ai-song-response";
+import type { AiRpcFailure } from "./ai-errors";
 
 export interface AiSongProgress {
   stage: "polling" | "downloading" | "completed";
@@ -41,7 +42,7 @@ export type AiSongInternalRequest = { target: "background" } & (
 );
 
 export type AiSongReply = { ok: true; song?: AiSong; models?: string[]; modelEntries?: MusicModelEntry[] }
-  | { ok: false; error: string; structure?: string };
+  | (AiRpcFailure & { structure?: string });
 
 export type AiSongContextQuery = { scope: "ai"; task?: AiTaskId } | { scope: "sharing" } | { scope: "song"; id: string };
 export type AiSongContextRequest = { target: "background"; type: "ai-song-context" } & AiSongContextQuery;

@@ -2,12 +2,43 @@ import { describe, expect, it, vi } from "vitest";
 import { MistaiError } from "@tik-choco/mistai";
 import { listAiModels, requestAiHttp } from "../src/shared/ai-http";
 import { AI_RESPONSE_LIMIT } from "../src/shared/ai-tagging";
+import { aiErrorFromCode, aiRpcFailure, MistlOriginNotAllowedError } from "../src/shared/ai-errors";
 
 const config = { baseUrl: "https://api.example.invalid/v1/", model: "dummy-model" };
 const messages = [{ role: "user" as const, content: "Dummy metadata" }];
 const responseFetch = (data: unknown): typeof fetch => vi.fn(async () => new Response(JSON.stringify(data)));
 
 describe("OpenAI-compatible HTTP", () => {
+  it("identifies mistl origin denial for local model lists and AI requests with a safe RPC code", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: { message: "origin not allowed" } }), { status: 403 }));
+    for (const baseUrl of ["http://127.0.0.1:6478/v1", "http://localhost:6478/v1"]) {
+      await expect(listAiModels({ baseUrl }, fetchImpl)).rejects.toMatchObject({ code: "MISTL_ORIGIN_NOT_ALLOWED", message: "" });
+      await expect(requestAiHttp({ ...config, baseUrl }, messages, fetchImpl)).rejects.toBeInstanceOf(MistlOriginNotAllowedError);
+    }
+    const failure = aiRpcFailure(new MistlOriginNotAllowedError(), "fallback");
+    expect(failure).toMatchObject({ ok: false, code: "MISTL_ORIGIN_NOT_ALLOWED" });
+    expect(failure.error).toContain("mistl がこの拡張機能からの接続を許可していません。");
+    expect(aiErrorFromCode(failure.code)).toBeInstanceOf(MistlOriginNotAllowedError);
+    expect(aiErrorFromCode("private upstream detail")).toBeUndefined();
+  });
+  it("keeps remote 403 and mistl token denials generic without exposing their bodies", async () => {
+    for (const [baseUrl, status, error] of [
+      [config.baseUrl, 403, { message: "origin not allowed" }],
+      ["http://127.0.0.1:6478/v1", 401, { message: "origin not allowed", code: "unauthorized", type: "invalid_request_error" }],
+      ["http://127.0.0.1:6478/v1", 403, { message: "origin not allowed", code: "model_not_allowed", type: "invalid_request_error" }],
+      ["http://127.0.0.1:6478/v1", 403, { message: "private upstream detail" }],
+    ] as const) {
+      const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error }), { status }));
+      await expect(listAiModels({ baseUrl }, fetchImpl)).rejects.toMatchObject({ code: "UPSTREAM_HTTP_ERROR", message: "" });
+      await expect(requestAiHttp({ ...config, baseUrl }, messages, fetchImpl)).rejects.toMatchObject({ code: "UPSTREAM_HTTP_ERROR", message: "" });
+    }
+  });
+  it("bounds and redacts malformed or oversized local denial bodies", async () => {
+    for (const body of ["private upstream detail", JSON.stringify({ error: { message: "origin not allowed" }, private: "x".repeat(2_000) })]) {
+      const fetchImpl = vi.fn(async () => new Response(body, { status: 403 }));
+      await expect(listAiModels({ baseUrl: "http://127.0.0.1:6478/v1" }, fetchImpl)).rejects.toMatchObject({ code: "UPSTREAM_HTTP_ERROR", message: "" });
+    }
+  });
   it("lists validated, unique model names", async () => {
     const fetchImpl = responseFetch({ data: [{ id: "dummy-model" }, { id: "dummy-model" }, { id: 3 }, null, { id: "x".repeat(201) }] });
     expect(await listAiModels(config, fetchImpl)).toEqual(["dummy-model"]);

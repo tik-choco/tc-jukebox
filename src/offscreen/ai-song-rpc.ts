@@ -1,5 +1,6 @@
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
+import { aiRpcFailure, MistlOriginNotAllowedError } from "../shared/ai-errors";
 import type { AiSongOffscreenRequest, AiSongReply } from "../shared/ai-song-messages";
 import { AiSongResponseError } from "../shared/ai-song-response";
 import { createAiComposition } from "./ai-composition";
@@ -73,6 +74,7 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
     async handle(message: AiSongOffscreenRequest): Promise<AiSongReply> {
       try { return await handle(message); }
       catch (error) {
+        if (error instanceof MistlOriginNotAllowedError) return aiRpcFailure(error, "AI 曲の処理に失敗しました。");
         if (error instanceof AiSongResponseError) return { ok: false, error: formatMistaiError(error, MESSAGES_JA), structure: error.structure };
         const reason = error instanceof Error ? error.message : "";
         return { ok: false, error: formatMistaiError(undefined, MESSAGES_JA,

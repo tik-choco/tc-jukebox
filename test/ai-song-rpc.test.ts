@@ -4,6 +4,7 @@ import { aiTarget } from "../src/shared/ai-consent";
 import { CONSENT_VERSION } from "../src/shared/consent";
 import { migrateAiSettings, resolveAiTarget } from "../src/shared/ai-config";
 import { createAiSongRpc } from "../src/offscreen/ai-song-rpc";
+import { MistlOriginNotAllowedError } from "../src/shared/ai-errors";
 
 const mocks = vi.hoisted(() => ({
   createComposer: vi.fn(), start: vi.fn(), cancel: vi.fn(), dispose: vi.fn(), listModelEntries: vi.fn(),
@@ -72,6 +73,20 @@ it("returns music model metadata for the metered picker", async () => {
   const modelEntries = [{ id: "music-model", kind: "music", metered: true }];
   mocks.listModelEntries.mockResolvedValue(modelEntries);
   expect(await rpc.handle({ target: "offscreen", type: "ai-song-models" })).toEqual({ ok: true, models: ["music-model"], modelEntries });
+});
+
+it.each(["ai-song-compose", "ai-song-models"] as const)("passes safe origin permission guidance through the %s RPC", async type => {
+  const extensionId = "cchepdchomekhaciimneaklbbkkjcghi";
+  vi.stubGlobal("chrome", { runtime: { id: extensionId, sendMessage: mocks.send } });
+  const { rpc, request } = fixture();
+  const error = new MistlOriginNotAllowedError();
+  mocks.start.mockRejectedValue(error);
+  mocks.listModelEntries.mockRejectedValue(error);
+  const response = await rpc.handle(type === "ai-song-compose" ? request : { target: "offscreen", type });
+  expect(response).toEqual({ ok: false, code: "MISTL_ORIGIN_NOT_ALLOWED",
+    error: `mistl がこの拡張機能からの接続を許可していません。mistl の ai.api_allowed_origins に chrome-extension://${extensionId} を追加してください` });
+  expect(mocks.store).not.toHaveBeenCalled();
+  expect(JSON.stringify(response)).not.toContain(request.prompt);
 });
 
 it("revalidates active approval on local settings or consent changes", () => {

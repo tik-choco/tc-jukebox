@@ -1,4 +1,5 @@
 import { networkDiagnostics, sanitizeDiagnosticHost } from "./network-diagnostics";
+import { isMistlOriginDenied } from "./ai-errors";
 
 /** Fixed categories prevent IDs, credentials and search text from entering diagnostics. */
 function requestMetadata(resource: RequestInfo | URL, init?: RequestInit) {
@@ -49,7 +50,8 @@ async function measuredFetch(resource: RequestInfo | URL, init: RequestInit | un
   };
   try {
     const response = await fetchImpl(resource, init);
-    record(response.status, response.ok ? "ok" : response.status >= 500 ? "http-5xx"
+    const originDenied = await isMistlOriginDenied(response, resource instanceof Request ? resource.url : String(resource), init?.signal ?? undefined);
+    record(response.status, originDenied ? "origin-not-allowed" : response.ok ? "ok" : response.status >= 500 ? "http-5xx"
       : response.status >= 400 ? "http-4xx" : "http-status");
     return response;
   } catch (error) {

@@ -1562,6 +1562,7 @@ async function updateSettings(patch: Partial<Settings>, request?: Extract<Dashbo
     updates.aiStatus = aiRoomStatus(approvedAiRooms({ ...local, ...updates, settings }), local.aiStatus);
     updates.aiStatus.running = false;
     updates.aiStatus.error = undefined;
+    updates.aiStatus.errorCode = undefined;
   }
   if (resolveSpotifyClientId(settings.spotifyClientId) !== resolveSpotifyClientId(local.settings.spotifyClientId)) {
     spotifyGeneration++;

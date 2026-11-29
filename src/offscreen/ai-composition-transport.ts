@@ -9,6 +9,7 @@ import type { AiSettings } from "../shared/ai-config";
 import { AiSongResponseError, MAX_AI_AUDIO_BYTES } from "../shared/ai-song-response";
 import type { MusicModelEntry } from "../shared/ai-song-response";
 import { readCompositionSse } from "./ai-composition-sse";
+import { isMistlOriginDenied, MistlOriginNotAllowedError } from "../shared/ai-errors";
 
 export const COMPOSITION_TIMEOUT_MS = 300_000;
 const MAX_JSON_BYTES = Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4 + 1_048_576;
@@ -177,7 +178,7 @@ async function readSafeHttpErrorCode(response: Response, signal: AbortSignal): P
 }
 
 function normalizeCompositionError(error: unknown): Error {
-  if (error instanceof AiSongResponseError || error instanceof CompositionRequestError || error instanceof MistaiError) {
+  if (error instanceof AiSongResponseError || error instanceof CompositionRequestError || error instanceof MistaiError || error instanceof MistlOriginNotAllowedError) {
     return error;
   }
   if (error instanceof Error && (error.message === "音声は 32 MiB 以下にしてください。" || error.message === "音声のストリームが途中で切れました。")) {
@@ -210,6 +211,7 @@ export async function compositionHttpJson(
       },
     }, fetchImpl);
     if (!response.ok) {
+      if (await isMistlOriginDenied(response, base, signal)) throw new MistlOriginNotAllowedError();
       const code = await readSafeHttpErrorCode(response, signal);
       throw defaultTransportError({ status: response.status, code });
     }
@@ -250,6 +252,7 @@ export async function compositionHttpBytes(
       },
     }, fetchImpl);
     if (!response.ok) {
+      if (await isMistlOriginDenied(response, base, signal)) throw new MistlOriginNotAllowedError();
       const code = await readSafeHttpErrorCode(response, signal);
       throw defaultTransportError({ status: response.status, code });
     }

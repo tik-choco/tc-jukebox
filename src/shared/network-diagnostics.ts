@@ -48,7 +48,7 @@ const allowedStrings = {
     "network-disabled", "start-failed", "lock-unavailable", "nostr", "global-joining", "global-joined", "global-left", "global-join-failed",
     "offscreen-start-failed", "all-connections-lost", "offscreen-start", "offscreen-sync-failed", "offscreen-reported",
     "recording-enabled", "worker-start", "global-disabled", "ok", "http-4xx", "http-5xx", "http-status", "timeout", "aborted",
-    "network-or-cors", "network-error"],
+    "network-or-cors", "network-error", "origin-not-allowed"],
   status: statuses,
   previousStatus: statuses,
   candidateType: ["host", "srflx", "prflx", "relay"],

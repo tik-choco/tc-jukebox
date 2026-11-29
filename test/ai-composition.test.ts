@@ -187,6 +187,35 @@ describe("AI composition public media API", () => {
 });
 
 describe("HTTP composition compatibility", () => {
+  it.each(["dummy-music", "ace-step"])("preserves the local mistl origin error for %s composition", async model => {
+    const { data } = fixture("http");
+    const fetchImpl = vi.fn(async () => Response.json({ error: { message: "origin not allowed" } }, { status: 403 }));
+    const composition = createAiComposition({ getData: () => data, fetchImpl });
+    await expect(composition.start(model, "private-prompt")).rejects.toMatchObject({ code: "MISTL_ORIGIN_NOT_ALLOWED" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("preserves the local mistl origin error when listing music models", async () => {
+    const { data } = fixture("http");
+    const fetchImpl = vi.fn(async () => Response.json({ error: { message: "origin not allowed" } }, { status: 403 }));
+    const composition = createAiComposition({ getData: () => data, fetchImpl });
+    await expect(composition.listModelEntries()).rejects.toMatchObject({ code: "MISTL_ORIGIN_NOT_ALLOWED" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a remote composition 403 generic and hides its response body", async () => {
+    const { data } = fixture("http");
+    data.settings.ai.baseUrl = "https://ai.example.invalid/v1";
+    data.aiConsent.target = aiTarget(data.settings.ai);
+    const composition = createAiComposition({ getData: () => data,
+      fetchImpl: vi.fn(async () => Response.json({ error: { message: "origin not allowed", detail: "private-body" } }, { status: 403 })) });
+    const error = await composition.start("dummy-music", "private-prompt").catch(error => error);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.code).not.toBe("MISTL_ORIGIN_NOT_ALLOWED");
+    expect(error.message).not.toContain("origin not allowed");
+    expect(error.message).not.toContain("private-body");
+  });
+
   it("posts to the selected HTTP base without putting keys in the body", async () => {
     const { composition, data, fetchImpl } = fixture("http");
     data.settings.ai.apiKey = "dummy-key";

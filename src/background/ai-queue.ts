@@ -3,7 +3,7 @@ import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { aiHttpsPermission, resolveAiTarget } from "../shared/ai-config";
 import type { AiCachedTags, AiEnrichment, AiMessage, AiNameProposal, AiTarget, AiTaskId } from "../shared/ai-config";
 import { formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
-import { aiErrorFromCode, redactMistaiError } from "../shared/ai-errors";
+import { aiErrorFromCode, formatAiError, MistlOriginNotAllowedError, redactMistaiError } from "../shared/ai-errors";
 import { requestAiHttp } from "../shared/ai-http";
 import {
   aiBatches, aiCacheKey, buildTaggingMessages, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
@@ -18,6 +18,12 @@ import { verifyAiName } from "./ai-name";
 import { isAiSongTrack } from "../shared/ai-songs";
 
 const nameLookupError = "iTunes で曲名を確認できませんでした。";
+
+function aiFailureStatus(error: unknown, fallback: string) {
+  const safe = error instanceof InvalidAiResponseError ? error : redactMistaiError(error);
+  return { lastFailureAt: Date.now(), error: safe instanceof InvalidAiResponseError ? formatMistaiError(safe, MESSAGES_JA, fallback) : formatAiError(safe, fallback),
+    errorCode: safe instanceof MistlOriginNotAllowedError ? safe.code : undefined };
+}
 
 interface QueueDeps {
   run<T>(task: () => Promise<T>): Promise<T>;
@@ -74,11 +80,11 @@ export function createAiQueue(deps: QueueDeps) {
       const reserved = reserveAiRequest(aiRequestTimes ?? [], now);
       if (!reserved) {
         await deps.save({ aiStatus: { ...aiStatus, providers: aiStatus?.providers ?? [], running: false,
-          lastFailureAt: now, error: "1 時間あたりの AI リクエスト上限に達しました。" } });
+          lastFailureAt: now, error: "1 時間あたりの AI リクエスト上限に達しました。", errorCode: undefined } });
         return;
       }
       await deps.save({ aiRequestTimes: reserved, aiStatus: { ...aiStatus,
-        providers: aiStatus?.providers ?? [], running: true, error: undefined } });
+        providers: aiStatus?.providers ?? [], running: true, error: undefined, errorCode: undefined } });
       return { nodeId };
     });
     if (!plan || !isCurrent() || !currentTarget(settings, task)) return;
@@ -136,8 +142,7 @@ export function createAiQueue(deps: QueueDeps) {
       } catch (error) {
         await deps.run(async () => {
           if (isCurrent()) await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
-            lastFailureAt: Date.now(), error: formatMistaiError(redactMistaiError(error),
-              MESSAGES_JA, "AI に接続できないか、応答を取得できませんでした。") } });
+            ...aiFailureStatus(error, "AI に接続できないか、応答を取得できませんでした。") } });
         });
         return;
       } finally {
@@ -204,7 +209,7 @@ export function createAiQueue(deps: QueueDeps) {
           const updated = { ...current, aiNameLookup: { ...lookup, ...metadataRetry(lookup.failures, now) } };
           await deps.save({
             library: data().library.map((item) => item === current ? updated : item),
-            aiStatus: { ...status, providers: status?.providers ?? [], lastFailureAt: now, error: nameLookupError },
+            aiStatus: { ...status, providers: status?.providers ?? [], lastFailureAt: now, error: nameLookupError, errorCode: undefined },
           });
           return;
         }
@@ -261,9 +266,8 @@ export function createAiQueue(deps: QueueDeps) {
         } catch (error) {
           await deps.run(async () => {
             if (isCurrent() && currentTarget(settings, "name")) await deps.save({ aiStatus: {
-              ...data().aiStatus, providers: data().aiStatus?.providers ?? [], lastFailureAt: Date.now(),
-              error: formatMistaiError(redactMistaiError(error),
-                MESSAGES_JA, "AI の曲名候補を取得できませんでした。"),
+              ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
+              ...aiFailureStatus(error, "AI の曲名候補を取得できませんでした。"),
             } });
           });
         } finally {
@@ -334,10 +338,8 @@ export function createAiQueue(deps: QueueDeps) {
     } catch (error) {
       await deps.run(async () => {
         if (!isCurrent()) return;
-        const localError = error instanceof InvalidAiResponseError ? error : redactMistaiError(error);
-        const message = formatMistaiError(localError, MESSAGES_JA, "AI に接続できないか、応答を取得できませんでした。");
         await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
-          lastFailureAt: Date.now(), error: message } });
+          ...aiFailureStatus(error, "AI に接続できないか、応答を取得できませんでした。") } });
       });
       return error instanceof InvalidAiResponseError;
     } finally {

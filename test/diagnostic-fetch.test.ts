@@ -5,6 +5,7 @@ vi.mock("../src/shared/network-diagnostics", async importOriginal => ({
   ...await importOriginal<typeof import("../src/shared/network-diagnostics")>(), networkDiagnostics: diagnostics,
 }));
 import { diagnosticFetch } from "../src/shared/diagnostic-fetch";
+import { isMistlOriginDenied } from "../src/shared/ai-errors";
 
 function entries(): Record<string, unknown>[] {
   return diagnostics.record.mock.calls.map(call => (call[2] as () => Record<string, unknown>)());
@@ -44,6 +45,39 @@ describe("HTTP network diagnostics", () => {
     }]);
     expect(JSON.stringify(entries())).not.toMatch(/dummy|Bearer|token=|title=/);
     expect(response.bodyUsed).toBe(false);
+  });
+
+  it("records origin-not-allowed only for the local mistl guard response and preserves the body", async () => {
+    diagnostics.enabled = true;
+    const body = JSON.stringify({ error: { message: "origin not allowed" } });
+    const response = new Response(body, { status: 403 });
+    const clone = vi.spyOn(response, "clone");
+    const returned = await diagnosticFetch("http://127.0.0.1:6478/v1/models?token=private-token", undefined, vi.fn(async () => response));
+    expect(returned).toBe(response);
+    expect(response.bodyUsed).toBe(false);
+    expect(await isMistlOriginDenied(response, "http://127.0.0.1:6478/v1/models")).toBe(true);
+    expect(await isMistlOriginDenied(response, "https://private.invalid/v1/models")).toBe(false);
+    expect(clone).toHaveBeenCalledTimes(1);
+    expect(await response.text()).toBe(body);
+    expect(entries()[0]).toMatchObject({ reason: "origin-not-allowed", statusCode: 403, path: "ai-models" });
+    expect(JSON.stringify(entries())).not.toMatch(/private-token|origin not allowed|error.message/);
+    for (const [url, error] of [
+      ["https://private.invalid/v1/models", { message: "origin not allowed" }],
+      ["http://localhost:6478/v1/models", { message: "origin not allowed", code: "model_not_allowed", type: "invalid_request_error" }],
+    ] as const) {
+      await diagnosticFetch(url, undefined, vi.fn(async () => new Response(JSON.stringify({ error }), { status: 403 })));
+    }
+    expect(entries().map(entry => entry.reason)).toEqual(["origin-not-allowed", "http-4xx", "http-4xx"]);
+  });
+
+  it("preserves a 403 response when its body cannot be cloned for classification", async () => {
+    diagnostics.enabled = true;
+    const response = new Response("private detail", { status: 403 });
+    vi.spyOn(response, "clone").mockImplementation(() => { throw new TypeError("private clone failure"); });
+    expect(await diagnosticFetch("http://localhost:6478/v1/models", undefined, vi.fn(async () => response))).toBe(response);
+    expect(entries()[0]).toMatchObject({ reason: "http-4xx", statusCode: 403 });
+    expect(JSON.stringify(entries())).not.toContain("private");
+    expect(await response.text()).toBe("private detail");
   });
 
   it("hides private AI hosts, IP addresses, path secrets and query values", async () => {

@@ -816,6 +816,48 @@ it("returns the MistaiError code to the dashboard without the upstream response 
   expect(response).toEqual({ ok: false, code: "UPSTREAM_HTTP_ERROR", error: MESSAGES_JA.errors.UPSTREAM_HTTP_ERROR });
 });
 
+it.each(["ai-models", "ai-probe-mistl"] as const)("returns safe origin permission guidance through the %s RPC", async type => {
+  const origin = "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi";
+  vi.stubGlobal("location", { origin });
+  const { data, dashboard } = await startBackground();
+  const request = vi.fn(async () => Response.json({ error: { message: "origin not allowed" } }, { status: 403 }));
+  vi.stubGlobal("fetch", request);
+  const consent = { consent: true as const, aiRevision: data.settings!.ai.updatedAt };
+  const response = await dashboard(type === "ai-models"
+    ? { type, baseUrl: "http://127.0.0.1:6478/v1", ...consent }
+    : { type, ...consent });
+  expect(request).toHaveBeenCalledOnce();
+  expect(response).toEqual({ ok: false, code: "MISTL_ORIGIN_NOT_ALLOWED",
+    error: `mistl がこの拡張機能からの接続を許可していません。mistl の ai.api_allowed_origins に ${origin} を追加してください` });
+  expect(JSON.stringify(response)).not.toContain("origin not allowed");
+});
+
+it("keeps a non-loopback model catalog 403 generic even with the mistl guard body", async () => {
+  const { data, dashboard } = await startBackground();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "origin not allowed" } }, { status: 403 })));
+  expect(await dashboard({ type: "ai-models", baseUrl: "https://ai.example.invalid/v1", consent: true,
+    aiRevision: data.settings!.ai.updatedAt })).toEqual({ ok: false, code: "UPSTREAM_HTTP_ERROR",
+    error: MESSAGES_JA.errors.UPSTREAM_HTTP_ERROR });
+});
+
+it.each(["tagging", "mix"] as const)("persists safe origin permission status for %s failures", async task => {
+  const origin = "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi";
+  vi.stubGlobal("location", { origin });
+  const request = vi.fn(async () => Response.json({ error: { message: "origin not allowed" } }, { status: 403 }));
+  vi.stubGlobal("fetch", request);
+  const settings = { ...defaultSettings, ai: migrateAiSettings({ ...defaultAiSettings, mode: "http",
+    baseUrl: "http://127.0.0.1:6478/v1", model: "dummy-model" }) };
+  const { friendState, members } = mixFixture();
+  const { data, dashboard } = await startBackground({ settings,
+    ...(task === "tagging" ? { library: [eligibleEntry] } : { friendState }) });
+  if (task === "mix") expect(await dashboard({ type: "mix-create", members, count: 20 })).toEqual({ ok: true });
+  await vi.waitFor(() => expect(data.aiStatus).toMatchObject({ errorCode: "MISTL_ORIGIN_NOT_ALLOWED",
+    error: `mistl がこの拡張機能からの接続を許可していません。mistl の ai.api_allowed_origins に ${origin} を追加してください` }));
+  expect(request).toHaveBeenCalledOnce();
+  expect(JSON.stringify(data.aiStatus)).not.toContain("origin not allowed");
+  if (task === "mix") expect(data.mixes?.[0].ai).toBe(false);
+});
+
 it("never sends an AI request with AI disabled, including on an enrichment alarm or manual action", async () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
