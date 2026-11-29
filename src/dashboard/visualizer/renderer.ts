@@ -1,6 +1,7 @@
 import { drawSpectrum } from "./canvas";
 import { webglScene } from "./webgl";
 import type { RenderOptions } from "./types";
+import { readVisualizerPalette } from "./palette";
 export type { RenderOptions, VisualizerMode } from "./types";
 
 export function createVisualizerRenderer(canvas: HTMLCanvasElement) {
@@ -43,6 +44,7 @@ export function createVisualizerRenderer(canvas: HTMLCanvasElement) {
     get kind(): "webgl2" | "canvas2d" { return scene ? "webgl2" : "canvas2d"; },
     render(frame: readonly number[], options: RenderOptions) {
       if (disposed || lost) return;
+      options = { ...options, palette: readVisualizerPalette(canvas) };
       const start = performance.now();
       const frameTime = start - previousStart;
       if (!options.reducedMotion && previousStart && frameTime < 200) frameAverage = frameAverage * .92 + frameTime * .08;

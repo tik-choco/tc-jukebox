@@ -1,12 +1,14 @@
 import type { RenderOptions } from "./types";
+import { readVisualizerPalette } from "./palette";
 
 export function drawSpectrum(context: CanvasRenderingContext2D, frame: readonly number[], options: RenderOptions) {
   const { width, height } = context.canvas;
   const intensity = options.intensity * (options.reducedMotion ? .22 : 1);
-  context.fillStyle = "#0d061f"; context.fillRect(0, 0, width, height);
+  const palette = options.palette ?? readVisualizerPalette(context.canvas);
+  context.fillStyle = palette.canvas; context.fillRect(0, 0, width, height);
   context.globalAlpha = options.light.exposure;
   const gradient = context.createLinearGradient(0, 0, width, 0);
-  gradient.addColorStop(0, "#f32485"); gradient.addColorStop(.55, "#16d5e8"); gradient.addColorStop(1, "#ff824a");
+  gradient.addColorStop(0, palette.spectrum[0]); gradient.addColorStop(.55, palette.spectrum[1]); gradient.addColorStop(1, palette.spectrum[2]);
   context.fillStyle = gradient; context.strokeStyle = gradient;
   const step = width * .82 / 32;
   for (let i = 0; i < 32; i++) {

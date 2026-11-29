@@ -1,6 +1,7 @@
 import { program } from "./gl";
 import { noise } from "./noise";
 import type { RenderOptions } from "./types";
+import type { VisualizerPalette } from "./palette";
 
 const vertex = `#version 300 es
 precision highp float;
@@ -29,8 +30,9 @@ void main(){
 const fragment = `#version 300 es
 precision highp float;
 in float brightness;out vec4 color;
+uniform vec3 colorA,colorB;
 void main(){float d=length(gl_PointCoord-.5);float a=(1.-smoothstep(.12,.5,d))*brightness;
-  color=vec4(mix(vec3(.95,.12,.48),vec3(.04,.7,.85),gl_FragCoord.x/1200.),a);}`;
+  color=vec4(mix(colorA,colorB,gl_FragCoord.x/1200.),a);}`;
 
 export function particles(gl: WebGL2RenderingContext) {
   const shader = program(gl, vertex, fragment, ["nextPosition"]);
@@ -64,8 +66,10 @@ export function particles(gl: WebGL2RenderingContext) {
   } catch (error) { dispose(); throw error; }
   let front = 0, previousTime: number | undefined;
   return {
-    draw(time: number, aspect: number, intensity: number, level: number, burst: number, light: RenderOptions["light"]) {
+    draw(time: number, aspect: number, intensity: number, level: number, burst: number, light: RenderOptions["light"], palette: VisualizerPalette) {
       gl.useProgram(shader);
+      gl.uniform3f(gl.getUniformLocation(shader, "colorA"), ...palette.particles[0]);
+      gl.uniform3f(gl.getUniformLocation(shader, "colorB"), ...palette.particles[1]);
       const set = (name: string, value: number) => gl.uniform1f(gl.getUniformLocation(shader, name), value);
       const visibleCount = count * light.particleFraction;
       set("time", time); set("aspect", aspect); set("intensity", intensity); set("level", level); set("burst", burst);
