@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { installTheme } from "../src/shared/theme-runtime";
+import { THEME_PRESETS } from "../src/shared/theme-colors";
 
 type Changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 let dispose: (() => void) | undefined;
@@ -35,6 +36,33 @@ it("updates surfaces for storage and OS changes while respecting explicit appear
   env.os(true);
   expect(target.dataset.appearance).toBe("light");
   expect(target.dataset.theme).toBe("standard");
+});
+
+it("applies all preset attributes to the extension root and the mini-player shadow root", async () => {
+  const host = document.createElement("div");
+  const themeRoot = document.createElement("div");
+  host.attachShadow({ mode: "closed" }).append(themeRoot);
+  for (const [target, cache] of [[document.documentElement, true], [themeRoot, false]] as const) {
+    const env = environment();
+    const runtime = installTheme(target, cache);
+    try {
+      await runtime.ready;
+      for (const { id } of THEME_PRESETS) {
+        for (const appearance of ["light", "dark"]) {
+          env.change({ theme: id, appearance });
+          expect(target.dataset.theme).toBe(id);
+          expect(target.dataset.appearance).toBe(appearance);
+          expect(target.style.colorScheme).toBe(appearance);
+        }
+      }
+      expect(host.dataset.theme).toBeUndefined();
+    } finally {
+      runtime.dispose();
+      delete target.dataset.theme;
+      delete target.dataset.appearance;
+      target.style.removeProperty("color-scheme");
+    }
+  }
 });
 
 it("removes custom inline tokens when switching presets and keeps site storage untouched", async () => {

@@ -1,4 +1,17 @@
 .appearance-settings > .segmented { width: 100%; }
+.theme-picker { min-inline-size: 0; inline-size: 100%; margin: 0; padding: 0; border: 0; }
+.theme-picker legend { margin-block-end: var(--space-controls); color: var(--color-on-surface); font: var(--type-label-large); }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-controls); }
+.theme-choice { grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: .625rem; padding: .75rem; border: 1px solid var(--color-outline); border-radius: var(--shape-medium); background: var(--color-surface); color: var(--color-on-surface); cursor: pointer; }
+.theme-choice:has(input:checked) { border-color: var(--color-action); box-shadow: inset 0 0 0 1px var(--color-action); }
+.theme-choice:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.theme-choice:has(input[aria-disabled="true"]) { cursor: default; }
+.theme-choice input { margin: 0; inline-size: 1rem; min-block-size: 1rem; block-size: 1rem; align-self: center; }
+.theme-choice-name { align-self: center; overflow-wrap: anywhere; font: var(--type-label-large); }
+.theme-swatches { grid-column: 2; display: grid; gap: .25rem; }
+.theme-swatch-row { display: flex; align-items: center; gap: .5rem; color: var(--color-on-surface-variant); font: var(--type-body-small); }
+.theme-swatch-colors { display: grid; grid-template-columns: repeat(4, 1fr); flex: 1; min-inline-size: 0; border: 1px solid var(--color-outline); border-radius: .25rem; overflow: hidden; }
+.theme-swatch-colors > span { min-block-size: .75rem; }
 .custom-theme-editor { display: grid; gap: var(--space-controls); }
 .custom-theme-editor h3 { margin: 0; font: var(--type-title-small); }
 .theme-color-inputs { display: flex; flex-wrap: wrap; gap: var(--space-controls); }
@@ -11,6 +24,10 @@
   .theme-preview { --color-outline: var(--color-on-surface) !important; --color-on-surface-variant: var(--color-on-surface) !important; }
 }
 @media (forced-colors: active) {
+  .theme-choice { background: Canvas; color: CanvasText; border-color: CanvasText; }
+  .theme-choice:has(input:checked) { border-color: Highlight; box-shadow: inset 0 0 0 1px Highlight; }
+  .theme-choice:has(input:focus-visible) { outline-color: Highlight; }
+  .theme-swatch-colors { border-color: CanvasText; }
   .theme-preview { background: Canvas; color: CanvasText; border-color: CanvasText; --color-focus: Highlight !important; }
   .theme-preview-secondary, .theme-preview-error { color: CanvasText; }
 }

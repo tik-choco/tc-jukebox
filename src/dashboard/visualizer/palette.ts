@@ -1,3 +1,5 @@
+import { THEME_PRESETS } from "../../shared/theme-colors";
+
 export type RGB = readonly [number, number, number];
 export interface VisualizerPalette {
   canvas: string;
@@ -21,6 +23,23 @@ function rgb(value: string, fallback: RGB): RGB {
 // numeric tokens so the Neon preset retains its original floating-point values.
 export function readVisualizerPalette(element: HTMLCanvasElement): VisualizerPalette {
   const style = getComputedStyle(element);
+  const theme = element.closest<HTMLElement>("[data-theme]")?.dataset.theme;
+  const preset = THEME_PRESETS.find(item => item.id === theme);
+  if (preset && preset.id !== "standard" && preset.id !== "neon") {
+    const value = (role: string) => style.getPropertyValue(`--color-${role}`).trim();
+    const primary = rgb(value("primary"), [.35, .43, .52]);
+    const secondary = rgb(value("secondary"), primary);
+    const tertiary = rgb(value("tertiary"), primary);
+    return {
+      canvas: value("background"),
+      spectrum: [value("primary"), value("secondary"), value("tertiary")],
+      ball: [primary, secondary, tertiary],
+      bars: [primary, secondary, tertiary],
+      particles: [primary, secondary],
+      background: rgb(value("background"), [.04, .04, .04]),
+      backgroundGlow: [0, 0, 0],
+    };
+  }
   const get = (name: string) => style.getPropertyValue(`--visualizer-${name}`).trim();
   const primary = rgb(get("primary"), [.35, .43, .52]);
   const color = (name: string) => rgb(get(name), primary);

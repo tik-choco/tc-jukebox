@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { JSX } from "preact";
 import { confirmDialog } from "../shared/confirm-dialog";
 import { generateTheme, THEME_PRESETS } from "../shared/theme-colors";
 import { MAX_CUSTOM_THEMES, parseCustomTheme } from "../shared/theme-settings";
@@ -12,6 +13,12 @@ type Props = { settings: Settings; pending: boolean; send: (message: Command, su
 const appearances: { id: ThemeAppearance; label: string }[] = [
   { id: "system", label: "システムに従う" }, { id: "light", label: "ライト" }, { id: "dark", label: "ダーク" },
 ];
+
+function customSwatches(theme: CustomTheme, mode: "light" | "dark") {
+  const { tokens } = generateTheme(theme, mode);
+  return { primary: tokens["--color-primary"], secondary: tokens["--color-secondary"],
+    accent: tokens["--color-tertiary"], surface: tokens["--color-surface"] };
+}
 
 export function AppearanceSettings({ settings, pending, send }: Props) {
   const [selected, setSelected] = useState(settings.theme);
@@ -48,6 +55,37 @@ export function AppearanceSettings({ settings, pending, send }: Props) {
     finally { saving.current = false; setBusy(false); }
   }
 
+  async function selectTheme(id: string) {
+    if (pending || saving.current || id === selected) return;
+    const previous = selected;
+    setSelected(id);
+    if (!await update({ theme: id }, "テーマを変更しました。")) setSelected(previous);
+  }
+
+  function navigateThemes(event: JSX.TargetedKeyboardEvent<HTMLFieldSetElement>) {
+    const direction = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1
+      : ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
+    if (!direction && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    if (disabled) return;
+    const radios = [...event.currentTarget.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    const index = radios.indexOf(event.target as HTMLInputElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? radios.length - 1
+      : (index + direction + radios.length) % radios.length;
+    radios[next]?.focus();
+    radios[next]?.click();
+  }
+
+  const choices = useMemo(() => [
+    ...THEME_PRESETS.map(theme => ({ id: theme.id,
+      name: theme.name.ja === theme.name.en ? theme.name.ja : `${theme.name.ja} (${theme.name.en})`,
+      swatches: theme.swatches,
+    })),
+    ...themes.map(theme => ({ id: theme.id, name: theme.name,
+      swatches: { light: customSwatches(theme, "light"), dark: customSwatches(theme, "dark") },
+    })),
+  ], [themes]);
+
   function create() {
     const seed = selectedCustom ?? THEME_PRESETS.find(theme => theme.id === selected)?.seed ?? THEME_PRESETS[0].seed;
     setDraft({ id: `custom-${crypto.randomUUID()}`, name: "カスタムテーマ", accent: seed.accent, surface: seed.surface });
@@ -76,15 +114,25 @@ export function AppearanceSettings({ settings, pending, send }: Props) {
 
   return <section class="panel settings-panel appearance-settings" aria-labelledby="appearance-heading">
     <h2 id="appearance-heading">外観</h2>
-    <p class="description">標準は落ち着いた配色です。従来の配色は「ネオン」で選べます。</p>
-    <div class="segmented" role="group" aria-label="テーマ">
-      {THEME_PRESETS.map(theme => <button type="button" key={theme.id} aria-pressed={selected === theme.id} class={selected === theme.id ? "tonal" : ""} disabled={disabled} onClick={() => void update({ theme: theme.id }, "テーマを変更しました。")}>{theme.name.ja} ({theme.name.en})</button>)}
-    </div>
-    <label>保存したカスタムテーマ<select value={selectedCustom?.id ?? ""} disabled={disabled || themes.length === 0} onChange={event => {
-      const value = event.currentTarget.value;
-      event.currentTarget.value = selectedCustom?.id ?? "";
-      if (value) void update({ theme: value }, "テーマを変更しました。");
-    }}><option value="">カスタムテーマを選択</option>{themes.map(theme => <option key={theme.id} value={theme.id}>{theme.name}</option>)}</select></label>
+    <p class="description">既定の「標準」は作業の邪魔になりにくい落ち着いた配色です。ほかのテーマでは配色とロゴの書体が変わります。</p>
+    <fieldset class="theme-picker" aria-busy={busy} onKeyDown={navigateThemes}>
+      <legend>テーマ</legend>
+      <div class="theme-grid">
+        {choices.map(theme => <label class="theme-choice" key={theme.id}>
+          <input type="radio" name="appearance-theme" value={theme.id} checked={selected === theme.id}
+            aria-disabled={disabled} aria-label={theme.name}
+            onClick={event => { if (disabled || saving.current) event.preventDefault(); }}
+            onChange={() => void selectTheme(theme.id)} />
+          <span class="theme-choice-name">{theme.name}</span>
+          <span class="theme-swatches" aria-hidden="true">
+            {(["light", "dark"] as const).map(mode => <span class="theme-swatch-row" key={mode}>
+              <span>{mode === "light" ? "ライト" : "ダーク"}</span>
+              <span class="theme-swatch-colors">{Object.values(theme.swatches[mode]).map(color => <span style={{ backgroundColor: color }} />)}</span>
+            </span>)}
+          </span>
+        </label>)}
+      </div>
+    </fieldset>
     <div class="segmented" role="group" aria-label="明るさ">
       {appearances.map(item => <button type="button" key={item.id} aria-pressed={appearance === item.id} class={appearance === item.id ? "tonal" : ""} disabled={disabled} onClick={() => void update({ appearance: item.id }, "明るさを変更しました。")}>{item.label}</button>)}
     </div>

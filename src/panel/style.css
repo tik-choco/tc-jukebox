@@ -24,7 +24,7 @@ input[type="range"] { width: 100%; accent-color: var(--color-primary-text); min-
 .queue { list-style: none; padding: 0; }
 .queue li { margin: .75rem 0; }
 .queue button { text-align: left; width: 100%; overflow-wrap: anywhere; }
-.queue button { background: var(--color-surface-container-low); border-color: var(--color-outline-variant); border-radius: var(--shape-medium); padding: .75rem; }
+.queue button { background: var(--color-surface-container-low); border-color: var(--color-control-outline, var(--color-outline-variant)); border-radius: var(--shape-medium); padding: .75rem; }
 .queue button[aria-current="true"] { background: var(--color-secondary-container); color: var(--color-on-secondary-container); font-weight: var(--weight-bold); }
 .description { font: var(--type-body-small); }
 .status { min-height: 1.5em; }
