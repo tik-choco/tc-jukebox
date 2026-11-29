@@ -333,6 +333,7 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 
 ## AI 接続とタスク設定
 
+- ループバック HTTP の mistl を拡張機能から使うには v0.3.0-beta.17 以降が必要。AI 設定に表示する実際の `location.origin` (`chrome-extension://<ID>` または `moz-extension://<UUID>`) を `ai.api_allowed_origins` に完全一致で登録する。先に `mistl config get ai.api_allowed_origins` で現状を読み、残す値と拡張機能オリジンを合わせて `mistl config set ai.api_allowed_origins '[...]'` を実行する。`set` は配列全体を置き換える。末尾の `/` は付けない。開発版の ID は `cchepdchomekhaciimneaklbbkkjcghi`、Chrome Web Store 版は別の ID となる。未許可のオリジンへの応答は 403。 [mistl の拡張機能オリジンの設定](https://github.com/tik-choco/mistl/blob/develop/docs/ai-config.md#browser-extensions)
 - `chrome.storage.local` の `settings.ai` が mistai の `SharedLlmConfigV1`、`settings.aiLocal` が `LlmLocalSettings`。MV3 の service worker が直接読めるストレージに正本を置く。background は旧 `mode` を起動時に一度だけ変換する。旧 HTTP は接続と既定モデル、旧 room は `mist-network://` 接続、既定モデル、`network.roomId`、旧 none は空の設定になる。旧 room の空モデルは提供者の既定を使う。
 - ダッシュボードは日本語の mistai `LlmSettings` に `LlmEnvironmentProvider` の注入ポイント (`configStore`、`catalog`、`autoFetch={false}`、`fetchVoices`、`sharingPanel`) 経由で管理対象の設定を渡す。HTTP モデル一覧は同意と権限確認の後に `createModelCatalog` の `refresh` で取得する。`status` と `subscribeStatus` で取得状態を表示し、カタログのキャッシュは既存の自動保存アダプターを通す。取得関数は background RPC の前後で `AbortSignal` を確認し、両側で設定変更後の結果を破棄する。ループバックの mistl 検出は確認後に background 経由で行い、モデルが見つかったときに接続と一覧をまとめて保存する。
 - 設定の `modelInfo` は mistai の公開 API で正規化し、ルームのライブ広告は設定画面のカタログ参照に反映する。beta.3 のテキスト向け picker は音楽モデルを除外するため、作曲タスクのモデル選択は `LlmSettings` の追加欄に置く。直接 HTTP のカタログ取得はモデル ID の一覧を返すため、種別が分からない HTTP モデルも作曲タスクの設定から選択できる。

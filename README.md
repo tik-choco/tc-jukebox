@@ -190,6 +190,15 @@ Spotify、YouTube Music、Apple Music、SoundCloud、Amazon Music で曲情報�
 - **タスク**で既定モデルと、タグ付け・ミックスの曲選び・AI 作曲・曲名候補の個別モデルを選べます。個別モデルが未指定または使えない場合は既定モデルを使い、送信前に接続先ごとの同意を確認します。変更はその都度保存されます。新たな送信同意が必要な変更は確認画面の承認後に保存し、キャンセルや保存失敗では保存済みの設定に戻ります。
 - **共有**でのモデル提供は未対応です。
 
+拡張機能からこの端末の mistl に接続するには **mistl v0.3.0-beta.17 以降**が必要です。「設定」→「AI」のオリジン許可の案内から、この拡張機能のオリジンをコピーします。先に `mistl config get ai.api_allowed_origins` で今の値を確認し、残したい値とそのオリジンを含む配列を `mistl config set ai.api_allowed_origins '[...]'` で設定してください。`set` は配列全体を置き換えます。
+
+開発版で既定の Web オリジンも残す場合の例です。Chrome Web Store 版の ID は異なるため、設定画面に表示された実際のオリジンを使います。Firefox では `moz-extension://<UUID>` を使います。末尾の `/` を含めず、完全一致で登録してください。未許可の場合は 403 になります。 [mistl の拡張機能オリジンの設定](https://github.com/tik-choco/mistl/blob/develop/docs/ai-config.md#browser-extensions)
+
+```sh
+mistl config get ai.api_allowed_origins
+mistl config set ai.api_allowed_origins '["https://tik-choco.github.io", "https://app.tik-choco.com", "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi"]'
+```
+
 接続先を追加するときはフォームを送信すると確定します。既存の接続名・URL・API キーは、入力欄を離れるか Enter を押すと確定します。
 
 有効にすると、メタ情報補完が済んだ曲のうち、タグが 3 個未満か、推薦の語彙に一致するタグがない曲を処理します。「今すぐタグ付け」で待機中の処理を開始でき、設定画面で最後の成功と失敗を確認できます。
