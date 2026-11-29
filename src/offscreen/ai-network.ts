@@ -21,7 +21,6 @@ const PROVIDER_NOTIFY_DELAY_MS = 1_000;
 const MAX_PROVIDERS = 32;
 const MAX_TRACKED_ADVERTISEMENTS = 128;
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
 function unavailable(code: MistaiErrorCode = "PROVIDER_NOT_FOUND"): MistaiError {
   return new MistaiError(code, "");
 }
@@ -95,25 +94,24 @@ export class AiNetwork {
       || (model !== undefined && (typeof model !== "string" || model.length > 200))
       || typeof reasoningEffort !== "string" || reasoningEffort.length > 32) throw unavailable();
     const requestedModel = model === AI_ROOM_DEFAULT_MODEL ? undefined : model || undefined;
-    // Restrict best-effort selection to compatible advertisements. An omitted
-    // list permits the provider's own default, while an empty list has no models.
-    const candidates = new Map([...this.providers].filter(([, provider]) =>
-      provider.models === undefined || (provider.models.length > 0 && (!requestedModel || provider.models.includes(requestedModel))))
-      .map(([peerId, provider]) => [peerId, { models: provider.models, services: ["chat"] }]));
-    const selection = selectProvider(candidates, "chat", requestedModel);
+    // A named model requires an exact advertisement. The auto selection can use
+    // a legacy provider's default, while explicit empty lists have no models.
+    const candidates = new Map([...this.providers].map(([peerId, provider]) =>
+      [peerId, { models: provider.models, modelInfo: provider.modelInfo, services: ["chat"] }]));
+    const selection = selectProvider(candidates, "chat", requestedModel, undefined, undefined, true);
     if (!selection) throw unavailable();
     const active = { peerId: selection.providerId, id: "", bytes: 0, chunks: 0 };
     this.active = active;
-    const cancel = () => { this.consumer.rejectAll(unavailable("UPSTREAM_REQUEST_FAILED")); };
-    signal?.addEventListener("abort", cancel, { once: true });
     // Keep an absolute deadline even while the provider is streaming chunks.
     const timer = setTimeout(() => this.consumer.rejectAll(unavailable("REQUEST_TIMEOUT")), REQUEST_TIMEOUT_MS);
     try {
-      return await this.consumer.request(selection.providerId, messages, { model: selection.model, reasoningEffort });
+      // ConsumerService sends once and has no failover. Preserve that policy for
+      // every model, including metered models, and let mistai observe cancellation.
+      return await this.consumer.request(selection.providerId, messages, { model: selection.model, reasoningEffort, signal });
     } catch (error) {
+      if (signal?.aborted) throw unavailable("UPSTREAM_REQUEST_FAILED");
       throw redactMistaiError(error) ?? unavailable();
     } finally {
-      signal?.removeEventListener("abort", cancel);
       clearTimeout(timer);
       if (this.active === active) {
         this.active = undefined;
@@ -268,11 +266,7 @@ export class AiNetwork {
         .map(model => model.trim()).filter(Boolean);
       const normalizedModels = message.models === undefined ? undefined : [...new Set(models)].sort().slice(0, 100);
       const services = [...new Set(helloServices(message).map(service => service.trim()).filter(Boolean))].sort();
-      const rawJson = (() => {
-        try { return JSON.parse(typeof payload === "string" ? payload : decoder.decode(payload)) as { modelInfo?: unknown }; }
-        catch { return undefined; }
-      })();
-      const modelInfo = parseModelInfo(rawJson?.modelInfo, normalizedModels ?? []);
+      const modelInfo = parseModelInfo(message.modelInfo, normalizedModels ?? []);
       const hasModelInfo = Object.keys(modelInfo).length > 0;
       const signature = JSON.stringify([normalizedModels, services, modelInfo]);
       if (previous) {

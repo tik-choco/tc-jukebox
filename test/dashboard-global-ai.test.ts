@@ -27,7 +27,7 @@ function data(global: "off" | "receive" | "share" = "share", item: AiSong = song
 beforeEach(() => {
   container = document.createElement("div"); document.body.append(container);
   sendMessage.mockReset().mockResolvedValue({ ok: true });
-  vi.stubGlobal("chrome", { runtime: { sendMessage } });
+  vi.stubGlobal("chrome", { runtime: { sendMessage, onMessage: { addListener: vi.fn(), removeListener: vi.fn() } } });
 });
 afterEach(() => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function mount(value = data()) {

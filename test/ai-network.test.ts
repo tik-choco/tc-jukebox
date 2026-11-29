@@ -1,4 +1,5 @@
 import { acquireExtraRoom } from "@tik-choco/mistseed";
+import { ConsumerService } from "@tik-choco/mistai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../src/core/constants";
@@ -48,6 +49,23 @@ afterEach(() => {
 });
 
 describe("AI Network consumer", () => {
+  it("mistai に AbortSignal を渡し要求失敗でも一度だけ呼び出す", async () => {
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello", models: ["dummy-model"] }), room);
+    const controller = new AbortController();
+    const request = vi.spyOn(ConsumerService.prototype, "request").mockRejectedValue(new Error("dummy failure"));
+    try {
+      await expect(ai.request(messages, "dummy-model", controller.signal)).rejects.toThrow();
+      expect(request).toHaveBeenCalledExactlyOnceWith("dummy-peer", messages,
+        { model: "dummy-model", reasoningEffort: "none", signal: controller.signal });
+    } finally {
+      request.mockRestore();
+      ai.disconnect();
+    }
+  });
+
   it("ConsumerService のリクエストを送信し、順序付き chunk と done を結合する", async () => {
     vi.useFakeTimers();
     const { node, rooms } = fakeNode();
@@ -98,8 +116,7 @@ describe("AI Network consumer", () => {
   it.each([
     ["network-auto", "known-peer", undefined],
     ["dummy-model", "known-peer", "dummy-model"],
-    ["unadvertised-model", "unknown-peer", undefined],
-  ])("%s は対応する広告かモデル不明の提供者だけへ送る", async (model, expectedPeer, expectedModel) => {
+  ])("%s は strictModel で対応する広告へ送る", async (model, expectedPeer, expectedModel) => {
     const { node, rooms } = fakeNode();
     const ai = new AiNetwork(node, vi.fn(), rooms);
     await ai.setRoom(room);
@@ -127,8 +144,48 @@ describe("AI Network consumer", () => {
     node.sendMessage.mockClear();
     await expect(ai.request(messages, "network-auto")).rejects.toMatchObject({ code: "PROVIDER_NOT_FOUND" });
     ai.event(EVENT_RAW, "different-peer", wire({ type: "provider_hello", models: ["other-model"] }), room);
+    ai.event(EVENT_RAW, "unknown-peer", wire({ type: "provider_hello" }), room);
     await expect(ai.request(messages, "dummy-model")).rejects.toMatchObject({ code: "PROVIDER_NOT_FOUND" });
     expect(node.sendMessage).not.toHaveBeenCalled();
+    ai.disconnect();
+  });
+
+  it("モデル未指定の legacy 提供者への送信でも再試行しない", async () => {
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    ai.event(EVENT_RAW, "unknown-peer", wire({ type: "provider_hello" }), room);
+    node.sendMessage.mockClear();
+    const response = ai.request(messages, "network-auto");
+    const request = parseSent(node.sendMessage.mock.calls[0][1]);
+    expect(request.model).toBeUndefined();
+    const rejection = expect(response).rejects.toThrow();
+    ai.event(EVENT_RAW, "unknown-peer", wire({ type: "llm_error", id: request.id, code: "model_not_shared", message: "" }), room);
+    await rejection;
+    expect(node.sendMessage).toHaveBeenCalledOnce();
+    ai.disconnect();
+  });
+
+  it("decode の modelInfo を保持し従量課金モデルも失敗後に再送しない", async () => {
+    vi.useFakeTimers();
+    const { node, rooms } = fakeNode();
+    const changed = vi.fn();
+    const ai = new AiNetwork(node, changed, rooms);
+    await ai.setRoom(room);
+    const modelInfo = { "dummy-model": { kind: "chat", metered: true } };
+    for (const peer of ["first-peer", "second-peer"]) {
+      ai.event(EVENT_RAW, peer, wire({ type: "provider_hello", models: ["dummy-model"], modelInfo }), room);
+    }
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changed.mock.calls.at(-1)![1]).toEqual(expect.arrayContaining([expect.objectContaining({ modelInfo })]));
+    node.sendMessage.mockClear();
+    const response = ai.request(messages, "dummy-model");
+    const [peer, payload] = node.sendMessage.mock.calls[0];
+    const request = parseSent(payload);
+    const rejection = expect(response).rejects.toThrow();
+    ai.event(EVENT_RAW, peer, wire({ type: "llm_error", id: request.id, code: "unsupported_service", message: "" }), room);
+    await rejection;
+    expect(node.sendMessage).toHaveBeenCalledOnce();
     ai.disconnect();
   });
 

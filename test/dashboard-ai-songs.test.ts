@@ -17,6 +17,7 @@ import { emptyPlaylists } from "../src/shared/playlists";
 let container: HTMLDivElement;
 const sendMessage = vi.fn();
 const onSettings = vi.fn();
+const progressListeners = new Set<(message: unknown, sender: unknown) => void>();
 let stored: Partial<LocalData> = {};
 const id = `ai:${"a".repeat(64)}`;
 const song: AiSong = { id, title: "作った曲", prompt: "穏やかな曲", model: "dummy-music", mime: "audio/wav", bytes: 12,
@@ -32,7 +33,9 @@ function data(enabled = true): LocalData {
 beforeEach(() => {
   container = document.createElement("div"); document.body.append(container);
   sendMessage.mockReset().mockResolvedValue({ ok: true }); onSettings.mockReset();
-  vi.stubGlobal("chrome", { runtime: { sendMessage }, storage: { local: { get: vi.fn(async () => structuredClone(stored)), set: vi.fn(async () => {}) } } });
+  progressListeners.clear();
+  vi.stubGlobal("chrome", { runtime: { id: "test-extension", getURL: (path: string) => `chrome-extension://test-extension/${path}`, sendMessage,
+    onMessage: { addListener: (listener: (message: unknown, sender: unknown) => void) => progressListeners.add(listener), removeListener: (listener: (message: unknown, sender: unknown) => void) => progressListeners.delete(listener) } }, storage: { local: { get: vi.fn(async () => structuredClone(stored)), set: vi.fn(async () => {}) } } });
 });
 afterEach(() => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function mount(value = data()) { stored = value; await act(async () => render(createElement(AiSongsPanel, { data: value, onSettings, playlistAction: () => "プレイリストに追加" }), container)); }
@@ -76,11 +79,61 @@ it("confirms the exact submitted prompt, shows progress, and allows cancelling",
   expect(document.querySelector("dialog")?.textContent).toContain("夜に聴く穏やかな曲");
   await answerDialog(true);
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "ai-song-compose", prompt: "夜に聴く穏やかな曲", model: "dummy-music",
+    requestId: expect.any(String),
     consentTarget: aiTarget(resolveAiTarget(stored.settings!, "composition")!), aiRevision: stored.settings!.ai.updatedAt });
   expect(container.textContent).toContain("作曲中");
+  const requestId = sendMessage.mock.calls.find(([request]) => request.type === "ai-song-compose")![0].requestId;
+  const progressEvent = { target: "dashboard", type: "ai-song-progress", requestId,
+    progress: { stage: "downloading", progress: 0.5, bytesReceived: 8192 } };
+  const sender = { id: "test-extension", url: "chrome-extension://test-extension/offscreen.html" };
+  await act(async () => progressListeners.forEach(listener => listener({ ...progressEvent, requestId: "stale" }, sender)));
+  expect(container.textContent).not.toContain("8,192 バイト");
+  await act(async () => progressListeners.forEach(listener => listener(progressEvent, { ...sender, tab: { id: 1 } })));
+  expect(container.textContent).not.toContain("8,192 バイト");
+  await act(async () => progressListeners.forEach(listener => listener(progressEvent, sender)));
+  expect(container.textContent).toContain("音声を受信中 · 50% · 8,192 バイト受信");
+  await act(async () => progressListeners.forEach(listener => listener({ ...progressEvent,
+    progress: { stage: "polling", progress: 75, bytesReceived: 0 } }, sender)));
+  expect(container.textContent).toContain("作曲中 · 75% · 0 バイト受信");
   await click("キャンセル"); expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "ai-song-cancel" });
   await act(async () => finish({ ok: false, error: "遅れて届いたキャンセル結果" })); expect(container.textContent).toContain("キャンセルしました");
   expect(container.textContent).not.toContain("遅れて届いたキャンセル結果");
+  await act(async () => progressListeners.forEach(listener => listener(progressEvent, sender)));
+  expect(container.textContent).not.toContain("8,192 バイト");
+});
+
+it("shows metered music models in the picker and confirmation", async () => {
+  await mount();
+  sendMessage.mockResolvedValueOnce({ ok: true, models: ["custom-synth"], modelEntries: [{ id: "custom-synth", kind: "music", metered: true }] });
+  await click("作曲モデルを取得");
+  const select = container.querySelector<HTMLSelectElement>(".ai-song-form select")!;
+  expect(select.textContent).toContain("custom-synth · 従量課金");
+  await act(async () => { select.value = "custom-synth"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(container.textContent).toContain("従量課金モデルです");
+  await prompt("曲");
+  await act(async () => button("作曲する").click());
+  expect(document.querySelector("dialog")?.textContent).toContain("従量課金モデルです。利用量に応じて料金がかかります。");
+  await answerDialog(false);
+});
+
+it("preserves cached music kind and metered metadata before discovery", async () => {
+  const value = data();
+  value.settings.ai.providers[0].models = ["custom-synth", "music-looking-chat"];
+  value.settings.ai.providers[0].modelInfo = {
+    "custom-synth": { kind: "music", metered: true },
+    "music-looking-chat": { kind: "chat" },
+  };
+  await mount(value);
+  const select = container.querySelector<HTMLSelectElement>(".ai-song-form select")!;
+  expect([...select.options].map(option => option.value)).toContain("custom-synth");
+  expect([...select.options].map(option => option.value)).not.toContain("music-looking-chat");
+  await act(async () => { select.value = "custom-synth"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(container.textContent).toContain("従量課金モデルです");
+  await prompt("曲");
+  await act(async () => button("作曲する").click());
+  expect(document.querySelector("dialog")?.textContent).toContain("従量課金モデルです。利用量に応じて料金がかかります。");
+  await answerDialog(false);
+  expect(sendMessage).not.toHaveBeenCalled();
 });
 
 it("does not send when the connection changes while the confirmation is open", async () => {

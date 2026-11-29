@@ -112,7 +112,10 @@ export function createAiSongManager(deps: Deps) {
     if (typeof message.model !== "string" || !message.model.trim() || message.model.length > 200) {
       throw new Error("作曲用モデルを選択してください。");
     }
-    const request = { id: crypto.randomUUID(), cancelled: false };
+    if (message.requestId !== undefined && (typeof message.requestId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(message.requestId))) {
+      throw new Error("作曲の指定が不正です。");
+    }
+    const request = { id: message.requestId ?? crypto.randomUUID(), cancelled: false };
     active = request;
     const heartbeat = setInterval(() => { void chrome.storage.local.get("aiConsent").catch(() => {}); }, 20_000);
     try {

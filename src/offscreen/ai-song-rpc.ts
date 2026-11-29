@@ -10,14 +10,25 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
   let active: { id: string; consentTarget: string; aiRevision?: string; controller: AbortController } | undefined;
   let discovery: { consentTarget?: string; aiRevision?: string } | undefined;
   const cancelled = () => new Error("作曲をキャンセルしました。");
-  const composer = createAiComposition({ ensureRoomNode, hasHostPermission: async () => (await readAiSongAiContext()).httpAllowed, async getData() {
-    const data = await readAiSongAiContext();
-    if (discovery && (discovery.consentTarget !== undefined && aiTarget(data.settings.ai) !== discovery.consentTarget
-      || discovery.aiRevision !== undefined && data.aiRevision !== discovery.aiRevision)) throw cancelled();
-    if (!isCurrent() || (active && (aiTarget(data.settings.ai) !== active.consentTarget
-      || active.aiRevision !== undefined && active.aiRevision !== data.aiRevision))) throw cancelled();
-    return data;
-  } });
+  const composer = createAiComposition({
+    ensureRoomNode,
+    hasHostPermission: async () => (await readAiSongAiContext()).httpAllowed,
+    subscribeApprovalChanges(listener) {
+      const changed = (changes: { [key: string]: chrome.storage.StorageChange }, area: string) => {
+        if (area === "local" && (changes.aiConsent || changes.consent || changes.settings)) listener();
+      };
+      chrome.storage.onChanged.addListener(changed);
+      return () => chrome.storage.onChanged.removeListener(changed);
+    },
+    async getData() {
+      const data = await readAiSongAiContext();
+      if (discovery && (discovery.consentTarget !== undefined && aiTarget(data.settings.ai) !== discovery.consentTarget
+        || discovery.aiRevision !== undefined && data.aiRevision !== discovery.aiRevision)) throw cancelled();
+      if (!isCurrent() || (active && (aiTarget(data.settings.ai) !== active.consentTarget
+        || active.aiRevision !== undefined && active.aiRevision !== data.aiRevision))) throw cancelled();
+      return data;
+    },
+  });
   const cancel = () => { active?.controller.abort(); composer.cancel(); };
   const dispose = () => { active?.controller.abort(); composer.dispose(); };
 
@@ -26,7 +37,10 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
     if (message.type === "ai-song-models") {
       if (active || discovery) return { ok: false, error: "作曲またはモデル一覧の取得が進行中です。" };
       discovery = message;
-      try { return { ok: true, models: await composer.listModels() }; }
+      try {
+        const modelEntries = await composer.listModelEntries();
+        return { ok: true, models: modelEntries.map(entry => entry.id), modelEntries };
+      }
       finally { discovery = undefined; }
     }
     if (message.type === "ai-song-cancel") {
@@ -42,7 +56,11 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
       const data = await readAiSongAiContext();
       if (!hasAiConsent(data, "composition") || aiTarget(data.settings.ai) !== message.consentTarget
         || message.aiRevision !== undefined && data.aiRevision !== message.aiRevision || !stillCurrent()) throw cancelled();
-      const audio = await composer.start(message.model, message.prompt, request.controller.signal);
+      const audio = await composer.start(message.model, message.prompt, request.controller.signal, progress => {
+        if (!stillCurrent()) return;
+        void chrome.runtime.sendMessage({ target: "dashboard", type: "ai-song-progress", requestId: request.id,
+          progress: { stage: progress.stage, progress: progress.progress, bytesReceived: progress.bytesReceived } }).catch(() => {});
+      });
       if (!stillCurrent()) throw cancelled();
       const song = await storeAiSong(audio.bytes, { title: "無題の AI 曲", prompt: message.prompt, model: message.model }, stillCurrent);
       return { ok: true, song };

@@ -2,11 +2,25 @@ import type { AiSong, AiSongBackup, AiSongVisibility } from "./ai-songs";
 import type { AiSettings, AiTaskId } from "./ai-config";
 import type { AiConsent } from "./ai-consent";
 import type { Consent } from "./consent";
+import type { MusicModelEntry } from "./ai-song-response";
+
+export interface AiSongProgress {
+  stage: "polling" | "downloading" | "completed";
+  progress?: number;
+  bytesReceived: number;
+}
+
+export interface AiSongProgressEvent {
+  target: "dashboard";
+  type: "ai-song-progress";
+  requestId: string;
+  progress: AiSongProgress;
+}
 
 export type AiSongDashboardRequest = { target: "background" } & (
   | { type: "ai-song-cancel" }
   | { type: "ai-song-models"; consentTarget?: string; aiRevision?: string }
-  | { type: "ai-song-compose"; model: string; prompt: string; consentTarget?: string; aiRevision?: string }
+  | { type: "ai-song-compose"; requestId?: string; model: string; prompt: string; consentTarget?: string; aiRevision?: string }
   | { type: "ai-song-play" | "ai-song-add-library" | "ai-song-delete"; id: string }
   | { type: "ai-song-rename"; id: string; title: string }
   | { type: "ai-song-visibility"; id: string; visibility: AiSongVisibility }
@@ -26,7 +40,7 @@ export type AiSongInternalRequest = { target: "background" } & (
   | { type: "ai-song-backup"; backup: AiSongBackup }
 );
 
-export type AiSongReply = { ok: true; song?: AiSong; models?: string[] }
+export type AiSongReply = { ok: true; song?: AiSong; models?: string[]; modelEntries?: MusicModelEntry[] }
   | { ok: false; error: string; structure?: string };
 
 export type AiSongContextQuery = { scope: "ai"; task?: AiTaskId } | { scope: "sharing" } | { scope: "song"; id: string };
