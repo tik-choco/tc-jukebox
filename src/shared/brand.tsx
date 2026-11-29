@@ -1,11 +1,12 @@
 import { useLayoutEffect, useState } from "preact/hooks";
-import { brandPaths, themeBrandPaths } from "./brand-paths";
+import { brandPaths, standardBrandPaths, themeBrandPaths } from "./brand-paths";
 
 type BrandVariant = keyof typeof brandPaths;
 const svgNamespace = "http://www.w3.org/2000/svg";
 
 function artworkFor(theme: string | undefined, variant: BrandVariant) {
-  if (theme && Object.hasOwn(themeBrandPaths, theme)) {
+  if (theme === undefined || theme === "standard") return standardBrandPaths[variant];
+  if (Object.hasOwn(themeBrandPaths, theme)) {
     return themeBrandPaths[theme as keyof typeof themeBrandPaths][variant];
   }
   return brandPaths[variant];

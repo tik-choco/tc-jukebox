@@ -3,12 +3,26 @@ import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, expect, it } from "vitest";
 import { BrandLogo, createBrandLogo } from "../src/shared/brand";
-import { brandPaths, themeBrandPaths } from "../src/shared/brand-paths";
+import { brandPaths, standardBrandPaths, themeBrandPaths } from "../src/shared/brand-paths";
 
 afterEach(() => { delete document.documentElement.dataset.theme; });
 
-it("preserves the Mr Dafoe outlines for Standard, Neon, Miami Neon and custom themes", () => {
-  for (const theme of ["standard", "neon", "miami-neon-86", "custom", "unknown"]) {
+it("uses Poppins SemiBold wordmark and mark for Standard and the initial theme", () => {
+  for (const theme of [undefined, "standard"]) {
+    const target = document.createElement("div");
+    if (theme) target.dataset.theme = theme;
+    for (const variant of ["wordmark", "mark"] as const) {
+      const logo = createBrandLogo(variant, target);
+      expect(logo.getAttribute("viewBox")).toBe(standardBrandPaths[variant].viewBox);
+      expect(logo.querySelector("path")?.getAttribute("d")).toBe(standardBrandPaths[variant].path);
+      expect(standardBrandPaths[variant].path).not.toBe(brandPaths[variant].path);
+      expect(standardBrandPaths[variant].path).toMatch(/^M.+Z$/);
+    }
+  }
+});
+
+it("preserves the Mr Dafoe outlines for Neon, Miami Neon, custom and unknown themes", () => {
+  for (const theme of ["neon", "miami-neon-86", "custom", "unknown", ""]) {
     const target = document.createElement("div");
     target.dataset.theme = theme;
     for (const variant of ["wordmark", "mark"] as const) {
@@ -40,29 +54,47 @@ it("switches every themed wordmark and mark live inside a closed shadow root", (
     paths.add(artwork.wordmark.path);
   }
   expect(paths.size).toBe(6);
-  target.dataset.theme = "standard";
-  target.dispatchEvent(new Event("themechange"));
-  expect(wordmark.querySelector("path")?.getAttribute("d")).toBe(brandPaths.wordmark.path);
+  for (const theme of ["standard", undefined]) {
+    if (theme) target.dataset.theme = theme;
+    else delete target.dataset.theme;
+    target.dispatchEvent(new Event("themechange"));
+    for (const [variant, logo] of [["wordmark", wordmark], ["mark", mark]] as const) {
+      expect(logo.getAttribute("viewBox")).toBe(standardBrandPaths[variant].viewBox);
+      expect(logo.querySelector("path")?.getAttribute("d")).toBe(standardBrandPaths[variant].path);
+    }
+  }
   expect(host.shadowRoot).toBeNull();
 });
 
-it("updates the Preact logo on theme changes and restores the original outlines", async () => {
+it("updates both Preact logos between Poppins Standard and the other theme outlines", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   try {
-    await act(async () => { render(h(BrandLogo, { variant: "wordmark" }), container); });
-    for (const [theme, artwork] of Object.entries(themeBrandPaths)) {
+    await act(async () => {
+      render(h("div", null, h(BrandLogo, { variant: "wordmark" }), h(BrandLogo, { variant: "mark" })), container);
+    });
+    for (const variant of ["wordmark", "mark"] as const) {
+      expect(container.querySelector(`.brand-logo--${variant} path`)?.getAttribute("d")).toBe(standardBrandPaths[variant].path);
+    }
+    const themes = { ...themeBrandPaths, neon: brandPaths, "miami-neon-86": brandPaths, custom: brandPaths, standard: standardBrandPaths };
+    for (const [theme, artwork] of Object.entries(themes)) {
       await act(async () => {
         document.documentElement.dataset.theme = theme;
         document.documentElement.dispatchEvent(new Event("themechange"));
       });
-      expect(container.querySelector("path")?.getAttribute("d")).toBe(artwork.wordmark.path);
+      for (const variant of ["wordmark", "mark"] as const) {
+        const logo = container.querySelector(`.brand-logo--${variant}`);
+        expect(logo?.getAttribute("viewBox")).toBe(artwork[variant].viewBox);
+        expect(logo?.querySelector("path")?.getAttribute("d")).toBe(artwork[variant].path);
+      }
     }
     await act(async () => {
-      document.documentElement.dataset.theme = "neon";
+      delete document.documentElement.dataset.theme;
       document.documentElement.dispatchEvent(new Event("themechange"));
     });
-    expect(container.querySelector("path")?.getAttribute("d")).toBe(brandPaths.wordmark.path);
+    for (const variant of ["wordmark", "mark"] as const) {
+      expect(container.querySelector(`.brand-logo--${variant} path`)?.getAttribute("d")).toBe(standardBrandPaths[variant].path);
+    }
   } finally {
     render(null, container);
     container.remove();
