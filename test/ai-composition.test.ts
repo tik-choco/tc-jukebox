@@ -1,37 +1,193 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAiComposition, compositionBody } from "../src/offscreen/ai-composition";
-import type { CompositionRoomRequest } from "../src/offscreen/ai-composition-transport";
-import { COMPOSITION_TIMEOUT_MS, MUSIC_CONTENT_WINDOW_BYTES } from "../src/offscreen/ai-composition-transport";
-import { MistaiError } from "@tik-choco/mistai";
+import { COMPOSITION_TIMEOUT_MS, compositionRoomTransport } from "../src/offscreen/ai-composition-transport";
+import { createRoomConsumers, MistaiError, resolveOaiEndpoint, routeOaiProviders } from "@tik-choco/mistai";
+import type { JobHandle, OaiMediaRequestOptions, RoomConsumers } from "@tik-choco/mistai";
+import { createSharedMistaiNode } from "@tik-choco/mistseed";
 import { MAX_AI_AUDIO_BYTES } from "../src/shared/ai-song-response";
 import { aiTarget } from "../src/shared/ai-consent";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { CONSENT_VERSION } from "../src/shared/consent";
 
+vi.mock("@tik-choco/mistai", async original => ({ ...await original<typeof import("@tik-choco/mistai")>(), createRoomConsumers: vi.fn() }));
+const job = { roomId: "dummy-room", providerId: "peer-original", family: "music" as const, id: "dummy-job" };
+const bytes = new TextEncoder().encode("ID3dummy");
 function fixture(mode: "room" | "http" = "room") {
   const settings = { ai: { ...defaultAiSettings, mode, roomId: "dummy-room", model: "dummy-music" } };
-  const data = { settings, consent: { version: CONSENT_VERSION, decidedAt: 1, global: "off", autoImport: false, allSites: false },
+  const data = { settings, aiRevision: "revision-1", consent: { version: CONSENT_VERSION, decidedAt: 1, global: "off", autoImport: false, allSites: false },
     aiConsent: { at: 1, target: aiTarget(settings.ai) } };
+  const requestMusic = vi.fn(async (_room: string, _body: Record<string, unknown>, options?: OaiMediaRequestOptions) => {
+    options?.onProgress?.({ job, stage: "polling", status: { status: "queued" }, progress: 0, bytesReceived: 0 });
+    options?.onProgress?.({ job, stage: "downloading", status: { status: "completed" }, progress: 1, bytesReceived: bytes.length });
+    options?.onProgress?.({ job, stage: "completed", status: { status: "completed" }, progress: 1, bytesReceived: bytes.length });
+    return { job, providerId: job.providerId, status: { status: "completed" }, body: bytes, contentType: "audio/mpeg" };
+  });
+  const deleteJob = vi.fn(async (_job: JobHandle, _options?: { signal?: AbortSignal }) => ({ status: 200, contentType: "application/json", body: new Uint8Array() }));
+  const disconnectRoom = vi.fn();
+  const client = { requestMusic, deleteJob, disconnectRoom, roomConsumer: vi.fn() };
+  vi.mocked(createRoomConsumers).mockReturnValue(client as unknown as RoomConsumers);
   const audio = { choices: [{ message: { audio: { data: btoa("ID3dummy") } } }] };
-  const roomRequest: CompositionRoomRequest = vi.fn(async () => ({ status: 200, body: JSON.stringify(audio) }));
   const fetchImpl: typeof fetch = vi.fn(async () => Response.json(audio));
-  const composition = createAiComposition({ getData: async () => data, roomRequest, fetchImpl });
-  return { data, roomRequest, fetchImpl, composition };
+  let approvalChanged = () => {};
+  const unsubscribeApproval = vi.fn();
+  const composition = createAiComposition({ getData: () => data, fetchImpl,
+    subscribeApprovalChanges(listener) { approvalChanged = listener; return unsubscribeApproval; },
+  });
+  return { data, requestMusic, deleteJob, disconnectRoom, client, fetchImpl, composition,
+    approvalChanged: () => approvalChanged(), unsubscribeApproval };
 }
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
-describe("AI composition", () => {
-  it("sends only the selected prompt/model/audio fields via the room tunnel", async () => {
-    const { composition, roomRequest } = fixture();
-    expect((await composition.start("dummy-music", "ダミーの楽曲")).mime).toBe("audio/mpeg");
-    expect(roomRequest).toHaveBeenCalledWith("dummy-room", {
-      path: "/chat/completions", method: "POST", contentType: "application/json",
-      body: JSON.stringify({ model: "dummy-music", messages: [{ role: "user", content: "ダミーの楽曲" }], modalities: ["audio"] }),
-    }, expect.any(AbortSignal));
+describe("AI composition public media API", () => {
+  it("creates music, forwards progress and receives inspected audio on the shared mistseed node", async () => {
+    const { composition, requestMusic, disconnectRoom } = fixture();
+    const onProgress = vi.fn();
+    expect(await composition.start("dummy-music", "ダミーの楽曲", undefined, onProgress)).toEqual({ bytes, mime: "audio/mpeg" });
+    expect(createRoomConsumers).toHaveBeenCalledWith(createSharedMistaiNode, expect.objectContaining({ strictModel: true, retry: false, requestTimeoutMs: COMPOSITION_TIMEOUT_MS }));
+    expect(requestMusic).toHaveBeenCalledWith("dummy-room", { model: "dummy-music", prompt: "ダミーの楽曲" }, expect.objectContaining({
+      signal: expect.any(AbortSignal), strictModel: true, maxBytes: MAX_AI_AUDIO_BYTES, timeoutMs: COMPOSITION_TIMEOUT_MS,
+    }));
+    expect(onProgress.mock.calls.map(([progress]) => progress.stage)).toEqual(["polling", "downloading", "completed"]);
+    expect(onProgress.mock.calls[1][0].bytesReceived).toBe(bytes.length);
+    expect(disconnectRoom).toHaveBeenCalledWith("dummy-room");
+  });
+
+  it.each(["missing", "stale", "mismatch"])("blocks %s consent before creating a consumer", async kind => {
+    const { composition, data, requestMusic } = fixture();
+    if (kind === "missing") data.aiConsent.at = 0;
+    if (kind === "stale") data.consent.version--;
+    if (kind === "mismatch") data.aiConsent.target = "dummy-other";
+    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow("送信同意");
+    expect(requestMusic).not.toHaveBeenCalled();
+  });
+
+  it("requires a prompt and model before any network operation", async () => {
+    const { composition, requestMusic } = fixture();
+    await expect(composition.start("", "dummy")).rejects.toThrow();
+    await expect(composition.start("dummy", "")).rejects.toThrow();
+    await expect(composition.start("dummy", "x".repeat(501))).rejects.toThrow();
+    expect(requestMusic).not.toHaveBeenCalled();
     expect(compositionBody("dummy-lyria", "dummy")).toHaveProperty("audio", { format: "mp3" });
   });
 
-  it("posts to the selected HTTP base without leaking keys into the body", async () => {
+  it("passes strictModel so empty, unknown and mismatched provider model lists never receive the request", async () => {
+    const { composition, requestMusic } = fixture();
+    const providers = [
+      { nodeId: "empty", services: ["oai"], models: [] },
+      { nodeId: "unknown", services: ["oai"] },
+      { nodeId: "different", services: ["oai"], models: ["other"] },
+    ];
+    requestMusic.mockImplementation(async (_room, body, options) => {
+      const policy = resolveOaiEndpoint("POST", "/music");
+      if (!policy.allowed) throw new Error("unexpected endpoint rejection");
+      expect(routeOaiProviders(providers, policy, { model: body.model as string, strictModel: options?.strictModel }))
+        .toMatchObject({ ok: false, code: "MODEL_NOT_FOUND" });
+      throw new MistaiError("PROVIDER_NOT_FOUND", "private-model");
+    });
+    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow();
+    expect(requestMusic).toHaveBeenCalledOnce();
+  });
+
+  it("cancels through AbortSignal and deletes the job on its original provider with a fresh signal", async () => {
+    const { composition, requestMusic, deleteJob } = fixture();
+    let passedSignal: AbortSignal | undefined;
+    requestMusic.mockImplementationOnce(async (_room, _body, options) => {
+      passedSignal = options?.signal;
+      options?.onProgress?.({ job, stage: "polling", status: { status: "queued" }, bytesReceived: 0 });
+      return new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
+    });
+    const pending = composition.start("dummy-music", "dummy");
+    await vi.waitFor(() => expect(requestMusic).toHaveBeenCalledOnce());
+    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow("進行中");
+    composition.cancel();
+    await expect(pending).rejects.toThrow("キャンセル");
+    expect(passedSignal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(deleteJob).toHaveBeenCalledWith(job, { signal: expect.any(AbortSignal) }));
+    expect(vi.mocked(deleteJob).mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await expect(composition.start("dummy-music", "dummy")).resolves.toHaveProperty("mime", "audio/mpeg");
+  });
+
+  it("honors already-aborted callers and times out even when a mock ignores abort", async () => {
+    vi.useFakeTimers();
+    const { composition, requestMusic } = fixture();
+    const caller = new AbortController(); caller.abort();
+    await expect(composition.start("dummy", "dummy", caller.signal)).rejects.toThrow("キャンセル");
+    expect(requestMusic).not.toHaveBeenCalled();
+    requestMusic.mockImplementation(() => new Promise(() => {}));
+    const pending = composition.start("dummy", "dummy");
+    const rejected = expect(pending).rejects.toThrow("5 分");
+    await vi.advanceTimersByTimeAsync(COMPOSITION_TIMEOUT_MS);
+    await rejected;
+  });
+
+  it.each(["consent", "destination", "revision"])("aborts pending SDK work when %s changes", async change => {
+    const { composition, requestMusic, deleteJob, data, approvalChanged, unsubscribeApproval } = fixture();
+    let signal: AbortSignal | undefined;
+    requestMusic.mockImplementation(async (_room, _body, options) => {
+      signal = options?.signal;
+      options?.onProgress?.({ job, stage: "polling", status: { status: "queued" }, bytesReceived: 0 });
+      return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
+    });
+    const pending = composition.start("dummy", "dummy");
+    const rejected = expect(pending).rejects.toThrow("キャンセル");
+    await vi.waitFor(() => expect(requestMusic).toHaveBeenCalledOnce());
+    if (change === "consent") data.aiConsent.at = 0;
+    if (change === "destination") data.settings.ai.roomId = "another-room";
+    if (change === "revision") data.aiRevision = "revision-2";
+    approvalChanged();
+    await rejected;
+    expect(signal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(unsubscribeApproval).toHaveBeenCalledOnce());
+    // Cancelling the job is a transmission too, so it must not reach a destination that is no longer approved.
+    expect(deleteJob).not.toHaveBeenCalled();
+  });
+
+  it("rechecks destination after node preparation before calling requestMusic", async () => {
+    const { data, client, requestMusic } = fixture();
+    const composition = createAiComposition({ getData: () => data, roomClient: client, ensureRoomNode: async () => { data.settings.ai.roomId = "changed-room"; } });
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("キャンセル");
+    expect(requestMusic).not.toHaveBeenCalled();
+  });
+
+  it("enforces the 32 MiB limit and inspects the actual format after the SDK returns", async () => {
+    const { composition, requestMusic } = fixture();
+    requestMusic.mockResolvedValueOnce({ job, providerId: job.providerId, status: { status: "completed" }, contentType: "audio/mpeg", body: new Uint8Array(MAX_AI_AUDIO_BYTES + 1) });
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("32 MiB");
+    requestMusic.mockResolvedValueOnce({ job, providerId: job.providerId, status: { status: "completed" }, contentType: "audio/mpeg", body: new TextEncoder().encode("unrecognized") });
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("対応していない音声形式");
+    requestMusic.mockRejectedValueOnce(new MistaiError("REQUEST_TOO_LARGE", "secret-content"));
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("32 MiB");
+  });
+
+  it("redacts SDK remote errors and never resubmits a music creation", async () => {
+    const { composition, requestMusic } = fixture();
+    requestMusic.mockRejectedValue(new MistaiError("UPSTREAM_REQUEST_FAILED", "private-upstream-dummy"));
+    await expect(composition.start("dummy", "dummy")).rejects.not.toThrow("private-upstream-dummy");
+    expect(requestMusic).toHaveBeenCalledOnce();
+  });
+
+  it("discovers music and metered metadata from the public provider table", async () => {
+    const { client, composition } = fixture();
+    const providers = [
+      { id: "chat", services: ["chat"], models: ["music-chat"], modelInfo: { "music-chat": { kind: "music" } } },
+      { id: "music", services: ["oai"], models: ["custom-synth", "plain-chat"], modelInfo: { "custom-synth": { kind: "music" }, "plain-chat": { kind: "chat" } } },
+      { id: "empty", services: ["oai"], models: [] },
+      { id: "metered", services: ["oai"], models: ["custom-synth"], modelInfo: { "custom-synth": { metered: true } } },
+    ];
+    client.roomConsumer.mockReturnValue({ connect: vi.fn(async () => {}), status: { phase: "connected", providerId: "music", providers }, onStatusChange: vi.fn(() => () => {}) });
+    expect(await composition.listModelEntries()).toEqual([{ id: "custom-synth", kind: "music", metered: true }]);
+  });
+
+  it("prevents public consumer creation after an already-aborted discovery", async () => {
+    fixture();
+    const controller = new AbortController(); controller.abort();
+    await expect(compositionRoomTransport().discover("dummy-room", controller.signal)).rejects.toThrow();
+    expect(createRoomConsumers).not.toHaveBeenCalled();
+  });
+});
+
+describe("HTTP composition compatibility", () => {
+  it("posts to the selected HTTP base without putting keys in the body", async () => {
     const { composition, data, fetchImpl } = fixture("http");
     data.settings.ai.apiKey = "dummy-key";
     await composition.start("dummy-music", "dummy");
@@ -39,318 +195,55 @@ describe("AI composition", () => {
       method: "POST", redirect: "error", credentials: "omit", headers: expect.objectContaining({ Authorization: "Bearer dummy-key" }),
     }));
     expect(vi.mocked(fetchImpl).mock.calls[0][1]?.body).not.toContain("dummy-key");
+    expect(createRoomConsumers).not.toHaveBeenCalled();
   });
 
-  it.each(["missing", "stale", "mismatch"])("blocks requests under %s consent", async kind => {
-    const { composition, data, roomRequest } = fixture();
-    if (kind === "missing") data.aiConsent.at = 0;
-    if (kind === "stale") data.consent.version--;
-    if (kind === "mismatch") data.aiConsent.target = "dummy-other";
-    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow("送信同意");
-    expect(roomRequest).not.toHaveBeenCalled();
-  });
-
-  it("fetches and filters room model candidates", async () => {
-    const { composition, roomRequest } = fixture();
-    vi.mocked(roomRequest).mockResolvedValue({ status: 200, body: JSON.stringify({ data: [{ id: "dummy-chat" }, { id: "dummy-song" }] }) });
-    expect(await composition.listModels()).toEqual(["dummy-song"]);
-    expect(roomRequest).toHaveBeenCalledWith("dummy-room", expect.objectContaining({ path: "/models", method: "GET" }), expect.any(AbortSignal));
-  });
-
-  it("requires a prompt and model before any network operation", async () => {
-    const { composition, roomRequest } = fixture();
-    await expect(composition.start("", "dummy")).rejects.toThrow();
-    await expect(composition.start("dummy", "")).rejects.toThrow();
-    await expect(composition.start("dummy", "x".repeat(501))).rejects.toThrow();
-    expect(roomRequest).not.toHaveBeenCalled();
-  });
-
-  it("limits concurrency, cancels immediately and allows a new request", async () => {
-    const { composition, roomRequest } = fixture();
-    vi.mocked(roomRequest).mockImplementationOnce(() => new Promise(() => {}));
-    const pending = composition.start("dummy", "dummy");
-    await vi.waitFor(() => expect(roomRequest).toHaveBeenCalledOnce());
-    await expect(composition.start("dummy", "dummy")).rejects.toThrow("進行中");
-    composition.cancel();
-    await expect(pending).rejects.toThrow("キャンセル");
-    expect(vi.mocked(roomRequest).mock.calls[0][2].aborted).toBe(true);
-    await expect(composition.start("dummy", "dummy")).resolves.toHaveProperty("mime", "audio/mpeg");
-  });
-
-  it("times out after five minutes even when transport ignores abort", async () => {
-    vi.useFakeTimers();
-    const { composition, roomRequest } = fixture();
-    vi.mocked(roomRequest).mockImplementation(() => new Promise(() => {}));
-    const pending = composition.start("dummy", "dummy");
-    const rejected = expect(pending).rejects.toThrow("5 分");
-    await vi.advanceTimersByTimeAsync(COMPOSITION_TIMEOUT_MS);
-    await rejected;
-  });
-
-  it("honors caller cancellation and discards a response after consent changes", async () => {
-    const { composition, roomRequest, data } = fixture();
-    const controller = new AbortController(); controller.abort();
-    await expect(composition.start("dummy", "dummy", controller.signal)).rejects.toThrow("キャンセル");
-    expect(roomRequest).not.toHaveBeenCalled();
-    vi.mocked(roomRequest).mockImplementation(async () => {
-      data.aiConsent.at = 0;
-      return { status: 200, body: JSON.stringify({ choices: [{ message: { audio: { data: btoa("ID3dummy") } } }] }) };
-    });
-    await expect(composition.start("dummy", "dummy")).rejects.toThrow("キャンセル");
-  });
-
-  it("redacts upstream errors and retains safe unsupported response structures", async () => {
-    const { composition, roomRequest } = fixture();
-    vi.mocked(roomRequest).mockRejectedValueOnce(new Error("音声 private-upstream-dummy"));
-    await expect(composition.start("dummy", "dummy")).rejects.not.toThrow("private-upstream-dummy");
-    vi.mocked(roomRequest).mockResolvedValue({ status: 200, body: JSON.stringify({ private: "dummy-content" }) });
-    await expect(composition.start("dummy", "dummy")).rejects.toMatchObject({ structure: '{"private":"string"}' });
-  });
-
-  it("composes via room /music lifecycle with polling, peer pinning, and multi-window binary download", async () => {
-    const { data } = fixture("room");
-    const firstWindow = new Uint8Array(MUSIC_CONTENT_WINDOW_BYTES);
-    firstWindow.set([0x49, 0x44, 0x33]); // ID3 header
-    const secondWindow = Uint8Array.from([0xaa, 0xbb, 0xcc]);
-    let polls = 0;
-    let window2Attempts = 0;
-    const roomResolveProvider = vi.fn(async () => ({ providerId: "peer-music-1", modelInfo: { kind: "music" } }));
-    const roomRequest: CompositionRoomRequest = vi.fn(async (_roomId, req) => {
-      if (req.method === "POST" && req.path === "/music") {
-        expect(req.providerId).toBe("peer-music-1");
-        expect(JSON.parse(req.body!)).toEqual({ model: "ace-step-1.5-turbo", prompt: "夜明けのシンセ" });
-        return { status: 202, body: JSON.stringify({ id: "music_1", status: "queued" }), providerId: "peer-music-1" };
-      }
-      if (req.method === "GET" && req.path === "/music/music_1") {
-        expect(req.providerId).toBe("peer-music-1");
-        polls++;
-        return { status: 200, body: JSON.stringify({ id: "music_1", status: polls === 1 ? "in_progress" : "completed" }) };
-      }
-      if (req.method === "GET" && req.path === `/music/music_1/content?range=0-${MUSIC_CONTENT_WINDOW_BYTES - 1}`) {
-        expect(req.providerId).toBe("peer-music-1");
-        expect(req.responseType).toBe("bytes");
-        return { status: 206, body: "", bytes: firstWindow };
-      }
-      if (req.method === "GET" && req.path === `/music/music_1/content?range=${MUSIC_CONTENT_WINDOW_BYTES}-${2 * MUSIC_CONTENT_WINDOW_BYTES - 1}`) {
-        expect(req.providerId).toBe("peer-music-1");
-        window2Attempts++;
-        if (window2Attempts === 1) return { status: 502, body: "{}" }; // transient retry on window > 0
-        return { status: 206, body: "", bytes: secondWindow };
-      }
-      throw new Error(`unexpected request: ${req.method} ${req.path}`);
-    });
-    const composition = createAiComposition({
-      getData: async () => data,
-      roomRequest,
-      roomResolveProvider,
-      pollIntervalMs: 1,
-      windowRetryBaseMs: 1,
-    });
-
-    const audio = await composition.start("ace-step-1.5-turbo", "夜明けのシンセ");
-    expect(audio.mime).toBe("audio/mpeg");
-    expect(audio.bytes.byteLength).toBe(MUSIC_CONTENT_WINDOW_BYTES + 3);
-    expect(audio.bytes.slice(0, 3)).toEqual(Uint8Array.from([0x49, 0x44, 0x33]));
-    expect(audio.bytes.slice(MUSIC_CONTENT_WINDOW_BYTES)).toEqual(secondWindow);
-    expect(polls).toBe(2);
-    expect(window2Attempts).toBe(2);
-  });
-
-  it("handles immediate completion with 200 content and 416 end-of-stream cleanly", async () => {
-    const { data } = fixture("room");
-    const wav = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
-    const roomRequest: CompositionRoomRequest = vi.fn(async (_roomId, req) => {
-      if (req.method === "POST" && req.path === "/music") {
-        return { status: 201, body: JSON.stringify({ id: "job-now", status: "completed" }) };
-      }
-      if (req.method === "GET" && req.path.startsWith("/music/job-now/content?range=0-")) {
-        return { status: 200, body: "", bytes: wav };
-      }
-      throw new Error(`unexpected: ${req.method} ${req.path}`);
-    });
-    const composition = createAiComposition({ getData: async () => data, roomRequest, pollIntervalMs: 1 });
-    const audio = await composition.start("heartmula-oss-3b", "アコースティック");
-    expect(audio).toEqual({ bytes: wav, mime: "audio/wav" });
-
-    // Also verify exact-window boundary terminated by 416.
-    const exactWindow = new Uint8Array(MUSIC_CONTENT_WINDOW_BYTES);
-    exactWindow.set([0x4f, 0x67, 0x67, 0x53]); // OggS
-    const boundaryRequest: CompositionRoomRequest = vi.fn(async (_roomId, req) => {
-      if (req.method === "POST" && req.path === "/music") {
-        return { status: 202, body: JSON.stringify({ id: "job-416", status: "completed" }) };
-      }
-      if (req.path.startsWith("/music/job-416/content?range=0-")) {
-        return { status: 206, body: "", bytes: exactWindow };
-      }
-      if (req.path.startsWith(`/music/job-416/content?range=${MUSIC_CONTENT_WINDOW_BYTES}-`)) {
-        return { status: 416, body: "" };
-      }
-      throw new Error(`unexpected: ${req.method} ${req.path}`);
-    });
-    const comp2 = createAiComposition({ getData: async () => data, roomRequest: boundaryRequest, pollIntervalMs: 1 });
-    const res2 = await comp2.start("ace-step-1.5-turbo", "境界");
-    expect(res2.mime).toBe("audio/ogg");
-    expect(res2.bytes.byteLength).toBe(MUSIC_CONTENT_WINDOW_BYTES);
-  });
-
-  it("redacts failed jobs, rejects invalid job ids, and cleans up on cancel or consent revocation", async () => {
-    const { data } = fixture("room");
+  it("keeps HTTP media job creation, polling, content bounds and cancellation", async () => {
+    const { data } = fixture("http");
     const calls: string[] = [];
-    let revokeConsent = false;
-    const roomRequest: CompositionRoomRequest = vi.fn(async (_roomId, req) => {
-      calls.push(`${req.method} ${req.path}`);
-      if (req.method === "POST" && req.path === "/music") {
-        return { status: 202, body: JSON.stringify({ id: "music_cancel_1", status: "queued" }), providerId: "peer-1" };
-      }
-      if (req.method === "GET" && req.path === "/music/music_cancel_1") {
-        if (revokeConsent) data.aiConsent.at = 0;
-        return { status: 200, body: JSON.stringify({ id: "music_cancel_1", status: "in_progress" }) };
-      }
-      if (req.method === "DELETE" && req.path === "/music/music_cancel_1") {
-        expect(req.providerId).toBe("peer-1");
-        return { status: 200, body: "{}" };
-      }
-      throw new Error(`unexpected: ${req.method} ${req.path}`);
+    let polls = 0;
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      calls.push(String(init?.method) + " " + path);
+      if (path === "/v1/music") return Response.json({ id: "http-job", status: "queued" }, { status: 202 });
+      if (path === "/v1/music/http-job/content") return new Response(bytes);
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      polls++;
+      return Response.json({ id: "http-job", status: polls === 1 ? "in_progress" : "completed" });
     });
-    const composition = createAiComposition({
-      getData: async () => data,
-      roomRequest,
-      pollIntervalMs: 5,
-    });
-
-    // Cancel mid-poll triggers best-effort DELETE.
-    const pending = composition.start("ace-step-1.5-turbo", "cancel test");
-    await vi.waitFor(() => expect(calls).toContain("POST /music"));
-    composition.cancel();
-    await expect(pending).rejects.toThrow("キャンセル");
-    await vi.waitFor(() => expect(calls).toContain("DELETE /music/music_cancel_1"));
-
-    // Mid-poll consent revocation triggers best-effort DELETE.
+    const composition = createAiComposition({ getData: () => data, fetchImpl, pollIntervalMs: 1 });
+    expect((await composition.start("ace-step", "dummy")).mime).toBe("audio/mpeg");
+    expect(calls).toEqual(["POST /v1/music", "GET /v1/music/http-job", "GET /v1/music/http-job", "GET /v1/music/http-job/content"]);
+    const oversized = createAiComposition({ getData: () => data, fetchImpl: vi.fn(async input => String(input).endsWith("/music")
+      ? Response.json({ id: "http-job", status: "completed" }, { status: 202 })
+      : new Response(new Uint8Array(1), { headers: { "content-length": String(MAX_AI_AUDIO_BYTES + 1) } })) });
+    await expect(oversized.start("ace-step", "dummy")).rejects.toThrow("32 MiB");
     calls.length = 0;
-    revokeConsent = true;
-    await expect(composition.start("ace-step-1.5-turbo", "revoke test")).rejects.toThrow("キャンセル");
-    await vi.waitFor(() => expect(calls).toContain("DELETE /music/music_cancel_1"));
-    data.aiConsent.at = 1;
-
-    // Failed job redacts upstream details; invalid job id returns AiSongResponseError.
-    const failRequest: CompositionRoomRequest = vi.fn(async (_roomId, req) => {
-      if (req.method === "POST") return { status: 202, body: JSON.stringify({ id: "job_fail", status: "queued" }) };
-      return { status: 200, body: JSON.stringify({ id: "job_fail", status: "failed", error: { message: "secret-upstream-detail" } }) };
-    });
-    const compFail = createAiComposition({ getData: async () => data, roomRequest: failRequest, pollIntervalMs: 1 });
-    await expect(compFail.start("ace-step-1.5-turbo", "fail")).rejects.toSatisfy((error: Error) =>
-      error.message.includes("失敗") && !error.message.includes("secret-upstream-detail"));
-
-    const invalidIdRequest: CompositionRoomRequest = vi.fn(async () => ({
-      status: 202, body: JSON.stringify({ id: "../evil", status: "queued", secret: "private" }),
-    }));
-    const compInvalid = createAiComposition({ getData: async () => data, roomRequest: invalidIdRequest, pollIntervalMs: 1 });
-    await expect(compInvalid.start("ace-step-1.5-turbo", "bad id")).rejects.toMatchObject({
-      structure: '{"id":"string","status":"string","secret":"string"}',
-    });
+    const cancellable = createAiComposition({ getData: () => data, fetchImpl, pollIntervalMs: 1_000 });
+    const pending = cancellable.start("ace-step", "dummy");
+    await vi.waitFor(() => expect(calls).toContain("POST /v1/music"));
+    cancellable.cancel();
+    await expect(pending).rejects.toThrow("キャンセル");
+    await vi.waitFor(() => expect(calls).toContain("DELETE /v1/music/http-job"));
   });
 
-  it("falls back between /music and /chat/completions safely without crossing into OpenRouter or Lyria", async () => {
-    const { data } = fixture("room");
-    const audioPayload = { choices: [{ message: { audio: { data: btoa("ID3fallback") } } }] };
-    const wav = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
-
-    // 1. ace-step-1.5-turbo tries /music first and falls back to /chat/completions on unsupported_path.
-    const calls1: string[] = [];
-    const req1: CompositionRoomRequest = vi.fn(async (_roomId, req) => {
-      calls1.push(`${req.method} ${req.path}`);
-      if (req.path === "/music") throw new MistaiError("REMOTE_ERROR", "", { code: "unsupported_path" });
-      return { status: 200, body: JSON.stringify(audioPayload) };
+  it("caches HTTP music kind and metered metadata and preserves safe compatibility fallback", async () => {
+    const { data } = fixture("http");
+    const paths: string[] = [];
+    const fetchImpl = vi.fn(async input => {
+      const path = new URL(String(input)).pathname; paths.push(path);
+      if (path === "/v1/models") return Response.json({ data: [{ id: "custom-synth", kind: "music", metered: true }, { id: "chat", kind: "chat" }] });
+      if (path === "/v1/chat/completions") return Response.json({ error: { code: "unsupported_path" } }, { status: 404 });
+      if (path === "/v1/music") return Response.json({ id: "http-job", status: "completed" }, { status: 202 });
+      return new Response(bytes);
     });
-    const comp1 = createAiComposition({ getData: async () => data, roomRequest: req1, pollIntervalMs: 1 });
-    expect((await comp1.start("ace-step-1.5-turbo", "fallback")).mime).toBe("audio/mpeg");
-    expect(calls1).toEqual(["POST /music", "POST /chat/completions"]);
-
-    // 2. Non-Lyria unknown model tries /chat/completions first and falls back to /music on 404.
-    const calls2: string[] = [];
-    const req2: CompositionRoomRequest = vi.fn(async (_roomId, req) => {
-      calls2.push(`${req.method} ${req.path}`);
-      if (req.path === "/chat/completions") return { status: 404, body: JSON.stringify({ error: { code: "unsupported_path" } }) };
-      if (req.path === "/music") return { status: 202, body: JSON.stringify({ id: "job-fb", status: "completed" }) };
-      return { status: 200, body: "", bytes: wav };
-    });
-    const comp2 = createAiComposition({ getData: async () => data, roomRequest: req2, pollIntervalMs: 1 });
-    expect((await comp2.start("unknown-music-gen", "fallback")).mime).toBe("audio/wav");
-    expect(calls2).toEqual(["POST /chat/completions", "POST /music", `GET /music/job-fb/content?range=0-${MUSIC_CONTENT_WINDOW_BYTES - 1}`]);
-
-    // 3. Loopback HTTP 502 on /chat/completions falls back to HTTP /music; OpenRouter & Lyria do NOT fall back.
-    const { data: httpData } = fixture("http");
-    const httpCalls: string[] = [];
-    const fetchMock: typeof fetch = vi.fn(async input => {
-      const url = new URL(String(input));
-      httpCalls.push(url.pathname);
-      if (url.pathname === "/v1/chat/completions") return Response.json({ error: { message: "upstream backend error" } }, { status: 502 });
-      if (url.pathname === "/v1/music") return Response.json({ id: "http-job", status: "completed" }, { status: 202 });
-      if (url.pathname === "/v1/music/http-job/content") return new Response(wav, { status: 200, headers: { "content-type": "audio/wav" } });
-      return new Response(null, { status: 404 });
-    });
-    const compHttp = createAiComposition({ getData: async () => httpData, fetchImpl: fetchMock, pollIntervalMs: 1 });
-    expect((await compHttp.start("custom-music", "loopback")).mime).toBe("audio/wav");
-    expect(httpCalls).toEqual(["/v1/chat/completions", "/v1/music", "/v1/music/http-job/content"]);
-
-    httpCalls.length = 0;
-    await expect(compHttp.start("google/lyria-3-pro", "lyria")).rejects.toThrow();
-    expect(httpCalls).toEqual(["/v1/chat/completions"]);
-  });
-
-  it("discovers room models from provider_hello metadata and caches HTTP model kinds for routing", async () => {
-    const { data } = fixture("room");
-    const roomDiscover = vi.fn(async () => ({
-      hasExplicitModels: true,
-      models: ["ace-step-1.5-turbo", "heartmula-oss-3b", "llama-chat", "custom-synth-v2"],
-      modelInfo: {
-        "ace-step-1.5-turbo": { kind: "music" },
-        "heartmula-oss-3b": { kind: "music", metered: true },
-        "llama-chat": { kind: "chat" },
-        "custom-synth-v2": { kind: "music" },
-      },
-    }));
-    const roomComp = createAiComposition({ getData: async () => data, roomDiscover, roomRequest: vi.fn() });
-    expect(await roomComp.listModels()).toEqual(["ace-step-1.5-turbo", "heartmula-oss-3b", "custom-synth-v2"]);
-
-    // HTTP listModels caches kind="music" so an arbitrary name routes straight to /music without hitting /chat/completions.
-    const { data: httpData } = fixture("http");
-    const wav = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
-    const httpPaths: string[] = [];
-    const fetchMock: typeof fetch = vi.fn(async input => {
-      const url = new URL(String(input));
-      httpPaths.push(url.pathname);
-      if (url.pathname === "/v1/models") {
-        return Response.json({
-          data: [
-            { id: "custom-synth-v2", kind: "music" },
-            { id: "lyria-chat", kind: "chat" },
-            { id: "ace-step-1.5-turbo" },
-          ],
-        });
-      }
-      if (url.pathname === "/v1/music") return Response.json({ id: "http_job_2", status: "completed" }, { status: 202 });
-      if (url.pathname === "/v1/music/http_job_2/content") {
-        return new Response(wav, { status: 200, headers: { "content-type": "audio/wav" } });
-      }
-      return new Response(null, { status: 404 });
-    });
-    const httpComp = createAiComposition({ getData: async () => httpData, fetchImpl: fetchMock, pollIntervalMs: 1 });
-    expect(await httpComp.listModels()).toEqual(["custom-synth-v2", "ace-step-1.5-turbo"]);
-    httpPaths.length = 0;
-    expect((await httpComp.start("custom-synth-v2", "cached kind")).mime).toBe("audio/wav");
-    expect(httpPaths).toEqual(["/v1/music", "/v1/music/http_job_2/content"]);
-
-    // Enforces 32 MiB binary HTTP download cap.
-    const oversizedFetch: typeof fetch = vi.fn(async input => {
-      const url = new URL(String(input));
-      if (url.pathname === "/v1/music") return Response.json({ id: "too_big", status: "completed" }, { status: 202 });
-      return new Response(new Uint8Array(MAX_AI_AUDIO_BYTES + 1), {
-        status: 200,
-        headers: { "content-length": String(MAX_AI_AUDIO_BYTES + 1) },
-      });
-    });
-    const compBig = createAiComposition({ getData: async () => httpData, fetchImpl: oversizedFetch, pollIntervalMs: 1 });
-    await expect(compBig.start("ace-step-1.5-turbo", "too big")).rejects.toThrow("32 MiB");
+    const composition = createAiComposition({ getData: () => data, fetchImpl });
+    expect(await composition.listModelEntries()).toEqual([{ id: "custom-synth", kind: "music", metered: true }]);
+    paths.length = 0;
+    await composition.start("custom-synth", "dummy");
+    expect(paths).toEqual(["/v1/music", "/v1/music/http-job/content"]);
+    paths.length = 0;
+    await composition.start("unknown-music", "dummy");
+    expect(paths).toEqual(["/v1/chat/completions", "/v1/music", "/v1/music/http-job/content"]);
   });
 });

@@ -1,30 +1,20 @@
 import { diagnosticFetch } from "../shared/diagnostic-fetch";
 import { formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
-import { networkDiagnostics } from "../shared/network-diagnostics";
+import { createRoomConsumers } from "@tik-choco/mistai";
+import type { RoomConsumers } from "@tik-choco/mistai";
+import { createMemoryLlmConfigStore } from "@tik-choco/mistai/llm-config";
+import { createSharedMistaiNode } from "@tik-choco/mistseed";
 import { normalizeAiBaseUrl } from "../shared/ai-config";
 import type { AiSettings } from "../shared/ai-config";
 import { AiSongResponseError, MAX_AI_AUDIO_BYTES } from "../shared/ai-song-response";
-import { createCompositionOaiTunnel } from "./ai-composition-oai-tunnel";
-import type {
-  CompositionOaiRequest,
-  CompositionOaiResponse,
-  RoomOaiModelCatalog,
-} from "./ai-composition-oai-tunnel";
+import type { MusicModelEntry } from "../shared/ai-song-response";
 import { readCompositionSse } from "./ai-composition-sse";
 
 export const COMPOSITION_TIMEOUT_MS = 300_000;
-export const MUSIC_CONTENT_WINDOW_BYTES = 8 * 1024 * 1024;
 const MAX_JSON_BYTES = Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4 + 1_048_576;
 const MAX_ERROR_BODY_BYTES = 65_536;
 const SAFE_ERROR_CODE = /^[a-z0-9_-]{1,64}$/i;
-
-export type CompositionRoomResponse = CompositionOaiResponse;
-export type CompositionRoomRequest = (
-  roomId: string,
-  request: CompositionOaiRequest,
-  signal: AbortSignal,
-) => Promise<CompositionRoomResponse>;
-export type { CompositionOaiRequest, CompositionOaiResponse, RoomOaiModelCatalog };
+export type CompositionRoomClient = Pick<RoomConsumers, "requestMusic" | "deleteJob" | "roomConsumer" | "disconnectRoom">;
 
 export class CompositionRequestError extends Error {
   readonly status?: number;
@@ -74,30 +64,64 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** A dedicated tunnel shares mistseed's node and allows the full composition deadline. */
-export function compositionRoomTransport(ensureRoomNode?: (signal: AbortSignal) => Promise<unknown>) {
-  const tunnel = createCompositionOaiTunnel({ requestTimeoutMs: COMPOSITION_TIMEOUT_MS });
-  const prepare = async (signal: AbortSignal) => {
-    signal.throwIfAborted();
-    if (ensureRoomNode) {
-      await raceAbort(ensureRoomNode(signal), signal);
-      signal.throwIfAborted();
-    }
-  };
+/** Public mistai consumers share the page's existing mistseed node. */
+export function compositionRoomTransport() {
+  let consumers: CompositionRoomClient | undefined;
+  const rooms = new Set<string>();
+  const client = () => consumers ??= createRoomConsumers(createSharedMistaiNode, {
+    store: createMemoryLlmConfigStore(), requestTimeoutMs: COMPOSITION_TIMEOUT_MS,
+    strictModel: true, retry: false,
+  });
   return {
-    request: async (room: string, request: CompositionOaiRequest, signal: AbortSignal): Promise<CompositionRoomResponse> => {
-      await prepare(signal);
-      return tunnel.request(room, request, signal);
+    requestMusic: (...args: Parameters<RoomConsumers["requestMusic"]>) => {
+      rooms.add(args[0]);
+      return client().requestMusic(...args);
     },
-    discover: async (room: string, signal: AbortSignal): Promise<RoomOaiModelCatalog> => {
-      await prepare(signal);
-      return tunnel.discover(room, signal);
+    deleteJob: (...args: Parameters<RoomConsumers["deleteJob"]>) => client().deleteJob(...args),
+    async discover(room: string, signal: AbortSignal): Promise<MusicModelEntry[]> {
+      signal.throwIfAborted();
+      rooms.add(room);
+      const consumer = client().roomConsumer(room);
+      await raceAbort(consumer.connect(room), signal);
+      return new Promise((resolve, reject) => {
+        let settle: ReturnType<typeof setTimeout> | undefined;
+        let unsubscribe = () => {};
+        const finish = (error?: unknown) => {
+          clearTimeout(timeout);
+          clearTimeout(settle);
+          unsubscribe();
+          signal.removeEventListener("abort", abort);
+          if (error) { reject(error); return; }
+          const status = consumer.status;
+          if (status.phase !== "connected") { reject(defaultTransportError()); return; }
+          const models = new Map<string, MusicModelEntry>();
+          for (const provider of status.providers) {
+            if (!provider.services.includes("oai")) continue;
+            for (const id of provider.models ?? []) {
+              const previous = models.get(id);
+              const info = provider.modelInfo?.[id];
+              models.set(id, { id,
+                ...(previous?.kind === "music" || info?.kind === "music" ? { kind: "music" } : {}),
+                ...(previous?.metered || info?.metered ? { metered: true } : {}),
+              });
+            }
+          }
+          resolve([...models.values()].filter(model => model.kind === "music"));
+        };
+        const abort = () => finish(new DOMException("Aborted", "AbortError"));
+        const timeout = setTimeout(() => finish(defaultTransportError()), 10_000);
+        const update = () => {
+          const status = consumer.status;
+          if (status.phase === "connected" && status.providers.some(provider => provider.services.includes("oai")) && settle === undefined) {
+            settle = setTimeout(() => finish(), 500);
+          }
+        };
+        unsubscribe = consumer.onStatusChange(update);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort(); else update();
+      });
     },
-    resolveProvider: async (room: string, model: string | undefined, signal: AbortSignal) => {
-      await prepare(signal);
-      return tunnel.resolveProvider(room, model, signal);
-    },
-    disconnect: () => { tunnel.disconnect(); },
+    disconnect() { for (const room of rooms) consumers?.disconnectRoom(room); rooms.clear(); },
   };
 }
 
@@ -230,34 +254,6 @@ export async function compositionHttpBytes(
       throw defaultTransportError({ status: response.status, code });
     }
     return await readBoundedBytes(response, MAX_AI_AUDIO_BYTES, signal, "音声は 32 MiB 以下にしてください。");
-  } catch (error) {
-    throw normalizeCompositionError(error);
-  }
-}
-
-export async function compositionJson(
-  settings: AiSettings,
-  path: "/models" | "/chat/completions",
-  body: unknown,
-  signal: AbortSignal,
-  fetchImpl: typeof fetch,
-  roomRequest: CompositionRoomRequest,
-): Promise<unknown> {
-  const method = path === "/models" ? "GET" : "POST";
-  const json = body === undefined ? undefined : JSON.stringify(body);
-  try {
-    if (settings.mode === "room") {
-      networkDiagnostics.record("p2p", "info", () => ({ event: "request", room: "AI" }));
-      const response = await roomRequest(settings.roomId, { path, method, contentType: "application/json", body: json }, signal);
-      signal.throwIfAborted();
-      if (response.status < 200 || response.status >= 300) {
-        const code = extractSafeErrorCodeFromText(response.body);
-        throw defaultTransportError({ status: response.status, code });
-      }
-      if (response.body.length > MAX_JSON_BYTES) throw defaultTransportError({ status: response.status });
-      return JSON.parse(response.body);
-    }
-    return (await compositionHttpJson(settings, path, method, body, signal, fetchImpl)).json;
   } catch (error) {
     throw normalizeCompositionError(error);
   }

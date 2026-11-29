@@ -5,6 +5,7 @@ import { aiHttpsPermission } from "../shared/ai-config";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import type { AiConsent } from "../shared/ai-consent";
 import { networkDiagnostics } from "../shared/network-diagnostics";
+import { redactMistaiError } from "../shared/ai-errors";
 import {
   AiSongResponseError,
   filterMusicModels,
@@ -19,21 +20,16 @@ import {
   COMPOSITION_TIMEOUT_MS,
   compositionHttpBytes,
   compositionHttpJson,
-  compositionJson,
   CompositionRequestError,
   compositionRoomTransport,
-  extractSafeErrorCodeFromText,
-  MUSIC_CONTENT_WINDOW_BYTES,
 } from "./ai-composition-transport";
-import type {
-  CompositionOaiRequest,
-  CompositionOaiResponse,
-  CompositionRoomRequest,
-  RoomOaiModelCatalog,
-} from "./ai-composition-transport";
+import type { JobHandle, OaiMediaProgress, RoomConsumers } from "@tik-choco/mistai";
+import type { MusicModelEntry } from "../shared/ai-song-response";
+
+/** Throws when cancelled or no longer approved; `holds` checks consent and destination only, ignoring cancellation. */
+type ApprovalCheck = (() => Promise<void>) & { holds: () => Promise<boolean> };
 
 const DEFAULT_POLL_INTERVAL_MS = 3_000;
-const DEFAULT_WINDOW_RETRY_BASE_MS = 1_000;
 const DELETE_TIMEOUT_MS = 5_000;
 const MAX_HTTP_KIND_CACHE_ORIGINS = 16;
 
@@ -41,13 +37,11 @@ interface CompositionData { consent?: unknown; aiConsent?: AiConsent; settings: 
 interface CompositionDeps {
   getData(): CompositionData | Promise<CompositionData>;
   fetchImpl?: typeof fetch;
-  roomRequest?: CompositionRoomRequest;
-  roomDiscover?: (roomId: string, signal: AbortSignal) => Promise<RoomOaiModelCatalog>;
-  roomResolveProvider?: (roomId: string, model: string, signal: AbortSignal) => Promise<{ providerId: string; modelInfo?: AiModelInfo }>;
+  roomClient?: Pick<RoomConsumers, "requestMusic" | "deleteJob">;
   ensureRoomNode?: (signal: AbortSignal) => Promise<unknown>;
   hasHostPermission?: (origin: string) => Promise<boolean>;
   pollIntervalMs?: number;
-  windowRetryBaseMs?: number;
+  subscribeApprovalChanges?: (listener: () => void) => () => void;
 }
 
 class EndpointUnsupportedError extends Error {
@@ -85,49 +79,13 @@ function isLoopbackHttp(settings: AiSettings): boolean {
   }
 }
 
-function remoteErrorCode(error: unknown): string | undefined {
-  if (!(error instanceof MistaiError) || error.code !== "REMOTE_ERROR") return;
-  const code = error.details?.code;
-  return typeof code === "string" ? code : undefined;
-}
-
-const REMOTE_ERROR_MESSAGES: Record<string, string> = {
-  unsupported_path: "この接続先はこのエンドポイントに対応していません。",
-  model_not_shared: "指定したモデルは AI Network の提供者で共有されていません。",
-  request_rejected: "接続先がリクエストを拒否しました。",
-  request_too_large: "データサイズが上限を超えました。",
-};
-
-function formatTunnelError(error: MistaiError): string {
-  if (error.code === "REMOTE_ERROR") {
-    const remoteCode = remoteErrorCode(error);
-    return (remoteCode && REMOTE_ERROR_MESSAGES[remoteCode]) ?? "AI Network の提供者側でエラーが発生しました。";
-  }
-  return formatMistaiError(error, MESSAGES_JA, "AI の作曲応答を取得できませんでした。");
-}
-
 function isRouteUnsupported(error: unknown): boolean {
-  if (remoteErrorCode(error) === "unsupported_path") return true;
   if (error instanceof CompositionRequestError) {
     if (error.code === "unsupported_path") return true;
     return (error.status === 404 || error.status === 405 || error.status === 501)
       && error.code !== "model_not_found";
   }
   return false;
-}
-
-function isModelMissing(error: unknown): boolean {
-  const code = error instanceof CompositionRequestError ? error.code : remoteErrorCode(error);
-  return code === "model_not_shared" || code === "model_not_found";
-}
-
-function safeRoomError(error: unknown): Error {
-  if (error instanceof AiSongResponseError || error instanceof CompositionRequestError || error instanceof MistaiError) {
-    return error;
-  }
-  return new CompositionRequestError(
-    formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"),
-  );
 }
 
 export function compositionBody(model: string, prompt: string, settings?: AiSettings): Record<string, unknown> {
@@ -141,10 +99,8 @@ export function compositionBody(model: string, prompt: string, settings?: AiSett
 
 export function createAiComposition(deps: CompositionDeps) {
   let active: AbortController | undefined;
-  const room = compositionRoomTransport();
   const fetchImpl = deps.fetchImpl ?? fetch;
   const pollIntervalMs = deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
-  const windowRetryBaseMs = deps.windowRetryBaseMs ?? DEFAULT_WINDOW_RETRY_BASE_MS;
   const httpModelKinds = new Map<string, Map<string, AiModelInfo>>();
   const cancelled = () => new Error("作曲をキャンセルしました。");
 
@@ -152,23 +108,26 @@ export function createAiComposition(deps: CompositionDeps) {
     const data = await deps.getData();
     if (!hasAiConsent(data, "composition")) throw new Error("AI 設定と接続先への送信同意を確認してください。");
     const settings = data.settings.ai;
+    const target = aiTarget(settings);
+    const revision = data.aiRevision;
     if (settings.mode === "http") {
       const permission = aiHttpsPermission(settings.baseUrl);
       const allowed = deps.hasHostPermission ?? (origin => chrome.permissions.contains({ origins: [origin] }));
       if (permission && !await allowed(permission)) throw new Error("AI 接続先への権限を設定してください。");
     }
     const latest = await deps.getData();
-    if (!hasAiConsent(latest, "composition") || aiTarget(latest.settings.ai) !== aiTarget(settings)
-      || latest.aiRevision !== data.aiRevision) throw cancelled();
+    if (!hasAiConsent(latest, "composition") || aiTarget(latest.settings.ai) !== target
+      || latest.aiRevision !== revision) throw cancelled();
     return latest;
   }
 
   async function operation<T>(
-    task: (settings: AiSettings, signal: AbortSignal, assertApproved: () => Promise<void>) => Promise<T>,
+    task: (settings: AiSettings, signal: AbortSignal, assertApproved: ApprovalCheck) => Promise<T>,
     callerSignal?: AbortSignal,
   ): Promise<T> {
     if (active) throw new Error("作曲またはモデル一覧の取得が進行中です。");
     const controller = new AbortController();
+    let unsubscribeApproval: (() => void) | undefined;
     active = controller;
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, COMPOSITION_TIMEOUT_MS);
@@ -184,17 +143,25 @@ export function createAiComposition(deps: CompositionDeps) {
         const data = await approved();
         controller.signal.throwIfAborted();
         const target = aiTarget(data.settings.ai);
-        const assertApproved = async () => {
-          controller.signal.throwIfAborted();
+        const revision = data.aiRevision;
+        const holds = async () => {
           const latest = await deps.getData();
-          controller.signal.throwIfAborted();
-          if (!hasAiConsent(latest, "composition") || aiTarget(latest.settings.ai) !== target
-            || latest.aiRevision !== data.aiRevision) throw cancelled();
+          return hasAiConsent(latest, "composition") && aiTarget(latest.settings.ai) === target && latest.aiRevision === revision;
         };
+        const assertApproved: ApprovalCheck = Object.assign(async () => {
+          controller.signal.throwIfAborted();
+          const ok = await holds();
+          controller.signal.throwIfAborted();
+          if (!ok) throw cancelled();
+        }, { holds });
         if (data.settings.ai.mode === "room" && deps.ensureRoomNode) {
           await deps.ensureRoomNode(controller.signal);
           await assertApproved();
         }
+        unsubscribeApproval = deps.subscribeApprovalChanges?.(() => {
+          void assertApproved().catch(() => controller.abort());
+        });
+        await assertApproved();
         const result = await task(data.settings.ai, controller.signal, assertApproved);
         await assertApproved();
         return result;
@@ -202,13 +169,17 @@ export function createAiComposition(deps: CompositionDeps) {
     } catch (error) {
       if (error instanceof AiSongResponseError) throw error;
       if (controller.signal.aborted) throw timedOut ? new Error("作曲が 5 分でタイムアウトしました。") : cancelled();
-      if (error instanceof MistaiError) throw new Error(formatTunnelError(error));
+      if (error instanceof MistaiError) {
+        if (error.code === "REQUEST_TOO_LARGE") throw new Error("音声は 32 MiB 以下にしてください。");
+        throw new Error(formatMistaiError(redactMistaiError(error), MESSAGES_JA, "AI の作曲応答を取得できませんでした。"));
+      }
       if (error instanceof Error && /^(AI 設定|AI 接続先|作曲|音声|対応していない)/.test(error.message)) {
         throw new Error(formatMistaiError(error, MESSAGES_JA));
       }
       throw new Error(formatMistaiError(undefined, MESSAGES_JA, "AI で作曲できませんでした。接続先・モデル・応答形式を確認してください。"));
     } finally {
       clearTimeout(timer);
+      unsubscribeApproval?.();
       callerSignal?.removeEventListener("abort", abort);
       if (active === controller) active = undefined;
     }
@@ -219,20 +190,10 @@ export function createAiComposition(deps: CompositionDeps) {
     model: string,
     prompt: string,
     signal: AbortSignal,
-    pinnedProviderId?: string,
   ) {
-    const baseRoomRequest = deps.roomRequest ?? room.request;
-    const roomRequest: CompositionRoomRequest = pinnedProviderId
-      ? (roomId, req, reqSignal) => baseRoomRequest(roomId, { ...req, providerId: pinnedProviderId }, reqSignal)
-      : baseRoomRequest;
     try {
-      const raw = await compositionJson(
-        settings,
-        "/chat/completions",
-        compositionBody(model, prompt, settings),
-        signal,
-        fetchImpl,
-        roomRequest,
+      const { json: raw } = await compositionHttpJson(
+        settings, "/chat/completions", "POST", compositionBody(model, prompt, settings), signal, fetchImpl,
       );
       return parseAiSongResponse(raw);
     } catch (error) {
@@ -240,74 +201,30 @@ export function createAiComposition(deps: CompositionDeps) {
       if (error instanceof CompositionRequestError && error.status === 502 && isLoopbackHttp(settings) && !/lyria/i.test(model)) {
         throw new EndpointUnsupportedError();
       }
-      if (isModelMissing(error) && settings.mode === "room") {
-        throw new Error("作曲用モデルが AI Network ルームの提供者で見つかりませんでした。");
-      }
       throw error;
     }
   }
 
-  async function composeViaMusicJob(
+  /** Whether consent and the destination still hold, regardless of the request having been aborted. */
+  async function stillApproved(assertApproved: ApprovalCheck): Promise<boolean> {
+    try { return await assertApproved.holds(); } catch { return false; }
+  }
+
+  async function composeHttpMusicJob(
     settings: AiSettings,
     model: string,
     prompt: string,
     signal: AbortSignal,
-    assertApproved: () => Promise<void>,
-    pinnedProviderId?: string,
+    assertApproved: ApprovalCheck,
   ) {
-    const roomReq = deps.roomRequest ?? room.request;
+    const sendMusicJson = async (path: string, method: "GET" | "POST" | "DELETE", body: unknown, reqSignal: AbortSignal) =>
+      compositionHttpJson(settings, path, method, body, reqSignal, fetchImpl);
 
-    async function sendMusicJson(
-      path: string,
-      method: "GET" | "POST" | "DELETE",
-      body: unknown,
-      targetProviderId: string | undefined,
-      reqSignal: AbortSignal,
-    ): Promise<{ status: number; json: unknown; providerId?: string }> {
-      if (settings.mode === "room") {
-        networkDiagnostics.record("p2p", "info", () => ({ event: "request", room: "AI" }));
-        const request: CompositionOaiRequest = {
-          path,
-          method,
-          contentType: "application/json",
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          ...(targetProviderId ? { providerId: targetProviderId } : method === "POST" ? { model } : {}),
-        };
-        let response: CompositionOaiResponse;
-        try {
-          response = await roomReq(settings.roomId, request, reqSignal);
-        } catch (error) {
-          throw safeRoomError(error);
-        }
-        reqSignal.throwIfAborted();
-        if (response.status < 200 || response.status >= 300) {
-          const code = extractSafeErrorCodeFromText(response.body);
-          throw new CompositionRequestError(
-            formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"),
-            { status: response.status, code },
-          );
-        }
-        if (method === "DELETE" && !response.body.trim()) {
-          return { status: response.status, json: {}, providerId: response.providerId };
-        }
-        return {
-          status: response.status,
-          json: JSON.parse(response.body),
-          providerId: response.providerId,
-        };
-      }
-      const res = await compositionHttpJson(settings, path, method, body, reqSignal, fetchImpl);
-      return { status: res.status, json: res.json };
-    }
-
-    let jobResponse: { status: number; json: unknown; providerId?: string };
+    let jobResponse: { status: number; json: unknown };
     try {
-      jobResponse = await sendMusicJson("/music", "POST", { model, prompt }, pinnedProviderId, signal);
+      jobResponse = await sendMusicJson("/music", "POST", { model, prompt }, signal);
     } catch (error) {
       if (isRouteUnsupported(error)) throw new EndpointUnsupportedError();
-      if (isModelMissing(error) && settings.mode === "room") {
-        throw new Error("作曲用モデルが AI Network ルームの提供者で見つかりませんでした。");
-      }
       throw error;
     }
 
@@ -327,14 +244,15 @@ export function createAiComposition(deps: CompositionDeps) {
       throw new AiSongResponseError(initialJob);
     }
     const jobId = job.id;
-    const jobProviderId = jobResponse.providerId ?? pinnedProviderId;
     let cleanupNeeded = true;
 
     const fireBestEffortDelete = async () => {
+      // Cancelling the job is still a transmission: skip it once consent or the destination has changed.
+      if (!await stillApproved(assertApproved)) return;
       const deleteController = new AbortController();
       const deleteTimer = setTimeout(() => deleteController.abort(), DELETE_TIMEOUT_MS);
       try {
-        await sendMusicJson(`/music/${jobId}`, "DELETE", undefined, jobProviderId, deleteController.signal);
+        await sendMusicJson(`/music/${jobId}`, "DELETE", undefined, deleteController.signal);
       } catch {
         // Best-effort cleanup on cancellation, timeout, or consent revocation.
       } finally {
@@ -358,7 +276,7 @@ export function createAiComposition(deps: CompositionDeps) {
         await sleepAbortable(pollIntervalMs, signal);
         await assertApproved();
         try {
-          const polled = await sendMusicJson(`/music/${jobId}`, "GET", undefined, jobProviderId, signal);
+          const polled = await sendMusicJson(`/music/${jobId}`, "GET", undefined, signal);
           if (!polled.json || typeof polled.json !== "object" || Array.isArray(polled.json)) {
             cleanupNeeded = false;
             throw new AiSongResponseError(polled.json);
@@ -378,95 +296,7 @@ export function createAiComposition(deps: CompositionDeps) {
       }
 
       await assertApproved();
-      let audioBytes: Uint8Array;
-      if (settings.mode === "room") {
-        const chunks: Uint8Array[] = [];
-        let offset = 0;
-        const maxWindows = Math.ceil(MAX_AI_AUDIO_BYTES / MUSIC_CONTENT_WINDOW_BYTES) + 1;
-        for (let windowIndex = 0; windowIndex < maxWindows; windowIndex++) {
-          const end = offset + MUSIC_CONTENT_WINDOW_BYTES - 1;
-          const contentPath = `/music/${jobId}/content?range=${offset}-${end}`;
-          const maxAttempts = offset === 0 ? 1 : 3;
-          let windowResponse: CompositionOaiResponse | undefined;
-          for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-            try {
-              const res = await roomReq(settings.roomId, {
-                path: contentPath,
-                method: "GET",
-                contentType: "application/json",
-                ...(jobProviderId ? { providerId: jobProviderId } : {}),
-                responseType: "bytes",
-              }, signal);
-              signal.throwIfAborted();
-              if (res.status >= 500 && res.status < 600) {
-                throw new CompositionRequestError(
-                  formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"),
-                  { status: res.status, code: extractSafeErrorCodeFromText(res.body) },
-                );
-              }
-              windowResponse = res;
-              break;
-            } catch (error) {
-              if (signal.aborted) throw error;
-              const safeError = safeRoomError(error);
-              const remoteCode = remoteErrorCode(safeError);
-              const retryable = safeError instanceof CompositionRequestError
-                ? (safeError.status !== undefined && safeError.status >= 500 && safeError.status < 600)
-                : !(safeError instanceof MistaiError
-                  && (safeError.code === "UPSTREAM_BAD_RESPONSE"
-                    || remoteCode === "request_too_large"
-                    || remoteCode === "request_rejected"
-                    || remoteCode === "unsupported_path"));
-              if (attempt >= maxAttempts || !retryable) throw safeError;
-              await sleepAbortable(attempt * windowRetryBaseMs, signal);
-            }
-          }
-          if (!windowResponse) {
-            throw new CompositionRequestError(
-              formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"),
-            );
-          }
-          if (windowResponse.status === 416) {
-            if (offset === 0) {
-              throw new CompositionRequestError(
-                formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"),
-                { status: 416 },
-              );
-            }
-            break;
-          }
-          if (windowResponse.status !== 206 && !(offset === 0 && windowResponse.status === 200)) {
-            throw new CompositionRequestError(
-              formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"),
-              { status: windowResponse.status, code: extractSafeErrorCodeFromText(windowResponse.body) },
-            );
-          }
-          const chunkBytes = windowResponse.bytes ?? (windowResponse.body ? new TextEncoder().encode(windowResponse.body) : new Uint8Array(0));
-          if (windowResponse.status === 206 && chunkBytes.byteLength > MUSIC_CONTENT_WINDOW_BYTES) {
-            throw new CompositionRequestError(
-              formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"),
-            );
-          }
-          if (offset + chunkBytes.byteLength > MAX_AI_AUDIO_BYTES) {
-            throw new Error("音声は 32 MiB 以下にしてください。");
-          }
-          if (chunkBytes.byteLength > 0) {
-            chunks.push(chunkBytes);
-            offset += chunkBytes.byteLength;
-          }
-          if (windowResponse.status === 200 || chunkBytes.byteLength < MUSIC_CONTENT_WINDOW_BYTES) {
-            break;
-          }
-        }
-        audioBytes = new Uint8Array(offset);
-        let pos = 0;
-        for (const chunk of chunks) {
-          audioBytes.set(chunk, pos);
-          pos += chunk.byteLength;
-        }
-      } else {
-        audioBytes = await compositionHttpBytes(settings, `/music/${jobId}/content`, signal, fetchImpl);
-      }
+      const audioBytes = await compositionHttpBytes(settings, `/music/${jobId}/content`, signal, fetchImpl);
 
       cleanupNeeded = false;
       return { bytes: audioBytes, mime: validateAiAudio(audioBytes) };
@@ -475,113 +305,110 @@ export function createAiComposition(deps: CompositionDeps) {
     }
   }
 
+  async function composeRoom(
+    settings: AiSettings, model: string, prompt: string, signal: AbortSignal,
+    assertApproved: ApprovalCheck,
+    onProgress?: (progress: OaiMediaProgress) => void,
+  ) {
+    const scope = compositionRoomTransport();
+    const client = deps.roomClient ?? scope;
+    let job: JobHandle | undefined;
+    let completed = false;
+    try {
+      networkDiagnostics.record("p2p", "info", () => ({ event: "request", room: "AI" }));
+      const result = await client.requestMusic(settings.roomId, { model, prompt }, {
+        signal, strictModel: true, maxBytes: MAX_AI_AUDIO_BYTES, timeoutMs: COMPOSITION_TIMEOUT_MS,
+        onProgress(progress) {
+          job = progress.job;
+          onProgress?.(progress);
+        },
+      });
+      job = result.job;
+      signal.throwIfAborted();
+      const mime = validateAiAudio(result.body);
+      completed = true;
+      return { bytes: result.body, mime };
+    } finally {
+      // Cancelling the job is still a transmission: skip it once consent or the destination has changed.
+      if (job && !completed && await stillApproved(assertApproved)) {
+        const cleanup = new AbortController();
+        const timer = setTimeout(() => cleanup.abort(), DELETE_TIMEOUT_MS);
+        try { await client.deleteJob(job, { signal: cleanup.signal }); }
+        catch { /* Public API performs pinned, best-effort remote cancellation. */ }
+        finally { clearTimeout(timer); }
+      }
+      scope.disconnect();
+    }
+  }
+
+  async function listModelEntries(): Promise<MusicModelEntry[]> {
+    return operation(async (settings, opSignal) => {
+      if (settings.mode === "room") {
+        const scope = compositionRoomTransport();
+        try { return await scope.discover(settings.roomId, opSignal); }
+        finally { scope.disconnect(); }
+      }
+      const { json } = await compositionHttpJson(settings, "/models", "GET", undefined, opSignal, fetchImpl);
+      const raw = json as { data?: { id?: unknown; kind?: unknown; metered?: unknown }[] };
+      if (!raw || !Array.isArray(raw.data)) throw new Error();
+      const base = normalizeAiBaseUrl(settings.baseUrl);
+      const kinds = new Map<string, AiModelInfo>();
+      const entries = raw.data.slice(0, 2_000).flatMap(item => {
+        if (typeof item?.id !== "string") return [];
+        const kind = typeof item.kind === "string" && VALID_MODEL_KIND.test(item.kind) ? item.kind : undefined;
+        const metered = item.metered === true ? true : undefined;
+        if (kind || metered) kinds.set(item.id, { ...(kind ? { kind } : {}), ...(metered ? { metered } : {}) });
+        return [{ id: item.id, ...(kind ? { kind } : {}), ...(metered ? { metered } : {}) }];
+      });
+      if (base) {
+        if (!httpModelKinds.has(base) && httpModelKinds.size >= MAX_HTTP_KIND_CACHE_ORIGINS) {
+          const oldest = httpModelKinds.keys().next().value;
+          if (oldest !== undefined) httpModelKinds.delete(oldest);
+        }
+        httpModelKinds.set(base, kinds);
+      }
+      const music = new Set(filterMusicModels(entries));
+      return entries.filter(entry => music.has(entry.id));
+    });
+  }
+
   return {
-    start(model: string, prompt: string, signal?: AbortSignal) {
+    start(model: string, prompt: string, signal?: AbortSignal, onProgress?: (progress: OaiMediaProgress) => void) {
       if (!model.trim() || model.length > 200 || /[\x00-\x1f\x7f]/.test(model)) return Promise.reject(new Error("作曲用モデルを選択してください。"));
       if (!prompt.trim() || prompt.length > 500) return Promise.reject(new Error("作曲用プロンプトは 1～500 文字で入力してください。"));
       const trimmedModel = model.trim();
       const trimmedPrompt = prompt.trim();
       return operation(async (settings, opSignal, assertApproved) => {
-        let pinnedProviderId: string | undefined;
-        let knownKind: string | undefined;
-        if (settings.mode === "room") {
-          const resolve = deps.roomResolveProvider ?? (deps.roomRequest ? undefined : room.resolveProvider);
-          if (resolve) {
-            const resolved = await resolve(settings.roomId, trimmedModel, opSignal);
-            pinnedProviderId = resolved.providerId;
-            knownKind = resolved.modelInfo?.kind;
-          }
-        } else {
-          const base = normalizeAiBaseUrl(settings.baseUrl);
-          knownKind = base ? httpModelKinds.get(base)?.get(trimmedModel)?.kind : undefined;
-        }
+        if (settings.mode === "room") return composeRoom(settings, trimmedModel, trimmedPrompt, opSignal, assertApproved, onProgress);
+        const base = normalizeAiBaseUrl(settings.baseUrl);
+        const knownKind = base ? httpModelKinds.get(base)?.get(trimmedModel)?.kind : undefined;
         const isOpenRouter = settings.mode === "http" && new URL(settings.baseUrl).hostname === "openrouter.ai";
         const preferMusicJob = !isOpenRouter
           && (knownKind === "music" || (knownKind === undefined && isMusicJobModelName(trimmedModel)));
         if (preferMusicJob) {
           try {
-            return await composeViaMusicJob(settings, trimmedModel, trimmedPrompt, opSignal, assertApproved, pinnedProviderId);
+            return await composeHttpMusicJob(settings, trimmedModel, trimmedPrompt, opSignal, assertApproved);
           } catch (error) {
             if (error instanceof EndpointUnsupportedError && !opSignal.aborted) {
-              return await composeViaChatCompletions(settings, trimmedModel, trimmedPrompt, opSignal, pinnedProviderId);
+              await assertApproved();
+              return await composeViaChatCompletions(settings, trimmedModel, trimmedPrompt, opSignal);
             }
             throw error;
           }
         }
         try {
-          return await composeViaChatCompletions(settings, trimmedModel, trimmedPrompt, opSignal, pinnedProviderId);
+          return await composeViaChatCompletions(settings, trimmedModel, trimmedPrompt, opSignal);
         } catch (error) {
           if (error instanceof EndpointUnsupportedError && !opSignal.aborted && !isOpenRouter && !/lyria/i.test(trimmedModel)) {
-            return await composeViaMusicJob(settings, trimmedModel, trimmedPrompt, opSignal, assertApproved, pinnedProviderId);
+            await assertApproved();
+            return await composeHttpMusicJob(settings, trimmedModel, trimmedPrompt, opSignal, assertApproved);
           }
           throw error;
         }
       }, signal);
     },
-    listModels() {
-      return operation(async (settings, opSignal) => {
-        if (settings.mode === "room") {
-          const discover = deps.roomDiscover ?? (deps.roomRequest ? undefined : room.discover);
-          if (discover) {
-            const catalog = await discover(settings.roomId, opSignal);
-            if (catalog.hasExplicitModels) {
-              return filterMusicModels(catalog.models.map(id => ({ id, ...(catalog.modelInfo[id] ?? {}) })));
-            }
-          }
-          const raw = await compositionJson(
-            settings,
-            "/models",
-            undefined,
-            opSignal,
-            fetchImpl,
-            deps.roomRequest ?? room.request,
-          ) as { data?: { id?: unknown; kind?: unknown; metered?: unknown }[] };
-          if (!raw || !Array.isArray(raw.data)) throw new Error();
-          return filterMusicModels(raw.data.slice(0, 2_000).flatMap(item =>
-            typeof item?.id === "string"
-              ? [{
-                id: item.id,
-                ...(typeof item.kind === "string" ? { kind: item.kind } : {}),
-                ...(item.metered === true ? { metered: true } : {}),
-              }]
-              : [],
-          ));
-        }
-        const raw = await compositionJson(
-          settings,
-          "/models",
-          undefined,
-          opSignal,
-          fetchImpl,
-          deps.roomRequest ?? room.request,
-        ) as { data?: { id?: unknown; kind?: unknown; metered?: unknown }[] };
-        if (!raw || !Array.isArray(raw.data)) throw new Error();
-        const base = normalizeAiBaseUrl(settings.baseUrl);
-        const kinds = new Map<string, AiModelInfo>();
-        const entries = raw.data.slice(0, 2_000).flatMap(item => {
-          if (typeof item?.id !== "string") return [];
-          const kind = typeof item.kind === "string" && VALID_MODEL_KIND.test(item.kind) ? item.kind : undefined;
-          const metered = item.metered === true ? true : undefined;
-          if (kind || metered) {
-            kinds.set(item.id, { ...(kind ? { kind } : {}), ...(metered ? { metered } : {}) });
-          }
-          return [{
-            id: item.id,
-            ...(kind ? { kind } : {}),
-            ...(metered ? { metered } : {}),
-          }];
-        });
-        if (base) {
-          if (!httpModelKinds.has(base) && httpModelKinds.size >= MAX_HTTP_KIND_CACHE_ORIGINS) {
-            const oldest = httpModelKinds.keys().next().value;
-            if (oldest !== undefined) httpModelKinds.delete(oldest);
-          }
-          httpModelKinds.set(base, kinds);
-        }
-        return filterMusicModels(entries);
-      });
-    },
+    listModelEntries,
     cancel() { active?.abort(); },
-    dispose() { active?.abort(); room.disconnect(); },
+    dispose() { active?.abort(); },
   };
 }

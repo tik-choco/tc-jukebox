@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readCompositionSse } from "../src/offscreen/ai-composition-sse";
 import { compositionBody, createAiComposition } from "../src/offscreen/ai-composition";
-import { compositionRoomTransport } from "../src/offscreen/ai-composition-transport";
 import { AiSongResponseError, MAX_AI_AUDIO_BYTES, parseAiSongResponse } from "../src/shared/ai-song-response";
 import { aiTarget } from "../src/shared/ai-consent";
 import { defaultAiSettings } from "../src/shared/ai-config";
@@ -81,28 +80,16 @@ describe("OpenRouter composition stream", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
-  it("waits for node readiness and prevents tunnel creation after cancellation", async () => {
-    let ready!: () => void;
-    const wait = vi.fn(() => new Promise<void>(resolve => { ready = resolve; }));
-    const transport = compositionRoomTransport(wait);
-    const controller = new AbortController();
-    const pending = transport.request("dummy-room", { path: "/models", method: "GET", contentType: "application/json" }, controller.signal);
-    expect(wait).toHaveBeenCalledWith(controller.signal);
-    controller.abort();
-    ready();
-    await expect(pending).rejects.toThrow();
-    transport.disconnect();
-  });
-
   it("rechecks room consent after waiting for node readiness", async () => {
     const roomSettings = { ...settings, mode: "room" as const, roomId: "dummy-room" };
     const data = { settings: { ai: roomSettings }, aiConsent: { at: 1, target: aiTarget(roomSettings) },
       consent: { version: CONSENT_VERSION, decidedAt: 1, global: "off", autoImport: false, allSites: false } };
-    const roomRequest = vi.fn(async () => ({ status: 200, body: "{}" }));
+    const requestMusic = vi.fn();
+    const roomClient = { requestMusic, deleteJob: vi.fn() };
     const ensureRoomNode = vi.fn(async () => { data.aiConsent.at = 0; });
-    const composition = createAiComposition({ getData: () => data, roomRequest, ensureRoomNode });
+    const composition = createAiComposition({ getData: () => data, roomClient, ensureRoomNode });
     await expect(composition.start("dummy-lyria", "dummy")).rejects.toThrow("キャンセル");
     expect(ensureRoomNode).toHaveBeenCalledOnce();
-    expect(roomRequest).not.toHaveBeenCalled();
+    expect(requestMusic).not.toHaveBeenCalled();
   });
 });
