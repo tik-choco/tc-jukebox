@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAiComposition, compositionBody } from "../src/offscreen/ai-composition";
-import { COMPOSITION_TIMEOUT_MS, compositionRoomTransport } from "../src/offscreen/ai-composition-transport";
-import { createRoomConsumers, MistaiError, resolveOaiEndpoint, routeOaiProviders } from "@tik-choco/mistai";
+import { CHAT_COMPOSITION_TIMEOUT_MS, CompositionRequestError, compositionRoomTransport } from "../src/offscreen/ai-composition-transport";
+import { createRoomConsumers, MistaiError, OAI_MEDIA_TIMEOUT_MS, resolveOaiEndpoint, routeOaiProviders } from "@tik-choco/mistai";
 import type { JobHandle, OaiMediaRequestOptions, RoomConsumers } from "@tik-choco/mistai";
 import { createSharedMistaiNode } from "@tik-choco/mistseed";
-import { MAX_AI_AUDIO_BYTES } from "../src/shared/ai-song-response";
+import { AiSongResponseError, MAX_AI_AUDIO_BYTES } from "../src/shared/ai-song-response";
 import { aiTarget } from "../src/shared/ai-consent";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { CONSENT_VERSION } from "../src/shared/consent";
+import { networkDiagnostics } from "../src/shared/network-diagnostics";
 
 vi.mock("@tik-choco/mistai", async original => ({ ...await original<typeof import("@tik-choco/mistai")>(), createRoomConsumers: vi.fn() }));
 const job = { roomId: "dummy-room", providerId: "peer-original", family: "music" as const, id: "dummy-job" };
@@ -36,17 +37,19 @@ function fixture(mode: "room" | "http" = "room") {
   return { data, requestMusic, deleteJob, disconnectRoom, client, fetchImpl, composition,
     approvalChanged: () => approvalChanged(), unsubscribeApproval };
 }
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { networkDiagnostics.setEnabled(false); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe("AI composition public media API", () => {
   it("creates music, forwards progress and receives inspected audio on the shared mistseed node", async () => {
     const { composition, requestMusic, disconnectRoom } = fixture();
     const onProgress = vi.fn();
     expect(await composition.start("dummy-music", "ダミーの楽曲", undefined, onProgress)).toEqual({ bytes, mime: "audio/mpeg" });
-    expect(createRoomConsumers).toHaveBeenCalledWith(createSharedMistaiNode, expect.objectContaining({ strictModel: true, retry: false, requestTimeoutMs: COMPOSITION_TIMEOUT_MS }));
+    expect(createRoomConsumers).toHaveBeenCalledWith(createSharedMistaiNode, expect.objectContaining({ strictModel: true, retry: false }));
+    expect(vi.mocked(createRoomConsumers).mock.calls[0][1]).not.toHaveProperty("requestTimeoutMs");
     expect(requestMusic).toHaveBeenCalledWith("dummy-room", { model: "dummy-music", prompt: "ダミーの楽曲" }, expect.objectContaining({
-      signal: expect.any(AbortSignal), strictModel: true, maxBytes: MAX_AI_AUDIO_BYTES, timeoutMs: COMPOSITION_TIMEOUT_MS,
+      signal: expect.any(AbortSignal), strictModel: true, maxBytes: MAX_AI_AUDIO_BYTES,
     }));
+    expect(requestMusic.mock.calls[0][2]).not.toHaveProperty("timeoutMs");
     expect(onProgress.mock.calls.map(([progress]) => progress.stage)).toEqual(["polling", "downloading", "completed"]);
     expect(onProgress.mock.calls[1][0].bytesReceived).toBe(bytes.length);
     expect(disconnectRoom).toHaveBeenCalledWith("dummy-room");
@@ -107,7 +110,7 @@ describe("AI composition public media API", () => {
     await expect(composition.start("dummy-music", "dummy")).resolves.toHaveProperty("mime", "audio/mpeg");
   });
 
-  it("honors already-aborted callers and times out even when a mock ignores abort", async () => {
+  it("honors already-aborted callers and leaves the room deadline to mistai while cancellation still interrupts an unresponsive mock", async () => {
     vi.useFakeTimers();
     const { composition, requestMusic } = fixture();
     const caller = new AbortController(); caller.abort();
@@ -115,9 +118,100 @@ describe("AI composition public media API", () => {
     expect(requestMusic).not.toHaveBeenCalled();
     requestMusic.mockImplementation(() => new Promise(() => {}));
     const pending = composition.start("dummy", "dummy");
-    const rejected = expect(pending).rejects.toThrow("5 分");
-    await vi.advanceTimersByTimeAsync(COMPOSITION_TIMEOUT_MS);
+    let settled = false;
+    void pending.then(() => { settled = true; }, () => { settled = true; });
+    await vi.advanceTimersByTimeAsync(OAI_MEDIA_TIMEOUT_MS + 1);
+    expect(requestMusic).toHaveBeenCalledOnce();
+    expect(settled).toBe(false);
+    const rejected = expect(pending).rejects.toThrow("キャンセル");
+    composition.cancel();
     await rejected;
+  });
+
+  it("records composition progress only when the stage changes and hashes its provider", async () => {
+    const { composition, requestMusic } = fixture();
+    networkDiagnostics.setEnabled(true);
+    requestMusic.mockImplementationOnce(async (_room, _body, options) => {
+      for (const progress of [0.1, 0.2]) options?.onProgress?.({ job, stage: "polling", status: { prompt: "private-status" }, progress, bytesReceived: 0 });
+      options?.onProgress?.({ job, stage: "downloading", status: {}, progress: 1, bytesReceived: bytes.length });
+      options?.onProgress?.({ job, stage: "completed", status: {}, progress: 1, bytesReceived: bytes.length });
+      return { job, providerId: job.providerId, status: { status: "completed" }, body: bytes, contentType: "audio/mpeg" };
+    });
+    await composition.start("private-model", "private-prompt");
+    const entries = networkDiagnostics.snapshot().filter(entry => entry.kind === "ai");
+    expect(entries.map(entry => entry.details)).toEqual([
+      { event: "composition-progress", stage: "polling", progress: 0.1, bytes: 0, peer: expect.stringMatching(/^[a-f0-9]{8}$/) },
+      { event: "composition-progress", stage: "downloading", progress: 1, bytes: bytes.length, peer: expect.stringMatching(/^[a-f0-9]{8}$/) },
+      { event: "composition-progress", stage: "completed", progress: 1, bytes: bytes.length, peer: expect.stringMatching(/^[a-f0-9]{8}$/) },
+    ]);
+    for (const secret of [job.id, job.roomId, job.providerId, "private-model", "private-prompt", "private-status"]) {
+      expect(JSON.stringify(entries)).not.toContain(secret);
+    }
+  });
+
+  it("records only the Mistai failure code and HTTP status without remote free text", async () => {
+    const { composition, requestMusic } = fixture();
+    networkDiagnostics.setEnabled(true);
+    requestMusic.mockRejectedValueOnce(new MistaiError("UPSTREAM_HTTP_ERROR", "private-error", { status: 503, prompt: "private-details" }));
+    await expect(composition.start("private-model", "private-prompt")).rejects.toThrow();
+    expect(networkDiagnostics.snapshot().filter(entry => entry.kind === "ai")).toMatchObject([
+      { level: "error", details: { event: "composition-error", code: "UPSTREAM_HTTP_ERROR", statusCode: 503, errorKind: "mistai" } },
+    ]);
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
+  });
+
+  it("classifies the room SDK request timeout with its safe Mistai code", async () => {
+    const { composition, requestMusic } = fixture();
+    networkDiagnostics.setEnabled(true);
+    requestMusic.mockRejectedValueOnce(new MistaiError("REQUEST_TIMEOUT", "private-timeout-message", { body: "private-body" }));
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow();
+    expect(networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details)
+      .toEqual({ event: "composition-error", code: "REQUEST_TIMEOUT", errorKind: "timeout" });
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
+  });
+
+  it.each([
+    [new AiSongResponseError({ secret: "private-body" }), "response-format", undefined],
+    [new Error("音声の base64 データが壊れています。"), "audio-validation", "Error"],
+    [new TypeError("private-message"), "type-error", "TypeError"],
+    [new Error("作曲 private-message"), "other", "Error"],
+    [new DOMException("private-message", "AbortError"), "aborted", "AbortError"],
+    [new DOMException("private-message", "TimeoutError"), "timeout", "TimeoutError"],
+  ])("records bounded failure kind %s without messages, stacks or bodies", async (failure, errorKind, errorType) => {
+    const { composition, requestMusic } = fixture();
+    networkDiagnostics.setEnabled(true);
+    failure.stack = "private-stack";
+    requestMusic.mockRejectedValueOnce(failure);
+    const error = await composition.start("private-model", "private-prompt").catch(error => error);
+    const details = networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details;
+    expect(details).toEqual({ event: "composition-error", errorKind, ...(errorType ? { errorType } : {}) });
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
+    if (errorKind === "other" || errorKind === "type-error") {
+      expect(error.message).toContain("(詳細は開発者モードのネットワークログ)");
+    }
+    expect(error.message).not.toContain("private-");
+  });
+
+  it("uses the built-in error name even when its name property contains private text", async () => {
+    const { composition, requestMusic } = fixture();
+    networkDiagnostics.setEnabled(true);
+    const failure = new TypeError("音声の private-message");
+    failure.name = "private-name";
+    requestMusic.mockRejectedValueOnce(failure);
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("詳細は開発者モード");
+    expect(networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details)
+      .toEqual({ event: "composition-error", errorKind: "type-error", errorType: "TypeError" });
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
+  });
+
+  it("preserves request error text and omits unavailable or invalid HTTP status", async () => {
+    const { composition, requestMusic } = fixture();
+    for (const status of [undefined, 99, 600, 502.5]) {
+      requestMusic.mockRejectedValueOnce(new CompositionRequestError("AI の作曲応答を取得できませんでした。", { status, code: "unauthorized" }));
+      await expect(composition.start("dummy", "dummy")).rejects.toThrow(
+        "AI の作曲応答を取得できませんでした。 認証を確認してください。",
+      );
+    }
   });
 
   it.each(["consent", "destination", "revision"])("aborts pending SDK work when %s changes", async change => {
@@ -187,6 +281,82 @@ describe("AI composition public media API", () => {
 });
 
 describe("HTTP composition compatibility", () => {
+  it.each([
+    ["ace-step", OAI_MEDIA_TIMEOUT_MS, "3 時間"],
+    ["dummy-chat-music", CHAT_COMPOSITION_TIMEOUT_MS, "5 分"],
+  ] as const)("uses the appropriate whole-operation deadline for %s", async (model, timeout, message) => {
+    vi.useFakeTimers();
+    const { data } = fixture("http");
+    networkDiagnostics.setEnabled(true);
+    const fetchImpl = vi.fn(() => new Promise<Response>(() => {}));
+    const composition = createAiComposition({ getData: () => data, fetchImpl });
+    const pending = composition.start(model, "dummy");
+    const rejected = expect(pending).rejects.toThrow(message);
+    await vi.advanceTimersByTimeAsync(timeout - 1);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    expect(networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details)
+      .toMatchObject({ errorKind: "timeout", reason: "timeout" });
+  });
+
+  it("records HTTP composition error status and a safe code without the response message", async () => {
+    const { data } = fixture("http");
+    networkDiagnostics.setEnabled(true);
+    const composition = createAiComposition({ getData: () => data,
+      fetchImpl: vi.fn(async () => Response.json({ error: { code: "model_not_found", message: "private-http-error" } }, { status: 404 })) });
+    await expect(composition.start("ace-step", "private-prompt")).rejects.toThrow();
+    expect(networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details)
+      .toEqual({ event: "composition-error", code: "model_not_found", statusCode: 404, errorKind: "composition-request" });
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
+  });
+
+  it.each([
+    ["model_not_found", "選択したモデルが見つかりません。"],
+    ["request_rejected", "作曲リクエストが拒否されました。"],
+    ["private_code", "エラーコードを特定できませんでした。"],
+  ])("displays HTTP request failures with safe translation for %s", async (code, translation) => {
+    const { data } = fixture("http");
+    networkDiagnostics.setEnabled(true);
+    const composition = createAiComposition({ getData: () => data,
+      fetchImpl: vi.fn(async () => Response.json({ error: { code, message: "private-message", stack: "private-stack", body: "private-body" } }, { status: 502 })) });
+    await expect(composition.start("ace-step", "private-prompt")).rejects.toThrow(
+      `AI の作曲応答を取得できませんでした。 (HTTP 502) ${translation}`,
+    );
+    const details = networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details;
+    expect(details).toEqual({ event: "composition-error", code: code === "private_code" ? "other" : code,
+      statusCode: 502, errorKind: "composition-request" });
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private_code");
+  });
+
+  it.each([
+    [async () => { throw new TypeError("private-fetch-message"); }, "type-error"],
+    [async () => new Response("private-invalid-json"), "response-format"],
+  ])("preserves HTTP failure kind %s through transport normalization", async (fetchImpl, errorKind) => {
+    const { data } = fixture("http");
+    networkDiagnostics.setEnabled(true);
+    const composition = createAiComposition({ getData: () => data, fetchImpl });
+    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow();
+    expect(networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details)
+      .toMatchObject({ errorKind });
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
+  });
+
+  it("preserves the final unsupported endpoint status and code after compatibility fallback", async () => {
+    const { data } = fixture("http");
+    networkDiagnostics.setEnabled(true);
+    const fetchImpl = vi.fn(async () => Response.json({ error: { code: "unsupported_path", message: "private-message" } }, { status: 501 }));
+    const composition = createAiComposition({ getData: () => data, fetchImpl });
+    await expect(composition.start("ace-step", "dummy")).rejects.toThrow(
+      "AI の作曲応答を取得できませんでした。 (HTTP 501) この作曲 API には対応していません。",
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details)
+      .toEqual({ event: "composition-error", code: "unsupported_path", statusCode: 501, errorKind: "composition-request" });
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
+  });
+
   it.each(["dummy-music", "ace-step"])("preserves the local mistl origin error for %s composition", async model => {
     const { data } = fixture("http");
     const fetchImpl = vi.fn(async () => Response.json({ error: { message: "origin not allowed" } }, { status: 403 }));

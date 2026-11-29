@@ -1,4 +1,5 @@
 import { diagnosticFetch } from "../shared/diagnostic-fetch";
+import { sanitizeDiagnosticCode } from "../shared/network-diagnostics";
 import { formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
 import { createRoomConsumers } from "@tik-choco/mistai";
 import type { RoomConsumers } from "@tik-choco/mistai";
@@ -11,10 +12,9 @@ import type { MusicModelEntry } from "../shared/ai-song-response";
 import { readCompositionSse } from "./ai-composition-sse";
 import { isMistlOriginDenied, MistlOriginNotAllowedError } from "../shared/ai-errors";
 
-export const COMPOSITION_TIMEOUT_MS = 300_000;
+export const CHAT_COMPOSITION_TIMEOUT_MS = 300_000;
 const MAX_JSON_BYTES = Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4 + 1_048_576;
 const MAX_ERROR_BODY_BYTES = 65_536;
-const SAFE_ERROR_CODE = /^[a-z0-9_-]{1,64}$/i;
 export type CompositionRoomClient = Pick<RoomConsumers, "requestMusic" | "deleteJob" | "roomConsumer" | "disconnectRoom">;
 
 export class CompositionRequestError extends Error {
@@ -41,7 +41,7 @@ export function extractSafeErrorCode(raw: unknown): string | undefined {
   const error = (raw as { error?: unknown }).error;
   if (!error || typeof error !== "object" || Array.isArray(error)) return;
   const code = (error as { code?: unknown }).code;
-  return typeof code === "string" && SAFE_ERROR_CODE.test(code) ? code : undefined;
+  return code === undefined ? undefined : sanitizeDiagnosticCode(code);
 }
 
 export function extractSafeErrorCodeFromText(text: string): string | undefined {
@@ -70,7 +70,7 @@ export function compositionRoomTransport() {
   let consumers: CompositionRoomClient | undefined;
   const rooms = new Set<string>();
   const client = () => consumers ??= createRoomConsumers(createSharedMistaiNode, {
-    store: createMemoryLlmConfigStore(), requestTimeoutMs: COMPOSITION_TIMEOUT_MS,
+    store: createMemoryLlmConfigStore(),
     strictModel: true, retry: false,
   });
   return {
@@ -178,6 +178,10 @@ async function readSafeHttpErrorCode(response: Response, signal: AbortSignal): P
 }
 
 function normalizeCompositionError(error: unknown): Error {
+  if (error instanceof TypeError || error instanceof RangeError || error instanceof ReferenceError
+    || error instanceof URIError || error instanceof EvalError || error instanceof AggregateError
+    || error instanceof DOMException) return error;
+  if (error instanceof SyntaxError) return new AiSongResponseError(undefined);
   if (error instanceof AiSongResponseError || error instanceof CompositionRequestError || error instanceof MistaiError || error instanceof MistlOriginNotAllowedError) {
     return error;
   }
