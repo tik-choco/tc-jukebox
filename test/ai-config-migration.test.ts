@@ -16,6 +16,12 @@ const consent = { version: CONSENT_VERSION, decidedAt: 1, global: "off" as const
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("preserves beta.3 model kind and metered metadata while normalizing unadvertised entries", () => {
+  const ai = migrateAiSettings(legacyHttp);
+  ai.providers[0].modelInfo = { "dummy-model": { kind: "music", metered: true }, hidden: { kind: "music" } };
+  expect(parseAiConfig(ai).providers[0].modelInfo).toEqual({ "dummy-model": { kind: "music", metered: true } });
+});
+
 it("migrates disabled legacy settings to an empty shared config", () => {
   expect(migrateAiSettings({ ...legacyHttp, mode: "none" })).toEqual(emptyLlmConfig());
 });

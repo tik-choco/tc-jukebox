@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { emptyLlmConfig, isNetworkProviderBaseUrl, roomIdFromBaseUrl } from "@tik-choco/mistai/llm-config";
 import type { LlmConfigStore, SharedLlmConfigV1 } from "@tik-choco/mistai/llm-config";
 import type { LlmLocalSettings, LlmSettingsLocalAdapter } from "@tik-choco/mistai/preact";
+import { mergeModelInfo } from "@tik-choco/mistai";
 import { AI_TASKS, aiHttpsPermission, emptyAiLocalSettings, normalizeAiBaseUrl, parseAiConfig, parseAiLocalSettings, resolveAiTarget } from "../shared/ai-config";
 import type { AiStatus, AiTarget, AiTaskId } from "../shared/ai-config";
 import { aiTarget, aiTargetRequiresApproval, confirmAiUse } from "../shared/ai-consent";
@@ -101,8 +102,15 @@ function withRoomModels(ai: SharedLlmConfigV1, status?: AiStatus): SharedLlmConf
   return { ...ai, providers: ai.providers.map(provider => {
     if (!isNetworkProviderBaseUrl(provider.baseUrl)) return provider;
     const id = roomIdFromBaseUrl(provider.baseUrl);
-    const models = Object.hasOwn(rooms, id) ? rooms[id].providers.flatMap(peer => peer.models) : [];
-    return models.length ? { ...provider, models: [...new Set([...(provider.models ?? []), ...models])] } : provider;
+    const peers = Object.hasOwn(rooms, id) ? rooms[id].providers : [];
+    const models = peers.flatMap(peer => peer.models);
+    if (!models.length) return provider;
+    const live = new Set(models);
+    const cachedInfo = Object.entries(provider.modelInfo ?? {}).filter(([model]) => !live.has(model));
+    const modelInfo = Object.fromEntries([...cachedInfo, ...Object.entries(mergeModelInfo(
+      peers.map(peer => ({ nodeId: peer.peerId, modelInfo: peer.modelInfo })),
+    ))]);
+    return { ...provider, models: [...new Set([...(provider.models ?? []), ...models])], modelInfo };
   }) };
 }
 
@@ -238,7 +246,7 @@ export function useAiSettingsStore(options: Options) {
         const ai = { ...value, providers: value.providers.map(provider => {
           if (!isNetworkProviderBaseUrl(provider.baseUrl)) return provider;
           const stored = live.current.ai.providers.find(item => item.id === provider.id);
-          return stored ? { ...provider, models: stored.models } : provider;
+          return stored ? { ...provider, models: stored.models, modelInfo: stored.modelInfo } : provider;
         }) };
         write.current({ ...live.current, ai });
       },

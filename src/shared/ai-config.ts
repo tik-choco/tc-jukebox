@@ -1,7 +1,7 @@
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import {
   createProvider, createRoomProvider, emptyLlmConfig, isModelRef, isNetworkProviderBaseUrl,
-  migrateSharedLlmConfig, patchProvider, resolveModel, roomIdFromBaseUrl, setDefaultModel,
+  migrateSharedLlmConfig, normalizeModelInfo, patchProvider, resolveModel, roomIdFromBaseUrl, setDefaultModel,
 } from "@tik-choco/mistai/llm-config";
 import type { SharedLlmConfigV1 } from "@tik-choco/mistai/llm-config";
 import type { LlmLocalSettings, LlmSettingsTask, ReasoningEffort } from "@tik-choco/mistai/preact";
@@ -92,9 +92,11 @@ export function parseAiConfig(value: unknown): SharedLlmConfigV1 {
       : provider.baseUrl.trim() ? normalizeAiBaseUrl(provider.baseUrl) : "";
     if (baseUrl === undefined) throw new Error("AI API の URL を確認してください。");
     const { apiKey } = parseAiSettings({ mode: "none", apiKey: provider.apiKey });
+    const modelInfo = normalizeModelInfo(provider.modelInfo, provider.models);
     config.providers.push({ id: provider.id, label: provider.label, baseUrl, apiKey: room ? "" : apiKey,
       ...(provider.enabled !== undefined ? { enabled: provider.enabled } : {}),
       ...(provider.models ? { models: [...provider.models] } : {}),
+      ...(modelInfo ? { modelInfo } : {}),
       ...(provider.modelsFetchedAt !== undefined ? { modelsFetchedAt: provider.modelsFetchedAt } : {}) });
   }
   if (input.defaultModel !== undefined) {

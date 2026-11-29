@@ -344,6 +344,55 @@ it("offers offscreen room advertisements without persisting them as config edits
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
+it("offers music metadata in the composition selector and shows the metered label", async () => {
+  const config = roomConfig();
+  const peer = { peerId: "dummy-peer", models: ["dummy-music", "dummy-chat"],
+    modelInfo: { "dummy-music": { kind: "music", metered: true }, "dummy-chat": { kind: "chat" } } };
+  await mount(config, { status: { providers: [], rooms: { "dummy-room": { roomStatus: "online", providers: [peer] } } },
+    aiConsent: { at: 1, target: aiTarget(config) } });
+  await click("タスク");
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="AI 作曲のモデル"]')!;
+  expect(select.textContent).toContain("dummy-music · 従量課金");
+  expect(select.textContent).not.toContain("dummy-chat");
+  await act(async () => {
+    select.value = JSON.stringify({ providerId: config.providers[0].id, model: "dummy-music" });
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await answerDialog(true);
+  expect(saves()[0].settings.aiLocal.tasks.composition.ref).toEqual({ providerId: config.providers[0].id, model: "dummy-music" });
+  expect(saves()[0].settings.ai.providers[0].modelInfo).toBeUndefined();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("keeps legacy HTTP composition models selectable while filtering advertised non-music kinds", async () => {
+  const config = httpConfig();
+  config.providers[0].models = ["custom-audio-model", "dummy-chat", "lyria-dummy"];
+  config.providers[0].modelInfo = { "dummy-chat": { kind: "chat" } };
+  await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  await click("タスク");
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="AI 作曲のモデル"]')!;
+  expect(select.textContent).toContain("custom-audio-model");
+  expect(select.textContent).toContain("lyria-dummy");
+  expect(select.textContent).not.toContain("dummy-chat");
+  await act(async () => {
+    select.value = JSON.stringify({ providerId: config.providers[0].id, model: "custom-audio-model" });
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await answerDialog(true);
+  expect(saves()[0].settings.aiLocal.tasks.composition.ref.model).toBe("custom-audio-model");
+});
+
+it("preserves the saved composition reference when discovery no longer lists its model", async () => {
+  const config = roomConfig();
+  const localSettings = emptyAiLocalSettings();
+  localSettings.tasks.composition = { reasoningEffort: "none", ref: { model: "saved-music", providerId: config.providers[0].id } };
+  await mount(config, { localSettings, aiConsent: { at: 1, target: aiTarget(config) } });
+  await click("タスク");
+  const select = container.querySelector<HTMLSelectElement>('select[aria-label="AI 作曲のモデル"]')!;
+  expect(select.selectedOptions[0].textContent).toContain("saved-music");
+  expect(saves()).toHaveLength(0);
+});
+
 it("adds mistl locally without sending keys or contacting it", async () => {
   await mount(); await click("この端末の mistl を追加");
   expect(container.textContent).toContain("mistl (この端末)");

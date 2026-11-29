@@ -159,6 +159,14 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     const rooms = status?.rooms;
     return rooms && Object.hasOwn(rooms, roomId) ? rooms[roomId] : undefined;
   };
+  const compositionRef = view.aiLocal.tasks.composition?.ref;
+  const compositionModels = (configStore.get()?.providers ?? []).filter(provider => provider.enabled !== false).flatMap(provider => {
+    const saved = compositionRef?.providerId === provider.id ? [compositionRef.model] : [];
+    return [...new Set([...(provider.models ?? []), ...saved])].filter(model => {
+      const kind = modelCatalog.getModelInfo(provider, model)?.kind;
+      return kind === "music" || !kind && !isNetworkProviderBaseUrl(provider.baseUrl) || saved.includes(model);
+    }).map(model => ({ provider, model, metered: modelCatalog.getModelInfo(provider, model)?.metered === true }));
+  });
   // Room discovery belongs to offscreen. Every HTTP refresh requires the host's consent flow.
   const catalog = useMemo<ModelCatalog>(() => ({
     ...modelCatalog,
@@ -175,7 +183,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     <p id="ai-settings-availability" class="description">{consentPending ? <><a href="#settings/privacy">利用方法を選択</a>すると設定できます。</> : "変更はそのつど保存されます。新しい送信先への送信とモデル一覧の取得は事前に確認します。"}</p>
     <fieldset class="ai-settings-controls" disabled={disabled} aria-describedby="ai-settings-availability">
       <LlmEnvironmentProvider store={configStore} catalog={catalog} fetchVoices={noFetchVoices} autoFetch={false}>
-        <LlmSettings title="AI (任意)" locale="ja" tasks={AI_TASKS} localSettings={adapter} configStore={configStore} autoFetch={false} fetchVoices={noFetchVoices}
+        <LlmSettings title="AI (任意)" locale="ja" tasks={AI_TASKS.filter(task => task.id !== "composition")} localSettings={adapter} configStore={configStore} autoFetch={false} fetchVoices={noFetchVoices}
           sharingPanel={<>
             <p class="hint">モデル提供は未対応です。受信要求の費用上限・レート制限・停止処理を備えてから対応します。</p>
             <p class="hint">この拡張機能からモデルを提供する通信は開始されません。</p>
@@ -200,6 +208,18 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
               })}
             </>}
             {tab === "tasks" && <>
+              <label>AI 作曲<select aria-label="AI 作曲のモデル" value={compositionRef ? JSON.stringify({ providerId: compositionRef.providerId, model: compositionRef.model }) : ""} onChange={event => {
+                const local = structuredClone(view.aiLocal);
+                const ref = compositionModels.find(({ provider, model }) => JSON.stringify({ providerId: provider.id, model }) === event.currentTarget.value);
+                local.tasks.composition = { reasoningEffort: local.tasks.composition?.reasoningEffort ?? "none",
+                  ...(ref ? { ref: { providerId: ref.provider.id, model: ref.model } } : {}) };
+                adapter.set(local);
+              }}>
+                <option value="">既定のモデルを使用</option>
+                {compositionModels.map(({ provider, model, metered }) => <option key={JSON.stringify([provider.id, model])} value={JSON.stringify({ providerId: provider.id, model })}>
+                  {provider.label || "接続先"} · {model}{metered ? " · 従量課金" : ""}
+                </option>)}
+              </select></label>
               <label class="toggle-row">AI タグ付け<Switch label="AI タグ付け" checked={taggingEnabled} onChange={enabled => void send({ type: "settings-update", settings: { aiTaggingEnabled: enabled } })} /></label>
               <button type="button" disabled={!taggingEnabled || !canTag || status?.running} onClick={() => void send({ type: "ai-tag-now" }, "タグ付けを開始しました。")}>今すぐタグ付け</button>
             </>}
