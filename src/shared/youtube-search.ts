@@ -1,3 +1,4 @@
+import { diagnosticFetch } from "./diagnostic-fetch";
 import { VIDEO_ID } from "./youtube";
 
 function initialData(html: string): unknown {
@@ -67,7 +68,7 @@ function hasSearchResults(data: unknown): boolean {
 
 export async function resolveYouTubeId(artist: string, title: string, fetchImpl: typeof fetch = fetch): Promise<string | undefined> {
   const query = new URLSearchParams({ search_query: `${artist} ${title}` });
-  const response = await fetchImpl(`https://www.youtube.com/results?${query}`, { signal: AbortSignal.timeout(10000) });
+  const response = await diagnosticFetch(`https://www.youtube.com/results?${query}`, { signal: AbortSignal.timeout(10000) }, fetchImpl);
   if (!response.ok) throw new Error(`YouTube search failed (HTTP ${response.status})`);
   const data = initialData(await response.text());
   let malformed = false;

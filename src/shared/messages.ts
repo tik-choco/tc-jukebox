@@ -11,6 +11,8 @@ import type { SleepTimerRequest, SleepTimerView } from "./sleep-timer";
 import type { SmartPlaylistRequest } from "./smart-playlist-messages";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
+export type OffscreenNetworkReason = "global-joining" | "global-joined" | "global-left" | "global-join-failed"
+  | "offscreen-start-failed" | "lock-unavailable" | "all-connections-lost";
 export type FriendStatus = "starting" | "ready" | "error";
 export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}` | `playlist:${string}` | `smart-playlist:${string}`;
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select" | "volume" | "mute" | "repeat" | "shuffle";
@@ -198,6 +200,8 @@ export interface PublishMessage {
   tracks: SharedTrack[];
   globalAiSongs?: GlobalAiSong[];
   aiRoomId?: string;
+  /** Effective local diagnostic opt-in, delivered with initial offscreen configuration. */
+  diagnosticsEnabled?: true;
 }
 
 export interface AiRoomRequest {
@@ -225,7 +229,7 @@ export type FriendOffscreenRequest = { target: "offscreen"; nodeId: string } & (
 );
 
 export type OffscreenEvent = { target: "background"; nodeId?: string } & (
-  | { type: "net-status"; status: NetworkStatus }
+  | { type: "net-status"; status: NetworkStatus; reason?: OffscreenNetworkReason }
   | { type: "peer-hello"; id: string; profile: TasteProfile; rev: number; count: number }
   | { type: "peer-list"; id: string; rev: number; tracks: SharedTrack[] }
   | { type: "peer-aoi"; id: string; nearby: boolean }
