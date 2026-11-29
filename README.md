@@ -5,7 +5,7 @@ Chrome／Edge／Brave などの Chromium 系ブラウザ向けの Manifest V3 �
 基本機能はアカウント登録や Spotify Developer Dashboard のアプリ登録なしで利用できます。追加した曲の情報は Apple iTunes Search API と MusicBrainz で自動補完します。
 
 - 「はじめに」で GLOBAL を「受け取るだけ」または「匿名で共有」に選んだ利用者が、ルーム ID `tc-jukebox` に参加します。「参加しない」では GLOBAL のおすすめを利用できません。シグナリング名前空間は tik-choco アプリ群と共通です。
-- 好みはタグから 64 次元ベクトルを作り、3 次元 (エネルギー・ムード・サウンド) の座標に削減して mistlib の位置に使います。好み空間で近いピアが「近くのピア」になります。
+- 好みはタグから 256 次元ベクトルを作り、3 次元 (エネルギー・ムード・サウンド) の座標に削減して mistlib の位置に使います。好み空間で近いピアが「近くのピア」になります。
 - 設計と推薦アルゴリズムの詳細は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) を参照してください。
 
 ## プライバシー
