@@ -4,9 +4,9 @@ export interface CustomThemeSeed { accent: string; surface: string }
 interface ThemeSwatch { primary: string; secondary: string; accent: string; surface: string }
 
 export const THEME_PRESETS = [
-  { id: "standard", name: { ja: "標準", en: "Standard" }, seed: { accent: "#52677d", surface: "#808080" }, swatches: {
-    light: { primary: "#425365", secondary: "#425365", accent: "#425365", surface: "#ffffff" },
-    dark: { primary: "#c0c8d0", secondary: "#c0c8d0", accent: "#c0c8d0", surface: "#141414" },
+  { id: "standard", name: { ja: "標準", en: "Standard" }, seed: { accent: "#2563eb", surface: "#f6f6f7" }, swatches: {
+    light: { primary: "#2563eb", secondary: "#64748b", accent: "#b45309", surface: "#ffffff" },
+    dark: { primary: "#8ab4f8", secondary: "#94a3b8", accent: "#fbbf24", surface: "#1c1c1f" },
   } },
   { id: "neon", name: { ja: "ネオン", en: "Neon" }, seed: { accent: "#d91b9b", surface: "#79618d" }, swatches: {
     light: { primary: "#d91b9b", secondary: "#00a8b5", accent: "#f26419", surface: "#ffffff" },

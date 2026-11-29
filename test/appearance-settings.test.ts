@@ -44,7 +44,7 @@ it("previews edits locally and applies a named generated theme only on save", as
   await click("保存して適用");
   const patch = send.mock.calls[0][0].settings;
   expect(patch.customThemes).toHaveLength(1);
-  expect(patch.customThemes[0]).toMatchObject({ name: "カスタムテーマ", accent: "#52677d", surface: "#808080" });
+  expect(patch.customThemes[0]).toMatchObject({ name: "カスタムテーマ", accent: "#2563eb", surface: "#f6f6f7" });
   expect(patch.theme).toBe(patch.customThemes[0].id);
   expect(container.querySelector(".custom-theme-editor")).toBeNull();
 });

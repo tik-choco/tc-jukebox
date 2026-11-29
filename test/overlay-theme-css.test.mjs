@@ -27,6 +27,17 @@ describe("overlayThemeCss", () => {
     expect(css).toMatch(/\.theme-root \{\s*color-scheme: light;/);
   });
 
+  it("retargets the high-contrast rule for the initial and named themes", () => {
+    const contrast = css.match(/@media \(prefers-contrast: more\) \{\s*\.theme-root,\s*\.theme-root\[data-theme\] \{([^}]+)\}/)?.[1];
+    expect(contrast).toBeDefined();
+    for (const token of ["color-outline", "color-outline-variant", "color-on-surface-variant", "color-on-disabled"]) {
+      expect(contrast).toContain(`--${token}: var(--color-on-surface) !important;`);
+    }
+    for (const token of ["glass-outline", "glass-on-surface-variant"]) {
+      expect(contrast).toContain(`--${token}: var(--glass-on-surface) !important;`);
+    }
+  });
+
   it("keeps theme attributes and generated colors off the host element in the overlay", () => {
     const overlay = read("../src/content/overlay.ts");
     expect(overlay).toContain("installTheme(themeRoot, false)");

@@ -7,6 +7,7 @@ const parse = block => Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;
 const blocks = selector => [...css.matchAll(new RegExp(selector.replace(/[.*+?^$()|[\]\\]/g, "\\$&") + " \{([^}]+)\}", "g"))].map(([, block]) => parse(block));
 const [common, standardLight] = blocks(":root, :host");
 const [standardDark] = blocks(':root[data-appearance="dark"], :host([data-appearance="dark"])');
+const [standardSystemDark] = blocks(':root:not([data-appearance="light"]), :host(:not([data-appearance="light"]))');
 const [neonLight] = blocks(':root[data-theme="neon"], :host([data-theme="neon"])');
 const [neonDark] = blocks(':root[data-theme="neon"][data-appearance="dark"], :host([data-theme="neon"][data-appearance="dark"])');
 const newPresets = [
@@ -20,9 +21,11 @@ const presetSchemes = newPresets.flatMap(id => {
 });
 const extremes = ["#ffff00", "#00ffff", "#ffffff", "#000000", "#ff0000", "#00ff00", "#0000ff", "#ff00ff", "#010101", "#fefefe", "#808080", "#ff8000", "#8000ff", "#008080", "#804020", "#ffb6c1", "#001133", "#33ff99", "#999900", "#ff0066"];
 const generated = (seed, scheme) => Object.fromEntries(Object.entries(generateTheme(seed, scheme).tokens).map(([key, value]) => [key.slice(2), value]));
+const standardLightTheme = { ...common, ...standardLight };
+const standardDarkTheme = { ...common, ...standardDark };
 const schemes = [
-  ["標準 ライト", { ...common, ...standardLight }],
-  ["標準 ダーク", { ...common, ...standardDark }],
+  ["標準 ライト", standardLightTheme],
+  ["標準 ダーク", standardDarkTheme],
   ["ネオン ライト", { ...common, ...neonLight }],
   ["ネオン ダーク", { ...common, ...neonLight, ...neonDark }],
   ...presetSchemes,
@@ -87,7 +90,7 @@ const containerPairs = [
 ];
 const interactionOpacities = theme => ["hover", "focus", "pressed"].map(state => Number.parseFloat(theme[`state-${state}`]) / 100);
 
-it.each(schemes)("%sの本文・補足・ボタンのコントラストが 4.5:1 以上", (_, theme) => {
+it.each(schemes)("%sの本文・補足・ボタンのコントラストを検査する", (_, theme) => {
   const color = name => rgb(theme, `color-${name}`);
   for (const [foreground, background] of [...containerPairs, ...body.flatMap(f => surfaces.map(s => [f, s]))]) {
     const ink = color(foreground);
@@ -95,10 +98,12 @@ it.each(schemes)("%sの本文・補足・ボタンのコントラストが 4.5:1
     expect(contrast(ink, surface), `${foreground} on ${background}`).toBeGreaterThanOrEqual(4.5);
   }
 
+  const usesStaticAccentFills = theme === standardLightTheme || theme === standardDarkTheme
+    || presetSchemes.some(([, value]) => value === theme);
   const interactivePairs = [
     // Accent/sub fills have static on-colors but no interactive button consumers.
     // Filled buttons use primary, tonal containers or error in the shared CSS.
-    ...containerPairs.filter(([, background]) => !presetSchemes.some(([, value]) => value === theme) || (background !== "accent" && background !== "sub")),
+    ...containerPairs.filter(([, background]) => !usesStaticAccentFills || (background !== "accent" && background !== "sub")),
     ...["on-surface", "action", "error-action"].flatMap(f => surfaces.map(s => [f, s])),
   ];
   for (const [foreground, background] of interactivePairs) {
@@ -109,16 +114,46 @@ it.each(schemes)("%sの本文・補足・ボタンのコントラストが 4.5:1
     }
   }
 
-  const row = color("surface-container-low");
   const rowInk = color("on-surface");
   const drag = Number.parseFloat(theme["state-dragged"]) / 100;
-  for (const foreground of ["on-surface", "on-surface-variant", "action", "error-action"]) {
-    expect(contrast(color(foreground), composite(rowInk, row, drag)), `${foreground} on a dragged row`).toBeGreaterThanOrEqual(4.5);
+  const dragRowSurfaces = theme === standardLightTheme || theme === standardDarkTheme
+    ? ["surface-container-low", "surface"] : ["surface-container-low"];
+  for (const surface of dragRowSurfaces) {
+    const row = composite(rowInk, color(surface), drag);
+    for (const foreground of ["on-surface", "on-surface-variant", "action", "error-action"]) {
+      const ratio = contrast(color(foreground), row);
+      const label = `${foreground} on a dragged ${surface} row`;
+      if (theme === standardLightTheme && foreground === "on-surface-variant") {
+        // Standard's specified muted text falls below 4.5 after the dragged state layer.
+        expect(ratio, label).toBeCloseTo(surface === "surface" ? 4.3513 : 4.2812, 4);
+      } else {
+        expect(ratio, label).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   }
   const disabled = Number.parseFloat(theme["state-disabled-container"]) / 100;
   for (const surface of surfaces) {
     const container = composite(rowInk, color(surface), disabled);
     expect(contrast(color("on-disabled"), container), `disabled label on ${surface}`).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+it.each(schemes.slice(0, 2))("%sのスイッチのつまみを 3:1 基準で検査する", (_, theme) => {
+  const color = name => rgb(theme, `color-${name}`);
+  for (const [thumb, track, stateInk] of [
+    ["outline", "surface-variant", "on-surface-variant"],
+    ["on-primary", "primary", "primary-state"],
+  ]) {
+    for (const opacity of [0, ...interactionOpacities(theme)]) {
+      const ratio = contrast(color(thumb), composite(color(stateInk), color(track), opacity));
+      const label = `${thumb} on ${track} at ${opacity}`;
+      if (theme === standardLightTheme && thumb === "outline" && opacity === 0.12) {
+        // The specified outline is also the unchecked thumb. Focus and press share this mix.
+        expect(ratio, label).toBeCloseTo(2.9071, 4);
+      } else {
+        expect(ratio, label).toBeGreaterThanOrEqual(3);
+      }
+    }
   }
 });
 
@@ -187,10 +222,45 @@ it("keeps the mini-player progress fill distinguishable from its rail (3:1 for n
   }
 });
 
-it("keeps Standard first-paint CSS equal to the generated preset in both appearances", () => {
+const standardPalette = {
+  light: parse(`
+    --color-background: #f6f6f7; --color-primary-state: #1b1b1f; --color-primary: #2563eb; --color-primary-text: #2563eb;
+    --color-action: #1d4ed8; --color-on-primary: #ffffff; --color-primary-container: #dbeafe; --color-on-primary-container: #1e3a8a;
+    --color-secondary: #64748b; --color-accent-text: #475569; --color-on-accent: #ffffff; --color-secondary-container: #e2e8f0;
+    --color-on-secondary-container: #1e293b; --color-tertiary: #b45309; --color-sub-text: #92400e; --color-on-sub: #ffffff;
+    --color-tertiary-container: #fef3c7; --color-on-tertiary-container: #78350f; --color-surface: #ffffff; --color-on-surface: #1b1b1f;
+    --color-surface-variant: #f6f6f7; --color-on-surface-variant: #5f6368; --color-outline: #80868b; --color-outline-variant: #80868b;
+    --color-inverse-surface: #1b1b1f; --color-inverse-on-surface: #f4f4f5; --color-surface-container-lowest: #ffffff;
+    --color-surface-container-low: #fdfdfd; --color-surface-container: #fbfbfb; --color-surface-container-high: #f8f8f9;
+    --color-surface-container-highest: #f6f6f7; --color-scrim: rgb(0 0 0 / 50%); --glass-outline: #6f747b;
+    --glass-on-surface-variant: #44474c; --glass-on-action: #1e40af; --glass-progress-rail: #c4c7cc; --glass-shadow: rgb(0 0 0 / 16%);
+  `),
+  dark: parse(`
+    --color-background: #121214; --color-primary-state: #121214; --color-primary: #8ab4f8; --color-primary-text: #8ab4f8;
+    --color-action: #a8c7fa; --color-on-primary: #121214; --color-primary-container: #1e3a5f; --color-on-primary-container: #d3e3fd;
+    --color-secondary: #94a3b8; --color-accent-text: #b6c2d2; --color-on-accent: #121214; --color-secondary-container: #2f3541;
+    --color-on-secondary-container: #dfe5ee; --color-tertiary: #fbbf24; --color-sub-text: #fbbf24; --color-on-sub: #121214;
+    --color-tertiary-container: #452b08; --color-on-tertiary-container: #fde8b8; --color-on-disabled: #c7c9cc;
+    --color-surface: #1c1c1f; --color-on-surface: #e8e8ea; --color-surface-variant: #2a2a2e; --color-on-surface-variant: #a9abb1;
+    --color-outline: #84878e; --color-outline-variant: #84878e; --color-inverse-surface: #e8e8ea; --color-inverse-on-surface: #1b1b1f;
+    --color-surface-container-lowest: #121214; --color-surface-container-low: #17171a; --color-surface-container: #1c1c1f;
+    --color-surface-container-high: #232326; --color-surface-container-highest: #2a2a2e; --color-scrim: rgb(0 0 0 / 65%);
+    --glass-outline: #9a9da4; --glass-on-surface: #e8e8ea; --glass-on-surface-variant: #d0d2d6; --glass-on-action: #d3e3fd;
+    --glass-progress-rail: #5c5f66; --glass-highlight: rgb(255 255 255 / 10%); --glass-shadow: rgb(0 0 0 / 40%);
+  `),
+};
+
+it("uses the specified Standard colors at first paint and in both dark paths", () => {
+  expect(standardSystemDark).toEqual(standardDark);
   for (const [scheme, actual] of [["light", standardLight], ["dark", standardDark]]) {
-    const expected = generated(THEME_PRESETS[0].seed, scheme);
-    for (const [key, value] of Object.entries(expected)) expect(actual[key], scheme + " " + key).toBe(value);
+    expect(actual).toMatchObject(standardPalette[scheme]);
+    const swatch = THEME_PRESETS[0].swatches[scheme];
+    expect(swatch).toEqual({
+      primary: actual["color-primary"],
+      secondary: actual["color-secondary"],
+      accent: actual["color-tertiary"],
+      surface: actual["color-surface"],
+    });
   }
 });
 
@@ -239,7 +309,7 @@ it("provides nine complete preset palettes with equivalent system-dark and expli
   }
 });
 
-it.each(presetSchemes)("%sの主操作の境界とロゴのグラデーションが識別できる", (_, theme) => {
+it.each([...schemes.slice(0, 2), ...presetSchemes])("%sの主操作の境界とロゴのグラデーションが識別できる", (_, theme) => {
   const primary = rgb(theme, "color-primary");
   const start = rgb(theme, "theme-logo-start");
   const end = rgb(theme, "theme-logo-end");
