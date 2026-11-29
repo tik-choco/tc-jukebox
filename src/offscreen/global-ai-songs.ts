@@ -4,6 +4,7 @@ import { encodeSongBytes, SONG_FRAGMENT_BYTES } from "./ai-song-wire";
 import { GlobalAiLimits } from "./global-ai-limits";
 import { GlobalAiPreviews } from "./global-ai-preview";
 import { detectAudioMime } from "../shared/ai-song-response";
+import { recordWire } from "./network-diagnostics";
 
 export interface GlobalAiOptions {
   read(song: GlobalAiSong): Promise<Uint8Array | null | undefined>;
@@ -67,6 +68,7 @@ export class GlobalAiSongs {
   receive(peer: string, payload: unknown): void {
     if (!this.joined || this.consent === "off" || !peer || !this.peers.has(peer)) return;
     const message = parseGlobalAiMessage(payload);
+    recordWire("GLOBAL", peer, "receive", payload, message ? undefined : "format");
     if (!message) return;
     if (message.t === "gai-list-req") { if (this.consent === "share") this.list(peer); }
     else if (message.t === "gai-list") {

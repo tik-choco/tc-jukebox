@@ -7,6 +7,7 @@ import { OffscreenHost, retryDelay } from "../src/offscreen/host";
 import { deadline } from "../src/offscreen/host";
 import type { RoomManager } from "../src/offscreen/host";
 import type { RoomEventHandler } from "@tik-choco/mistseed";
+import type { NetworkDiagnosticsRequest } from "../src/shared/network-diagnostics";
 import { fitSharedTracks, ProtocolHost } from "../src/offscreen/protocol";
 
 const published: PublishMessage = {
@@ -305,7 +306,7 @@ describe("offscreen の接続管理", () => {
     emit(EVENT_PEER_CONNECTED);
     expect(node.sendMessage).toHaveBeenLastCalledWith("peer", expect.any(String), 0, JUKEBOX_ROOM_ID);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online" });
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online", reason: "global-joined" });
     host.publish({ ...published, rev: 4 });
     expect(node.sendMessage).toHaveBeenCalledTimes(4);
     host.stop();
@@ -325,7 +326,7 @@ describe("offscreen の接続管理", () => {
     emit(EVENT_AOI_ENTERED);
     expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "peer-aoi", id: "peer", nearby: true });
     emit(EVENT_ALL_CONNECTIONS_LOST, "", undefined, "");
-    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "offline" });
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "offline", reason: "all-connections-lost" });
     host.stop();
   });
 
@@ -339,12 +340,12 @@ describe("offscreen の接続管理", () => {
     const start = host.start();
     await vi.advanceTimersByTimeAsync(30_000);
     await start;
-    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "error" });
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "error", reason: "global-join-failed" });
     expect(node.leaveRoom).toHaveBeenCalledWith(JUKEBOX_ROOM_ID);
     await vi.advanceTimersByTimeAsync(1000);
     expect(node.joinRoomAsync).toHaveBeenCalledTimes(2);
     expect(node.init).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online" });
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online", reason: "global-joined" });
     expect([0, 1, 2, 8, 9, 20].map(retryDelay)).toEqual([1000, 2000, 4000, 256000, 300000, 300000]);
     host.stop();
   });
@@ -378,13 +379,13 @@ describe("offscreen の接続管理", () => {
     finish();
     await starting;
     expect(node.leaveRoom).toHaveBeenCalledWith(JUKEBOX_ROOM_ID);
-    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "offline" });
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "offline", reason: "all-connections-lost" });
     expect(node.sendMessage).not.toHaveBeenCalled();
     expect(node.updatePosition).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(node.joinRoomAsync).toHaveBeenCalledTimes(2);
-    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online" });
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online", reason: "global-joined" });
     expect(node.sendMessage).toHaveBeenCalledTimes(1);
     host.stop();
   });
@@ -406,7 +407,7 @@ describe("offscreen の接続管理", () => {
     emit(EVENT_ALL_CONNECTIONS_LOST, "", undefined, "");
     await vi.advanceTimersByTimeAsync(1000);
     expect(acquire).toHaveBeenCalledTimes(2);
-    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online" });
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online", reason: "global-joined" });
     notify.mockClear();
 
     fail(new Error("古い参加失敗"));
@@ -493,9 +494,10 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
     acquireRoom: rooms.acquire, subscribeRoom: rooms.subscribe,
   }));
   vi.doMock("../src/offscreen/relays", () => ({ resolveRelays: async () => ["wss://dummy.example"] }));
-  let listener: (message: PublishMessage | FriendOffscreenRequest, sender: { id: string }, sendResponse: (value: unknown) => void) => void = () => {};
+  type BrowserSender = { id: string; url?: string; tab?: object };
+  let listener: (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender, sendResponse: (value: unknown) => void) => void = () => {};
   const respond = vi.fn();
-  const receive = (message: PublishMessage | FriendOffscreenRequest, sender: { id: string }) => listener(message, sender, respond);
+  const receive = (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender) => listener(message, sender, respond);
   let close: () => void = () => {};
   const sendMessage = vi.fn(async (_event: OffscreenEvent) => {});
   const lock = vi.fn(async (_name: string, _options: object, callback: (lock: object | null) => Promise<void>) => {
@@ -508,10 +510,53 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
     sendMessage, onMessage: { addListener: (handler: typeof listener) => { listener = handler; } },
   } });
   const { boundRoomJoins } = await import("../src/offscreen/offscreen");
-  return { receive, close: () => close(), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins, disableVault, stored };
+  const { networkDiagnostics } = await import("../src/shared/network-diagnostics");
+  return { receive, close: () => close(), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins, disableVault, stored, networkDiagnostics };
 }
 
 describe("offscreen のブラウザー入口", () => {
+  it("runtime のみで起動時の記録設定を受け取り、background のみ診断ログを取得と消去できる", async () => {
+    const browser = await browserEntry(true);
+    browser.receive({ ...published, diagnosticsEnabled: true }, { id: "extension-id" });
+    await vi.waitFor(() => expect(browser.createNode).toHaveBeenCalledTimes(1));
+    expect(browser.networkDiagnostics.snapshot().some(entry => entry.details.event === "initialization-start")).toBe(true);
+    const request = { target: "offscreen", type: "network-diagnostics", action: "snapshot" } as const;
+    browser.respond.mockClear();
+    browser.receive(request, { id: "extension-id", url: "chrome-extension://extension-id/dashboard.html" });
+    browser.receive(request, { id: "extension-id", url: "chrome-extension://extension-id/background.js", tab: {} });
+    browser.receive(request, { id: "other-extension", url: "chrome-extension://extension-id/background.js" });
+    await Promise.resolve();
+    expect(browser.respond).not.toHaveBeenCalled();
+    browser.receive(request, { id: "extension-id", url: "chrome-extension://extension-id/background.js" });
+    await vi.waitFor(() => expect(browser.respond).toHaveBeenCalledWith({ entries: expect.any(Array) }));
+    expect(browser.respond.mock.calls.at(-1)?.[0].entries.length).toBeGreaterThan(0);
+    browser.receive({ ...request, action: "clear" }, { id: "extension-id", url: "chrome-extension://extension-id/background.js" });
+    await vi.waitFor(() => expect(browser.respond).toHaveBeenLastCalledWith({ entries: [] }));
+    browser.close();
+  });
+
+  it("background から記録を無効にするとログを消去し、再有効化まで記録しない", async () => {
+    const browser = await browserEntry(true);
+    browser.receive({ ...published, diagnosticsEnabled: true }, { id: "extension-id" });
+    await vi.waitFor(() => expect(browser.createNode).toHaveBeenCalledTimes(1));
+    const sender = { id: "extension-id", url: "chrome-extension://extension-id/background.js" };
+    browser.receive({ target: "offscreen", type: "network-diagnostics", action: "recording", enabled: false }, sender);
+    expect(browser.networkDiagnostics.enabled).toBe(false);
+    expect(browser.networkDiagnostics.snapshot()).toEqual([]);
+    const disabledCallback = vi.fn(() => ({ event: "joined", room: "GLOBAL" }));
+    browser.networkDiagnostics.record("p2p", "info", disabledCallback);
+    expect(disabledCallback).not.toHaveBeenCalled();
+    expect(browser.networkDiagnostics.snapshot()).toEqual([]);
+    browser.receive({ target: "offscreen", type: "network-diagnostics", action: "recording", enabled: true }, sender);
+    expect(browser.networkDiagnostics.enabled).toBe(true);
+    browser.networkDiagnostics.record("p2p", "info", () => ({ event: "joined", room: "GLOBAL" }));
+    expect(browser.networkDiagnostics.snapshot()).toHaveLength(1);
+    browser.receive(published, { id: "extension-id" });
+    expect(browser.networkDiagnostics.enabled).toBe(false);
+    expect(browser.networkDiagnostics.snapshot()).toEqual([]);
+    browser.close();
+  });
+
   it("全消去は有効な保管庫を停止し、自動復元を防ぐ", async () => {
     const browser = await browserEntry(true, true);
     for (const key of ["tc-jukebox-did-identity-v1", "tc-jukebox:friends:v1", "dummy-invite", "dummy-vault-config", "dummy-vault-code"]) browser.stored.set(key, "dummy-value");
@@ -560,7 +605,7 @@ describe("offscreen のブラウザー入口", () => {
   it("ロックを取れないとノードを作らず error を返す", async () => {
     const browser = await browserEntry(false);
     browser.receive(published, { id: "extension-id" });
-    await vi.waitFor(() => expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "net-status", status: "error", nodeId: "local" }));
+    await vi.waitFor(() => expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "net-status", status: "error", reason: "lock-unavailable", nodeId: "local" }));
     expect(browser.init).not.toHaveBeenCalled();
     expect(browser.createNode).not.toHaveBeenCalled();
   });
@@ -584,7 +629,7 @@ describe("offscreen のブラウザー入口", () => {
     browser.identity.mockRejectedValueOnce(new Error("Ed25519 unavailable"));
     browser.receive(published, { id: "extension-id" });
     await vi.waitFor(() => expect(browser.sendMessage).toHaveBeenCalledWith({
-      target: "background", type: "net-status", status: "online", nodeId: "local",
+      target: "background", type: "net-status", status: "online", reason: "global-joined", nodeId: "local",
     }));
     expect(browser.sendMessage.mock.calls.some(([event]) => event.type === "offscreen-identity")).toBe(false);
     browser.close();
@@ -597,7 +642,7 @@ describe("offscreen のブラウザー入口", () => {
     browser.receive(published, { id: "extension-id" });
     await vi.advanceTimersByTimeAsync(0);
     expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-status", status: "error", nodeId: "local" });
-    expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "net-status", status: "online", nodeId: "local" });
+    expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "net-status", status: "online", reason: "global-joined", nodeId: "local" });
     browser.respond.mockClear();
     browser.receive({ target: "offscreen", type: "friend-command", nodeId: "local", command: { type: "create", name: "dummy" } }, { id: "extension-id" });
     expect(browser.respond).toHaveBeenCalledWith({ ok: false, error: "フレンド機能を開始できませんでした。再試行中…" });

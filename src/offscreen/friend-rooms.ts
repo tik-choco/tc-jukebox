@@ -3,6 +3,7 @@ import { deriveInviteRoom, derivePairRoom } from "./friend-protocol";
 import { createFriendExchangeKey, importFriendPairKey } from "./friend-crypto";
 import { FriendAdmission } from "./friend-admission";
 import type { Room, RequestRetry } from "./friend-store";
+import { networkDiagnostics } from "../shared/network-diagnostics";
 
 const JOIN_TIMEOUT = 60_000;
 const MAX_REJOIN_DELAY = 60_000;
@@ -50,6 +51,7 @@ export abstract class FriendRooms extends FriendAdmission {
   }
 
   protected join(room: Room): void {
+    networkDiagnostics.record("p2p", "info", () => ({ event: "join-start", room: room.kind === "friend" ? "pair" : room.kind }));
     const generation = ++room.generation;
     room.joinedAt = this.now();
     try {
@@ -58,13 +60,23 @@ export abstract class FriendRooms extends FriendAdmission {
       void Promise.resolve(lease.ready).then(() => this.enqueue(async () => {
         if (this.stopped || room.generation !== generation || this.rooms.get(room.id) !== room) return;
         room.ready = true;
+        networkDiagnostics.record("p2p", "info", () => ({ event: "joined", room: room.kind === "friend" ? "pair" : room.kind }));
         room.readyAt = this.now();
         await this.announce(room);
-      }), () => this.enqueue(async () => { if (room.generation === generation) this.disconnect(room); })).catch(() => {});
-    } catch { this.disconnect(room); }
+      }), error => this.enqueue(async () => {
+        networkDiagnostics.record("p2p", "warn", () => ({ event: "join-failed", room: room.kind === "friend" ? "pair" : room.kind, error }));
+        if (room.generation === generation) this.disconnect(room);
+      })).catch(() => {});
+    } catch (error) {
+      networkDiagnostics.record("p2p", "warn", () => ({ event: "join-failed", room: room.kind === "friend" ? "pair" : room.kind, error }));
+      this.disconnect(room);
+    }
   }
 
   protected disconnect(room: Room): void {
+    networkDiagnostics.record("p2p", "info", () => ({ event: "leave", room: room.kind === "friend" ? "pair" : room.kind }));
+    if (!this.stopped) networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: room.kind === "friend" ? "pair" : room.kind,
+      delayMs: Math.min(MAX_REJOIN_DELAY, 1000 * 2 ** Math.min(room.retries, 6)) }));
     if (room.did) this.songSharing?.disconnect(room.did);
     room.ready = false;
     room.generation++;

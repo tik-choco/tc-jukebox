@@ -10,6 +10,8 @@ import { FriendEvents } from "./friend-events";
 import { INTERVAL } from "./friend-store";
 import type { Room } from "./friend-store";
 import { SongSharing, type SongSharingHooks } from "./ai-song-sharing";
+import { networkDiagnostics } from "../shared/network-diagnostics";
+import { recordWire } from "./network-diagnostics";
 
 /** Private keys and invite capabilities stay in the offscreen origin storage. */
 export class FriendNetwork extends FriendEvents {
@@ -136,8 +138,12 @@ export class FriendNetwork extends FriendEvents {
         if (!decodeFriendMessage(payload)) return;
       }
       if (!room.ready || this.stopped) return;
+      // Record the authenticated message type while retaining only encrypted wire size.
+      recordWire(room.kind === "friend" ? "pair" : room.kind, to, "send", payload, undefined, message.t);
       this.node.sendMessage(to, payload, DELIVERY_RELIABLE, room.id);
-    } catch { /* The next room pulse retries. */ }
+    } catch (error) {
+      networkDiagnostics.record("p2p", "warn", () => ({ event: "send-failed", room: room.kind === "friend" ? "pair" : room.kind, error }));
+    }
   }
 
   protected async sendAuthenticated(room: Room, message: FriendMessage): Promise<void> {
