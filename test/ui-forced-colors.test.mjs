@@ -14,7 +14,7 @@ const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const shared = read("../src/shared/ui.css");
 const brand = read("../src/shared/brand.css");
 const overlay = fixedRem(read("../src/content/overlay.ts").match(/style\.replaceSync\(fixedRem\(`([\s\S]*?)`\)\);/)[1]
-  .replace(/\$\{uiCss[^\n]+/, shared.replaceAll(":root, :host", ":where(.player, .close-menu, .snackbar, .playlist-picker)"))
+  .replace("${overlayThemeCss(uiCss)}",shared.replaceAll(":root, :host", ":where(.player, .close-menu, .snackbar, .playlist-picker)"))
   .replace("${brandCss}", brand)
   .replace("${volumeControlStyles}", volumeControlStyles));
 

@@ -1,4 +1,6 @@
 import uiCss from "../shared/ui.css?raw";
+import { installTheme } from "../shared/theme-runtime";
+import { overlayThemeCss } from "../shared/overlay-theme-css";
 import brandCss from "../shared/brand.css?raw";
 import { createBrandLogo } from "../shared/brand";
 import { fixedRem } from "../shared/fixed-rem";
@@ -27,6 +29,11 @@ const motion = {
 
 // カスタム要素名にすると、ページ側が先に同名の要素を登録して ElementInternals.shadowRoot から閉じた Shadow DOM に触れられるため、ふつうの div を使う。
 const host = document.createElement("div");
+host.style.setProperty("visibility", "hidden", "important");
+// Theme attributes and generated colors live on an element inside the closed shadow root, so the page cannot read or rewrite them through the host.
+const themeRoot = document.createElement("div");
+themeRoot.className = "theme-root";
+void installTheme(themeRoot, false).ready.then(() => host.style.removeProperty("visibility"));
 host.dataset.tcJukeboxPlayer = "";
 // Inline declarations protect the host box from page-wide element rules.
 for (const [property, value] of Object.entries({ position: "fixed", "z-index": "2147483646", margin: "0", padding: "0", border: "0", background: "transparent", "box-shadow": "none", width: "auto", height: "auto", "min-width": "0", "min-height": "0", "max-width": "none", "max-height": "none", overflow: "visible" })) {
@@ -36,7 +43,8 @@ const root = host.attachShadow({ mode: "closed" });
 const style = new CSSStyleSheet();
 style.replaceSync(fixedRem(`
   :host { all: initial; position: fixed; z-index: 2147483646; display: none; }
-  ${uiCss.replaceAll(":root, :host", ":where(.player, .close-menu, .snackbar, .playlist-picker)")}
+  ${overlayThemeCss(uiCss)}
+  .theme-root { display: contents; }
   ${brandCss}
   :where(.player, .close-menu, .snackbar, .playlist-picker) { direction: ltr; }
   * { box-sizing: border-box; }
@@ -69,6 +77,7 @@ style.replaceSync(fixedRem(`
   .page-row button { flex-shrink: 0; padding: 4px; color: var(--glass-on-action); }
   .progress { height: var(--target-size); width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
   .rail { width: 100%; height: 4px; border-radius: var(--shape-full); background: var(--glass-progress-rail); overflow: hidden; }
+  .theme-root:not([data-theme="neon"]) .rail { outline: 1px solid var(--glass-outline); }
   .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--glass-on-action); border-radius: inherit; transition: transform 1s linear; }
   .fill.seeking { transition: none; }
   .controls { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: center; align-items: center; padding: 9px 0 21px; }
@@ -113,6 +122,7 @@ style.replaceSync(fixedRem(`
   [hidden] { display: none !important; }
 `));
 root.adoptedStyleSheets = [style];
+root.append(themeRoot);
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -280,14 +290,14 @@ const playlistPickerOptions = { notify: showResult, animate: (node: HTMLElement)
 const playlistAdd = button("＋ プレイリストに追加", () => {
   const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId }
     : state?.current ? [state.current.track] : undefined;
-  if (target) void openPlaylistPicker(root, target, playlistPickerOptions);
+  if (target) void openPlaylistPicker(themeRoot, target, playlistPickerOptions);
 }, undefined, "playlist-add");
 const pagePlaylistAdd = button("＋ ページの曲をプレイリストに追加", () => {
-  if (page?.trackId) void openPlaylistPicker(root, { page: true, trackId: page.trackId }, playlistPickerOptions);
+  if (page?.trackId) void openPlaylistPicker(themeRoot, { page: true, trackId: page.trackId }, playlistPickerOptions);
 }, undefined, "page-playlist-add");
 const urlPlaylistAdd = button("＋ この曲をプレイリストに追加", () => {
   const trackId = playlistPageTrackId(location.href);
-  if (trackId) void openPlaylistPicker(root, { page: true, trackId }, playlistPickerOptions);
+  if (trackId) void openPlaylistPicker(themeRoot, { page: true, trackId }, playlistPickerOptions);
 }, undefined, "url-playlist-add");
 const progress = element("div", "progress");
 progress.tabIndex = 0;
@@ -412,7 +422,7 @@ closeToast.setAttribute("aria-live", "polite");
 const toastText = element("span", "snackbar-message", "ミニプレーヤーを閉じました");
 const undoButton = button("元に戻す", undoOverlayHide);
 closeToast.append(toastText, undoButton);
-root.append(player, dragShield, closeMenu, closeToast, completion.element);
+themeRoot.append(player, dragShield, closeMenu, closeToast, completion.element);
 document.documentElement.append(host);
 
 function openCloseMenu(trigger: HTMLButtonElement): void {
