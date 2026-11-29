@@ -11,7 +11,7 @@ import type {
   AiModelsResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
   FriendOffscreenRequest, OffscreenEvent, PlaybackRequest, PlaybackRequestContext, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
   PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest, PlaylistRequest,
-  PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound,
+  OffscreenNetworkReason, PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound,
 } from "../shared/messages";
 import type { FriendOffscreenCommand, FriendReply } from "../shared/friends";
 import { MAX_FRIEND_NAME } from "../shared/friends";
@@ -69,6 +69,8 @@ import { reconcileSmartQueue } from "./smart-playback";
 import { emptySmartPlaylists } from "../shared/smart-playlists";
 import { createLyricsService } from "./lyrics";
 import type { LyricsRequest, LyricsResult } from "../shared/lyrics-types";
+import { configureNetworkDiagnostics, initializeNetworkDiagnostics, networkDiagnostics } from "../shared/network-diagnostics";
+import type { NetworkDiagnosticEntry, NetworkDiagnosticsRequest, NetworkDiagnosticsResult } from "../shared/network-diagnostics";
 
 declare const __DEV__: boolean;
 
@@ -78,6 +80,11 @@ const dashboardUrl = chrome.runtime.getURL("dashboard.html");
 const panelUrl = chrome.runtime.getURL("player.html");
 const popupUrl = chrome.runtime.getURL("popup.html");
 const offscreenUrl = chrome.runtime.getURL("offscreen.html");
+let offscreenDiagnosticsSetting = Promise.resolve();
+const diagnosticsReady = initializeNetworkDiagnostics(enabled => {
+  const request: NetworkDiagnosticsRequest = { target: "offscreen", type: "network-diagnostics", action: "recording", enabled };
+  offscreenDiagnosticsSetting = chrome.runtime.sendMessage(request).then(() => {}, () => {});
+});
 const peerExpiryAlarm = "peer-expiry";
 const metadataAlarm = "metadata-enrichment";
 const metadataBatchSize = 3;
@@ -153,7 +160,9 @@ function errorResult(error: unknown): Extract<DashboardResult, { ok: false }> {
   return { ok: false, error: /[\u3000-\u9fff]/.test(message) ? message : "処理に失敗しました。時間をおいてお試しください。" };
 }
 
-async function save(patch: Partial<LocalData>, fromVault = false): Promise<void> {
+type NetworkChangeReason = OffscreenNetworkReason | "offscreen-start" | "offscreen-sync-failed" | "offscreen-reported" | "global-disabled";
+
+async function save(patch: Partial<LocalData>, fromVault = false, networkReason?: NetworkChangeReason, networkError?: unknown): Promise<void> {
   let evictedPeerIds: string[] = [];
   if (patch.peers) {
     const peers = limitStoredPeers(patch.peers);
@@ -193,6 +202,11 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
   }
   if (queueBeforeReconcile.length && patch.player?.queue.length === 0) await player.stopEmptyQueue();
   await writeLocal(patch);
+  if (networkDiagnostics.enabled && patch.network !== undefined && patch.network !== local.network) {
+    networkDiagnostics.record("status", patch.network === "error" ? "error" : "info", () => ({
+      event: "transition", previousStatus: local.network, status: patch.network, reason: networkReason, error: networkError,
+    }));
+  }
   for (const id of evictedPeerIds) nearby.delete(id);
   local = { ...local, ...patch };
   if (patch.aiSongs && local.consent?.global === "share") await publishGlobalAiChanges();
@@ -217,7 +231,11 @@ async function save(patch: Partial<LocalData>, fromVault = false): Promise<void>
     // Coalesce bursts of library writes (imports, metadata fills) into one publish; selecting the shared tracks scales with the library.
     if (!librarySyncQueued) {
       librarySyncQueued = true;
-      enqueue(async () => { librarySyncQueued = false; await syncOffscreen(); });
+      // run() can reject before the task starts (failed initialization); clear the flag there too so later edits still publish.
+      void run(async () => { librarySyncQueued = false; await syncOffscreen(); }).catch(() => {
+        librarySyncQueued = false;
+        console.warn("TC Jukebox の処理を完了できませんでした。");
+      });
     }
   }
   queueOverlayState();
@@ -477,17 +495,20 @@ async function prunePeers(recalculate = true): Promise<void> {
     : { peers, onlinePeerIds });
 }
 
-async function networkStatus(network: LocalData["network"]): Promise<void> {
+async function networkStatus(network: LocalData["network"], reason: NetworkChangeReason, error?: unknown): Promise<void> {
   if (network !== "online") {
     nearby.clear();
     if (local.onlinePeerIds.length || Object.values(local.peers).some((peer) => peer.nearby)) {
       const peers = Object.fromEntries(Object.entries(local.peers).map(([id, peer]) => [id, { ...peer, nearby: false }]));
-      await save({ network, peers, onlinePeerIds: [] });
+      await save({ network, peers, onlinePeerIds: [] }, false, reason, error);
       scheduleRecommendations();
       return;
     }
   }
-  if (local.network !== network) await save({ network });
+  if (local.network !== network) await save({ network }, false, reason, error);
+  else if (network === "error" && networkDiagnostics.enabled) {
+    networkDiagnostics.record("status", "error", () => ({ event: "state", status: network, reason, error }));
+  }
 }
 
 async function findOffscreen(): Promise<chrome.runtime.ExtensionContext | undefined> {
@@ -524,7 +545,7 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
       if (local.friendState.friends.some(friend => friend.online)) await save({
         friendState: { ...local.friendState, friends: local.friendState.friends.map(friend => ({ ...friend, online: false })) },
       });
-      if (recommendationsEnabled()) await networkStatus("connecting");
+      if (recommendationsEnabled()) await networkStatus("connecting", "offscreen-start");
       if (local.settings.ai.mode === "room" && hasAiConsent(local)) await save({
         aiStatus: { ...local.aiStatus, providers: [], roomStatus: "connecting" },
       });
@@ -542,7 +563,7 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
     offscreenContext = context;
     await publish();
     await publishFriends().catch(() => {});
-  } catch {
+  } catch (error) {
     if (stopSharingOnFailure && await findOffscreen()) {
       await chrome.offscreen.closeDocument();
       offscreenContext = undefined;
@@ -550,7 +571,7 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
       await globalAiCatalog.clear();
       await player.preview.stop();
     }
-    await networkStatus("error");
+    await networkStatus("error", "offscreen-sync-failed", error);
   }
 }
 
@@ -587,6 +608,7 @@ async function publish(force = false): Promise<void> {
       .filter(song => !song.source && song.globalShare === true && song.bytes <= MAX_GLOBAL_AI_SONG_BYTES)
       .map(({ id, partId, title, mime, bytes, durationSec, globalShare }) => ({ id, partId, title, mime, bytes, durationSec, globalShare })) } : {}),
     ...(local.settings.ai.mode === "room" && hasAiConsent(local) ? { aiRoomId: local.settings.ai.roomId } : {}),
+    ...(networkDiagnostics.enabled ? { diagnosticsEnabled: true } : {}),
   };
   const serialized = JSON.stringify(message);
   if (!force && lastPublish === serialized) return;
@@ -613,6 +635,10 @@ async function publishFriends(force = false): Promise<void> {
 
 async function initialize(): Promise<void> {
   local = await readLocal({ migrateOverlayUi: true, migratePlaybackTarget: true, migratePeers: true });
+  await diagnosticsReady;
+  if (networkDiagnostics.enabled) {
+    networkDiagnostics.record("status", "info", () => ({ event: "state", status: local.network, reason: "worker-start" }));
+  }
   await globalAiCatalog.initialize();
   await writeLocal({ spotifyAuth: local.spotifyAuth });
   const spotifySession = await chrome.storage.session.get<{ spotifyError?: string }>(["spotifyError"]);
@@ -982,7 +1008,7 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   if (!recommendationsEnabled()) return;
   await prunePeers();
   if (event.type === "net-status") {
-    await networkStatus(event.status);
+    await networkStatus(event.status, event.reason ?? "offscreen-reported");
     return;
   }
   const { id } = event;
@@ -1507,7 +1533,7 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
     aiDiscovery = new AbortController();
     if (local.aiStatus?.running) updates.aiStatus = { ...local.aiStatus, running: false };
   }
-  await save(updates);
+  await save(updates, false, "global-disabled");
   if (previous?.global !== request.global) {
     globalAiCatalog.replace([]);
     await player.preview.stop();
@@ -1559,6 +1585,7 @@ async function clearData(): Promise<void> {
   await sleepTimer.cancel();
   const otherStores = await Promise.allSettled([deleteExtensionDatabases(), syncAllSites(false)]);
   await chrome.storage.local.clear();
+  networkDiagnostics.setEnabled(false);
   await chrome.storage.session.clear();
   local = await readLocal();
   await overlayTabs.load();
@@ -1919,7 +1946,31 @@ async function shortcut(command: string, tab?: chrome.tabs.Tab): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest), sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply) => void) => {
+async function diagnosticRequest(message: NetworkDiagnosticsRequest): Promise<NetworkDiagnosticsResult> {
+  const result = (entries: NetworkDiagnosticEntry[] = []): NetworkDiagnosticsResult => ({
+    enabled: networkDiagnostics.enabled, network: local.network, entries,
+  });
+  if (message.action === "configure" && typeof message.enabled === "boolean") {
+    const wasEnabled = networkDiagnostics.enabled;
+    await configureNetworkDiagnostics(message.enabled);
+    await offscreenDiagnosticsSetting;
+    if (networkDiagnostics.enabled && !wasEnabled) {
+      networkDiagnostics.record("status", "info", () => ({ event: "state", status: local.network, reason: "recording-enabled" }));
+    }
+  }
+  if (!networkDiagnostics.enabled) return result();
+  const clear = message.action === "clear";
+  if (clear) networkDiagnostics.clear();
+  const generation = networkDiagnostics.generation;
+  const request: NetworkDiagnosticsRequest = { target: "offscreen", type: "network-diagnostics", action: clear ? "clear" : "snapshot" };
+  const offscreen: { entries?: NetworkDiagnosticEntry[] } | undefined = await chrome.runtime.sendMessage(request).catch(() => undefined);
+  const offscreenEntries = Array.isArray(offscreen?.entries) ? offscreen.entries : undefined;
+  if (clear && !offscreenEntries && await findOffscreen()) throw new Error("オフスクリーン側のネットワークログを消去できませんでした。");
+  if (clear || !networkDiagnostics.enabled || networkDiagnostics.generation !== generation) return result();
+  return result([...networkDiagnostics.snapshot(), ...(offscreenEntries ?? [])].sort((left, right) => left.time - right.time));
+}
+
+chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest, sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -1995,6 +2046,11 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (message.type === "network-diagnostics") {
+    if (page !== dashboardUrl || !["snapshot", "clear", "configure"].includes(message.action)) return;
+    void run(() => diagnosticRequest(message)).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
   if (message.type === "lyrics-state" || message.type === "lyrics-consent" || message.type === "lyrics-get") {
     if (page !== dashboardUrl && page !== panelUrl) return;
     const operation = message.type === "lyrics-state" ? lyrics.state()

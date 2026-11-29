@@ -25,6 +25,7 @@ import { sharedLibraryFixture } from "./fixtures/shared-library";
 import { ProtocolHost } from "../src/offscreen/protocol";
 import { fetchYouTubeTrack, youtubeThumbnail } from "../src/shared/youtube";
 import { resolveYouTubeId } from "../src/shared/youtube-search";
+import type { NetworkDiagnosticsRequest, NetworkDiagnosticsResult } from "../src/shared/network-diagnostics";
 
 vi.mock("../src/shared/spotify", async (load) => ({
   ...await load<typeof import("../src/shared/spotify")>(),
@@ -97,7 +98,7 @@ async function startBackground(
       getManifest: () => ({ content_scripts: [{ js: ["overlay.js"], matches: ["https://www.youtube.com/*"] }] }),
       getContexts: vi.fn().mockResolvedValue([{ contextId: "offscreen" }]),
       sendMessage: vi.fn().mockResolvedValue({ ok: true }),
-      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | AiSongContextRequest | AiSongDashboardRequest | GlobalAiDashboardRequest | GlobalAiPreviewEvent | VaultDataRequest | ({ target: "background" } & PlaylistPickerRequest), chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult | AiSongContextReply | AiSongReply | VaultDataResult) => void]>(),
+      onMessage: event<[DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | OffscreenEvent | AiSongContextRequest | AiSongDashboardRequest | GlobalAiDashboardRequest | GlobalAiPreviewEvent | VaultDataRequest | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest, chrome.runtime.MessageSender, (result: DashboardResult | PopupStateResult | NowPlayingResult | PlaylistListResult | PlaylistMutationResult | AiSongContextReply | AiSongReply | VaultDataResult | NetworkDiagnosticsResult) => void]>(),
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event<[chrome.runtime.InstalledDetails]>(),
     },
     storage: {
@@ -222,6 +223,38 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("combines background transitions with offscreen diagnostics and clears both from the dashboard", async () => {
+  const { chrome } = await startBackground({ settings: { ...defaultSettings, showDeveloperInfo: true } });
+  const send = (request: NetworkDiagnosticsRequest) => new Promise(resolve => chrome.runtime.onMessage.emit(request,
+    { id: "test", url: chrome.runtime.getURL("dashboard.html#settings") }, resolve));
+  const request = { target: "background", type: "network-diagnostics" } as const;
+  const relay = { time: 0, source: "offscreen", kind: "p2p", level: "info", details: { event: "join-start", room: "GLOBAL" } };
+  let offscreenEntries = [relay];
+  chrome.runtime.sendMessage.mockImplementation(async (message: NetworkDiagnosticsRequest) => {
+    if (message.type !== "network-diagnostics") return { ok: true };
+    if (message.action === "clear") offscreenEntries = [];
+    return { entries: offscreenEntries };
+  });
+  const untrustedReply = vi.fn();
+  chrome.runtime.onMessage.emit({ ...request, action: "configure", enabled: true },
+    { id: "test", url: chrome.runtime.getURL("popup.html") }, untrustedReply);
+  expect(untrustedReply).not.toHaveBeenCalled();
+  expect(await send({ ...request, action: "snapshot" })).toMatchObject({ enabled: false, entries: [] });
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({ ...request, target: "offscreen", action: "snapshot" });
+
+  await send({ ...request, action: "configure", enabled: true });
+  chrome.runtime.onMessage.emit({ target: "background", type: "net-status", status: "connecting", reason: "global-joining" },
+    { id: "test", url: chrome.runtime.getURL("offscreen.html") }, vi.fn());
+  expect(await send({ ...request, action: "snapshot" })).toMatchObject({ enabled: true, network: "connecting", entries: [relay,
+    { source: "background", details: { reason: "recording-enabled" } },
+    { source: "background", details: { event: "transition", previousStatus: "offline", status: "connecting", reason: "global-joining" } },
+  ] });
+  expect(await send({ ...request, action: "clear" })).toMatchObject({ enabled: true, entries: [] });
+  expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ ...request, target: "offscreen", action: "clear" });
+  expect(await send({ ...request, action: "snapshot" })).toMatchObject({ enabled: true, entries: [] });
+  expect(await send({ ...request, action: "configure", enabled: false })).toMatchObject({ enabled: false, entries: [] });
 });
 
 it.each([
