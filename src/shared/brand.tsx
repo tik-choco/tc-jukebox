@@ -1,8 +1,15 @@
-import { useState } from "preact/hooks";
-import { brandPaths } from "./brand-paths";
+import { useLayoutEffect, useState } from "preact/hooks";
+import { brandPaths, themeBrandPaths } from "./brand-paths";
 
 type BrandVariant = keyof typeof brandPaths;
 const svgNamespace = "http://www.w3.org/2000/svg";
+
+function artworkFor(theme: string | undefined, variant: BrandVariant) {
+  if (theme && Object.hasOwn(themeBrandPaths, theme)) {
+    return themeBrandPaths[theme as keyof typeof themeBrandPaths][variant];
+  }
+  return brandPaths[variant];
+}
 
 function gradientId(): string {
   // The content script can also run on pages without a secure context.
@@ -10,11 +17,9 @@ function gradientId(): string {
 }
 
 /** Build a local outline logo for DOM and Shadow DOM surfaces. */
-export function createBrandLogo(variant: BrandVariant = "wordmark"): SVGSVGElement {
-  const artwork = brandPaths[variant];
+export function createBrandLogo(variant: BrandVariant = "wordmark", themeTarget: HTMLElement = document.documentElement): SVGSVGElement {
   const id = gradientId();
   const svg = document.createElementNS(svgNamespace, "svg");
-  svg.setAttribute("viewBox", artwork.viewBox);
   svg.setAttribute("class", `brand-logo brand-logo--${variant}`);
   svg.setAttribute("role", "img");
   svg.setAttribute("aria-label", "TC Jukebox");
@@ -34,15 +39,30 @@ export function createBrandLogo(variant: BrandVariant = "wordmark"): SVGSVGEleme
   }
   defs.append(gradient);
   const path = document.createElementNS(svgNamespace, "path");
-  path.setAttribute("d", artwork.path);
   path.setAttribute("fill", `url(#${id})`);
   svg.append(defs, path);
+  const update = () => {
+    const artwork = artworkFor(themeTarget.dataset.theme, variant);
+    svg.setAttribute("viewBox", artwork.viewBox);
+    path.setAttribute("d", artwork.path);
+  };
+  update();
+  // These DOM logos share the panel/overlay lifetime with the theme root.
+  themeTarget.addEventListener("themechange", update);
   return svg;
 }
 
 export function BrandLogo({ variant = "wordmark" }: { variant?: BrandVariant }) {
   const [id] = useState(gradientId);
-  const artwork = brandPaths[variant];
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme);
+  useLayoutEffect(() => {
+    const target = document.documentElement;
+    const update = () => setTheme(target.dataset.theme);
+    update();
+    target.addEventListener("themechange", update);
+    return () => target.removeEventListener("themechange", update);
+  }, []);
+  const artwork = artworkFor(theme, variant);
   return <svg class={`brand-logo brand-logo--${variant}`} viewBox={artwork.viewBox}
     role="img" aria-label="TC Jukebox" focusable="false">
     <defs>

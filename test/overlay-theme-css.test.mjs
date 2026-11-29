@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { overlayThemeCss } from "../src/shared/overlay-theme-css.ts";
+import { THEME_PRESETS } from "../src/shared/theme-colors.ts";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -10,9 +11,16 @@ describe("overlayThemeCss", () => {
   it("moves every theme and appearance selector off the page-visible host", () => {
     expect(css).not.toMatch(/:host\b/);
     expect(css).not.toMatch(/:root\s*,/);
-    expect(css).toContain('.theme-root[data-theme="neon"][data-appearance="dark"] {');
     expect(css).toContain('.theme-root:not([data-appearance="light"]) {');
-    expect(css).toContain('.theme-root[data-theme="neon"]:not([data-appearance="light"]) {');
+  });
+
+  it("retargets every named preset's light, explicit dark and system dark selectors", () => {
+    for (const { id } of THEME_PRESETS.filter(preset => preset.id !== "standard")) {
+      const root = `.theme-root[data-theme="${id}"]`;
+      expect(css).toContain(`${root} {`);
+      expect(css).toContain(`${root}[data-appearance="dark"] {`);
+      expect(css).toContain(`${root}:not([data-appearance="light"]) {`);
+    }
   });
 
   it("keeps the base token block on the theme element", () => {

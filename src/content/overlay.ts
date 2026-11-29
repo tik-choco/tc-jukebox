@@ -252,7 +252,7 @@ player.hidden = true;
 player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
 const header = element("div", "header");
 const heading = element("h2");
-heading.append(createBrandLogo("mark"));
+heading.append(createBrandLogo("mark", themeRoot));
 header.append(heading, button("−", () => setMinimized(true)));
 header.lastElementChild?.setAttribute("aria-label", "最小化");
 const headerClose = button("閉じる", () => openCloseMenu(headerClose), undefined, "close");
