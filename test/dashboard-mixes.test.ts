@@ -89,6 +89,23 @@ it("keeps the creation form open and shows a failed background request", async (
   expect(container.textContent).toContain("共有曲を取得してください。");
 });
 
+it("opens mistl help from a mix failure and confirms copying in the snackbar", async () => {
+  const origin = "chrome-extension://cchepdchomekhaciimneaklbbkkjcghi";
+  Object.assign(chrome.runtime, { id: origin.slice("chrome-extension://".length) });
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  data.aiStatus = { providers: [], lastFailureAt: 1, errorCode: "MISTL_ORIGIN_NOT_ALLOWED",
+    error: `mistl がこの拡張機能からの接続を許可していません。mistl の ai.api_allowed_origins に ${origin} を追加してください` };
+  await mount();
+  const link = container.querySelector<HTMLAnchorElement>('.status-error a[href="#settings/ai/mistl-origin"]')!;
+  expect(link.textContent).toBe("mistl の設定手順");
+  await act(async () => { link.click(); });
+  await vi.waitFor(() => expect(container.querySelector("#settings-panel-ai")?.hasAttribute("hidden")).toBe(false));
+  expect(container.querySelector("#mistl-origin code")?.textContent).toBe(origin);
+  await click("オリジンをコピー");
+  expect(copy).toHaveBeenCalledWith(origin);
+  expect(container.querySelector(".snackbar-message")?.textContent).toBe("コピーしました");
+});
+
 it("shows saved tracks and sends play, rename, remake and deletion commands", async () => {
   savedMix();
   await mount();

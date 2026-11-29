@@ -13,12 +13,13 @@ import { resolveAiTarget } from "../shared/ai-config";
 import type { AiModelInfo, AiSettings } from "../shared/ai-config";
 import { resolveModel } from "@tik-choco/mistai/llm-config";
 import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
+import { formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
 import { AiSongRow } from "./ai-songs-row";
 import type { GlobalAiOffer } from "../shared/global-ai";
 import { GlobalAiSongs } from "./global-ai-songs";
 
 type SongRequest = { type: string; id?: string; requestId?: string; title?: string; prompt?: string; model?: string; visibility?: "private" | "friends"; globalShare?: boolean; consentTarget?: string; aiRevision?: string };
-type SongReply = { ok: boolean; error?: string; models?: string[]; modelEntries?: MusicModelEntry[]; structure?: unknown };
+type SongReply = { ok: boolean; error?: string; code?: string; models?: string[]; modelEntries?: MusicModelEntry[]; structure?: unknown };
 
 function defaultModel(targetModel: string, explicit: boolean, modelInfo: Map<string, AiModelInfo>): string {
   if (!targetModel) return "";
@@ -78,7 +79,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
   const [model, setModel] = useState(() => configuredModel || modelOptions[0] || "");
   const [busy, setBusy] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<string | MistlOriginNotAllowedError>("");
   const [structure, setStructure] = useState<unknown>();
   const [progress, setProgress] = useState<AiSongProgress>();
   const activeRequestId = useRef<string>();
@@ -128,6 +129,10 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       const reply: SongReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...request });
       if (expectedGeneration !== undefined && expectedGeneration !== generation.current) return false;
       if (!reply?.ok) {
+        if (reply?.code === MISTL_ORIGIN_NOT_ALLOWED) {
+          setMessage(new MistlOriginNotAllowedError());
+          return false;
+        }
         setStructure(reply?.structure);
         throw new Error(reply?.error || "処理に失敗しました。");
       }
@@ -218,7 +223,8 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       <div class="actions"><button aria-describedby="ai-compose-help" disabled={!allowed || busy || loadingModels} onClick={() => void loadModels()}>{loadingModels ? "モデルを取得中…" : "作曲モデルを取得"}</button><button class="filled" aria-describedby="ai-compose-help" disabled={!allowed || busy || loadingModels || !prompt.trim() || !model.trim()} onClick={() => void compose()}>{busy ? "作曲中…" : "作曲する"}</button>{busy && <button onClick={() => void cancel()}>キャンセル</button>}</div>
       <p role="status" aria-live="polite">{busy ? progress
         ? `${progressStage}${progressPercent !== undefined ? ` · ${progressPercent}%` : ""} · ${progress.bytesReceived.toLocaleString()} バイト受信`
-        : "作曲中… 開始しています。" : loadingModels ? "作曲モデルを取得しています。" : message}</p>
+        : "作曲中… 開始しています。" : loadingModels ? "作曲モデルを取得しています。"
+        : message instanceof MistlOriginNotAllowedError ? <>{formatAiError(message)} <a href={MISTL_ORIGIN_HELP_HREF}>mistl の設定手順</a></> : message}</p>
       {structure !== undefined && <details open><summary>応答の構造</summary><pre class="ai-song-structure">{typeof structure === "string" ? structure : JSON.stringify(structure, null, 2)}</pre></details>}
     </div>
     <div class="section-toolbar"><span>{songs.length} 曲</span></div>

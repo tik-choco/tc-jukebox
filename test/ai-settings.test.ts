@@ -29,7 +29,7 @@ beforeEach(() => {
   contains = vi.fn().mockResolvedValue(true);
   fetchMock = vi.fn().mockRejectedValue(new Error("Unexpected request"));
   vi.stubGlobal("fetch", fetchMock);
-  vi.stubGlobal("chrome", { runtime: { sendMessage }, permissions: { request, contains } });
+  vi.stubGlobal("chrome", { runtime: { id: "cchepdchomekhaciimneaklbbkkjcghi", sendMessage }, permissions: { request, contains } });
   vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true, addEventListener() {}, removeEventListener() {} }));
   localStorage.clear();
 });
@@ -554,4 +554,74 @@ it("sanitizes rejected model RPC promises and mistl probe failures", async () =>
   await click("この端末の mistl を検出");
   expect(container.textContent).not.toContain("private-probe-data");
   expect(saves()).toHaveLength(0);
+});
+
+it("shows the runtime extension origin and copies the origin and replacement command", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const onCopied = vi.fn();
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await mount(emptyLlmConfig(), { onCopied });
+  const origin = `chrome-extension://${chrome.runtime.id}`;
+  const command = `mistl config set ai.api_allowed_origins '${JSON.stringify(["https://tik-choco.github.io", "https://app.tik-choco.com", origin])}'`;
+  expect(container.querySelector("#mistl-origin")?.textContent).toContain(origin);
+  expect(container.querySelector("#mistl-origin")?.textContent).toContain(command);
+  expect(container.textContent).toContain("mistl config get ai.api_allowed_origins");
+  expect(container.textContent).toContain("set は全体を置き換えます");
+  await click("オリジンをコピー");
+  await click("コマンドをコピー");
+  expect(writeText.mock.calls).toEqual([[origin], [command]]);
+  expect(onCopied).toHaveBeenCalledTimes(2);
+  expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it.each(["モデル一覧を取得", "この端末の mistl を検出"])("shows safe origin permission guidance for %s", async action => {
+  await mount(httpConfig());
+  sendMessage.mockResolvedValueOnce({ ok: false, code: "MISTL_ORIGIN_NOT_ALLOWED", error: "private-response-body" });
+  await click(action);
+  expect(container.querySelector(".ai-status")?.textContent).toContain(`mistl の ai.api_allowed_origins に chrome-extension://${chrome.runtime.id} を追加してください`);
+  expect(container.querySelector('.ai-status a[href="#settings/ai/mistl-origin"]')).not.toBeNull();
+  expect(container.textContent).not.toContain("private-response-body");
+  expect(saves()).toHaveLength(0);
+});
+
+it("keeps generic remote HTTP errors without the origin permission error link", async () => {
+  await mount(httpConfig("https://dummy.example/v1"));
+  sendMessage.mockResolvedValueOnce({ ok: false, code: "UPSTREAM_HTTP_ERROR", error: "private-response-body" });
+  await click("モデル一覧を取得");
+  expect(container.querySelector(".ai-status")?.textContent).toContain("LLM API");
+  expect(container.querySelector('.ai-status a[href="#settings/ai/mistl-origin"]')).toBeNull();
+  expect(container.textContent).not.toContain("private-response-body");
+});
+
+it("uses the Firefox location origin in the permission command", async () => {
+  const origin = "moz-extension://7b51a79f-f027-4bea-85d0-64d17390a97a";
+  vi.stubGlobal("location", { origin, hash: "" });
+  await mount();
+  expect(container.querySelector("#mistl-origin")?.textContent).toContain(origin);
+  expect(container.querySelector("#mistl-origin")?.textContent).toContain(`mistl config set ai.api_allowed_origins '["https://tik-choco.github.io","https://app.tik-choco.com","${origin}"]'`);
+  expect(container.querySelector("#mistl-origin")?.textContent).not.toContain(`chrome-extension://${chrome.runtime.id}`);
+});
+
+it("links a saved origin refusal status to the permission guidance", async () => {
+  await mount(httpConfig(), { status: { providers: [], lastFailureAt: 1, error: "safe origin guidance", errorCode: "MISTL_ORIGIN_NOT_ALLOWED" } });
+  expect(container.querySelector('.ai-status a[href="#settings/ai/mistl-origin"]')).not.toBeNull();
+});
+
+it("opens the connection guidance when its help link is followed from another tab", async () => {
+  await mount(httpConfig(), { status: { providers: [], lastFailureAt: 1, error: "safe origin guidance", errorCode: "MISTL_ORIGIN_NOT_ALLOWED" } });
+  await click("タスク");
+  expect(container.querySelector("#mistl-origin")).toBeNull();
+  await act(async () => {
+    history.replaceState(null, "", "#settings/ai/mistl-origin");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  expect(container.querySelector("#mistl-origin")).not.toBeNull();
+  expect(document.activeElement?.id).toBe("mistl-origin");
+  await act(async () => { button("タスク").click(); });
+  expect(button("タスク").getAttribute("aria-selected")).toBe("true");
+  expect(container.querySelector("#mistl-origin")).toBeNull();
+  const link = container.querySelector<HTMLAnchorElement>('.ai-status a[href="#settings/ai/mistl-origin"]')!;
+  await act(async () => { link.click(); });
+  expect(document.activeElement?.id).toBe("mistl-origin");
+  history.replaceState(null, "", location.pathname);
 });

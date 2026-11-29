@@ -116,6 +116,19 @@ it("shows metered music models in the picker and confirmation", async () => {
   await answerDialog(false);
 });
 
+it.each(["作曲モデルを取得", "作曲する"])("links to the mistl origin help after %s is refused", async action => {
+  const extensionId = "cchepdchomekhaciimneaklbbkkjcghi";
+  Object.assign(chrome.runtime, { id: extensionId });
+  await mount();
+  await prompt("夜に聴く曲");
+  sendMessage.mockResolvedValueOnce({ ok: false, code: "MISTL_ORIGIN_NOT_ALLOWED", error: "untrusted upstream text" });
+  await click(action);
+  const status = container.querySelector('[role="status"]');
+  expect(status?.textContent).toContain(`mistl の ai.api_allowed_origins に chrome-extension://${extensionId} を追加してください`);
+  expect(status?.querySelector("a")?.getAttribute("href")).toBe("#settings/ai/mistl-origin");
+  expect(status?.textContent).not.toContain("untrusted upstream text");
+});
+
 it("preserves cached music kind and metered metadata before discovery", async () => {
   const value = data();
   value.settings.ai.providers[0].models = ["custom-synth", "music-looking-chat"];
