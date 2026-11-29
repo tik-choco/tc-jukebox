@@ -1,4 +1,4 @@
-import { ConsumerService, decode, encode } from "@tik-choco/mistai";
+import { ConsumerService, decode, encode, formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
 import type { ProtocolMessage } from "@tik-choco/mistai";
 import { DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED,
   EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED } from "@tik-choco/mistlib-web";
@@ -18,7 +18,11 @@ const PROVIDER_NOTIFY_DELAY_MS = 1_000;
 const MAX_PROVIDERS = 32;
 const MAX_TRACKED_ADVERTISEMENTS = 128;
 const encoder = new TextEncoder();
-const unavailable = () => new Error("AI の提供者に接続できませんでした");
+function unavailable(error?: unknown): Error {
+  // Remote text can contain request content or credentials. Only translate local codes.
+  const local = error instanceof MistaiError && error.code !== "REMOTE_ERROR" ? error : undefined;
+  return new Error(formatMistaiError(local, MESSAGES_JA, "AI の提供者に接続できませんでした"));
+}
 
 /** One consumer on the existing node. All messages remain scoped to its AI room. */
 export class AiNetwork {
@@ -83,12 +87,13 @@ export class AiNetwork {
     }
   }
 
-  async request(messages: AiMessage[], model?: string, signal?: AbortSignal): Promise<string> {
+  async request(messages: AiMessage[], model?: string, signal?: AbortSignal, reasoningEffort = "none"): Promise<string> {
     signal?.throwIfAborted();
     if (!this.joined || this.active || !Array.isArray(messages) || !messages.length || messages.length > 4
       || messages.some(message => !message || !["system", "user", "assistant"].includes(message.role)
         || typeof message.content !== "string" || message.content.length > 40_000)
-      || (model !== undefined && (typeof model !== "string" || model.length > 200))) throw unavailable();
+      || (model !== undefined && (typeof model !== "string" || model.length > 200))
+      || typeof reasoningEffort !== "string" || reasoningEffort.length > 32) throw unavailable();
     const providers = [...this.providers.values()];
     const matching = model ? providers.filter(item => item.models.includes(model)) : providers;
     const candidates = matching.length ? matching : providers.filter(item => !item.models.length);
@@ -102,7 +107,7 @@ export class AiNetwork {
     try {
       return await Promise.race([
         this.consumer.request(provider.peerId, messages, {
-          ...(model && provider.models.includes(model) ? { model } : {}), reasoningEffort: "none", timeoutMs: REQUEST_TIMEOUT_MS,
+          ...(model && provider.models.includes(model) ? { model } : {}), reasoningEffort, timeoutMs: REQUEST_TIMEOUT_MS,
         }),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
@@ -111,8 +116,8 @@ export class AiNetwork {
           }, REQUEST_TIMEOUT_MS);
         }),
       ]);
-    } catch {
-      throw unavailable();
+    } catch (error) {
+      throw unavailable(error);
     } finally {
       signal?.removeEventListener("abort", cancel);
       clearTimeout(timer);

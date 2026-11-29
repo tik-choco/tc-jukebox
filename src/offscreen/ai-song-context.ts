@@ -1,4 +1,5 @@
 import type { AiSongContextQuery, AiSongContextReply } from "../shared/ai-song-messages";
+import type { AiTaskId } from "../shared/ai-config";
 
 async function readContext(request: AiSongContextQuery) {
   const result: AiSongContextReply | undefined = await chrome.runtime.sendMessage({
@@ -8,8 +9,8 @@ async function readContext(request: AiSongContextQuery) {
   throw new Error("AI 曲の設定を取得できませんでした。");
 }
 
-export async function readAiSongAiContext() {
-  const { ai } = await readContext({ scope: "ai" });
+export async function readAiSongAiContext(task: AiTaskId = "composition") {
+  const { ai } = await readContext({ scope: "ai", task });
   if (!ai) throw new Error("AI 曲の設定を取得できませんでした。");
   return ai;
 }

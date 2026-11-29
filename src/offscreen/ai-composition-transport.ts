@@ -1,5 +1,6 @@
 import { diagnosticFetch } from "../shared/diagnostic-fetch";
-import { OaiTunnelClient } from "@tik-choco/mistai";
+import { formatMistaiError, MESSAGES_JA, OaiTunnelClient } from "@tik-choco/mistai";
+import { networkDiagnostics } from "../shared/network-diagnostics";
 import { createSharedMistaiNode } from "@tik-choco/mistseed";
 import { normalizeAiBaseUrl } from "../shared/ai-config";
 import type { AiSettings } from "../shared/ai-config";
@@ -38,6 +39,7 @@ async function readCompositionJson(settings: AiSettings, path: "/models" | "/cha
   const method = path === "/models" ? "GET" : "POST";
   const json = body === undefined ? undefined : JSON.stringify(body);
   if (settings.mode === "room") {
+    networkDiagnostics.record("p2p", "info", () => ({ event: "request", room: "AI" }));
     const response = await roomRequest(settings.roomId, { path, method, contentType: "application/json", body: json }, signal);
     signal.throwIfAborted();
     if (response.status < 200 || response.status >= 300 || response.body.length > MAX_JSON_BYTES) throw new Error();
@@ -79,6 +81,6 @@ export async function compositionJson(settings: AiSettings, path: "/models" | "/
   try { return await readCompositionJson(settings, path, body, signal, fetchImpl, roomRequest); }
   catch (error) {
     if (error instanceof AiSongResponseError) throw error;
-    throw new Error("AI の作曲応答を取得できませんでした。");
+    throw new Error(formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"));
   }
 }

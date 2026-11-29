@@ -1,4 +1,5 @@
 import type { AiSettings } from "../shared/ai-config";
+import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
 import { aiHttpsPermission } from "../shared/ai-config";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import type { AiConsent } from "../shared/ai-consent";
@@ -6,7 +7,7 @@ import { AiSongResponseError, musicModels, parseAiSongResponse } from "../shared
 import { COMPOSITION_TIMEOUT_MS, compositionJson, compositionRoomTransport } from "./ai-composition-transport";
 import type { CompositionRoomRequest } from "./ai-composition-transport";
 
-interface CompositionData { consent?: unknown; aiConsent?: AiConsent; settings: { ai: AiSettings } }
+interface CompositionData { consent?: unknown; aiConsent?: AiConsent; settings: { ai: AiSettings }; aiRevision?: string }
 interface CompositionDeps {
   getData(): CompositionData | Promise<CompositionData>;
   fetchImpl?: typeof fetch;
@@ -32,7 +33,7 @@ export function createAiComposition(deps: CompositionDeps) {
 
   async function approved(): Promise<CompositionData> {
     const data = await deps.getData();
-    if (!hasAiConsent(data)) throw new Error("AI 設定と接続先への送信同意を確認してください。");
+    if (!hasAiConsent(data, "composition")) throw new Error("AI 設定と接続先への送信同意を確認してください。");
     const settings = data.settings.ai;
     if (settings.mode === "http") {
       const permission = aiHttpsPermission(settings.baseUrl);
@@ -40,7 +41,8 @@ export function createAiComposition(deps: CompositionDeps) {
       if (permission && !await allowed(permission)) throw new Error("AI 接続先への権限を設定してください。");
     }
     const latest = await deps.getData();
-    if (!hasAiConsent(latest) || aiTarget(latest.settings.ai) !== aiTarget(settings)) throw cancelled();
+    if (!hasAiConsent(latest, "composition") || aiTarget(latest.settings.ai) !== aiTarget(settings)
+      || latest.aiRevision !== data.aiRevision) throw cancelled();
     return latest;
   }
 
@@ -66,19 +68,21 @@ export function createAiComposition(deps: CompositionDeps) {
           await deps.ensureRoomNode(controller.signal);
           controller.signal.throwIfAborted();
           const ready = await deps.getData();
-          if (!hasAiConsent(ready) || aiTarget(ready.settings.ai) !== target) throw cancelled();
+          if (!hasAiConsent(ready, "composition") || aiTarget(ready.settings.ai) !== target || ready.aiRevision !== data.aiRevision) throw cancelled();
         }
         const result = await task(data.settings.ai, controller.signal);
         const latest = await deps.getData();
         controller.signal.throwIfAborted();
-        if (!hasAiConsent(latest) || aiTarget(latest.settings.ai) !== target) throw cancelled();
+        if (!hasAiConsent(latest, "composition") || aiTarget(latest.settings.ai) !== target || latest.aiRevision !== data.aiRevision) throw cancelled();
         return result;
       })()]);
     } catch (error) {
       if (error instanceof AiSongResponseError) throw error;
       if (controller.signal.aborted) throw timedOut ? new Error("作曲が 5 分でタイムアウトしました。") : cancelled();
-      if (error instanceof Error && /^(AI 設定|AI 接続先|作曲|音声|対応していない)/.test(error.message)) throw error;
-      throw new Error("AI で作曲できませんでした。接続先・モデル・応答形式を確認してください。");
+      if (error instanceof Error && /^(AI 設定|AI 接続先|作曲|音声|対応していない)/.test(error.message)) {
+        throw new Error(formatMistaiError(error, MESSAGES_JA));
+      }
+      throw new Error(formatMistaiError(undefined, MESSAGES_JA, "AI で作曲できませんでした。接続先・モデル・応答形式を確認してください。"));
     } finally {
       clearTimeout(timer);
       callerSignal?.removeEventListener("abort", abort);
