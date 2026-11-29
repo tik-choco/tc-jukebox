@@ -1,5 +1,6 @@
 import { ConsumerService, decode, encode, helloServices, MistaiError, selectProvider } from "@tik-choco/mistai";
 import type { MistaiErrorCode, ProtocolMessage } from "@tik-choco/mistai";
+import { checkDidHello, DID_HELLO_TYPE } from "@tik-choco/mistai/identity";
 import { DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED,
   EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
@@ -20,6 +21,11 @@ const PROVIDER_HELLO_INTERVAL_MS = 5_000;
 const PROVIDER_NOTIFY_DELAY_MS = 1_000;
 const MAX_PROVIDERS = 32;
 const MAX_TRACKED_ADVERTISEMENTS = 128;
+// mistai 0.11 ProtocolMessage has no exported runtime message-type registry.
+const OTHER_LAYER_TYPES = new Set<string>([
+  "consumer_hello", "llm_request", "raft_message", "tts_request", "tts_response", "stt_request", "stt_response",
+  "voice_error", "oai_request", "oai_response", "oai_error",
+] satisfies ProtocolMessage["type"][]);
 const encoder = new TextEncoder();
 function unavailable(code: MistaiErrorCode = "PROVIDER_NOT_FOUND"): MistaiError {
   return new MistaiError(code, "");
@@ -244,7 +250,29 @@ export class AiNetwork {
     const bytes = typeof payload === "string" ? encoder.encode(payload).byteLength : payload.byteLength;
     if (bytes > MAX_WIRE_BYTES) { recordWire("AI", from, "receive", payload, "length"); return; }
     const message = decode(payload);
-    recordWire("AI", from, "receive", payload, message ? undefined : "format", message?.type);
+    let diagnosticType: string | undefined = message?.type;
+    if (!message && networkDiagnostics.enabled) {
+      try {
+        const envelope = JSON.parse(typeof payload === "string" ? payload : new TextDecoder().decode(payload));
+        if (envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
+          diagnosticType = typeof envelope.type === "string" ? envelope.type : undefined;
+          if (envelope.t === DID_HELLO_TYPE) {
+            // Public receive-side validation includes wire size, required fields,
+            // transport room/node binding, timestamp, DID and signature checks.
+            const diagnosticGeneration = networkDiagnostics.generation;
+            void checkDidHello(payload, { room: this.room, fromNode: from, now: Date.now() }).then(result => {
+              if (diagnosticGeneration !== networkDiagnostics.generation) return;
+              recordWire("AI", from, "receive", payload, result.ok ? undefined : "format", DID_HELLO_TYPE,
+                { ignored: result.ok });
+            });
+            return;
+          }
+        }
+      } catch { /* The wire recorder retains the format rejection. */ }
+    }
+    const ignored = message !== null && OTHER_LAYER_TYPES.has(message.type);
+    recordWire("AI", from, "receive", payload, message ? undefined : "format", diagnosticType,
+      { ignored, code: message?.type === "llm_error" ? message.code : undefined });
     if (!message) return;
     if (message.type === "provider_hello") {
       const now = Date.now();

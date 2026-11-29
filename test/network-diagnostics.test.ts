@@ -75,6 +75,49 @@ it("keeps approved metadata and removes tokens, keys, track data, raw IDs, URLs 
   expect(sanitizeDiagnosticHost("api.spotify.com")).toBe("api.spotify.com");
 });
 
+it("retains only approved values in AI diagnostic fields", () => {
+  const diagnostics = createNetworkDiagnostics();
+  diagnostics.setEnabled(true);
+  diagnostics.record("wire", "warn", () => ({ room: "AI", direction: "in", messageType: "llm_error",
+    event: "receive", code: "UNSUPPORTED_SERVICE", message: "private error text" }));
+  diagnostics.record("wire", "warn", () => ({ room: "AI", direction: "in", messageType: "llm_error",
+    event: "receive", code: "tools_unsupported" }));
+  diagnostics.record("wire", "warn", () => ({ room: "AI", direction: "in", messageType: "lib-req",
+    event: "rejected", code: "private_code" }));
+  diagnostics.record("ai", "info", () => ({ event: "composition-progress", stage: "polling", progress: 0.25,
+    bytes: 128, peerId: "private-provider-id", jobId: "private-job-id", model: "private-model", prompt: "private prompt" }));
+  diagnostics.record("ai", "warn", () => ({ event: "composition-error", code: "private error text", statusCode: 500.5 }));
+  expect(diagnostics.snapshot().map(entry => entry.details)).toEqual([
+    { room: "AI", direction: "in", messageType: "llm_error", event: "receive", code: "UNSUPPORTED_SERVICE" },
+    { room: "AI", direction: "in", messageType: "llm_error", event: "receive", code: "tools_unsupported" },
+    { room: "AI", direction: "in", messageType: "unknown", event: "rejected" },
+    { event: "composition-progress", stage: "polling", progress: 0.25, bytes: 128, peer: expect.stringMatching(/^[0-9a-f]{8}$/) },
+    { event: "composition-error", code: "other", errorKind: "other" },
+  ]);
+});
+
+it("replaces arbitrary AI type, code and error kind values and drops raw error details", () => {
+  const diagnostics = createNetworkDiagnostics();
+  diagnostics.setEnabled(true);
+  diagnostics.record("wire", "warn", () => ({ room: "AI", direction: "in", event: "rejected", messageType: "private_type" }));
+  diagnostics.record("wire", "warn", () => ({ room: "AI", direction: "in", event: "receive",
+    messageType: "llm_error", code: "private_code" }));
+  diagnostics.record("ai", "warn", () => ({
+    event: "composition-error", code: "model_not_found", statusCode: 502, errorKind: "composition-request",
+    errorType: "private_name", error: new TypeError("private_error"), message: "private_message",
+    stack: "private_stack", body: "private_body",
+  }));
+  diagnostics.record("ai", "warn", () => ({ event: "composition-error", errorKind: "private_kind" }));
+  const entries = diagnostics.snapshot();
+  expect(entries.map(({ details }) => details)).toEqual([
+    { room: "AI", direction: "in", event: "rejected", messageType: "unknown" },
+    { room: "AI", direction: "in", event: "receive", messageType: "llm_error", code: "other" },
+    { event: "composition-error", code: "model_not_found", statusCode: 502, errorKind: "composition-request" },
+    { event: "composition-error", errorKind: "other" },
+  ]);
+  expect(JSON.stringify(entries)).not.toContain("private_");
+});
+
 it("requires device opt-in and developer mode, follows local changes, and excludes the opt-in from vault settings", async () => {
   type Listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
   let listener!: Listener;

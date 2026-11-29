@@ -1,5 +1,6 @@
 import { acquireExtraRoom } from "@tik-choco/mistseed";
 import { ConsumerService } from "@tik-choco/mistai";
+import { createDidHello, createDidIdentity, DID_HELLO_TYPE, nodeIdForDid } from "@tik-choco/mistai/identity";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../src/core/constants";
@@ -110,6 +111,120 @@ describe("AI Network consumer", () => {
       expect.objectContaining({ direction: "receive", reason: "length", bytes: 65_537 }),
     ]));
     expect(JSON.stringify(details)).not.toContain(messages[0].content);
+    ai.disconnect();
+  });
+
+  it.each([
+    ["model_not_found", "model_not_found"], ["unsupported_service", "unsupported_service"],
+    ["request_rejected", "request_rejected"], ["UPSTREAM_HTTP_ERROR", "UPSTREAM_HTTP_ERROR"],
+    ["private_error_text", "other"], ["private error text", "other"], ["x".repeat(49), "other"],
+  ])("llm_error の既知のコードだけを診断に記録する (%s)", async (code, expected) => {
+      networkDiagnostics.setEnabled(true);
+      const { node, rooms } = fakeNode();
+      const ai = new AiNetwork(node, vi.fn(), rooms);
+      await ai.setRoom(room);
+      ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
+      const response = ai.request(messages);
+      const rejection = expect(response).rejects.toMatchObject({ name: "MistaiError", message: "" });
+      const request = parseSent(node.sendMessage.mock.calls.at(-1)![1]);
+      ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_error", id: request.id, code,
+        message: "private-key private-prompt private-song" }), room);
+      await rejection;
+      const entry = networkDiagnostics.snapshot().find(entry => entry.details.messageType === "llm_error")!;
+      expect(entry.details.code).toBe(expected);
+      expect(entry.details.peer).toMatch(/^[0-9a-f]{8}$/);
+      const serialized = JSON.stringify(networkDiagnostics.snapshot());
+      for (const secret of ["private-key", "private-prompt", "private-song", "private_error_text", "private error text", "dummy-peer", request.id]) {
+        expect(serialized).not.toContain(secret);
+      }
+      ai.disconnect();
+    });
+
+  it("decode 失敗時も既知の type を記録し、未知の type は unknown にする", async () => {
+    networkDiagnostics.setEnabled(true);
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    for (const type of ["future_message", "llm_error", "private type text", "Uppercase", "mistl-did-hello-v1", "x".repeat(49), 42]) {
+      ai.event(EVENT_RAW, "dummy-peer", wire({ type }), room);
+    }
+    ai.event(EVENT_RAW, "dummy-peer", wire({ t: "private_unknown_t" }), room);
+    const entries = networkDiagnostics.snapshot().filter(entry => entry.details.direction === "receive");
+    expect(entries.map(entry => entry.details.messageType)).toEqual([
+      "unknown", "llm_error", "unknown", "unknown", DID_HELLO_TYPE, "unknown", "unknown", "unknown",
+    ]);
+    expect(entries.every(entry => entry.level === "warn" && entry.details.event === "rejected" && entry.details.reason === "format")).toBe(true);
+    expect(JSON.stringify(entries)).not.toContain("private type text");
+    expect(JSON.stringify(entries)).not.toContain("private_unknown_t");
+    expect(JSON.stringify(entries)).not.toContain("future_message");
+    ai.disconnect();
+  });
+
+  it("別の mistai 層の既知メッセージを info ignored にし、不正な OAI は拒否する", async () => {
+    networkDiagnostics.setEnabled(true);
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    for (const payload of [
+      wire({ type: "oai_response", id: "private-job", seq: 0, last: true, data: "", status: 200 }),
+      wire({ type: "voice_error", id: "private-job", message: "private-message" }),
+    ]) ai.event(EVENT_RAW, "dummy-peer", payload, room);
+    ai.event(EVENT_RAW, "dummy-peer", wire({ type: "oai_response" }), room);
+    const entries = networkDiagnostics.snapshot().filter(entry => entry.details.direction === "receive");
+    expect(entries.slice(0, 2).map(entry => [entry.level, entry.details.event, entry.details.messageType, entry.details.reason])).toEqual([
+      ["info", "ignored", "oai_response", undefined],
+      ["info", "ignored", "voice_error", undefined],
+    ]);
+    expect(entries[2]).toMatchObject({ level: "warn", details: { event: "rejected", reason: "format", messageType: "oai_response" } });
+    expect(JSON.stringify(entries)).not.toContain("private-");
+    ai.disconnect();
+  });
+
+  it("公開検証を通った DID hello だけを ignored にし、不正な構造と署名を拒否する", async () => {
+    networkDiagnostics.setEnabled(true);
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    const identity = await createDidIdentity();
+    const peer = await nodeIdForDid(identity.did);
+    const hello = await createDidHello({ identity, room, node: peer, re: false });
+    const payloads = [
+      hello,
+      { t: DID_HELLO_TYPE, fromId: "private-did", room: "private-room", signature: "private-signature" },
+      { ...hello, nonce: "" },
+      { ...hello, ts: "private-timestamp" },
+      { ...hello, node: "private-other-node" },
+      { ...hello, signature: "A".repeat(86) },
+    ];
+    for (const payload of payloads) ai.event(EVENT_RAW, peer, JSON.stringify(payload), room);
+    await vi.waitFor(() => {
+      expect(networkDiagnostics.snapshot().filter(entry => entry.details.messageType === DID_HELLO_TYPE)).toHaveLength(payloads.length);
+    });
+    const entries = networkDiagnostics.snapshot().filter(entry => entry.details.messageType === DID_HELLO_TYPE);
+    expect(entries.filter(entry => entry.level === "info" && entry.details.event === "ignored")).toHaveLength(1);
+    const rejected = entries.filter(entry => entry.level === "warn" && entry.details.event === "rejected");
+    expect(rejected).toHaveLength(payloads.length - 1);
+    expect(rejected.every(entry => entry.details.reason === "format")).toBe(true);
+    const serialized = JSON.stringify(entries);
+    for (const secret of ["private-", identity.did, identity.privateKeyPkcs8, peer, hello.nonce, hello.signature]) {
+      expect(serialized).not.toContain(secret);
+    }
+    ai.disconnect();
+  });
+
+  it.each(["clear", "restart"])("DID hello 検証待ちの診断を %s 後に記録しない", async action => {
+    networkDiagnostics.setEnabled(true);
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    ai.event(EVENT_RAW, "dummy-peer", JSON.stringify({ t: DID_HELLO_TYPE }), room);
+    if (action === "clear") networkDiagnostics.clear();
+    else {
+      networkDiagnostics.setEnabled(false);
+      networkDiagnostics.setEnabled(true);
+    }
+    await Promise.resolve();
+    expect(networkDiagnostics.snapshot()).toEqual([]);
     ai.disconnect();
   });
 

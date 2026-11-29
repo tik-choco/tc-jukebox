@@ -5,7 +5,7 @@ import {
 } from "@tik-choco/mistai/llm-config";
 import type { SharedLlmConfigV1 } from "@tik-choco/mistai/llm-config";
 import type { LlmLocalSettings, LlmSettingsTask, ReasoningEffort } from "@tik-choco/mistai/preact";
-import type { MISTL_ORIGIN_NOT_ALLOWED } from "./ai-errors";
+import type { AiErrorCode } from "./ai-errors";
 
 /** mistl (tik-choco の AI Network クライアント) が既定で待ち受ける OpenAI 互換 API。検出は設定画面を開いたときだけ行う。 */
 export const MISTL_BASE_URL = "http://127.0.0.1:6478/v1";
@@ -211,7 +211,7 @@ export interface AiStatus {
   lastSuccessAt?: number;
   lastFailureAt?: number;
   error?: string;
-  errorCode?: typeof MISTL_ORIGIN_NOT_ALLOWED;
+  errorCode?: AiErrorCode;
 }
 
 export interface AiNameProposal {

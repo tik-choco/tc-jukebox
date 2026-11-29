@@ -70,7 +70,7 @@ function NetworkDiagnosticsControls() {
     {snapshot.enabled && <>
       <div class="network-diagnostics-filters">
         <label>種類<select value={kind} onChange={event => setKind(event.currentTarget.value)}>
-          <option value="">すべて</option><option value="p2p">P2P</option><option value="wire">ワイヤ</option><option value="status">接続状態</option><option value="http">HTTP</option>
+          <option value="">すべて</option><option value="p2p">P2P</option><option value="wire">ワイヤ</option><option value="status">接続状態</option><option value="http">HTTP</option><option value="ai">AI</option>
         </select></label>
         <label>重要度<select value={level} onChange={event => setLevel(event.currentTarget.value)}>
           <option value="">すべて</option><option value="info">情報</option><option value="warn">警告</option><option value="error">エラー</option>

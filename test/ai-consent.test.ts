@@ -95,7 +95,7 @@ it("cancels a room request without waiting for the provider and drops the queued
   expect(sendMessage).toHaveBeenCalledTimes(2);
 });
 
-it("uses a serialized room error code while discarding provider text and details", async () => {
+it("stores the room error code and its Japanese translation while discarding provider text and details", async () => {
   const ai = { ...settings.ai, mode: "room" as const, roomId: "dummy-room" };
   const { data, queue, sendMessage } = fixture({
     settings: { ...settings, ai }, aiConsent: { at: 1, target: aiTarget(ai) }, nodeId: "dummy-node",
@@ -107,6 +107,7 @@ it("uses a serialized room error code while discarding provider text and details
   sendMessage.mockResolvedValue({ ...serialized, error: "private provider detail" });
   expect(await queue.requestMix(messages, content => content, () => true)).toBeUndefined();
   expect(data.aiStatus?.error).toBe(MESSAGES_JA.errors.REMOTE_ERROR);
+  expect(data.aiStatus?.errorCode).toBe("REMOTE_ERROR");
 });
 
 it("requires approval again when the URL, room, or model changes", () => {

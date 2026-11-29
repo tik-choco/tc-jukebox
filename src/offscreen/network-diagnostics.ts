@@ -17,15 +17,16 @@ const events: Record<number, string> = {
 };
 
 /** Only envelope metadata reaches the shared sanitizer. Bodies never enter a log entry. */
-export function recordWire(room: string, peerId: string, direction: "send" | "receive", payload: unknown, reason?: string, decodedType?: string): void {
-  networkDiagnostics.record("wire", reason ? "warn" : "info", () => {
+export function recordWire(room: string, peerId: string, direction: "send" | "receive", payload: unknown, reason?: string, decodedType?: string,
+  metadata?: { ignored?: boolean; code?: unknown }): void {
+  networkDiagnostics.record("wire", reason && !metadata?.ignored ? "warn" : "info", () => {
     let bytes = 0;
     let envelope: unknown = payload;
     if (typeof payload === "string") bytes = (encoder ??= new TextEncoder()).encode(payload).byteLength;
     else if (payload instanceof Uint8Array || payload instanceof ArrayBuffer) bytes = payload.byteLength;
     let rejection = reason;
     if (bytes > 65_536 && rejection) rejection = "length";
-    if (decodedType === undefined && bytes <= 65_536) {
+    if ((decodedType === undefined || reason === "format") && bytes <= 65_536) {
       try {
         if (typeof payload === "string") envelope = JSON.parse(payload);
         else if (payload instanceof Uint8Array || payload instanceof ArrayBuffer) envelope = JSON.parse(new TextDecoder().decode(payload));
@@ -33,10 +34,11 @@ export function recordWire(room: string, peerId: string, direction: "send" | "re
     }
     const value = envelope && typeof envelope === "object" ? envelope as Record<string, unknown> : undefined;
     const type = decodedType ?? value?.t ?? value?.type;
-    const messageType = sanitizeDiagnosticMessageType(type);
+    const messageType = sanitizeDiagnosticMessageType(type, room === "AI");
     const expectedVersion = ["hello", "list-req", "list"].includes(messageType) ? PROTOCOL_VERSION : 1;
     if (rejection === "format" && value && "v" in value && value.v !== expectedVersion) rejection = "version";
-    return { event: rejection ? "rejected" : direction, room, peerId, direction, bytes, messageType, ...(rejection ? { reason: rejection } : {}) };
+    return { event: metadata?.ignored ? "ignored" : rejection ? "rejected" : direction, room, peerId, direction, bytes, messageType,
+      ...(rejection && !metadata?.ignored ? { reason: rejection } : {}), ...(metadata?.code !== undefined ? { code: metadata.code } : {}) };
   });
 }
 

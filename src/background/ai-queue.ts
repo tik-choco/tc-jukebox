@@ -3,7 +3,7 @@ import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { aiHttpsPermission, resolveAiTarget } from "../shared/ai-config";
 import type { AiCachedTags, AiEnrichment, AiMessage, AiNameProposal, AiTarget, AiTaskId } from "../shared/ai-config";
 import { formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
-import { aiErrorFromCode, formatAiError, MistlOriginNotAllowedError, redactMistaiError } from "../shared/ai-errors";
+import { aiErrorFromCode, formatAiError, redactMistaiError } from "../shared/ai-errors";
 import { requestAiHttp } from "../shared/ai-http";
 import {
   aiBatches, aiCacheKey, buildTaggingMessages, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
@@ -22,7 +22,7 @@ const nameLookupError = "iTunes で曲名を確認できませんでした。";
 function aiFailureStatus(error: unknown, fallback: string) {
   const safe = error instanceof InvalidAiResponseError ? error : redactMistaiError(error);
   return { lastFailureAt: Date.now(), error: safe instanceof InvalidAiResponseError ? formatMistaiError(safe, MESSAGES_JA, fallback) : formatAiError(safe, fallback),
-    errorCode: safe instanceof MistlOriginNotAllowedError ? safe.code : undefined };
+    errorCode: safe instanceof InvalidAiResponseError ? undefined : safe?.code };
 }
 
 interface QueueDeps {
@@ -223,7 +223,7 @@ export function createAiQueue(deps: QueueDeps) {
         }
         await deps.apply(current, { nameCheckedAt: now, name });
         if (status?.error === nameLookupError && !data().library.some((item) => item.aiNameLookup?.failures)) {
-          await deps.save({ aiStatus: { ...status, error: undefined } });
+          await deps.save({ aiStatus: { ...status, error: undefined, errorCode: undefined } });
         }
       });
     }
