@@ -1,11 +1,31 @@
 .visualizer {
-  --visualizer-background: #120624;
-  --visualizer-text: #f8f0ff;
-  --visualizer-muted: #e8d9f5;
-  --visualizer-pink: #ff33cc;
-  --visualizer-cyan: #00f5ff;
-  --visualizer-outline: #9178aa;
-  color-scheme: dark;
+  --visualizer-background: var(--color-surface-container-lowest);
+  --visualizer-text: var(--color-on-surface);
+  --visualizer-muted: var(--color-on-surface-variant);
+  --visualizer-pink: var(--color-primary);
+  --visualizer-cyan: var(--color-focus);
+  --visualizer-outline: var(--color-outline);
+  --visualizer-primary: var(--color-primary);
+  --visualizer-stage: var(--color-surface-container);
+  --visualizer-highlight: var(--glass-highlight);
+  --visualizer-console-surface: var(--color-surface-container);
+  --visualizer-console-high: var(--color-surface-container-highest);
+  --visualizer-console-secondary: var(--color-primary-container);
+  --visualizer-state: var(--color-on-primary);
+  --visualizer-canvas: var(--color-surface-container-lowest);
+  --visualizer-spectrum-a: var(--color-primary);
+  --visualizer-spectrum-b: var(--color-primary);
+  --visualizer-spectrum-c: var(--color-primary);
+  --visualizer-ball-a: var(--color-primary);
+  --visualizer-ball-b: var(--color-primary);
+  --visualizer-ball-c: var(--color-primary);
+  --visualizer-bars-a: var(--color-primary);
+  --visualizer-bars-b: var(--color-primary);
+  --visualizer-bars-c: var(--color-primary);
+  --visualizer-particles-a: var(--color-primary);
+  --visualizer-particles-b: var(--color-primary);
+  --visualizer-shader-background: var(--color-surface-container-lowest);
+  --visualizer-shader-glow: 0 0 0;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--visualizer-outline);
@@ -17,24 +37,24 @@
   position: relative;
   min-height: 13rem;
   aspect-ratio: 4 / 3;
-  background: radial-gradient(ellipse at 50% 45%, #2c1641, var(--visualizer-background) 72%);
+  background: radial-gradient(ellipse at 50% 45%, var(--visualizer-stage), var(--visualizer-background) 72%);
 }
 .visualizer canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .visualizer-console {
   --glass-on-surface: var(--visualizer-text);
   --glass-on-surface-variant: var(--visualizer-muted);
   --glass-outline: var(--visualizer-outline);
-  --glass-highlight: rgb(0 245 255 / 12%);
-  --glass-surface: #251440;
+  --glass-highlight: var(--visualizer-highlight);
+  --glass-surface: var(--visualizer-console-surface);
   --color-primary: var(--visualizer-pink);
-  --color-primary-state: #120624;
+  --color-primary-state: var(--visualizer-state);
   --color-on-surface: var(--visualizer-text);
   --color-outline: var(--visualizer-outline);
   --color-outline-variant: var(--visualizer-outline);
   --color-focus: var(--visualizer-cyan);
-  --color-surface: #251440;
-  --color-surface-container-high: #311d4e;
-  --color-secondary-container: #322057;
+  --color-surface: var(--visualizer-console-surface);
+  --color-surface-container-high: var(--visualizer-console-high);
+  --color-secondary-container: var(--visualizer-console-secondary);
   --color-on-secondary-container: var(--visualizer-text);
   padding: .75rem;
   border-radius: 0;
@@ -53,3 +73,33 @@
 .visualizer:fullscreen { display: grid; grid-template-rows: minmax(0, 1fr) auto; border: 0; border-radius: 0; }
 .visualizer:fullscreen .visualizer-stage { min-height: 0; aspect-ratio: auto; }
 .visualizer:fullscreen .visualizer-console { overflow: auto; max-height: 50dvh; }
+
+:root[data-theme="neon"] .visualizer {
+  color-scheme: dark;
+  --visualizer-background: #120624;
+  --visualizer-text: #f8f0ff;
+  --visualizer-muted: #e8d9f5;
+  --visualizer-pink: #ff33cc;
+  --visualizer-cyan: #00f5ff;
+  --visualizer-outline: #9178aa;
+  --visualizer-stage: #2c1641;
+  --visualizer-highlight: rgb(0 245 255 / 12%);
+  --visualizer-console-surface: #251440;
+  --visualizer-console-high: #311d4e;
+  --visualizer-console-secondary: #322057;
+  --visualizer-state: #120624;
+  --visualizer-canvas: #0d061f;
+  --visualizer-spectrum-a: #f32485;
+  --visualizer-spectrum-b: #16d5e8;
+  --visualizer-spectrum-c: #ff824a;
+  --visualizer-ball-a: .88 .08 .43;
+  --visualizer-ball-b: .04 .72 .85;
+  --visualizer-ball-c: 1 .28 .07;
+  --visualizer-bars-a: .95 .08 .43;
+  --visualizer-bars-b: .05 .78 .9;
+  --visualizer-bars-c: 1 .38 .10;
+  --visualizer-particles-a: .95 .12 .48;
+  --visualizer-particles-b: .04 .7 .85;
+  --visualizer-shader-background: .026 .013 .065;
+  --visualizer-shader-glow: .018 .007 .027;
+}

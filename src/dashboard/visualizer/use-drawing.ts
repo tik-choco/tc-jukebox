@@ -72,12 +72,18 @@ export function useVisualizerDrawing(canvas: RefObject<HTMLCanvasElement>, signa
     };
     const resize = new ResizeObserver(schedule);
     resize.observe(element);
+    const theme = new MutationObserver(schedule);
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-appearance", "style"] });
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    scheme.addEventListener("change", schedule);
     element.addEventListener("webglcontextrestored", schedule);
     schedule();
     return () => {
       redraw.current = undefined;
       cancelAnimationFrame(raf);
       resize.disconnect();
+      theme.disconnect();
+      scheme.removeEventListener("change", schedule);
       element.removeEventListener("webglcontextrestored", schedule);
       renderer.dispose();
     };

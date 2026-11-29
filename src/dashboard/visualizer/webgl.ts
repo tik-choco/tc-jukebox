@@ -2,6 +2,7 @@ import { fullscreenVertex, program, target } from "./gl";
 import { particles } from "./particles";
 import { ballVertex, ballFragment, spectrumFragment, blurFragment, compositeFragment } from "./shaders";
 import type { RenderOptions } from "./types";
+import { readVisualizerPalette, type RGB } from "./palette";
 
 function sphere() {
   const vertices: number[] = [];
@@ -48,6 +49,8 @@ export function webglScene(gl: WebGL2RenderingContext) {
     const screen = (shader: WebGLProgram) => { gl.useProgram(shader); gl.bindVertexArray(screenArray); };
     return {
       render(frame: readonly number[], options: RenderOptions) {
+        const palette = options.palette ?? readVisualizerPalette(gl.canvas as HTMLCanvasElement);
+        const color = (shader: WebGLProgram, name: string, value: RGB) => gl.uniform3f(gl.getUniformLocation(shader, name), ...value);
         const w = gl.canvas.width, h = gl.canvas.height;
         const smallWidth = Math.max(1, Math.floor(w / 4)), smallHeight = Math.max(1, Math.floor(h / 4));
         if (width !== w || height !== h) {
@@ -64,15 +67,17 @@ export function webglScene(gl: WebGL2RenderingContext) {
         previousTime = time;
         if (options.mode === "ball") {
           gl.useProgram(ball); gl.bindVertexArray(meshArray);
+          color(ball, "colorA", palette.ball[0]); color(ball, "colorB", palette.ball[1]); color(ball, "colorC", palette.ball[2]);
           scalar(ball, "time", time); scalar(ball, "noiseTime", noiseTime); scalar(ball, "aspect", w / h); scalar(ball, "intensity", intensity);
           gl.uniform2f(gl.getUniformLocation(ball, "levels"), low, mid);
           scalar(ball, "rim", light.rim);
           gl.enable(gl.CULL_FACE); gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 3); gl.disable(gl.CULL_FACE);
         } else if (options.mode === "spray") {
           const level = (low + mid + frame[2] / 255) / 3;
-          spray!.draw(time, w / h, intensity, level, options.particleBurst, light);
+          spray!.draw(time, w / h, intensity, level, options.particleBurst, light, palette);
         } else {
           screen(spectrum);
+          color(spectrum, "colorA", palette.bars[0]); color(spectrum, "colorB", palette.bars[1]); color(spectrum, "colorC", palette.bars[2]);
           for (let i = 0; i < 32; i++) bands[i] = (frame[i + 4] || 0) / 255;
           for (let i = 0; i < 128; i++) wave[i] = ((frame[i + 36] ?? 128) - 128) / 127;
           gl.uniform1fv(gl.getUniformLocation(spectrum, "bands"), bands); gl.uniform1fv(gl.getUniformLocation(spectrum, "wave"), wave);
@@ -86,6 +91,7 @@ export function webglScene(gl: WebGL2RenderingContext) {
         gl.uniform2f(gl.getUniformLocation(blur, "direction"), 0, 1 / smallHeight); gl.drawArrays(gl.TRIANGLES, 0, 3);
         screen(composite); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
         texture(composite, "source", targets[0].texture, 0); texture(composite, "bloom", targets[2].texture, 1);
+        color(composite, "backgroundColor", palette.background); color(composite, "backgroundGlow", palette.backgroundGlow);
         scalar(composite, "time", time); scalar(composite, "glitch", options.glitch);
         scalar(composite, "glitchSeed", options.glitchSeed);
         scalar(composite, "exposure", light.exposure); scalar(composite, "bloomStrength", light.bloom);

@@ -1,5 +1,6 @@
 export type VisualizerMode = "ball" | "spray" | "spectrum";
 export interface RenderOptions {
+  palette?: import("./palette").VisualizerPalette;
   mode: VisualizerMode;
   time: number;
   intensity: number;

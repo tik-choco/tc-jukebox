@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createVisualizerRenderer } from "../src/dashboard/visualizer/renderer";
 import { webglScene } from "../src/dashboard/visualizer/webgl";
 import { drawSpectrum } from "../src/dashboard/visualizer/canvas";
+import { readVisualizerPalette } from "../src/dashboard/visualizer/palette";
 
 vi.mock("../src/dashboard/visualizer/webgl", () => ({ webglScene: vi.fn() }));
 vi.mock("../src/dashboard/visualizer/canvas", () => ({ drawSpectrum: vi.fn() }));
@@ -25,7 +26,7 @@ it("uses Canvas 2D spectrum when WebGL2 is unavailable and caps device pixel rat
   const renderer = createVisualizerRenderer(canvas);
   renderer.render(frame, options);
   expect(renderer.kind).toBe("canvas2d"); expect(canvas.width).toBe(1280);
-  expect(drawSpectrum).toHaveBeenCalledWith(context, frame, options);
+  expect(drawSpectrum).toHaveBeenCalledWith(context, frame, expect.objectContaining(options));
   renderer.dispose(); renderer.render(frame, options);
   expect(drawSpectrum).toHaveBeenCalledTimes(1);
 });
@@ -99,7 +100,8 @@ it("draws every GPU mode and frees all programs, shaders, buffers, arrays, targe
     },
   }) as unknown as WebGL2RenderingContext;
   const resources = actual.webglScene(gl);
-  for (const mode of ["ball", "spray", "spectrum"] as const) resources.render(frame, { ...options, mode });
+  const palette = readVisualizerPalette(canvas);
+  for (const mode of ["ball", "spray", "spectrum"] as const) resources.render(frame, { ...options, mode, palette });
   resources.dispose();
   for (const name of ["Program", "Shader", "Buffer", "VertexArray", "Texture", "Framebuffer", "TransformFeedback"]) {
     const created = methods.get(`create${name}`)?.mock.calls.length;
@@ -115,6 +117,22 @@ it("draws every GPU mode and frees all programs, shaders, buffers, arrays, targe
   expect(uniform).toHaveBeenCalledWith("exposure", options.light.exposure);
   expect(uniform).toHaveBeenCalledWith("bloomStrength", options.light.bloom);
   expect(uniform).toHaveBeenCalledWith("glitchSeed", options.glitchSeed);
+  expect(methods.get("uniform3f")).toHaveBeenCalledWith("colorA", ...palette.ball[0]);
+  expect(methods.get("uniform3f")).toHaveBeenCalledWith("backgroundColor", ...palette.background);
+});
+
+it("reads live theme tokens for Canvas and GPU colors and retains exact Neon shader channels", () => {
+  canvas.style.setProperty("--visualizer-primary", "#52687c");
+  canvas.style.setProperty("--visualizer-spectrum-a", "#52687c");
+  canvas.style.setProperty("--visualizer-canvas", "#f7f8f9");
+  canvas.style.setProperty("--visualizer-ball-a", ".88 .08 .43");
+  let palette = readVisualizerPalette(canvas);
+  expect(palette.ball[0]).toEqual([.88, .08, .43]);
+  expect(palette.ball[1]).toEqual([82 / 255, 104 / 255, 124 / 255]);
+  expect(palette.canvas).toBe("#f7f8f9");
+  canvas.style.setProperty("--visualizer-spectrum-a", "#c4d8eb");
+  palette = readVisualizerPalette(canvas);
+  expect(palette.spectrum[0]).toBe("#c4d8eb");
 });
 
 it("lowers internal resolution when rendering exceeds the frame budget", () => {
