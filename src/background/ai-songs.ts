@@ -1,5 +1,6 @@
 import type { Track } from "../core/types";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
+import { resolveAiTarget } from "../shared/ai-config";
 import type { AiSongDashboardRequest, AiSongInternalRequest, AiSongOffscreenRequest, AiSongReply } from "../shared/ai-song-messages";
 import { aiSongTrack, AI_SONG_ID, MAX_GLOBAL_AI_SONG_BYTES, emptyAiSongs, parseAiSong } from "../shared/ai-songs";
 import type { AiSong, AiSongs } from "../shared/ai-songs";
@@ -87,9 +88,14 @@ export function createAiSongManager(deps: Deps) {
     return song;
   }
 
-  function requireConnection(): string {
-    if (!hasAiConsent(getData())) throw new Error("AI 設定で現在の接続先への送信に同意してください。");
-    return aiTarget(getData().settings.ai);
+  function requireConnection(expected?: { consentTarget?: string; aiRevision?: string }): string {
+    const data = getData();
+    const resolved = resolveAiTarget(data.settings, "composition");
+    if (!resolved || !hasAiConsent(data, "composition")) throw new Error("AI 設定で現在の接続先への送信に同意してください。");
+    const target = aiTarget(resolved);
+    if (expected?.consentTarget !== undefined && expected.consentTarget !== target
+      || expected?.aiRevision !== undefined && expected.aiRevision !== data.settings.ai.updatedAt) throw cancelled();
+    return target;
   }
 
   const stopActive = () => {
@@ -111,17 +117,21 @@ export function createAiSongManager(deps: Deps) {
     const heartbeat = setInterval(() => { void chrome.storage.local.get("aiConsent").catch(() => {}); }, 20_000);
     try {
       const plan = await run(async () => {
-        const target = requireConnection();
+        const target = requireConnection(message);
+        const revision = getData().settings.ai.updatedAt;
         await deps.ensureOffscreen();
-        return { target, generation: deps.isCurrent() };
+        if (requireConnection({ consentTarget: target, aiRevision: revision }) !== target) throw cancelled();
+        return { target, revision, generation: deps.isCurrent() };
       });
-      if (request.cancelled) throw cancelled();
+      if (request.cancelled || requireConnection({ consentTarget: plan.target, aiRevision: plan.revision }) !== plan.target) throw cancelled();
       const reply = await send({ target: "offscreen", type: "ai-song-compose", requestId: request.id,
-        prompt: message.prompt.trim(), model: message.model.trim(), consentTarget: plan.target });
+        prompt: message.prompt.trim(), model: message.model.trim(), consentTarget: plan.target,
+        ...(plan.revision !== undefined ? { aiRevision: plan.revision } : {}) });
       if (request.cancelled) throw cancelled();
       if (reply?.ok === false) return reply;
       return run(async () => {
-        if (request.cancelled || deps.isCurrent() !== plan.generation || requireConnection() !== plan.target) throw cancelled();
+        if (request.cancelled || deps.isCurrent() !== plan.generation
+          || requireConnection({ consentTarget: plan.target, aiRevision: plan.revision }) !== plan.target) throw cancelled();
         const song = reply?.song && parseAiSong(reply.song, reply.song.id);
         if (!song || song.source) throw new Error("AI 曲を保存できませんでした。");
         return { ...success, song: await insert(song) };
@@ -138,8 +148,16 @@ export function createAiSongManager(deps: Deps) {
       if (message.type === "ai-song-cancel") { stopActive(); return success; }
       if (message.type === "ai-song-compose") return compose(message);
       if (message.type === "ai-song-models") {
-        await run(async () => { requireConnection(); await deps.ensureOffscreen(); });
-        return await send({ target: "offscreen", type: "ai-song-models" }) ?? { ok: false, error: "モデル一覧を取得できませんでした。" };
+        const plan = await run(async () => {
+          const target = requireConnection(message);
+          const revision = getData().settings.ai.updatedAt;
+          await deps.ensureOffscreen();
+          if (requireConnection({ consentTarget: target, aiRevision: revision }) !== target) throw cancelled();
+          return { target, revision };
+        });
+        requireConnection({ consentTarget: plan.target, aiRevision: plan.revision });
+        return await send({ target: "offscreen", type: "ai-song-models", consentTarget: plan.target,
+          aiRevision: plan.revision }) ?? { ok: false, error: "モデル一覧を取得できませんでした。" };
       }
       if (!("id" in message) || typeof message.id !== "string" || !AI_SONG_ID.test(message.id)) throw new Error("曲の指定が不正です。");
       const id = message.id;
@@ -173,7 +191,7 @@ export function createAiSongManager(deps: Deps) {
           else {
             if (message.visibility !== "friends" && message.visibility !== "private") throw new Error("公開範囲が不正です。");
             if (message.visibility === "friends") {
-              requireConnection();
+              if (!hasAiConsent(getData())) throw new Error("AI 設定で現在の接続先への送信に同意してください。");
               if (song.source) throw new Error("受け取った AI 曲は再共有できません。");
             }
             updated.visibility = message.visibility;

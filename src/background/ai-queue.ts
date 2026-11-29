@@ -1,11 +1,12 @@
 import type { LibraryEntry } from "../core/types";
-import { hasAiConsent } from "../shared/ai-consent";
-import { aiHttpsPermission } from "../shared/ai-config";
-import type { AiCachedTags, AiEnrichment, AiMessage, AiNameProposal, AiSettings } from "../shared/ai-config";
+import { aiTarget, hasAiConsent } from "../shared/ai-consent";
+import { aiHttpsPermission, resolveAiTarget } from "../shared/ai-config";
+import type { AiCachedTags, AiEnrichment, AiMessage, AiNameProposal, AiTarget, AiTaskId } from "../shared/ai-config";
+import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
 import { requestAiHttp } from "../shared/ai-http";
 import {
   aiBatches, aiCacheKey, buildTaggingMessages, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
-  resolveAiTags,
+  resolveAiTags, buildNameMessages, AI_BATCH_SIZE,
 } from "../shared/ai-tagging";
 import type { AiTagResult } from "../shared/ai-tagging";
 import type { AiRoomCancel, AiRoomReply, AiRoomRequest } from "../shared/messages";
@@ -41,7 +42,20 @@ export function createAiQueue(deps: QueueDeps) {
   let mixRequests = new AbortController();
   let pending = Promise.resolve();
   const data = deps.getData;
-  const taggingEnabled = () => hasAiConsent(data()) && data().settings.aiTaggingEnabled;
+  const taggingEnabled = () => data().settings.aiTaggingEnabled
+    && (hasAiConsent(data(), "tagging") || hasAiConsent(data(), "name"));
+
+  function currentTarget(target: AiTarget, task: AiTaskId): boolean {
+    const latest = resolveAiTarget(data().settings, task);
+    return !!latest && hasAiConsent(data(), task) && JSON.stringify(latest) === JSON.stringify(target);
+  }
+
+  function combinedNames(target: AiTarget): boolean {
+    const name = resolveAiTarget(data().settings, "name");
+    return !!name && hasAiConsent(data(), "name") && aiTarget(name) === aiTarget(target)
+      && name.apiKey === target.apiKey
+      && (name.reasoningEffort ?? "none") === (target.reasoningEffort ?? "none");
+  }
 
   function serialize<T>(task: () => Promise<T>): Promise<T> {
     const next = pending.then(task);
@@ -49,11 +63,12 @@ export function createAiQueue(deps: QueueDeps) {
     return next;
   }
 
-  async function request(settings: AiSettings, messages: AiMessage[], signal: AbortSignal, isCurrent: () => boolean) {
+  async function request(settings: AiTarget, task: AiTaskId, messages: AiMessage[], signal: AbortSignal, isCurrent: () => boolean) {
     const plan = await deps.run(async () => {
-      if (!isCurrent() || !hasAiConsent(data()) || settings.mode === "none") return;
+      if (!isCurrent() || !currentTarget(settings, task)) return;
       const { aiStatus, nodeId, aiRequestTimes } = data();
-      if (settings.mode === "room" && (!nodeId || aiStatus?.roomStatus !== "online" || !aiStatus.providers.length)) return;
+      const roomStatus = aiStatus?.rooms ? aiStatus.rooms[settings.roomId] : aiStatus;
+      if (settings.mode === "room" && (!nodeId || roomStatus?.roomStatus !== "online" || !roomStatus.providers.length)) return;
       const now = Date.now();
       const reserved = reserveAiRequest(aiRequestTimes ?? [], now);
       if (!reserved) {
@@ -65,7 +80,7 @@ export function createAiQueue(deps: QueueDeps) {
         providers: aiStatus?.providers ?? [], running: true, error: undefined } });
       return { nodeId };
     });
-    if (!plan || !isCurrent() || !hasAiConsent(data())) return;
+    if (!plan || !isCurrent() || !currentTarget(settings, task)) return;
     // Keep the worker alive during the existing HTTP and room request timeouts.
     const heartbeat = setInterval(() => {
       void chrome.storage.local.get("aiRequestTimes").catch(() => {});
@@ -73,13 +88,13 @@ export function createAiQueue(deps: QueueDeps) {
     try {
       if (settings.mode === "http") {
         await requireAiHost(settings.baseUrl);
-        if (isCurrent() && hasAiConsent(data())) return await requestAiHttp(settings, messages, fetch, signal);
+        if (isCurrent() && currentTarget(settings, task)) return await requestAiHttp(settings, messages, fetch, signal);
         return;
       }
-      if (!isCurrent() || !hasAiConsent(data())) return;
+      if (!isCurrent() || !currentTarget(settings, task)) return;
       const requestId = crypto.randomUUID();
       const message: AiRoomRequest = { target: "offscreen", type: "ai-request", nodeId: plan.nodeId!,
-        roomId: settings.roomId, model: settings.model || undefined, messages, requestId };
+        roomId: settings.roomId, model: settings.model || undefined, reasoningEffort: settings.reasoningEffort, task, messages, requestId };
       let settleAbort!: (value: undefined) => void;
       const aborted = new Promise<undefined>(resolve => { settleAbort = resolve; });
       const cancel = () => {
@@ -98,16 +113,16 @@ export function createAiQueue(deps: QueueDeps) {
   }
 
   async function requestMix<T>(messages: AiMessage[], parse: (content: string) => T | undefined, isValid: () => boolean) {
-    const settings = data().settings.ai;
-    if (settings.mode === "none" || !hasAiConsent(data())) return;
+    const settings = resolveAiTarget(data().settings, "mix");
+    if (!settings || !hasAiConsent(data(), "mix")) return;
     const signal = mixRequests.signal;
     const generation = deps.getGeneration();
     const settingsCurrent = () => !signal.aborted && generation === deps.getGeneration()
-      && hasAiConsent(data()) && data().settings.ai === settings;
+      && currentTarget(settings, "mix");
     const isCurrent = () => settingsCurrent() && isValid();
     return serialize(async () => {
       try {
-        const content = await request(settings, messages, signal, isCurrent);
+        const content = await request(settings, "mix", messages, signal, isCurrent);
         if (content === undefined || !isCurrent()) return;
         const result = parse(content);
         await deps.run(async () => {
@@ -120,7 +135,7 @@ export function createAiQueue(deps: QueueDeps) {
       } catch {
         await deps.run(async () => {
           if (isCurrent()) await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
-            lastFailureAt: Date.now(), error: "AI に接続できないか、応答を取得できませんでした。" } });
+            lastFailureAt: Date.now(), error: formatMistaiError(undefined, MESSAGES_JA, "AI に接続できないか、応答を取得できませんでした。") } });
         });
         return;
       } finally {
@@ -207,8 +222,59 @@ export function createAiQueue(deps: QueueDeps) {
     }
   }
 
-  async function processBatch(entries: LibraryEntry[], settings: AiSettings, signal: AbortSignal, isCurrent: () => boolean): Promise<boolean> {
+  async function processNameProposals(signal: AbortSignal, isCurrent: () => boolean): Promise<void> {
+    const settings = resolveAiTarget(data().settings, "name");
+    if (!settings || !hasAiConsent(data(), "name")) return;
+    const tagging = resolveAiTarget(data().settings, "tagging");
+    const combined = !!tagging && hasAiConsent(data(), "tagging") && combinedNames(tagging);
+    const pendingName = (entry: LibraryEntry) => !isAiSongTrack(entry.track) && entry.metaCheckedAt !== undefined
+      && deps.metadataAllowed(entry) && entry.aiTitleFallback && entry.aiNameCheckedAt === undefined && !entry.aiNameLookup
+      && !(combined && needsAiTagging(entry));
+    const entries = await deps.run(async () => isCurrent() ? data().library.filter(pendingName) : []);
+    for (let offset = 0; offset < entries.length && isCurrent(); offset += AI_BATCH_SIZE) {
+      const batch = entries.slice(offset, offset + AI_BATCH_SIZE);
+      const canSend = () => isCurrent() && currentTarget(settings, "name")
+        && batch.every(entry => { const current = deps.findCurrent(entry); return !!current && pendingName(current); });
+      await serialize(async () => {
+        try {
+          if (!canSend()) return;
+          const messages = buildNameMessages(batch);
+          let content = await request(settings, "name", messages, signal, canSend);
+          if (content === undefined || !canSend()) return;
+          let results: AiTagResult[];
+          try { results = parseTaggingResponse(content, batch.length); }
+          catch (error) {
+            if (!(error instanceof InvalidAiResponseError)) throw error;
+            content = await request(settings, "name", messages, signal, canSend);
+            if (content === undefined || !canSend()) return;
+            results = parseTaggingResponse(content, batch.length);
+          }
+          for (const result of results) await deps.run(async () => {
+            if (!isCurrent() || !currentTarget(settings, "name")) return;
+            const entry = batch[result.i];
+            const current = deps.findCurrent(entry);
+            if (!current || !pendingName(current) || current.track.title !== entry.track.title || current.track.artist !== entry.track.artist) return;
+            await deps.apply(current, { nameProposal: result.artist && result.title ? { artist: result.artist, title: result.title } : null });
+          });
+        } catch {
+          await deps.run(async () => {
+            if (isCurrent() && currentTarget(settings, "name")) await deps.save({ aiStatus: {
+              ...data().aiStatus, providers: data().aiStatus?.providers ?? [], lastFailureAt: Date.now(),
+              error: formatMistaiError(undefined, MESSAGES_JA, "AI の曲名候補を取得できませんでした。"),
+            } });
+          });
+        } finally {
+          await deps.run(async () => {
+            if (isCurrent() && data().aiStatus?.running) await deps.save({ aiStatus: { ...data().aiStatus!, running: false } });
+          });
+        }
+      });
+    }
+  }
+
+  async function processBatch(entries: LibraryEntry[], settings: AiTarget, signal: AbortSignal, isCurrent: () => boolean): Promise<boolean> {
     const generation = deps.getGeneration();
+    const includeNames = combinedNames(settings);
     const plan = await deps.run(async () => {
       if (!isCurrent()) return;
       const batch: LibraryEntry[] = [];
@@ -217,8 +283,9 @@ export function createAiQueue(deps: QueueDeps) {
         if (!current) continue;
         const key = aiCacheKey(current.track);
         const cached = key ? data().aiTagCache?.[key] : undefined;
-        if (cached && (!current.aiTitleFallback || cached.nameProposal !== undefined)) {
-          await deps.apply(current, { ...cached, tags: resolveAiTags(cached.tags) });
+        if (cached && (!includeNames || !current.aiTitleFallback || cached.nameProposal !== undefined)) {
+          await deps.apply(current, { checkedAt: cached.checkedAt, tags: resolveAiTags(cached.tags),
+            ...(includeNames && cached.nameProposal !== undefined ? { nameProposal: cached.nameProposal } : {}) });
         } else batch.push(current);
       }
       return batch;
@@ -226,19 +293,19 @@ export function createAiQueue(deps: QueueDeps) {
     if (!plan) return false;
     const batch = plan;
     if (!batch.length) return true;
-    const messages = buildTaggingMessages(batch);
+    const messages = buildTaggingMessages(batch, includeNames);
 
     try {
-      const canSend = () => isCurrent() && batch.every(entry => !!pendingEntry(entry));
-      const content = await request(settings, messages, signal, canSend);
-      if (content === undefined || !isCurrent()) return false;
+      const canSend = () => isCurrent() && (!includeNames || combinedNames(settings)) && batch.every(entry => !!pendingEntry(entry));
+      const content = await request(settings, "tagging", messages, signal, canSend);
+      if (content === undefined || !canSend()) return false;
       let results: AiTagResult[];
       try {
         results = parseTaggingResponse(content, batch.length);
       } catch (error) {
         if (!(error instanceof InvalidAiResponseError)) throw error;
-        const retry = await request(settings, messages, signal, canSend);
-        if (retry === undefined || !isCurrent()) return false;
+        const retry = await request(settings, "tagging", messages, signal, canSend);
+        if (retry === undefined || !canSend()) return false;
         results = parseTaggingResponse(retry, batch.length);
       }
       for (const result of results) {
@@ -250,7 +317,7 @@ export function createAiQueue(deps: QueueDeps) {
           if (!current || current.track.title !== entry.track.title || current.track.artist !== entry.track.artist) return;
           const { tags, artist, title } = result;
           const enrichment: AiCachedTags = { checkedAt: Date.now(), tags };
-          if (entry.aiTitleFallback) enrichment.nameProposal = artist && title ? { artist, title } : null;
+          if (includeNames && entry.aiTitleFallback) enrichment.nameProposal = artist && title ? { artist, title } : null;
           await cacheTags(aiCacheKey(entry.track), enrichment);
           await deps.apply(current, enrichment);
         });
@@ -264,14 +331,15 @@ export function createAiQueue(deps: QueueDeps) {
     } catch (error) {
       await deps.run(async () => {
         if (!isCurrent()) return;
-        const message = error instanceof InvalidAiResponseError ? error.message : "AI に接続できないか、応答を取得できませんでした。";
+        const message = formatMistaiError(error instanceof InvalidAiResponseError ? error : undefined, MESSAGES_JA,
+          "AI に接続できないか、応答を取得できませんでした。");
         await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
           lastFailureAt: Date.now(), error: message } });
       });
       return error instanceof InvalidAiResponseError;
     } finally {
       await deps.run(async () => {
-        if (generation === deps.getGeneration() && data().settings.ai === settings && data().aiStatus?.running) {
+        if (generation === deps.getGeneration() && currentTarget(settings, "tagging") && data().aiStatus?.running) {
           await deps.save({ aiStatus: { ...data().aiStatus!, running: false } });
         }
       });
@@ -288,14 +356,18 @@ export function createAiQueue(deps: QueueDeps) {
     void (async () => {
       while (requested && !controller.signal.aborted) {
         requested = false;
-        const { settings, batches } = await deps.run(async () => ({
-          settings: data().settings.ai,
+        const { config, localSettings, settings, batches } = await deps.run(async () => ({
+          config: data().settings.ai, localSettings: data().settings.aiLocal,
+          settings: resolveAiTarget(data().settings, "tagging"),
           batches: aiBatches(data().library.filter((entry) => entry.metaCheckedAt !== undefined && deps.metadataAllowed(entry))),
         }));
-        if (settings.mode === "none" || !taggingEnabled()) return;
+        if (!taggingEnabled()) return;
         const isCurrent = () => !controller.signal.aborted && generation === deps.getGeneration()
-          && taggingEnabled() && data().settings.ai === settings;
+          && taggingEnabled() && data().settings.ai === config && data().settings.aiLocal === localSettings;
         await processNames(controller.signal, isCurrent);
+        await processNameProposals(controller.signal, isCurrent);
+        await processNames(controller.signal, isCurrent);
+        if (!settings || !hasAiConsent(data(), "tagging")) continue;
         for (const batch of batches) {
           const proceed = await serialize(() => processBatch(batch, settings, controller.signal, isCurrent));
           await processNames(controller.signal, isCurrent);

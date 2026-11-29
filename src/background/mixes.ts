@@ -1,4 +1,5 @@
 import type { AiMessage } from "../shared/ai-config";
+import { hasAiConsent } from "../shared/ai-consent";
 import type { MixDashboardRequest } from "../shared/messages";
 import { buildMixPrompt, cleanMixText, parseMixResponse } from "../shared/mix-selection-ai";
 import type { MixAiResponse } from "../shared/mix-selection-ai";
@@ -55,7 +56,7 @@ export function createMixManager(deps: MixDeps) {
       const count = request.type === "mix-create" ? request.count : data.mixTracks[request.id]?.count;
       if (count === undefined || !MIX_COUNTS.includes(count)) throw new Error("曲数を 20、30、50 の中から選んでください。");
       const members = getMembers(data, request.type === "mix-create" ? request.members : previous!.members);
-      return { members, count, previous, generation: getGeneration(), ai: data.settings.ai.mode !== "none" };
+      return { members, count, previous, generation: getGeneration(), ai: hasAiConsent(data, "mix") };
     });
     const { members, count, previous } = plan;
     const candidates = buildMixCandidates(members);
