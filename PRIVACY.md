@@ -45,6 +45,8 @@ TC Jukebox（以下「本拡張機能」）は、好みの近い利用者どう�
   - 送るもの: 「匿名で共有」にした曲の曲名・アーティスト・タグ・YouTube / Spotify の ID・アートワークの URL・評価、好みのベクトルと座標、共有リストの版番号と曲数。
   - 送らないもの: 表示名・DID・再生履歴・再生日時・取り込み元・閲覧中のページ。
 
+共有リストは、YouTube / Spotify の ID があり、低評価や評価値 0 に該当しない通常の曲から最大 150 曲を選びます。受信側が曲一覧から計算する好みがライブラリ全体の好みに近くなるように選びます。好みのベクトルと座標は AI 曲を除くライブラリから計算し、曲ごとの共有設定は一覧への掲載に適用します。
+
 AI 曲の「GLOBAL に公開 (匿名)」は曲ごとの確認と同意で有効になります。既定はオフで、自作の 12 MiB 以下の曲が対象です。GLOBAL が「匿名で共有」の間、曲名・音声形式・サイズ・長さと音声を相手に送り、通信のためにセッションごとのランダムな公開 ID を使います。プロンプト・モデル名・作成日時・DID・表示名・音声のハッシュ・端末内の AI 曲 ID は送信項目に含みません。
 
 受け取った AI 曲は試聴専用です。内容は確認されていません。拡張機能内での保存やライブラリ追加はできず、履歴・聴取記録・おすすめ・プレイリスト・保管庫同期にも入りません。目録と試聴用音声はメモリだけに保持し、セッション終了、GLOBAL 停止、同意の変更、データの全削除で破棄します。曲を隠す操作はこの端末のセッション中に反映します。
@@ -111,7 +113,7 @@ DID の秘密鍵・フレンドの鍵・AI の API キー・Spotify のトーク
 ## 4. 保存期間
 
 - 端末内のデータは、利用者が削除するか拡張機能を削除するまで保存します。
-- 他の利用者から受け取った共有リストは、最後に確認してから 7 日で削除します。
+- 他の利用者から受け取った共有リストは最大 100 人分保存します。最後の確認が古いものから整理し、最後に確認してから 7 日で削除します。
 - 曲の情報の補完結果のキャッシュは 30 日で削除します。
 - 歌詞のキャッシュは最大 200 曲で、取得から 30 日で期限切れになります。
 - 同期のための削除の記録は 90 日で整理します。
@@ -149,7 +151,7 @@ GitHub の Issues（https://github.com/tik-choco/tc-jukebox/issues）でお問�
 
 TC Jukebox does not operate a central server and never receives, sells, or shares your data. Your library, ratings, play counts, playlists, and settings stay in your browser.
 Nothing is sent to the GLOBAL peer-to-peer room, no now-playing information is read, and nothing is sent to AI providers until you choose in the onboarding screen.
-If you choose "share anonymously", song metadata, ratings, and a taste vector are sent to other peers without your name or DID; peers can see your IP address because WebRTC is used.
+If you choose "share anonymously", other peers receive song metadata and ratings for up to 150 eligible songs and a taste vector, without your name or DID. The list is selected to represent your library's overall taste. Peers can see your IP address because WebRTC is used.
 GLOBAL publication of an AI song additionally requires consent for that song and defaults to off. Eligible self-created songs send their title, format, size, duration, audio, and a random session ID. People receiving the same audio, including friends, may recognize you. Recipients can record or save audio outside the extension, so publication cannot be recalled. Received GLOBAL AI songs are preview-only within the extension and remain in session memory without entering the library, history, listening records, recommendations, playlists, or vault sync.
 Approved friends receive your display name, DID, and library (excluding disliked or hidden songs), encrypted with AES-GCM.
 Song titles and artist names are sent to the iTunes Search API, MusicBrainz, and YouTube search to complete metadata. AI, Spotify, and mistvault backup are optional and off until you enable them.
