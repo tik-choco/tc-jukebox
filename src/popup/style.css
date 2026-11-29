@@ -2,7 +2,8 @@
 @import "../shared/brand.css";
 :root { font-family: var(--font-system); font-size: 100%; color: var(--color-on-surface); background: var(--color-background); }
 * { box-sizing: border-box; }
-body { width: 320px; max-width: 100vw; margin: 0; font: var(--type-body-medium); }
+/* A percentage cap lets Chrome measure the intrinsic width before sizing its action popup. */
+body { inline-size: 24rem; max-inline-size: 100%; margin: 0; font: var(--type-body-medium); overflow-wrap: anywhere; }
 main { padding: 1rem; }
 h1 { margin: 0 0 .875rem; font: var(--type-headline-small); }
 h2 { margin: 1.125rem 0 .5rem; font: var(--type-title-medium); }
@@ -42,6 +43,8 @@ a { display: inline-block; margin-top: .75rem; min-height: var(--target-size); }
 .spotify-details > summary { cursor: pointer; color: var(--color-on-surface-variant); }
 .spotify-details > :not(summary) { margin-top: .5rem; }
 .spotify-details label { display: block; }
+.spotify-details, .privacy-settings { scroll-margin-block: .75rem; }
+.spotify-settings .actions button { max-inline-size: 100%; }
 .privacy-settings, .spotify-settings { margin-block-start: var(--space-controls); border-block-start: 1px solid var(--color-outline-variant); }
 .privacy-settings { padding-block-start: var(--space-controls); }
 .privacy-settings summary { font-weight: var(--weight-semibold); }

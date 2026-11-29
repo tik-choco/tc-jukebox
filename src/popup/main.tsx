@@ -1,4 +1,5 @@
 import { render } from "preact";
+import { installTheme } from "../shared/theme-runtime";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { sanitizeArtwork } from "../core/protocol";
 import type { PopupRequest, PopupStateResult } from "../shared/messages";
@@ -151,5 +152,5 @@ function App() {
   </main>;
 }
 
-render(<App />, document.getElementById("app")!);
+void installTheme().ready.then(() => render(<App />, document.getElementById("app")!));
 

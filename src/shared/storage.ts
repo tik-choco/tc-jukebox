@@ -22,8 +22,10 @@ import type { AiConsent } from "./ai-consent";
 import { resolveSpotifyClientId } from "./spotify-config";
 import { readAiSongs } from "./ai-songs";
 import type { AiSongBackup, AiSongs } from "./ai-songs";
+import { defaultThemeSettings, normalizeThemeSettings } from "./theme-settings";
+import type { ThemeSettings } from "./theme-settings";
 
-export interface Settings {
+export interface Settings extends ThemeSettings {
   displayName: string;
   shareByDefault: boolean;
   overlayEnabled: boolean;
@@ -145,6 +147,7 @@ function playlistReadError(key: PlaylistStorageKey, error: unknown): string {
 }
 
 export const defaultSettings: Settings = {
+  ...defaultThemeSettings,
   displayName: "名無しのリスナー",
   shareByDefault: false,
   overlayEnabled: true,
@@ -246,6 +249,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   try { if (stored.settings?.ai) ai = parseAiSettings(stored.settings.ai); } catch { /* Use the disabled default. */ }
   const settings: Settings = {
     ...defaultSettings, ...savedSettings,
+    ...normalizeThemeSettings(savedSettings),
     overlayHiddenSites: readOverlayHiddenSites(savedSettings.overlayHiddenSites),
     playbackTarget: savedSettings.playbackTarget === "panel" ? "panel" : "tab",
     volume: isVolume(savedSettings.volume) ? savedSettings.volume : DEFAULT_VOLUME,

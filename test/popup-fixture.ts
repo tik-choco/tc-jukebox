@@ -14,7 +14,7 @@ export async function popupFixture() {
     settings: { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "tab", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
   };
   let update: () => void = () => undefined;
-  let storageChanged: (changes: object, area: string) => void = () => undefined;
+  const storageListeners = new Set<(changes: object, area: string) => void>();
   const sendMessage = vi.fn(async (message: any) => {
     if (message.type === "popup-state") return structuredClone(data);
     if (message.type === "player-command" && message.cmd === "volume") data.state.volume = message.value;
@@ -33,7 +33,13 @@ export async function popupFixture() {
     runtime: { sendMessage, connect: vi.fn(() => ({ postMessage, disconnect, onMessage: { addListener: (listener: typeof update) => { update = listener; } } })) },
     permissions: { request: vi.fn(async () => true) },
     tabs: { query }, sidePanel: { open },
-    storage: { onChanged: { addListener: (listener: typeof storageChanged) => { storageChanged = listener; }, removeListener: vi.fn() } },
+    storage: {
+      local: { get: async () => ({ settings: data.settings }) },
+      onChanged: {
+        addListener: (listener: (changes: object, area: string) => void) => { storageListeners.add(listener); },
+        removeListener: (listener: (changes: object, area: string) => void) => { storageListeners.delete(listener); },
+      },
+    },
   });
   const mount = async () => {
     await act(async () => { await import("../src/popup/main"); });
@@ -55,7 +61,7 @@ export async function popupFixture() {
   return {
     container, data, act, flush, query, sendMessage, open, postMessage, checkbox, toggle, click, mount,
     notify: async () => { await act(async () => { update(); }); },
-    storage: async () => { await act(async () => { storageChanged({ settings: {} }, "local"); }); },
+    storage: async () => { await act(async () => { for (const listener of storageListeners) listener({ settings: { newValue: data.settings } }, "local"); }); },
     cleanup: () => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); },
   };
 }

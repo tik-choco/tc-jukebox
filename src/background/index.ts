@@ -1,5 +1,6 @@
 import { createVisualizerRouter } from "./visualizer";
 import { selectSharedEntries } from "./shared-selection";
+import { normalizeThemeSettings } from "../shared/theme-settings";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
 import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
@@ -1440,6 +1441,11 @@ async function spotifyConnect(): Promise<void> {
 
 async function updateSettings(patch: Partial<Settings>, confirmAi: boolean = false): Promise<void> {
   const settings = { ...local.settings };
+  Object.assign(settings, normalizeThemeSettings({ ...settings,
+    ...(Object.hasOwn(patch, "theme") ? { theme: patch.theme } : {}),
+    ...(Object.hasOwn(patch, "appearance") ? { appearance: patch.appearance } : {}),
+    ...(Object.hasOwn(patch, "customThemes") ? { customThemes: patch.customThemes } : {}),
+  }));
   if (typeof patch.displayName === "string") settings.displayName = patch.displayName.trim().slice(0, 40) || defaultSettings.displayName;
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
   for (const key of ["shareByDefault", "overlayEnabled", "aiTaggingEnabled", "showDeveloperInfo"] as const) {

@@ -1,4 +1,5 @@
 import type { PanelInbound, PanelOutbound, PlayerCommand, PlayerView } from "../shared/messages";
+import { installTheme } from "../shared/theme-runtime";
 import { createPanelEmbed } from "./embed";
 import { guardPanelVisibility } from "./visibility";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
@@ -21,6 +22,8 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   return node;
 }
 const app = document.getElementById("app")!;
+app.hidden = true;
+void installTheme().ready.then(() => { app.hidden = false; });
 const volumeStyle = element("style", volumeControlStyles);
 app.append(volumeStyle);
 const heading = element("h1");
