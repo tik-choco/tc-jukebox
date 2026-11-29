@@ -1,9 +1,11 @@
-import { ConsumerService, decode, encode, formatMistaiError, helloServices, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
-import type { ProtocolMessage } from "@tik-choco/mistai";
+import { ConsumerService, decode, encode, helloServices, MistaiError, selectProvider } from "@tik-choco/mistai";
+import type { MistaiErrorCode, ProtocolMessage } from "@tik-choco/mistai";
 import { DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED,
   EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
+import { AI_ROOM_DEFAULT_MODEL } from "../shared/ai-config";
 import type { AiMessage, AiProvider } from "../shared/ai-config";
+import { redactMistaiError } from "../shared/ai-errors";
 import { isTopologyRefresh, sharedRooms } from "./host";
 import type { NodeTransport, RoomManager } from "./host";
 import type { RoomLease } from "@tik-choco/mistseed";
@@ -20,10 +22,8 @@ const MAX_PROVIDERS = 32;
 const MAX_TRACKED_ADVERTISEMENTS = 128;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-function unavailable(error?: unknown): Error {
-  // Remote text can contain request content or credentials. Only translate local codes.
-  const local = error instanceof MistaiError && error.code !== "REMOTE_ERROR" ? error : undefined;
-  return new Error(formatMistaiError(local, MESSAGES_JA, "AI の提供者に接続できませんでした"));
+function unavailable(code: MistaiErrorCode = "PROVIDER_NOT_FOUND"): MistaiError {
+  return new MistaiError(code, "");
 }
 
 /** One consumer on the existing node. All messages remain scoped to its AI room. */
@@ -32,11 +32,10 @@ export class AiNetwork {
   private joined = false;
   private generation = 0;
   private joinGeneration = 0;
-  private readonly providers = new Map<string, AiProvider>();
+  private readonly providers = new Map<string, Omit<AiProvider, "models"> & { models?: string[] }>();
   private readonly advertisements = new Map<string, { signature: string; processedAt: number; seenAt: number }>();
   private readonly consumer: ConsumerService;
   private active?: { peerId: string; id: string; bytes: number; chunks: number };
-  private nextProvider = 0;
   private announce?: ReturnType<typeof setInterval>;
   private retry?: ReturnType<typeof setTimeout>;
   private providerNotification?: ReturnType<typeof setTimeout>;
@@ -76,9 +75,8 @@ export class AiNetwork {
     clearTimeout(this.providerNotification);
     this.retry = undefined;
     this.providerNotification = undefined;
-    this.consumer.rejectAll(unavailable());
+    this.consumer.rejectAll(unavailable("PROVIDER_DISCONNECTED"));
     this.active = undefined;
-    this.nextProvider = 0;
     this.providers.clear();
     this.advertisements.clear();
     this.unsubscribe?.();
@@ -90,36 +88,30 @@ export class AiNetwork {
   }
 
   async request(messages: AiMessage[], model?: string, signal?: AbortSignal, reasoningEffort = "none"): Promise<string> {
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw unavailable("UPSTREAM_REQUEST_FAILED");
     if (!this.joined || this.active || !Array.isArray(messages) || !messages.length || messages.length > 4
       || messages.some(message => !message || !["system", "user", "assistant"].includes(message.role)
         || typeof message.content !== "string" || message.content.length > 40_000)
       || (model !== undefined && (typeof model !== "string" || model.length > 200))
       || typeof reasoningEffort !== "string" || reasoningEffort.length > 32) throw unavailable();
-    const providers = [...this.providers.values()];
-    const matching = model ? providers.filter(item => item.models.includes(model)) : providers;
-    const candidates = matching.length ? matching : providers.filter(item => !item.models.length);
-    if (!candidates.length) throw unavailable();
-    const provider = candidates[this.nextProvider++ % candidates.length];
-    const active = { peerId: provider.peerId, id: "", bytes: 0, chunks: 0 };
+    const requestedModel = model === AI_ROOM_DEFAULT_MODEL ? undefined : model || undefined;
+    // Restrict best-effort selection to compatible advertisements. An omitted
+    // list permits the provider's own default, while an empty list has no models.
+    const candidates = new Map([...this.providers].filter(([, provider]) =>
+      provider.models === undefined || (provider.models.length > 0 && (!requestedModel || provider.models.includes(requestedModel))))
+      .map(([peerId, provider]) => [peerId, { models: provider.models, services: ["chat"] }]));
+    const selection = selectProvider(candidates, "chat", requestedModel);
+    if (!selection) throw unavailable();
+    const active = { peerId: selection.providerId, id: "", bytes: 0, chunks: 0 };
     this.active = active;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const cancel = () => { this.consumer.rejectAll(unavailable()); };
+    const cancel = () => { this.consumer.rejectAll(unavailable("UPSTREAM_REQUEST_FAILED")); };
     signal?.addEventListener("abort", cancel, { once: true });
+    // Keep an absolute deadline even while the provider is streaming chunks.
+    const timer = setTimeout(() => this.consumer.rejectAll(unavailable("REQUEST_TIMEOUT")), REQUEST_TIMEOUT_MS);
     try {
-      return await Promise.race([
-        this.consumer.request(provider.peerId, messages, {
-          ...(model && provider.models.includes(model) ? { model } : {}), reasoningEffort, timeoutMs: REQUEST_TIMEOUT_MS,
-        }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            this.consumer.rejectAll(unavailable());
-            reject(unavailable());
-          }, REQUEST_TIMEOUT_MS);
-        }),
-      ]);
+      return await this.consumer.request(selection.providerId, messages, { model: selection.model, reasoningEffort });
     } catch (error) {
-      throw unavailable(error);
+      throw redactMistaiError(error) ?? unavailable();
     } finally {
       signal?.removeEventListener("abort", cancel);
       clearTimeout(timer);
@@ -147,12 +139,12 @@ export class AiNetwork {
       this.advertisements.clear();
       clearTimeout(this.providerNotification);
       this.providerNotification = undefined;
-      this.consumer.rejectAll(unavailable());
+      this.consumer.rejectAll(unavailable("PROVIDER_DISCONNECTED"));
       this.changed(this.room, [], "error");
       this.scheduleRetry(this.generation);
     } else if (type === EVENT_PEER_DISCONNECTED) {
       const removed = this.providers.delete(from);
-      this.consumer.rejectByProvider(from, unavailable());
+      this.consumer.rejectByProvider(from, unavailable("PROVIDER_DISCONNECTED"));
       if (removed) this.notifyProviders();
     } else if (type === EVENT_PEER_CONNECTED && this.joined) {
       this.hello(from);
@@ -184,7 +176,7 @@ export class AiNetwork {
       this.joined = true;
       networkDiagnostics.record("p2p", "info", () => ({ event: "joined", room: "AI" }));
       this.hello();
-      if (this.joined) this.changed(room, [...this.providers.values()], "online");
+      if (this.joined) this.changed(room, this.providerList(), "online");
     } catch (error) {
       networkDiagnostics.record("p2p", "warn", () => ({ event: "join-failed", room: "AI", error }));
       if (generation === this.generation && joinGeneration === this.joinGeneration && this.lease === lease) {
@@ -217,7 +209,7 @@ export class AiNetwork {
     try { this.send(to, { v: 1, type: "consumer_hello" }); }
     catch {
       this.joined = false;
-      this.changed(this.room, [...this.providers.values()], "error");
+      this.changed(this.room, this.providerList(), "error");
       this.scheduleRetry(this.generation);
     }
   }
@@ -226,15 +218,19 @@ export class AiNetwork {
     if (!this.joined) throw unavailable();
     const wire = encode(message);
     if (wire.byteLength > MAX_WIRE_BYTES) throw unavailable();
-    recordWire("AI", to, "send", wire);
-    this.node.sendMessage(to, new TextDecoder().decode(wire), DELIVERY_RELIABLE, this.room);
+    recordWire("AI", to, "send", wire, undefined, message.type);
+    this.node.sendMessage(to, wire, DELIVERY_RELIABLE, this.room);
+  }
+
+  private providerList(): AiProvider[] {
+    return [...this.providers.values()].map(provider => ({ ...provider, models: provider.models ?? [] }));
   }
 
   private notifyProviders(): void {
     if (this.providerNotification) return;
     this.providerNotification = setTimeout(() => {
       this.providerNotification = undefined;
-      this.changed(this.room, [...this.providers.values()], this.joined ? "online" : "error");
+      this.changed(this.room, this.providerList(), this.joined ? "online" : "error");
     }, PROVIDER_NOTIFY_DELAY_MS);
   }
 
@@ -250,7 +246,7 @@ export class AiNetwork {
     const bytes = typeof payload === "string" ? encoder.encode(payload).byteLength : payload.byteLength;
     if (bytes > MAX_WIRE_BYTES) { recordWire("AI", from, "receive", payload, "length"); return; }
     const message = decode(payload);
-    recordWire("AI", from, "receive", payload, message ? undefined : "format");
+    recordWire("AI", from, "receive", payload, message ? undefined : "format", message?.type);
     if (!message) return;
     if (message.type === "provider_hello") {
       const now = Date.now();
@@ -270,13 +266,13 @@ export class AiNetwork {
       }
       const models = (message.models ?? []).filter(model => model.length <= 200 && !/[\x00-\x1f\x7f]/.test(model))
         .map(model => model.trim()).filter(Boolean);
-      const normalizedModels = [...new Set(models)].sort().slice(0, 100);
+      const normalizedModels = message.models === undefined ? undefined : [...new Set(models)].sort().slice(0, 100);
       const services = [...new Set(helloServices(message).map(service => service.trim()).filter(Boolean))].sort();
       const rawJson = (() => {
         try { return JSON.parse(typeof payload === "string" ? payload : decoder.decode(payload)) as { modelInfo?: unknown }; }
         catch { return undefined; }
       })();
-      const modelInfo = parseModelInfo(rawJson?.modelInfo, normalizedModels);
+      const modelInfo = parseModelInfo(rawJson?.modelInfo, normalizedModels ?? []);
       const hasModelInfo = Object.keys(modelInfo).length > 0;
       const signature = JSON.stringify([normalizedModels, services, modelInfo]);
       if (previous) {
@@ -303,12 +299,12 @@ export class AiNetwork {
       active.bytes += encoder.encode(message.delta).byteLength;
       active.chunks++;
       if (active.bytes > MAX_RESPONSE_BYTES || active.chunks > 2048 || (message.seq !== undefined && message.seq > 2048)) {
-        this.consumer.rejectAll(unavailable());
+        this.consumer.rejectAll(unavailable("UPSTREAM_BAD_RESPONSE"));
         return;
       }
     } else if (message.type === "llm_response_done" && message.content !== undefined
       && encoder.encode(message.content).byteLength > MAX_RESPONSE_BYTES) {
-      this.consumer.rejectAll(unavailable());
+      this.consumer.rejectAll(unavailable("UPSTREAM_BAD_RESPONSE"));
       return;
     }
     this.consumer.handleMessage(message);

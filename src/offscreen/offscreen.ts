@@ -1,5 +1,6 @@
 import { connectVisualizerSource } from "../content/visualizer-source";
 import init from "@tik-choco/mistlib";
+import { MistaiError } from "@tik-choco/mistai";
 import { configureNode, currentNodeId, ensureNode, mistSignalingConfig, ensureSharedDidIdentity, setNetworkEnabled } from "@tik-choco/mistseed";
 import type { MistNode } from "@tik-choco/mistlib-web";
 import type { NodeTransport } from "./host";
@@ -13,6 +14,7 @@ import { OffscreenHost, deadline, retryDelay, sharedRooms } from "./host";
 import { resolveRelays } from "./relays";
 import { createVaultRuntime } from "./vault-runtime";
 import { hasAiConsent } from "../shared/ai-consent";
+import { aiRpcFailure } from "../shared/ai-errors";
 import { resolveAiTarget } from "../shared/ai-config";
 import { readAiSongAiContext, readAiSongSharingContext } from "./ai-song-context";
 import { createPrivateStorage } from "./private-storage";
@@ -327,8 +329,9 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
     return;
   }
   if (message.type === "ai-request") {
+    const failure = "AI の応答を取得できませんでした";
     if (closing || !host || message.nodeId !== latest?.nodeId || aiRequests.has(message.requestId)) {
-      sendResponse({ ok: false, error: "AI ルームに接続されていません" });
+      sendResponse(aiRpcFailure(new MistaiError("PROVIDER_DISCONNECTED", ""), failure));
       return;
     }
     const controller = new AbortController();
@@ -347,7 +350,7 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
       aiRequests.delete(message.requestId);
     }).then(
       content => sendResponse({ ok: true, content }),
-      () => sendResponse({ ok: false, error: "AI の応答を取得できませんでした" }),
+      error => sendResponse(aiRpcFailure(error, failure)),
     );
     return true;
   }

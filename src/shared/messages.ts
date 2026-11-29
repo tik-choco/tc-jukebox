@@ -2,6 +2,7 @@ import type { SharedTrack, TasteProfile, Track } from "../core/types";
 import type { OverlayUi, Settings } from "./storage";
 import type { AiMessage, AiStatus, AiTaskId } from "./ai-config";
 import type { AiConsent } from "./ai-consent";
+import type { AiRpcFailure } from "./ai-errors";
 import type { FriendOffscreenCommand, FriendState, FriendTrack } from "./friends";
 import type { MixCount } from "./mixes";
 import type { Playlist } from "./playlists";
@@ -130,7 +131,7 @@ export type PopupRequest = { target: "background" } & (
   | ({ type: "play"; source: "mix" } & PlaybackRequestContext)
   | { type: "open-dashboard"; settings?: boolean | "privacy"; welcome?: boolean }
 );
-export type AiModelsResult = { ok: true; models: string[] } | Extract<DashboardResult, { ok: false }>;
+export type AiModelsResult = { ok: true; models: string[] } | AiRpcFailure;
 export type OverlayVisibilityResult = {
   type: "overlay-visibility-result";
   request: OverlayVisibilityRequest["type"];
@@ -227,7 +228,7 @@ export interface AiRoomCancel {
   requestId: string;
 }
 
-export type AiRoomReply = { ok: true; content: string } | Extract<DashboardResult, { ok: false }>;
+export type AiRoomReply = { ok: true; content: string } | AiRpcFailure;
 
 export type FriendOffscreenRequest = { target: "offscreen"; nodeId: string } & (
   | { type: "friend-command"; command: FriendOffscreenCommand }

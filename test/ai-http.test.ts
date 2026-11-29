@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MistaiError } from "@tik-choco/mistai";
 import { listAiModels, requestAiHttp } from "../src/shared/ai-http";
 import { AI_RESPONSE_LIMIT } from "../src/shared/ai-tagging";
 
@@ -35,7 +36,7 @@ describe("OpenAI-compatible HTTP", () => {
   });
   it("requires a model before making a request", async () => {
     const fetchImpl = responseFetch({});
-    await expect(requestAiHttp({ ...config, model: "" }, messages, fetchImpl)).rejects.toThrow();
+    await expect(requestAiHttp({ ...config, model: "" }, messages, fetchImpl)).rejects.toMatchObject({ code: "MODEL_LIST_EMPTY" });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
   it("combines caller cancellation with the HTTP deadline", async () => {
@@ -48,20 +49,22 @@ describe("OpenAI-compatible HTTP", () => {
     });
     const request = requestAiHttp(config, messages, fetchImpl, controller.signal);
     controller.abort();
-    await expect(request).rejects.toThrow("AI API に接続できませんでした。");
+    await expect(request).rejects.toMatchObject({ code: "UPSTREAM_REQUEST_FAILED", message: "" });
     expect(vi.mocked(fetchImpl).mock.calls[0][1]!.signal!.aborted).toBe(true);
   });
   it("redacts upstream failures and rejects malformed or excessive content", async () => {
-    await expect(requestAiHttp(config, messages, vi.fn(async () => { throw new Error("private upstream detail"); })))
-      .rejects.toThrow("AI API に接続できませんでした。");
+    const failed = requestAiHttp(config, messages, vi.fn(async () => { throw new Error("private upstream detail"); }));
+    await expect(failed).rejects.toBeInstanceOf(MistaiError);
+    await expect(failed).rejects.toMatchObject({ code: "UPSTREAM_REQUEST_FAILED", message: "" });
     await expect(requestAiHttp(config, messages, vi.fn(async () => new Response("private upstream detail", { status: 401 }))))
-      .rejects.not.toThrow("private upstream detail");
-    await expect(requestAiHttp(config, messages, responseFetch({ choices: [{ message: { content: "x".repeat(AI_RESPONSE_LIMIT + 1) } }] }))).rejects.toThrow();
-    await expect(requestAiHttp(config, messages, responseFetch({ choices: [] }))).rejects.toThrow();
-    await expect(listAiModels(config, responseFetch({ data: {} }))).rejects.toThrow();
+      .rejects.toMatchObject({ code: "UPSTREAM_HTTP_ERROR", message: "" });
+    await expect(requestAiHttp(config, messages, responseFetch({ choices: [{ message: { content: "x".repeat(AI_RESPONSE_LIMIT + 1) } }] })))
+      .rejects.toMatchObject({ code: "UPSTREAM_BAD_RESPONSE" });
+    await expect(requestAiHttp(config, messages, responseFetch({ choices: [] }))).rejects.toMatchObject({ code: "UPSTREAM_BAD_RESPONSE" });
+    await expect(listAiModels(config, responseFetch({ data: {} }))).rejects.toMatchObject({ code: "UPSTREAM_BAD_RESPONSE" });
   });
   it("rejects excessive HTTP bodies even without a content-length", async () => {
     const fetchImpl = vi.fn(async () => new Response("x".repeat(AI_RESPONSE_LIMIT * 4 + 1)));
-    await expect(requestAiHttp(config, messages, fetchImpl)).rejects.toThrow();
+    await expect(requestAiHttp(config, messages, fetchImpl)).rejects.toMatchObject({ code: "UPSTREAM_BAD_RESPONSE" });
   });
 });

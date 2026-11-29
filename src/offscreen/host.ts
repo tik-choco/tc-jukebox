@@ -1,4 +1,5 @@
 import { acquireRoom, ensureNode, subscribeRoom } from "@tik-choco/mistseed";
+import { MistaiError } from "@tik-choco/mistai";
 import type { RoomLease, RoomEventHandler } from "@tik-choco/mistseed";
 import {
   DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_AOI_ENTERED, EVENT_AOI_LEFT,
@@ -16,7 +17,7 @@ import { recordRoomEvent, recordWire } from "./network-diagnostics";
 
 export interface NodeTransport {
   isRoomJoined?(room: string): boolean;
-  sendMessage(to: string, payload: string, delivery: typeof DELIVERY_RELIABLE, room: string): void;
+  sendMessage(to: string, payload: string | Uint8Array, delivery: typeof DELIVERY_RELIABLE, room: string): void;
   updatePosition(x: number, y: number, z: number, room: string): void;
 }
 
@@ -123,7 +124,7 @@ export class OffscreenHost {
 
   requestAi(roomId: string, messages: AiMessage[], model?: string, signal?: AbortSignal, reasoningEffort?: string): Promise<string> {
     const consumer = this.ai.get(roomId);
-    if (!consumer) return Promise.reject(new Error("AI ルームに接続されていません"));
+    if (!consumer) return Promise.reject(new MistaiError("PROVIDER_DISCONNECTED", ""));
     return consumer.request(messages, model, signal, reasoningEffort);
   }
 

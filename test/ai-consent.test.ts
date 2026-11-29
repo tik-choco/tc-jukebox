@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
 import { createAiQueue } from "../src/background/ai-queue";
 import { aiTarget, hasAiConsent } from "../src/shared/ai-consent";
 import { defaultSettings } from "../src/shared/storage";
 import type { LocalData } from "../src/shared/storage";
 import { CONSENT_VERSION } from "../src/shared/consent";
+import { aiRpcFailure } from "../src/shared/ai-errors";
 
 const consent = { version: CONSENT_VERSION, decidedAt: 1, global: "off" as const, autoImport: false, allSites: false };
 const settings = { ...defaultSettings, ai: { ...defaultSettings.ai, mode: "http" as const,
@@ -91,6 +93,20 @@ it("cancels a room request without waiting for the provider and drops the queued
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "offscreen", type: "ai-cancel", requestId });
   reply({ ok: true, content: "dummy-result" });
   expect(sendMessage).toHaveBeenCalledTimes(2);
+});
+
+it("uses a serialized room error code while discarding provider text and details", async () => {
+  const ai = { ...settings.ai, mode: "room" as const, roomId: "dummy-room" };
+  const { data, queue, sendMessage } = fixture({
+    settings: { ...settings, ai }, aiConsent: { at: 1, target: aiTarget(ai) }, nodeId: "dummy-node",
+    aiStatus: { roomStatus: "online", providers: [{ peerId: "dummy-peer", models: [ai.model] }] },
+  });
+  const failure = aiRpcFailure(new MistaiError("REMOTE_ERROR", "private provider detail", { prompt: "private prompt" }), "");
+  const serialized = JSON.parse(JSON.stringify(failure));
+  expect(serialized).toEqual({ ok: false, code: "REMOTE_ERROR", error: MESSAGES_JA.errors.REMOTE_ERROR });
+  sendMessage.mockResolvedValue({ ...serialized, error: "private provider detail" });
+  expect(await queue.requestMix(messages, content => content, () => true)).toBeUndefined();
+  expect(data.aiStatus?.error).toBe(MESSAGES_JA.errors.REMOTE_ERROR);
 });
 
 it("requires approval again when the URL, room, or model changes", () => {

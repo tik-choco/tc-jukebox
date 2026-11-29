@@ -2,7 +2,8 @@ import type { LibraryEntry } from "../core/types";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { aiHttpsPermission, resolveAiTarget } from "../shared/ai-config";
 import type { AiCachedTags, AiEnrichment, AiMessage, AiNameProposal, AiTarget, AiTaskId } from "../shared/ai-config";
-import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
+import { formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
+import { aiErrorFromCode, redactMistaiError } from "../shared/ai-errors";
 import { requestAiHttp } from "../shared/ai-http";
 import {
   aiBatches, aiCacheKey, buildTaggingMessages, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
@@ -107,8 +108,8 @@ export function createAiQueue(deps: QueueDeps) {
         const reply: AiRoomReply | undefined = await Promise.race([chrome.runtime.sendMessage(message), aborted]);
         if (signal.aborted) return;
         if (reply?.ok && typeof reply.content === "string") return reply.content;
+        throw aiErrorFromCode(!reply?.ok ? reply?.code : undefined) ?? new MistaiError("UPSTREAM_REQUEST_FAILED", "");
       } finally { signal.removeEventListener("abort", cancel); }
-      throw new Error("AI Network から応答を取得できませんでした。");
     } finally { clearInterval(heartbeat); }
   }
 
@@ -132,10 +133,11 @@ export function createAiQueue(deps: QueueDeps) {
             : { ...status, lastFailureAt: Date.now(), error: "AI のミックス応答を読み取れませんでした。" } });
         });
         return isCurrent() ? result : undefined;
-      } catch {
+      } catch (error) {
         await deps.run(async () => {
           if (isCurrent()) await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
-            lastFailureAt: Date.now(), error: formatMistaiError(undefined, MESSAGES_JA, "AI に接続できないか、応答を取得できませんでした。") } });
+            lastFailureAt: Date.now(), error: formatMistaiError(redactMistaiError(error),
+              MESSAGES_JA, "AI に接続できないか、応答を取得できませんでした。") } });
         });
         return;
       } finally {
@@ -256,11 +258,12 @@ export function createAiQueue(deps: QueueDeps) {
             if (!current || !pendingName(current) || current.track.title !== entry.track.title || current.track.artist !== entry.track.artist) return;
             await deps.apply(current, { nameProposal: result.artist && result.title ? { artist: result.artist, title: result.title } : null });
           });
-        } catch {
+        } catch (error) {
           await deps.run(async () => {
             if (isCurrent() && currentTarget(settings, "name")) await deps.save({ aiStatus: {
               ...data().aiStatus, providers: data().aiStatus?.providers ?? [], lastFailureAt: Date.now(),
-              error: formatMistaiError(undefined, MESSAGES_JA, "AI の曲名候補を取得できませんでした。"),
+              error: formatMistaiError(redactMistaiError(error),
+                MESSAGES_JA, "AI の曲名候補を取得できませんでした。"),
             } });
           });
         } finally {
@@ -331,8 +334,8 @@ export function createAiQueue(deps: QueueDeps) {
     } catch (error) {
       await deps.run(async () => {
         if (!isCurrent()) return;
-        const message = formatMistaiError(error instanceof InvalidAiResponseError ? error : undefined, MESSAGES_JA,
-          "AI に接続できないか、応答を取得できませんでした。");
+        const localError = error instanceof InvalidAiResponseError ? error : redactMistaiError(error);
+        const message = formatMistaiError(localError, MESSAGES_JA, "AI に接続できないか、応答を取得できませんでした。");
         await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
           lastFailureAt: Date.now(), error: message } });
       });

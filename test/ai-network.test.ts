@@ -1,6 +1,6 @@
 import { acquireExtraRoom } from "@tik-choco/mistseed";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
+import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../src/core/constants";
 import { AiNetwork } from "../src/offscreen/ai-network";
 import { OffscreenHost } from "../src/offscreen/host";
@@ -8,10 +8,13 @@ import { deadline } from "../src/offscreen/host";
 import type { RoomManager } from "../src/offscreen/host";
 import type { RoomEventHandler } from "@tik-choco/mistseed";
 import type { PublishMessage } from "../src/shared/messages";
+import { networkDiagnostics } from "../src/shared/network-diagnostics";
 
 const room = "dummy-ai-room";
 const messages = [{ role: "user" as const, content: "ダミー曲のタグ" }];
 const wire = (data: object) => JSON.stringify({ v: 1, ...data });
+const wireBytes = (data: object) => new TextEncoder().encode(wire(data));
+const parseSent = (payload: string | Uint8Array) => JSON.parse(typeof payload === "string" ? payload : new TextDecoder().decode(payload));
 
 function fakeNode() {
   const subscribers = new Map<string, Set<RoomEventHandler>>();
@@ -39,7 +42,10 @@ function fakeNode() {
   return { node, rooms, emit };
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  networkDiagnostics.setEnabled(false);
+  vi.useRealTimers();
+});
 
 describe("AI Network consumer", () => {
   it("ConsumerService のリクエストを送信し、順序付き chunk と done を結合する", async () => {
@@ -49,10 +55,10 @@ describe("AI Network consumer", () => {
     const ai = new AiNetwork(node, changed, rooms);
     await ai.setRoom(room);
     await Promise.resolve();
-    expect(node.sendMessage).toHaveBeenCalledWith("", wire({ type: "consumer_hello" }), 0, room);
+    expect(node.sendMessage).toHaveBeenCalledWith("", wireBytes({ type: "consumer_hello" }), 0, room);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello", models: ["dummy-model"], services: ["chat"] }), room);
     const response = ai.request(messages, "dummy-model");
-    const request = JSON.parse(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
+    const request = parseSent(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
     expect(request).toMatchObject({ type: "llm_request", model: "dummy-model", reasoning_effort: "none", messages });
     ai.event(EVENT_RAW, "other-peer", wire({ type: "llm_response_done", id: request.id, content: "untrusted" }), room);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_response_chunk", id: request.id, delta: "後半", seq: 1 }), room);
@@ -61,6 +67,90 @@ describe("AI Network consumer", () => {
     await expect(response).resolves.toBe("前半後半");
     await vi.advanceTimersByTimeAsync(1_000);
     expect(changed).toHaveBeenLastCalledWith(room, [{ peerId: "dummy-peer", models: ["dummy-model"] }], "online");
+    ai.disconnect();
+  });
+
+  it("テキスト AI の診断に送信バイト数と受信拒否理由を記録する", async () => {
+    networkDiagnostics.setEnabled(true);
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello", models: ["dummy-model"] }), room);
+    ai.event(EVENT_RAW, "dummy-peer", wire({ v: 2, type: "provider_hello" }), room);
+    ai.event(EVENT_RAW, "dummy-peer", "not JSON", room);
+    ai.event(EVENT_RAW, "dummy-peer", new Uint8Array(65_537), room);
+    const response = ai.request(messages, "dummy-model");
+    const payload = node.sendMessage.mock.calls.at(-1)![1] as Uint8Array;
+    const request = parseSent(payload);
+    ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_response_done", id: request.id, content: "done" }), room);
+    await expect(response).resolves.toBe("done");
+    const details = networkDiagnostics.snapshot().map(entry => entry.details);
+    expect(details).toEqual(expect.arrayContaining([
+      expect.objectContaining({ direction: "send", messageType: "llm_request", bytes: payload.byteLength }),
+      expect.objectContaining({ direction: "receive", reason: "version" }),
+      expect.objectContaining({ direction: "receive", reason: "format" }),
+      expect.objectContaining({ direction: "receive", reason: "length", bytes: 65_537 }),
+    ]));
+    expect(JSON.stringify(details)).not.toContain(messages[0].content);
+    ai.disconnect();
+  });
+
+  it.each([
+    ["network-auto", "known-peer", undefined],
+    ["dummy-model", "known-peer", "dummy-model"],
+    ["unadvertised-model", "unknown-peer", undefined],
+  ])("%s は対応する広告かモデル不明の提供者だけへ送る", async (model, expectedPeer, expectedModel) => {
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    ai.event(EVENT_RAW, "empty-peer", wire({ type: "provider_hello", models: [] }), room);
+    ai.event(EVENT_RAW, "known-peer", wire({ type: "provider_hello", models: ["dummy-model"] }), room);
+    if (model !== "network-auto") ai.event(EVENT_RAW, "unknown-peer", wire({ type: "provider_hello" }), room);
+    node.sendMessage.mockClear();
+    const response = ai.request(messages, model);
+    const [peer, payload] = node.sendMessage.mock.calls[0];
+    expect(peer).toBe(expectedPeer);
+    expect(payload).toBeInstanceOf(Uint8Array);
+    const request = parseSent(payload);
+    expect(request.model).toBe(expectedModel);
+    expect(payload.byteLength).toBe(new TextEncoder().encode(JSON.stringify(request)).byteLength);
+    ai.event(EVENT_RAW, peer, wire({ type: "llm_response_done", id: request.id, content: "done" }), room);
+    await expect(response).resolves.toBe("done");
+    ai.disconnect();
+  });
+
+  it("空のモデル一覧や要求モデルと異なる広告には要求を送らない", async () => {
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    ai.event(EVENT_RAW, "empty-peer", wire({ type: "provider_hello", models: [] }), room);
+    node.sendMessage.mockClear();
+    await expect(ai.request(messages, "network-auto")).rejects.toMatchObject({ code: "PROVIDER_NOT_FOUND" });
+    ai.event(EVENT_RAW, "different-peer", wire({ type: "provider_hello", models: ["other-model"] }), room);
+    await expect(ai.request(messages, "dummy-model")).rejects.toMatchObject({ code: "PROVIDER_NOT_FOUND" });
+    expect(node.sendMessage).not.toHaveBeenCalled();
+    ai.disconnect();
+  });
+
+  it("同順位の提供者を公開 API で選び、切断と再参加でも要求を再送しない", async () => {
+    vi.useFakeTimers();
+    const { node, rooms } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    for (const peer of ["first-peer", "second-peer"]) {
+      ai.event(EVENT_RAW, peer, wire({ type: "provider_hello", models: ["dummy-model"] }), room);
+    }
+    node.sendMessage.mockClear();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.99);
+    const response = ai.request(messages, "dummy-model");
+    random.mockRestore();
+    expect(node.sendMessage.mock.calls[0][0]).toBe("second-peer");
+    const rejection = expect(response).rejects.toMatchObject({ code: "PROVIDER_DISCONNECTED" });
+    ai.event(EVENT_PEER_DISCONNECTED, "second-peer", null, room);
+    await rejection;
+    ai.event(EVENT_ALL_CONNECTIONS_LOST, "", null, room);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(node.sendMessage.mock.calls.map(call => parseSent(call[1])).filter(message => message.type === "llm_request")).toHaveLength(1);
     ai.disconnect();
   });
 
@@ -87,8 +177,8 @@ describe("AI Network consumer", () => {
     await ai.setRoom(room);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
     const response = ai.request(messages);
-    const request = JSON.parse(node.sendMessage.mock.calls.at(-1)![1]);
-    const rejection = expect(response).rejects.toThrow("AI の提供者に接続できませんでした");
+    const request = parseSent(node.sendMessage.mock.calls.at(-1)![1]);
+    const rejection = expect(response).rejects.toMatchObject({ name: "MistaiError", code: "REMOTE_ERROR", message: "", details: undefined });
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_error", id: request.id, message: "dummy-key dummy-private-prompt" }), room);
     await rejection;
     ai.disconnect();
@@ -105,8 +195,8 @@ describe("AI Network consumer", () => {
     const response = ai.request(messages, undefined, controller.signal);
     expect(node.sendMessage).toHaveBeenCalledOnce();
     controller.abort();
-    await expect(response).rejects.toThrow();
-    await expect(ai.request(messages, undefined, controller.signal)).rejects.toThrow();
+    await expect(response).rejects.toMatchObject({ code: "UPSTREAM_REQUEST_FAILED" });
+    await expect(ai.request(messages, undefined, controller.signal)).rejects.toMatchObject({ code: "UPSTREAM_REQUEST_FAILED" });
     expect(node.sendMessage).toHaveBeenCalledOnce();
     ai.disconnect();
     expect(vi.getTimerCount()).toBe(0);
@@ -213,7 +303,7 @@ describe("AI Network consumer", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(changed).not.toHaveBeenCalled();
     const response = ai.request(messages, "dummy-model");
-    const request = JSON.parse(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
+    const request = parseSent(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
     expect(vi.mocked(node.sendMessage).mock.calls.at(-1)![0]).toBe("dummy-peer");
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_response_done", id: request.id, content: "dummy-response" }), room);
     await expect(response).resolves.toBe("dummy-response");
@@ -318,8 +408,8 @@ describe("AI Network consumer", () => {
     await Promise.resolve();
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
     const response = ai.request(messages);
-    const rejection = expect(response).rejects.toThrow("AI の提供者");
-    const request = JSON.parse(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
+    const rejection = expect(response).rejects.toMatchObject({ name: "MistaiError", code: "REQUEST_TIMEOUT" });
+    const request = parseSent(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
     await vi.advanceTimersByTimeAsync(190_000);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_response_chunk", id: request.id, delta: "" }), room);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -335,7 +425,7 @@ describe("AI Network consumer", () => {
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
     const response = ai.request(messages);
     const rejection = expect(response).rejects.toThrow();
-    const request = JSON.parse(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
+    const request = parseSent(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_response_chunk", id: request.id, delta: "", seq: 1_000_000 }), room);
     await rejection;
     ai.disconnect();
@@ -373,12 +463,12 @@ describe("AI Network consumer", () => {
     expect(changed).not.toHaveBeenCalled();
     expect(node.sendMessage).not.toHaveBeenCalled();
     if (!failed) expect(node.leaveRoom).toHaveBeenCalledWith(room);
-    await expect(ai.request(messages)).rejects.toThrow("AI の提供者");
+    await expect(ai.request(messages)).rejects.toMatchObject({ name: "MistaiError" });
 
     await vi.advanceTimersByTimeAsync(5_000);
     expect(node.joinRoomAsync).toHaveBeenCalledTimes(2);
     expect(changed).toHaveBeenLastCalledWith(room, [], "online");
-    expect(node.sendMessage).toHaveBeenCalledWith("", wire({ type: "consumer_hello" }), 0, room);
+    expect(node.sendMessage).toHaveBeenCalledWith("", wireBytes({ type: "consumer_hello" }), 0, room);
     ai.disconnect();
   });
 
@@ -388,8 +478,8 @@ describe("AI Network consumer", () => {
     await ai.setRoom(room);
     ai.event(EVENT_RAW, "dummy-peer", wire({ type: "provider_hello" }), room);
     const response = ai.request(messages);
-    const rejection = expect(response).rejects.toThrow();
-    const request = JSON.parse(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
+    const rejection = expect(response).rejects.toMatchObject({ code: "UPSTREAM_BAD_RESPONSE" });
+    const request = parseSent(vi.mocked(node.sendMessage).mock.calls.at(-1)![1]);
     for (let seq = 0; seq < 3; seq++) {
       ai.event(EVENT_RAW, "dummy-peer", wire({ type: "llm_response_chunk", id: request.id, delta: "x".repeat(50_000), seq }), room);
     }
@@ -415,13 +505,13 @@ describe("既存ルームとの配送分離", () => {
     emit(EVENT_RAW, "dummy-second-peer", wire({ type: "provider_hello", models: ["dummy-model"] }), otherRoom);
     const first = host.requestAi(room, messages, "dummy-model", undefined, "high");
     const firstCall = node.sendMessage.mock.calls.at(-1)!;
-    const firstRequest = JSON.parse(firstCall[1]);
+    const firstRequest = parseSent(firstCall[1]);
     expect(firstCall[0]).toBe("dummy-peer");
     expect(firstCall[3]).toBe(room);
     expect(firstRequest.reasoning_effort).toBe("high");
     const second = host.requestAi(otherRoom, messages, "dummy-model");
     const secondCall = node.sendMessage.mock.calls.at(-1)!;
-    const secondRequest = JSON.parse(secondCall[1]);
+    const secondRequest = parseSent(secondCall[1]);
     expect(secondCall[0]).toBe("dummy-second-peer");
     expect(secondCall[3]).toBe(otherRoom);
     // A matching ID received in another room cannot satisfy the first consumer.
@@ -464,10 +554,10 @@ describe("既存ルームとの配送分離", () => {
     emit(EVENT_RAW, "dummy-peer", JSON.stringify({ t: "hello", v: 1, name: "ダミー", profile: { vector: [], position: [0, 0, 0] }, rev: 1, count: 0 }));
     expect(notify).not.toHaveBeenCalled();
     emit(EVENT_PEER_CONNECTED);
-    expect(node.sendMessage).toHaveBeenLastCalledWith("dummy-peer", wire({ type: "consumer_hello" }), 0, room);
+    expect(node.sendMessage).toHaveBeenLastCalledWith("dummy-peer", wireBytes({ type: "consumer_hello" }), 0, room);
     emit(EVENT_PEER_CONNECTED, "jukebox-peer", "", JUKEBOX_ROOM_ID);
     const last = vi.mocked(node.sendMessage).mock.calls.at(-1)!;
-    expect(JSON.parse(last[1]).t).toBe("hello");
+    expect(parseSent(last[1]).t).toBe("hello");
     expect(last[3]).toBe(JUKEBOX_ROOM_ID);
     notify.mockClear();
     emit(EVENT_ALL_CONNECTIONS_LOST);
