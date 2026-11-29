@@ -4,8 +4,11 @@ import { recommend } from "../core/recommender";
 import { limitStoredPeers } from "../core/peer-cache";
 import { recommendationsWithFriends } from "./friend-recommendations";
 import type { FriendStatus, NetworkStatus, PlaySource } from "./messages";
-import { defaultAiSettings, parseAiSettings } from "./ai-config";
-import type { AiSettings, AiStatus, AiTagCache } from "./ai-config";
+import { emptyLlmConfig } from "@tik-choco/mistai/llm-config";
+import type { SharedLlmConfigV1 } from "@tik-choco/mistai/llm-config";
+import type { LlmLocalSettings } from "@tik-choco/mistai/preact";
+import { emptyAiLocalSettings, migrateAiSettings, parseAiLocalSettings } from "./ai-config";
+import type { AiStatus, AiTagCache } from "./ai-config";
 import { emptyFriendState } from "./friends";
 import type { FriendState } from "./friends";
 import { migrateMixStore, mixStoreViews } from "./mixes";
@@ -40,7 +43,8 @@ export interface Settings extends ThemeSettings {
   /** 近くのピアの数など、開発者向けの情報をミニプレーヤーとダッシュボードに出す (既定 false)。 */
   showDeveloperInfo: boolean;
   spotifyClientId: string;
-  ai: AiSettings;
+  ai: SharedLlmConfigV1;
+  aiLocal: LlmLocalSettings;
 }
 
 export interface PlayerState {
@@ -161,7 +165,8 @@ export const defaultSettings: Settings = {
   aiTaggingEnabled: true,
   showDeveloperInfo: false,
   spotifyClientId: "",
-  ai: defaultAiSettings,
+  ai: emptyLlmConfig(),
+  aiLocal: emptyAiLocalSettings(),
 };
 
 export const defaultPlayer: PlayerState = { queue: [], queueIndex: -1, source: "mix" };
@@ -207,7 +212,7 @@ function readOverlayHiddenSites(value: unknown): string[] {
   return [...sites];
 }
 
-export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false, migratePeers = false } = {}): Promise<LocalData> {
+export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false, migratePeers = false, migrateAi = false } = {}): Promise<LocalData> {
   const { overlayUi, ...stored } = await chrome.storage.local.get<Partial<LocalData>>();
   const consent = currentConsent(stored.consent);
   const globalEnabled = consent !== undefined && consent.global !== "off";
@@ -245,8 +250,10 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   }
   const legacySettings = (stored.settings ?? {}) as Partial<Settings> & { inPagePlayback?: unknown; openPlayerInForeground?: unknown };
   const { inPagePlayback: _inPagePlayback, openPlayerInForeground: _openPlayerInForeground, ...savedSettings } = legacySettings;
-  let ai = defaultAiSettings;
-  try { if (stored.settings?.ai) ai = parseAiSettings(stored.settings.ai); } catch { /* Use the disabled default. */ }
+  let ai = emptyLlmConfig();
+  let aiLocal = emptyAiLocalSettings();
+  try { ai = migrateAiSettings(stored.settings?.ai); } catch { /* Invalid connection data stays disabled. */ }
+  try { aiLocal = parseAiLocalSettings(savedSettings.aiLocal); } catch { /* Invalid task data follows the default model. */ }
   const settings: Settings = {
     ...defaultSettings, ...savedSettings,
     ...normalizeThemeSettings(savedSettings),
@@ -259,8 +266,13 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     autoImport: consent?.autoImport ?? false,
     aiTaggingEnabled: savedSettings.aiTaggingEnabled !== false,
     ai,
+    aiLocal,
   };
-  if (migratePlaybackTarget && (Object.hasOwn(legacySettings, "inPagePlayback") || Object.hasOwn(legacySettings, "openPlayerInForeground"))) {
+  const storedAi = stored.settings?.ai;
+  const needsAiMigration = migrateAi && (!storedAi || typeof storedAi !== "object" || !("v" in storedAi));
+  const needsPlaybackMigration = migratePlaybackTarget && (Object.hasOwn(legacySettings, "inPagePlayback") || Object.hasOwn(legacySettings, "openPlayerInForeground"));
+  if (needsAiMigration || needsPlaybackMigration) {
+    // The background initializer writes the canonical connection and task settings together.
     await chrome.storage.local.set({ settings });
   }
   const authClientId = stored.spotifyAuth?.clientId ?? settings.spotifyClientId.trim();
