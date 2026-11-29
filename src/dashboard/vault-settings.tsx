@@ -9,7 +9,7 @@ const statusLabels = {
   upToDate: "最新です", error: "エラー",
 };
 
-export function VaultSettingsPanel() {
+export function VaultSettingsPanel({ active = true }: { active?: boolean; children?: preact.ComponentChildren }) {
   const [proxy] = useState<VaultProxy>(() => createVaultProxy());
   const [view, setView] = useState(proxy.getView);
   const [pending, setPending] = useState(false);
@@ -20,13 +20,19 @@ export function VaultSettingsPanel() {
   const revealedInput = useRef<HTMLInputElement>(null);
   const importedInput = useRef<HTMLInputElement>(null);
   const secretGeneration = useRef(0);
-  const clearSecrets = useCallback(() => {
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const hideRevealed = useCallback(() => {
     secretGeneration.current += 1;
     if (revealedInput.current) revealedInput.current.value = "";
-    if (importedInput.current) importedInput.current.value = "";
     setRevealed(null);
-    setCodeInput("");
   }, []);
+  const clearSecrets = useCallback(() => {
+    hideRevealed();
+    if (importedInput.current) importedInput.current.value = "";
+    setCodeInput("");
+  }, [hideRevealed]);
+  useEffect(() => { if (!active) hideRevealed(); }, [active, hideRevealed]);
   useEffect(() => {
     const visibilityChanged = () => { if (document.visibilityState === "hidden") clearSecrets(); };
     document.addEventListener("visibilitychange", visibilityChanged);
@@ -90,7 +96,7 @@ export function VaultSettingsPanel() {
       const generation = secretGeneration.current;
       void run(async () => {
         const code = await proxy.revealCode();
-        if (generation === secretGeneration.current && document.visibilityState !== "hidden") setRevealed(code);
+        if (activeRef.current && generation === secretGeneration.current && document.visibilityState !== "hidden") setRevealed(code);
       });
     }}>{revealed ? "コードを隠す" : "コードを表示"}</button></div>
     {revealed && <label>保管庫コード<input ref={revealedInput} readOnly value={revealed} autoComplete="off" spellcheck={false} onFocus={event => event.currentTarget.select()} /></label>}

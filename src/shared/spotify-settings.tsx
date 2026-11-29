@@ -12,10 +12,11 @@ interface Props {
   error?: string;
   pending: boolean;
   consentPending: boolean;
+  consentSettingsHref?: string;
   send: (command: SpotifyCommand, success?: string) => Promise<boolean>;
 }
 
-export function SpotifySettings({ clientId, connected, displayName, error, pending, consentPending, send }: Props) {
+export function SpotifySettings({ clientId, connected, displayName, error, pending, consentPending, consentSettingsHref, send }: Props) {
   const builtIn = getBuiltInSpotifyClientId();
   const [custom, setCustom] = useState(Boolean(clientId) || !builtIn);
   const [draft, setDraft] = useState(clientId);
@@ -45,7 +46,7 @@ export function SpotifySettings({ clientId, connected, displayName, error, pendi
         <button class="filled" disabled={pending || consentPending} aria-describedby={unavailable ? helpId : undefined} onClick={() => void send({ type: "spotify-import" }, "Spotify の上位曲を取り込みました。")}>上位 50 曲を取り込む</button>
       </div>
     </> : <button class="filled" disabled={pending || consentPending || !valid} aria-describedby={unavailable ? helpId : undefined} onClick={() => void login()}>Spotify でログイン</button>}
-    {unavailable && <p id={helpId} class="description">{unavailable}</p>}
+    {unavailable && <p id={helpId} class="description">{!pending && consentPending && consentSettingsHref ? <>先に<a href={consentSettingsHref}>共有とプライバシーの設定</a>を保存してください。</> : unavailable}</p>}
     {error && <p role="alert">{error}</p>}
     <p class="description">試験モードでは登録された利用者だけが利用できます。一般公開には Extended Quota の承認が必要です。</p>
     <details class="spotify-details">

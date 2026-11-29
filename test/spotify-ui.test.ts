@@ -17,7 +17,7 @@ async function dashboard(clientId = "", connected = false) {
   const container = document.createElement("div");
   container.id = "app";
   document.body.append(container);
-  history.replaceState(null, "", "/dashboard.html#settings-overlay");
+  history.replaceState(null, "", "/dashboard.html#settings/integrations");
   const settings = { ...defaultSettings, spotifyClientId: clientId };
   const data = {
     settings, consent: { version: 1, decidedAt: 1, global: "share", autoImport: false, allSites: false },
@@ -62,10 +62,14 @@ it("dashboard saves the custom choice before login and preserves an unsaved name
   vi.stubGlobal("__SPOTIFY_CLIENT_ID__", builtIn);
   const ui = await dashboard();
   const name = ui.container.querySelector<HTMLInputElement>('input[maxlength="80"]')!;
-  const custom = [...ui.container.querySelectorAll("label")].find(label => label.textContent === "自分の Spotify Client ID を使う")!.querySelector("input")!;
+  await ui.click("一般");
   await ui.act(async () => {
     name.value = "編集中の名前";
     name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await ui.click("連携");
+  const custom = [...ui.container.querySelectorAll("label")].find(label => label.textContent === "自分の Spotify Client ID を使う")!.querySelector("input")!;
+  await ui.act(async () => {
     custom.click();
   });
   await ui.act(async () => {
@@ -118,6 +122,20 @@ it("dashboard keeps the active login while a different app is only a draft", asy
   const checkbox = [...ui.container.querySelectorAll("label")].find(label => label.textContent === "自分の Spotify Client ID を使う")!.querySelector("input")!;
   await ui.act(async () => { checkbox.click(); });
   expect(ui.container.textContent).toContain("ログイン中 (ダミー利用者)");
+  expect(ui.sendMessage).not.toHaveBeenCalled();
+});
+
+it("dashboard keeps an unsaved Spotify client ID across settings tabs", async () => {
+  vi.stubGlobal("__SPOTIFY_CLIENT_ID__", "");
+  const ui = await dashboard();
+  await ui.act(async () => {
+    const input = clientInput(ui.container)!;
+    input.value = customId;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await ui.click("一般");
+  await ui.click("連携");
+  expect(clientInput(ui.container)?.value).toBe(customId);
   expect(ui.sendMessage).not.toHaveBeenCalled();
 });
 

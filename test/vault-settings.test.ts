@@ -170,6 +170,48 @@ it("clears secrets when switching away from the settings tab and returning", asy
   expectSecretsCleared(inputs);
 });
 
+it("hides the revealed code when the backup settings tab becomes inactive", async () => {
+  const inputs = await revealAndEnterCode();
+  await act(async () => { render(h(VaultSettingsPanel, { active: false }), container); });
+  expect(inputs.revealed.value).toBe("");
+  expect(container.querySelector('input[readonly]')).toBeNull();
+  expect(button("コードを表示")).toBeDefined();
+});
+
+it("keeps the unsaved recovery code when switching between settings tabs", async () => {
+  const inputs = await revealAndEnterCode();
+  await act(async () => { render(h(VaultSettingsPanel, { active: false }), container); });
+  await act(async () => { render(h(VaultSettingsPanel, { active: true }), container); });
+  expect(inputs.imported.value).toBe("dummy-import-code");
+  expect(button("コードを読み込む").disabled).toBe(false);
+  expect(secretMethods).toEqual(["revealCode"]);
+});
+
+it("keeps an unsaved room name when switching between settings tabs", async () => {
+  await mount();
+  await enable();
+  const room = [...container.querySelectorAll("label")].find(label => label.firstChild?.textContent === "保存先ルーム")!.querySelector("input")!;
+  await act(async () => {
+    room.value = "dummy-draft-room";
+    room.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { render(h(VaultSettingsPanel, { active: false }), container); });
+  await act(async () => { render(h(VaultSettingsPanel, { active: true }), container); });
+  expect(room.value).toBe("dummy-draft-room");
+  expect(sendMessage.mock.calls.some(([request]) => request.method === "configure")).toBe(false);
+});
+
+it("ignores a reveal response arriving after leaving the backup settings tab", async () => {
+  await mount();
+  await enable();
+  replyImmediately = false;
+  await act(async () => { button("コードを表示").click(); });
+  await act(async () => { render(h(VaultSettingsPanel, { active: false }), container); });
+  await act(async () => { replySecret!(); });
+  await act(async () => { render(h(VaultSettingsPanel, { active: true }), container); });
+  expect(container.querySelector('input[readonly]')).toBeNull();
+});
+
 it("ignores a reveal response arriving after the page was hidden", async () => {
   await mount();
   await enable();

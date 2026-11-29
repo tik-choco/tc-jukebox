@@ -175,7 +175,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     setDraft(next);
   };
   return <section class="panel settings-panel ai-settings">
-    <p id="ai-settings-availability" class="description">{consentPending ? "「はじめに」で利用方法を選択すると設定できます。" : "接続とタスクを編集し、送信先を確認して保存してください。モデル一覧の取得は確認後に行います。"}</p>
+    <p id="ai-settings-availability" class="description">{consentPending ? <><a href="#settings/privacy">利用方法を選択</a>すると設定できます。</> : "接続とタスクを編集し、送信先を確認して保存してください。モデル一覧の取得は確認後に行います。"}</p>
     <fieldset class="ai-settings-controls" disabled={disabled} aria-describedby="ai-settings-availability">
       <LlmSettings title="AI (任意)" locale="ja" tasks={AI_TASKS} localSettings={adapter} config={visibleConfig} onConfigChange={editConfig}
         messages={{ "field-saved": "編集中", "settings-tab-connection": "接続", "settings-tab-sharing": "共有" }} extraSections={tab => <div class="ai-settings-extra">
