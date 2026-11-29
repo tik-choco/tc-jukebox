@@ -1165,12 +1165,13 @@ it("adds dashboard and overlay oEmbed results alongside writes made while fetchi
   ]);
 });
 
-it.each([undefined, 1, 999])("clears saved GLOBAL profiles from protocol %s at startup while preserving library and friends", async peersProtocol => {
+it.each([undefined, 1, 2, 999])("clears saved GLOBAL profiles from protocol %s at startup while preserving library and friends", async peersProtocol => {
   const friendState = emptyFriendState();
   const { data } = await startBackground({
     library: [libraryEntry], friendState, peersProtocol,
     peers: { "dummy-old-peer": { id: "dummy-old-peer", name: "dummy", nearby: true, lastSeen: Date.now(),
-      profile: tasteProfile([]), tracks: [{ track: youtubeTrack, rating: 1 }] } },
+      profile: peersProtocol === 2 ? { vector: Array<number>(64).fill(0.125), position: [0, 0, 0] } : tasteProfile([]),
+      tracks: [{ track: youtubeTrack, rating: 1 }] } },
     onlinePeerIds: ["dummy-old-peer"],
     recommendations: [{ track: youtubeTrack, score: 1, likedBy: 1, reasons: ["dummy"] }],
   });

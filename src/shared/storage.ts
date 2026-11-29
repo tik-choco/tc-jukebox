@@ -1,5 +1,5 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
-import { PROTOCOL_VERSION } from "../core/constants";
+import { FEATURE_DIM, PROTOCOL_VERSION } from "../core/constants";
 import { recommend } from "../core/recommender";
 import type { FriendStatus, NetworkStatus, PlaySource } from "./messages";
 import { defaultAiSettings, parseAiSettings } from "./ai-config";
@@ -220,7 +220,10 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     await chrome.storage.local.remove(["overlayUi"]);
   }
   const peersCompatible = stored.peersProtocol === PROTOCOL_VERSION;
-  const cachedPeers = peersCompatible ? stored.peers ?? {} : {};
+  // 現行版の印が付いていても、次元の違うベクトルは dot が短いほうに合わせて誤った類似度を出すため読み込まない。
+  const cachedPeers = peersCompatible
+    ? Object.fromEntries(Object.entries(stored.peers ?? {}).filter(([, peer]) => peer.profile?.vector?.length === FEATURE_DIM))
+    : {};
   const peers = Object.fromEntries(Object.entries(cachedPeers).map(([id, peer]) => [id, { ...peer, name: anonymousPeerName(id) }]));
   const hasLegacyNames = Object.entries(cachedPeers).some(([id, peer]) => peer.name !== peers[id].name);
   if (migratePeers && !peersCompatible) {

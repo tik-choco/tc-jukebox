@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { FEATURE_DIM } from "../src/core/constants";
 import { TAG_VOCABULARY, TAG_VOCABULARY_VERSION, type TagVocabularyEntry } from "../src/core/tag-vocabulary-data";
 import { canonicalTagNames, createTagVocabulary, lookupTagPosition, resolveTag, TAG_CANONICAL_NAMES } from "../src/core/tag-vocabulary";
-import { project3, trackPosition, trackVector } from "../src/core/features";
+import { fnv1a, project3, trackPosition, trackVector } from "../src/core/features";
 import { lookupGenre } from "../src/core/lexicon";
 import { LEGACY_GENRE_POSITIONS } from "./fixtures/legacy-genre-positions";
+
+// Keep prior vocabulary fingerprints. Version 2 uses FEATURE_DIM=256 under protocol 3.
+const vocabularyFingerprints: Readonly<Partial<Record<number, string>>> = {
+  1: "da4d87fa",
+  2: "15bc6207",
+};
+
+const fingerprintTags = [
+  "nu-disco", "nu disco", "Nu_Disco", "#nu disco", "future-funk", "future funk",
+  "hip-hop/rap", "r&b／unknown-style", "singer/songwriter", "fresh hip-hop recording",
+  "japanese city pop", "unknown-style", "シティポップ", "おすすめ シティポップ", "ハウス",
+];
 
 const sample: readonly TagVocabularyEntry[] = [
   { name: "electronic", aliases: [], position: [0.4, 0.2, 0.9] },
@@ -31,6 +44,22 @@ describe("tag vocabulary", () => {
     expect(() => createTagVocabulary(TAG_VOCABULARY)).not.toThrow();
   });
 
+  // Regression check over fixed inputs: it catches resolution changes visible in the canonical names and
+  // fingerprintTags, not changes that only affect other inputs. Add a probe tag when adding a resolution branch.
+  it("requires a new vocabulary version for changes to data or track features", () => {
+    // Preserve declaration order and encode the same four fields for every entry.
+    const entries = TAG_VOCABULARY.map(({ name, aliases, parent, position }) =>
+      [name, aliases, parent ?? null, position ?? null]);
+    const round = (values: readonly number[]) => values.map(value => Number(value.toFixed(8)));
+    const features = [...TAG_CANONICAL_NAMES, ...fingerprintTags].map(tag => {
+      const track = { tags: [tag], artist: "" };
+      return [tag, round(trackVector(track)), round(trackPosition(track))];
+    });
+    const fingerprint = fnv1a(JSON.stringify({ entries, features })).toString(16).padStart(8, "0");
+    expect(fingerprint, `TAG_VOCABULARY_VERSION を上げて、対応表に新しい版の指紋を足す (${fingerprint})`)
+      .toBe(vocabularyFingerprints[TAG_VOCABULARY_VERSION]);
+  });
+
   it("normalizes tag punctuation locally while preserving meaningful conjunctions", () => {
     const vocabulary = createTagVocabulary(sample);
     for (const tag of ["#ＤＥＥＰ－ＨＯＵＳＥ", "deep_house"]) {
@@ -47,10 +76,53 @@ describe("tag vocabulary", () => {
   it("adds only the direct parent and inherits the first available coordinate", () => {
     const vocabulary = createTagVocabulary(sample);
     expect(vocabulary.resolve("deep house")).toEqual({
-      canonical: "deep house", direct: ["deep house"],
+      key: "deep house", canonical: "deep house", direct: ["deep house"],
       matched: [{ name: "deep house", weight: 1 }, { name: "house", weight: 0.5 }],
     });
     expect(vocabulary.lookupPosition("deep house")).toEqual([0.4, 0.2, 0.9]);
+  });
+
+  it.each(["hardcore punk", "post-hardcore", "melodic hardcore"])("gives %s the punk parent without matching electronic hardcore", (tag) => {
+    expect(resolveTag(tag).matched).toEqual([{ name: tag, weight: 1 }, { name: "punk", weight: 0.5 }]);
+    expect(resolveTag(`modern ${tag}`).matched).toEqual([{ name: tag, weight: 0.7 }, { name: "punk", weight: 0.5 }]);
+    expect(lookupTagPosition(tag)).toEqual(lookupTagPosition("punk"));
+  });
+
+  it.each(["experimental", "christian", "religious"])("uses only the %s feature and projects its coordinate", (tag) => {
+    expect(resolveTag(tag).matched).toEqual([{ name: tag, weight: 1 }]);
+    expect(lookupTagPosition(tag)).toBeUndefined();
+    const track = { tags: [tag], artist: "" };
+    expect(trackPosition(track)).toEqual(project3(trackVector(track)).map(axis => axis * 0.5));
+  });
+
+  it.each([
+    ["nu-disco", "nu disco"], ["Nu_Disco", "#nu disco"], ["future-funk", "future funk"],
+    ["future-funk/nu-disco", "future funk/nu disco"],
+    ["fresh hip-hop recording", "fresh hip hop recording"],
+  ])("hashes %s and %s using the same unresolved vocabulary keys", (variant, plain) => {
+    for (const tag of [variant, plain]) expect(resolveTag(tag).canonical, tag).toBeUndefined();
+    const first = { tags: [variant], artist: "" };
+    const second = { tags: [plain], artist: "" };
+    expect(trackVector(first)).toEqual(trackVector(second));
+    expect(trackPosition(first)).toEqual(trackPosition(second));
+  });
+
+  it("counts an unresolved key once per track even when spelling variants coexist", () => {
+    const merged = { tags: ["nu-disco", "nu disco", "Nu_Disco", "pop"], artist: "" };
+    const single = { tags: ["nu disco", "pop"], artist: "" };
+    expect(trackVector(merged)).toEqual(trackVector(single));
+    expect(trackPosition(merged)).toEqual(trackPosition(single));
+  });
+
+  it("keeps partial matches as features alongside the unresolved key", () => {
+    const tag = "fresh hip-hop recording";
+    expect(resolveTag(tag).matched).toEqual([{ name: "hip hop", weight: 0.7 }]);
+    const buckets = ["fresh hip hop recording", "hip hop"].map(name => fnv1a(`tag:${name}`) % FEATURE_DIM);
+    const vector = trackVector({ tags: [tag], artist: "" });
+    const length = Math.hypot(1, 0.7);
+    expect(buckets[0]).not.toBe(buckets[1]);
+    expect(Math.abs(vector[buckets[0]])).toBeCloseTo(1 / length, 8);
+    expect(Math.abs(vector[buckets[1]])).toBeCloseTo(0.7 / length, 8);
   });
 
   it("resolves longest nonoverlapping Latin phrases and only whole Japanese aliases", () => {

@@ -2,10 +2,10 @@
 export const JUKEBOX_ROOM_ID = "tc-jukebox";
 
 /** ワイヤプロトコルのバージョン。互換性のない変更で上げる。 */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** 高次元の好みベクトルの次元数 (タグの feature hashing 先)。 */
-export const FEATURE_DIM = 64;
+export const FEATURE_DIM = 256;
 
 /** 好み座標 (-1..1) を mistlib のワールド座標へ拡大する係数。 */
 export const WORLD_SCALE = 100;

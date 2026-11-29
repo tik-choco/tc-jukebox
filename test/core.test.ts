@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { FEATURE_DIM, PROTOCOL_VERSION } from "../src/core/constants";
-import { cosine, distance3, normalizeTag, project3, tasteProfile, trackPosition, trackVector } from "../src/core/features";
+import { cosine, distance3, fnv1a, normalizeTag, project3, tasteProfile, trackPosition, trackVector, trackVectorForDimension } from "../src/core/features";
 import { lookupGenre } from "../src/core/lexicon";
-import { decodeWire, encodeWire, sanitizeArtwork } from "../src/core/protocol";
+import { decodeWire, encodeWire, sanitizeArtwork, sanitizeProfile } from "../src/core/protocol";
 import { peerSimilarities, recommend, trackKeys } from "../src/core/recommender";
 import type { LibraryEntry, PeerState, Track } from "../src/core/types";
 
@@ -44,6 +44,15 @@ describe("features", () => {
     expect(project3(v).every((x) => x >= -1 && x <= 1)).toBe(true);
   });
 
+  it("次元比較も通常の trackVector と同じ経路で特徴量を作る", () => {
+    const t = track("comparison", "Artist", ["deep house", "future-funk", "hip-hop/rap"]);
+    expect(trackVectorForDimension(t, FEATURE_DIM)).toEqual(trackVector(t));
+    expect(trackVectorForDimension(t, 64)).toHaveLength(64);
+    for (const dimension of [0, -1, 1.5, NaN]) {
+      expect(() => trackVectorForDimension(t, dimension)).toThrow(RangeError);
+    }
+  });
+
   it.each([
     ["lofi", "lo-fi"], ["rnb", "r&b"], ["post-rock", "post rock"], ["synth-pop", "synthpop"],
   ])("%s と %s は同じ曲ベクトルと座標を持つ", (alias, canonical) => {
@@ -67,9 +76,24 @@ describe("features", () => {
   it("deep house は jazz や classical より house に近い", () => {
     const vector = (tag: string) => trackVector({ tags: [tag], artist: "" });
     const deepHouse = vector("deep house");
+    // 256 次元では deep house・house・electronic が別バケットになり、理論値 0.40 になる。
     const related = cosine(deepHouse, vector("house"));
+    expect(related).toBeCloseTo(0.4, 8);
     expect(related).toBeGreaterThan(cosine(deepHouse, vector("jazz")));
     expect(related).toBeGreaterThan(cosine(deepHouse, vector("classical")));
+  });
+
+  it("tech house と house の親子類似度は、3 キーにバケット衝突がなければ重みの理論値に一致する", () => {
+    const keys = ["tag:tech house", "tag:house", "tag:electronic"];
+    const buckets = keys.map(key => fnv1a(key) % FEATURE_DIM);
+    expect(buckets).toEqual([23, 149, 137]);
+    expect(new Set(buckets).size, "tech house・house・electronic のバケットが衝突した").toBe(keys.length);
+    const vector = (tag: string) => trackVector({ tags: [tag], artist: "" });
+    const directWeight = 1;
+    const parentWeight = 0.5;
+    const length = Math.hypot(directWeight, parentWeight);
+    expect(cosine(vector("tech house"), vector("house")))
+      .toBeCloseTo((parentWeight * directWeight) / (length * length), 8);
   });
 
   it("似たジャンルは 3 次元空間でも近い", () => {
@@ -205,13 +229,24 @@ describe("protocol", () => {
   });
 
   it("不正なデータ・別バージョンを捨てる", () => {
-    expect(PROTOCOL_VERSION).toBe(2);
+    expect(PROTOCOL_VERSION).toBe(3);
+    expect(decodeWire({ t: "hello", v: 2, profile, rev: 1, count: 1 })).toBeUndefined();
     expect(decodeWire({ t: "hello", v: 1, profile, rev: 1, count: 1 })).toBeUndefined();
     expect(decodeWire({ t: "list-req", v: 1 })).toBeUndefined();
     expect(decodeWire({ t: "list", v: 1, rev: 1, tracks: [] })).toBeUndefined();
     expect(decodeWire("not json")).toBeUndefined();
     expect(decodeWire(JSON.stringify({ t: "hello", v: 999 }))).toBeUndefined();
     expect(decodeWire(JSON.stringify({ t: "hello", v: PROTOCOL_VERSION, name: "x", profile: { vector: [1], position: [0, 0, 0] }, rev: 1, count: 1 }))).toBeUndefined();
+  });
+
+  it("sanitizeProfile は 64 次元の hello を拒否し 256 次元を受け付ける", () => {
+    const hello = (length: number) => ({ t: "hello", v: PROTOCOL_VERSION,
+      profile: { vector: Array<number>(length).fill(0), position: [0, 0, 0] }, rev: 1, count: 1 });
+    expect(FEATURE_DIM).toBe(256);
+    expect(sanitizeProfile(hello(64).profile)).toBeUndefined();
+    expect(decodeWire(hello(64))).toBeUndefined();
+    expect(sanitizeProfile(hello(256).profile)).toEqual(hello(256).profile);
+    expect(decodeWire(hello(256))).toEqual(hello(256));
   });
 
   it("list の曲を検査し、不正な ID や外部画像を落とす", () => {

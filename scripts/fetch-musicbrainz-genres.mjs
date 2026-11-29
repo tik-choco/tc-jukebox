@@ -24,6 +24,7 @@ const parents = {
   "garage rock": "rock", "glam rock": "rock", "blues rock": "rock",
   "folk rock": "rock", "art rock": "rock", "surf rock": "rock", "soft rock": "rock",
   "post-punk": "punk", "hardcore punk": "punk", "ska punk": "punk",
+  "post-hardcore": "punk", "melodic hardcore": "punk",
   "noise rock": "rock", "noise pop": "pop", "power pop": "pop",
   "electropop": "pop", "dance-pop": "pop", "baroque pop": "pop",
   "art pop": "pop", "chamber pop": "pop", "folk pop": "pop",

@@ -7,8 +7,8 @@ export interface TagVocabularyEntry {
   readonly position?: readonly [number, number, number];
 }
 
-/** Increment when the static vocabulary or its relationships change. */
-export const TAG_VOCABULARY_VERSION = 1;
+/** Increment when vocabulary data or its effect on track features changes. */
+export const TAG_VOCABULARY_VERSION = 2;
 
 /** Legacy coordinates, curated aliases and iTunes genre spellings. See THIRD_PARTY_NOTICES.md. */
 export const TAG_VOCABULARY: readonly TagVocabularyEntry[] = [
@@ -106,10 +106,10 @@ export const TAG_VOCABULARY: readonly TagVocabularyEntry[] = [
   { name: "ballad", aliases: ["バラード"], position: [-0.5, -0.2, -0.45] },
   { name: "kayokyoku", aliases: ["歌謡曲"], parent: "pop" },
   { name: "children's music", aliases: ["childrens music", "children music", "童謡", "子供向け音楽"], parent: "pop" },
-  { name: "experimental", aliases: ["experimental music", "実験音楽"], parent: "electronic" },
+  { name: "experimental", aliases: ["experimental music", "実験音楽"] },
   { name: "holiday", aliases: ["holiday music", "ホリデー"], parent: "pop" },
-  { name: "christian", aliases: ["christian music", "キリスト教音楽"], parent: "world" },
-  { name: "religious", aliases: ["religious music", "宗教音楽"], parent: "world" },
+  { name: "christian", aliases: ["christian music", "キリスト教音楽"] },
+  { name: "religious", aliases: ["religious music", "宗教音楽"] },
   { name: "cantopop", aliases: ["cantopop/hk-pop", "hk-pop", "広東ポップ"], parent: "pop" },
   { name: "mandopop", aliases: ["マンドポップ", "華語ポップ"], parent: "pop" },
   { name: "trot", aliases: ["トロット"], parent: "pop" },

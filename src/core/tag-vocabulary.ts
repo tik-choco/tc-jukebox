@@ -1,6 +1,7 @@
 import { TAG_VOCABULARY, type TagVocabularyEntry } from "./tag-vocabulary-data";
 
 export interface ResolvedTag {
+  readonly key: string;
   readonly canonical?: string;
   readonly direct: readonly string[];
   readonly matched: readonly { readonly name: string; readonly weight: number }[];
@@ -9,7 +10,7 @@ export interface ResolvedTag {
 
 const JAPANESE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
-/** This normalization belongs exclusively to tag resolution, never to track identity. */
+/** Normalize vocabulary lookups and feature keys, without changing track identity. */
 function vocabularyKey(tag: string): string {
   return tag.normalize("NFKC").toLowerCase().trim().replace(/^#+/, "")
     .replace(/[-‐‑‒–—―_]+/g, " ").replace(/&/g, " and ")
@@ -102,6 +103,7 @@ export function createTagVocabulary(entries: readonly TagVocabularyEntry[], cach
     }
     const directNames = [...direct].sort((a, b) => b[1].span - a[1].span || a[1].start - b[1].start).map(([name]) => name);
     const result: ResolvedTag = Object.freeze({
+      key,
       canonical,
       direct: Object.freeze(directNames),
       matched: Object.freeze([...matches].map(([name, weight]) => Object.freeze({ name, weight }))),

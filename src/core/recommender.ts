@@ -6,7 +6,7 @@ import type { LibraryEntry, PeerState, Recommendation, Track } from "./types";
  * 推薦アルゴリズム (ユーザーベース協調フィルタリング + 内容ベースのハイブリッド)
  *
  * 1. ピア類似度  sim(me, p) = 0.6·max(0, cos(好みベクトル)) + 0.4·いいね曲の重なり
- *    - 好みベクトルは FEATURE_DIM 次元 (3 次元座標は発見・表示用で、類似度は高次元で測る)
+ *    - 好みベクトルは 256 次元 (FEATURE_DIM)。3 次元座標は発見・表示用で、類似度は高次元で測る
  *    - mistlib の AOI に入っている「近くのピア」は 1.15 倍
  * 2. CF スコア   cf(t) = Σ_{p∈raters(t)} sim(p)·rating(p,t) / (Σ_{p∈raters(t)} sim(p) + SHRINK)
  *    - 評価したピアの類似度加重平均を SHRINK で 0 側へ縮める。値域は固定の [0,1) なので

@@ -303,6 +303,16 @@ export const MUSICBRAINZ_GENRES = [
     "parent": "punk"
   },
   {
+    "name": "post-hardcore",
+    "aliases": [],
+    "parent": "punk"
+  },
+  {
+    "name": "melodic hardcore",
+    "aliases": [],
+    "parent": "punk"
+  },
+  {
     "name": "noise rock",
     "aliases": [],
     "parent": "rock"

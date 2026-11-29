@@ -61,7 +61,8 @@ export class ProtocolHost {
   hello(to = ""): void {
     const message = this.published;
     if (message?.global !== "share") return;
-    this.send(to, { t: "hello", v: PROTOCOL_VERSION, profile: message.profile,
+    const profile = { ...message.profile, vector: message.profile.vector.map(value => Number(value.toFixed(4))) };
+    this.send(to, { t: "hello", v: PROTOCOL_VERSION, profile,
       rev: message.rev, count: message.tracks.length });
   }
 

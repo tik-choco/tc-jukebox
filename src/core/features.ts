@@ -108,22 +108,31 @@ export function project3(vec: readonly number[]): Vec3 {
 
 /** タグとアーティストを feature hashing で FEATURE_DIM 次元へ写像する (符号付き)。 */
 export function trackVector(track: Pick<Track, "tags" | "artist">): number[] {
-  const v = new Array<number>(FEATURE_DIM).fill(0);
+  return trackVectorForDimension(track, FEATURE_DIM);
+}
+
+/** 衝突率の比較用。通常の特徴量と同じキー・符号・重みを指定次元で使う。 */
+export function trackVectorForDimension(track: Pick<Track, "tags" | "artist">, dimension: number): number[] {
+  if (!Number.isSafeInteger(dimension) || dimension < 1) throw new RangeError("dimension must be a positive safe integer");
+  const v = new Array<number>(dimension).fill(0);
   const add = (key: string, w: number) => {
     const h = fnv1a(key);
-    v[h % FEATURE_DIM] += (h & 0x80000000 ? -1 : 1) * w;
+    v[h % dimension] += (h & 0x80000000 ? -1 : 1) * w;
   };
   const tags = new Map<string, number>();
+  // 保存済みタグは normalizeTag 単位なので「nu-disco」と「nu disco」が同居しうる。未解決キーも曲ごとに一度だけ数える。
+  const unresolved = new Set<string>();
   for (const tag of track.tags) {
     const resolved = resolveTag(tag);
-    const parts = resolved.parts ?? [{ raw: tag, resolution: resolved }];
-    for (const { raw, resolution } of parts) {
-      if (!resolution.canonical && raw) add(`tag:${raw}`, 1);
+    const parts = resolved.parts ?? [{ resolution: resolved }];
+    for (const { resolution } of parts) {
+      if (!resolution.canonical && resolution.key) unresolved.add(resolution.key);
       for (const { name, weight } of resolution.matched) {
         tags.set(name, Math.max(tags.get(name) ?? 0, weight));
       }
     }
   }
+  for (const key of unresolved) add(`tag:${key}`, 1);
   for (const [tag, weight] of tags) add(`tag:${tag}`, weight);
   const artist = normalizeTag(track.artist ?? "");
   if (artist) add(`artist:${artist}`, 0.6);
