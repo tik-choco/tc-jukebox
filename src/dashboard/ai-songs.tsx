@@ -5,9 +5,11 @@ import type { Track } from "../core/types";
 import { aiTarget, confirmAiModels, hasAiConsent } from "../shared/ai-consent";
 import { aiSongTrack } from "../shared/ai-songs";
 import { aiSongPreferencePrompt } from "../shared/ai-song-prompt";
+import { filterMusicModels, isMusicModelName } from "../shared/ai-song-response";
 import { readLocal, type LocalData } from "../shared/storage";
 import { resolveAiTarget } from "../shared/ai-config";
-import type { AiSettings } from "../shared/ai-config";
+import type { AiModelInfo, AiSettings } from "../shared/ai-config";
+import { resolveModel } from "@tik-choco/mistai/llm-config";
 import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
 import { AiSongRow } from "./ai-songs-row";
 import type { GlobalAiOffer } from "../shared/global-ai";
@@ -15,7 +17,15 @@ import { GlobalAiSongs } from "./global-ai-songs";
 
 type SongRequest = { type: string; id?: string; title?: string; prompt?: string; model?: string; visibility?: "private" | "friends"; globalShare?: boolean; consentTarget?: string; aiRevision?: string };
 type SongReply = { ok: boolean; error?: string; models?: string[]; structure?: unknown };
-const musicModel = (model: string) => /lyria|music|song/i.test(model) ? model : "";
+
+function defaultModel(targetModel: string, explicit: boolean, modelInfo: Map<string, AiModelInfo>): string {
+  if (!targetModel) return "";
+  if (explicit) return targetModel;
+  const kind = modelInfo.get(targetModel)?.kind;
+  if (kind === "music") return targetModel;
+  if (kind) return "";
+  return isMusicModelName(targetModel) ? targetModel : "";
+}
 
 export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAction }: {
   data: LocalData;
@@ -25,16 +35,71 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
 }) {
   const [prompt, setPrompt] = useState("");
   const ai = resolveAiTarget(data.settings, "composition");
-  const [model, setModel] = useState(musicModel(ai?.model ?? ""));
+  const explicitCompositionTask = "v" in data.settings.ai && !!data.settings.aiLocal?.tasks?.composition?.ref;
+  const resolvedRef = "v" in data.settings.ai ? resolveModel(data.settings.ai, data.settings.aiLocal?.tasks?.composition?.ref) : null;
+  const configuredProvider = resolvedRef && "v" in data.settings.ai
+    ? data.settings.ai.providers.find(provider => provider.id === resolvedRef.providerId) : undefined;
+  const roomProviders = ai?.mode === "room" && data.aiStatus?.rooms && Object.hasOwn(data.aiStatus.rooms, ai.roomId)
+    ? data.aiStatus.rooms[ai.roomId].providers : [];
+  const roomModelInfo = new Map<string, AiModelInfo>();
+  const roomModelEntries: { id: string; kind?: string; metered?: boolean }[] = [];
+  for (const provider of roomProviders) {
+    for (const id of provider.models) {
+      const info = provider.modelInfo && Object.hasOwn(provider.modelInfo, id) ? provider.modelInfo[id] : undefined;
+      if (info) {
+        const existing = roomModelInfo.get(id);
+        if (!existing) roomModelInfo.set(id, { ...info });
+        else {
+          if (!existing.kind && info.kind) existing.kind = info.kind;
+          if (info.metered) existing.metered = true;
+        }
+      }
+      roomModelEntries.push({ id, ...(info ?? {}) });
+    }
+  }
+  const roomMusicModels = filterMusicModels(roomModelEntries);
+  const cachedMusicModels = filterMusicModels((configuredProvider?.models ?? []).map(id => ({
+    id,
+    ...(roomModelInfo.get(id) ?? {}),
+  })));
+  const configuredModel = defaultModel(ai?.model ?? "", explicitCompositionTask, roomModelInfo);
   const [models, setModels] = useState<string[]>([]);
+  const modelOptions = [...new Set([
+    ...(configuredModel ? [configuredModel] : []),
+    ...models,
+    ...roomMusicModels,
+    ...cachedMusicModels,
+  ])];
+  const [model, setModel] = useState(() => configuredModel || modelOptions[0] || "");
   const [busy, setBusy] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [message, setMessage] = useState("");
   const [structure, setStructure] = useState<unknown>();
   const generation = useRef(0);
+  const editedModel = useRef(false);
   const configured = !!ai;
   const allowed = hasAiConsent(data, "composition");
-  useEffect(() => { setModels([]); setModel(musicModel(ai?.model ?? "")); }, [ai?.mode, ai?.baseUrl, ai?.roomId, ai?.model]);
+  const fallbackOptionsKey = [...new Set([...roomMusicModels, ...cachedMusicModels])].join("\0");
+  const modelOptionsKey = modelOptions.join("\0");
+  useEffect(() => {
+    editedModel.current = false;
+    setModels([]);
+    const fallback = fallbackOptionsKey ? fallbackOptionsKey.split("\0")[0] : "";
+    setModel(configuredModel || fallback);
+  }, [ai?.mode, ai?.baseUrl, ai?.roomId, ai?.model, explicitCompositionTask]);
+  useEffect(() => {
+    if (!editedModel.current && configuredModel && !model) {
+      setModel(configuredModel);
+      return;
+    }
+    if (modelOptions.length > 0 && (!model || !modelOptions.includes(model))) {
+      setModel(modelOptions[0]);
+      return;
+    }
+    if (modelOptions.length === 0 && model) {
+      setModel("");
+    }
+  }, [configuredModel, model, modelOptionsKey]);
   const send = async (request: SongRequest, expectedGeneration?: number): Promise<boolean> => {
     setMessage(""); setStructure(undefined);
     try {
@@ -46,7 +111,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       }
       if (reply.models) {
         setModels(reply.models);
-        setMessage(reply.models.length ? `${reply.models.length} 件の候補を取得しました。` : "候補がありません。モデル名を入力できます。");
+        setMessage(reply.models.length ? `${reply.models.length} 件の候補を取得しました。` : "作曲に使えるモデル候補が見つかりませんでした。");
       } else if (request.type === "ai-song-delete") setMessage("曲と音声を削除しました。");
       else if (request.type === "ai-song-rename") setMessage("曲名を変更しました。");
       else if (request.type === "ai-song-add-library") setMessage("ライブラリに追加しました。");
@@ -117,9 +182,8 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       {configured && !allowed && <p>現在の接続先への AI 送信に同意してください。<button onClick={onSettings}>AI の設定を開く</button></p>}
       <label>作りたい曲のプロンプト<textarea maxLength={500} value={prompt} disabled={busy} onInput={event => setPrompt(event.currentTarget.value)} /></label>
       <div class="actions"><button disabled={busy} onClick={() => setPrompt(aiSongPreferencePrompt(data.library))}>自分の好みから作る</button><span class="description">{prompt.length} / 500</span></div>
-      <label>作曲モデル<input list="ai-song-models" maxLength={200} value={model} disabled={busy} onInput={event => setModel(event.currentTarget.value)} placeholder="モデル名を入力、または候補から選択" /></label>
-      <datalist id="ai-song-models">{models.map(item => <option key={item} value={item} />)}</datalist>
-      <p id="ai-compose-help" class="description">{!allowed ? "作曲には現在の AI 接続先への送信に同意してください。" : !prompt.trim() || !model.trim() ? "プロンプトと作曲モデルを入力すると作曲できます。" : "作曲する前に、送るプロンプトを確認できます。"}</p>
+      <label>作曲モデル<select value={model} disabled={busy || !modelOptions.length} onChange={event => { editedModel.current = true; setModel(event.currentTarget.value); }}>{!modelOptions.length && <option value="">作曲モデルを取得してください</option>}{modelOptions.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
+      <p id="ai-compose-help" class="description">{!allowed ? "作曲には現在の AI 接続先への送信に同意してください。" : !modelOptions.length ? "「作曲モデルを取得」で候補を取得するか、AI 設定で接続先を確認してください。" : !prompt.trim() || !model.trim() ? "プロンプトを入力し、作曲モデルを選択すると作曲できます。" : "作曲する前に、送るプロンプトを確認できます。"}</p>
       <div class="actions"><button aria-describedby="ai-compose-help" disabled={!allowed || busy || loadingModels} onClick={() => void loadModels()}>{loadingModels ? "モデルを取得中…" : "作曲モデルを取得"}</button><button class="filled" aria-describedby="ai-compose-help" disabled={!allowed || busy || loadingModels || !prompt.trim() || !model.trim()} onClick={() => void compose()}>{busy ? "作曲中…" : "作曲する"}</button>{busy && <button onClick={() => void cancel()}>キャンセル</button>}</div>
       <p role="status" aria-live="polite">{busy ? "作曲中… 最大 5 分ほどお待ちください。" : loadingModels ? "作曲モデルを取得しています。" : message}</p>
       {structure !== undefined && <details open><summary>応答の構造</summary><pre class="ai-song-structure">{typeof structure === "string" ? structure : JSON.stringify(structure, null, 2)}</pre></details>}

@@ -124,11 +124,27 @@ it("does not compose when confirmation is cancelled", async () => {
   await mount(); await prompt("曲"); await click("作曲する", false); expect(sendMessage).not.toHaveBeenCalled();
 });
 
-it("shows sanitized response structure and model candidates", async () => {
-  await mount(); sendMessage.mockResolvedValueOnce({ ok: true, models: ["dummy-music"] }); await click("作曲モデルを取得");
-  expect(container.querySelector("datalist option")!.getAttribute("value")).toBe("dummy-music");
-  await prompt("曲"); sendMessage.mockResolvedValueOnce({ ok: false, error: "この AI の応答形式には対応していません", structure: { choices: "array" } });
-  await click("作曲する"); expect(container.textContent).toContain("この AI の応答形式"); expect(container.querySelector("pre")!.textContent).toContain('"array"');
+it("shows sanitized response structure and selectable model candidates", async () => {
+  await mount();
+  sendMessage.mockResolvedValueOnce({ ok: true, models: ["ace-step-1.5-turbo", "heartmula-oss-3b"] });
+  await click("作曲モデルを取得");
+  const select = container.querySelector<HTMLSelectElement>(".ai-song-form select")!;
+  expect([...select.querySelectorAll("option")].map(option => option.value)).toEqual([
+    "dummy-music",
+    "ace-step-1.5-turbo",
+    "heartmula-oss-3b",
+  ]);
+  await act(async () => {
+    select.value = "heartmula-oss-3b";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(select.value).toBe("heartmula-oss-3b");
+  await prompt("曲");
+  sendMessage.mockResolvedValueOnce({ ok: false, error: "この AI の応答形式には対応していません", structure: { choices: "array" } });
+  await click("作曲する");
+  expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "ai-song-compose", model: "heartmula-oss-3b" }));
+  expect(container.textContent).toContain("この AI の応答形式");
+  expect(container.querySelector("pre")!.textContent).toContain('"array"');
 });
 
 it("shows backup state and sends per-song playback, rename, library, sharing and deletion requests", async () => {
@@ -162,4 +178,70 @@ it("contacts no provider when composition model retrieval is cancelled", async (
   await mount();
   await click("作曲モデルを取得", false);
   expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it("preserves explicit composition task models and populates room music select options", async () => {
+  for (const modelName of ["ace-step-1.5-turbo", "heartmula-oss-3b", "custom-synth-v2"]) {
+    const value = data();
+    const providerId = createProvider(value.settings.ai, "AI Network");
+    patchProvider(value.settings.ai, providerId, { baseUrl: "mist-network://dummy-room" });
+    value.settings.aiLocal = {
+      tasks: { composition: { ref: { providerId, model: modelName }, reasoningEffort: "none" } },
+      roomProvide: {},
+      recentModels: [],
+    };
+    value.aiConsent = { at: 1, target: aiTarget(resolveAiTarget(value.settings, "composition")!) };
+    value.aiStatus = {
+      providers: [],
+      rooms: {
+        "dummy-room": {
+          roomStatus: "online",
+          providers: [{
+            peerId: "peer-1",
+            models: ["ace-step-1.5-turbo", "heartmula-oss-3b", "llama-chat"],
+            modelInfo: {
+              "ace-step-1.5-turbo": { kind: "music" },
+              "heartmula-oss-3b": { kind: "music" },
+              "llama-chat": { kind: "chat" },
+            },
+          }],
+        },
+      },
+    };
+    await mount(value);
+    const select = container.querySelector<HTMLSelectElement>(".ai-song-form select")!;
+    expect(select.value).toBe(modelName);
+    const options = [...select.querySelectorAll("option")].map(item => item.value);
+    expect(options).toContain("ace-step-1.5-turbo");
+    expect(options).toContain("heartmula-oss-3b");
+    expect(options).not.toContain("llama-chat");
+  }
+});
+
+it("populates select from cached provider music models and disables select when no music models exist", async () => {
+  const withCached = migrateAiSettings({ mode: "http", baseUrl: "http://127.0.0.1:6478/v1", model: "llama-chat" });
+  withCached.providers[0].models = ["llama-chat", "ace-step-1.5-turbo", "heartmula-oss-3b"];
+  const cachedData: LocalData = {
+    ...data(),
+    settings: { ...defaultSettings, ai: withCached },
+    aiConsent: { at: 1, target: aiTarget(resolveAiTarget({ ai: withCached }, "composition")!) },
+  };
+  await mount(cachedData);
+  const select = container.querySelector<HTMLSelectElement>(".ai-song-form select")!;
+  expect(select.disabled).toBe(false);
+  expect(select.value).toBe("ace-step-1.5-turbo");
+  expect([...select.querySelectorAll("option")].map(item => item.value)).toEqual(["ace-step-1.5-turbo", "heartmula-oss-3b"]);
+
+  const withoutCandidates = migrateAiSettings({ mode: "http", baseUrl: "http://127.0.0.1:6478/v1", model: "llama-chat" });
+  const emptyData: LocalData = {
+    ...data(),
+    settings: { ...defaultSettings, ai: withoutCandidates },
+    aiConsent: { at: 1, target: aiTarget(resolveAiTarget({ ai: withoutCandidates }, "composition")!) },
+  };
+  await mount(emptyData);
+  const emptySelect = container.querySelector<HTMLSelectElement>(".ai-song-form select")!;
+  expect(emptySelect.disabled).toBe(true);
+  expect(emptySelect.value).toBe("");
+  expect(emptySelect.textContent).toContain("作曲モデルを取得してください");
+  expect(button("作曲する").disabled).toBe(true);
 });

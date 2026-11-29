@@ -1,4 +1,4 @@
-import { ConsumerService, decode, encode, formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
+import { ConsumerService, decode, encode, formatMistaiError, helloServices, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
 import type { ProtocolMessage } from "@tik-choco/mistai";
 import { DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED,
   EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED } from "@tik-choco/mistlib-web";
@@ -9,6 +9,7 @@ import type { NodeTransport, RoomManager } from "./host";
 import type { RoomLease } from "@tik-choco/mistseed";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import { recordRoomEvent, recordWire } from "./network-diagnostics";
+import { parseModelInfo } from "../shared/ai-song-response";
 
 const MAX_WIRE_BYTES = 65_536;
 const MAX_RESPONSE_BYTES = 131_072;
@@ -18,6 +19,7 @@ const PROVIDER_NOTIFY_DELAY_MS = 1_000;
 const MAX_PROVIDERS = 32;
 const MAX_TRACKED_ADVERTISEMENTS = 128;
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 function unavailable(error?: unknown): Error {
   // Remote text can contain request content or credentials. Only translate local codes.
   const local = error instanceof MistaiError && error.code !== "REMOTE_ERROR" ? error : undefined;
@@ -269,8 +271,14 @@ export class AiNetwork {
       const models = (message.models ?? []).filter(model => model.length <= 200 && !/[\x00-\x1f\x7f]/.test(model))
         .map(model => model.trim()).filter(Boolean);
       const normalizedModels = [...new Set(models)].sort().slice(0, 100);
-      const services = [...new Set((message.services ?? ["chat"]).map(service => service.trim()).filter(Boolean))].sort();
-      const signature = JSON.stringify([normalizedModels, services]);
+      const services = [...new Set(helloServices(message).map(service => service.trim()).filter(Boolean))].sort();
+      const rawJson = (() => {
+        try { return JSON.parse(typeof payload === "string" ? payload : decoder.decode(payload)) as { modelInfo?: unknown }; }
+        catch { return undefined; }
+      })();
+      const modelInfo = parseModelInfo(rawJson?.modelInfo, normalizedModels);
+      const hasModelInfo = Object.keys(modelInfo).length > 0;
+      const signature = JSON.stringify([normalizedModels, services, modelInfo]);
       if (previous) {
         previous.processedAt = now;
         if (previous.signature === signature && (this.providers.has(from) || !services.includes("chat"))) return;
@@ -282,7 +290,7 @@ export class AiNetwork {
             this.advertisements.get(peerId)!.seenAt < this.advertisements.get(oldest)!.seenAt ? peerId : oldest);
           this.providers.delete(oldest);
         }
-        this.providers.set(from, { peerId: from, models: normalizedModels });
+        this.providers.set(from, hasModelInfo ? { peerId: from, models: normalizedModels, modelInfo } : { peerId: from, models: normalizedModels });
         this.notifyProviders();
       } else if (this.providers.delete(from)) {
         this.notifyProviders();

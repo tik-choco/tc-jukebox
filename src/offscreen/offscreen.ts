@@ -168,7 +168,7 @@ async function clearPrivateData(): Promise<void> {
   previewAudio.reset();
   closing = true;
   privateStorage.invalidate();
-  aiSongRpc.cancel();
+  aiSongRpc.dispose();
   for (const controller of aiRequests.values()) controller.abort();
   clearTimeout(retry);
   if (vault && vault.controller.getView().mode !== "off") vault.controller.disable();
@@ -363,5 +363,5 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
   else if (!starting) launchStart(message);
   sendResponse({ ok: true });
 });
-window.addEventListener("pagehide", () => { closing = true; localAudio.stop(); previewAudio.reset(); host?.stop(); aiSongRpc.cancel(); vault?.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
+window.addEventListener("pagehide", () => { closing = true; localAudio.stop(); previewAudio.reset(); host?.stop(); aiSongRpc.dispose(); vault?.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
 notify({ target: "background", type: "offscreen-ready" });

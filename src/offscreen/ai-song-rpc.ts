@@ -19,6 +19,7 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
     return data;
   } });
   const cancel = () => { active?.controller.abort(); composer.cancel(); };
+  const dispose = () => { active?.controller.abort(); composer.dispose(); };
 
   async function handle(message: AiSongOffscreenRequest): Promise<AiSongReply> {
     if (!isCurrent()) throw cancelled();
@@ -50,6 +51,7 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
 
   return {
     cancel,
+    dispose,
     async handle(message: AiSongOffscreenRequest): Promise<AiSongReply> {
       try { return await handle(message); }
       catch (error) {

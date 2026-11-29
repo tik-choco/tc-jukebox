@@ -268,6 +268,48 @@ describe("AI Network consumer", () => {
     ai.disconnect();
   });
 
+  it("provider_hello の modelInfo を保持して差分変更を通知し、未設定時は省略する", async () => {
+    vi.useFakeTimers();
+    const { node, rooms } = fakeNode();
+    const changed = vi.fn();
+    const ai = new AiNetwork(node, changed, rooms);
+    await ai.setRoom(room);
+    changed.mockClear();
+    ai.event(EVENT_RAW, "dummy-peer", wire({
+      type: "provider_hello",
+      models: ["ace-step-1.5-turbo", "heartmula-oss-3b"],
+      services: ["chat", "oai"],
+      modelInfo: {
+        "ace-step-1.5-turbo": { kind: "music", metered: true },
+        "heartmula-oss-3b": { kind: "music" },
+        "unshared": { kind: "music" },
+      },
+    }), room);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changed).toHaveBeenLastCalledWith(room, [{
+      peerId: "dummy-peer",
+      models: ["ace-step-1.5-turbo", "heartmula-oss-3b"],
+      modelInfo: {
+        "ace-step-1.5-turbo": { kind: "music", metered: true },
+        "heartmula-oss-3b": { kind: "music" },
+      },
+    }], "online");
+    changed.mockClear();
+    await vi.advanceTimersByTimeAsync(5_000);
+    ai.event(EVENT_RAW, "dummy-peer", wire({
+      type: "provider_hello",
+      models: ["ace-step-1.5-turbo", "heartmula-oss-3b"],
+      services: ["chat", "oai"],
+      modelInfo: {
+        "ace-step-1.5-turbo": { kind: "music" },
+        "heartmula-oss-3b": { kind: "music" },
+      },
+    }), room);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changed).toHaveBeenCalledTimes(1);
+    ai.disconnect();
+  });
+
   it("heartbeat chunk が続いても 200 秒で終了する", async () => {
     vi.useFakeTimers();
     const { node, rooms } = fakeNode();

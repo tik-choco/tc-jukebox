@@ -1,9 +1,16 @@
 import { MAX_AI_SONG_BYTES } from "./ai-songs";
 import type { AiSongMime } from "./ai-songs";
+import type { AiModelInfo } from "./ai-config";
 
 export const MAX_AI_AUDIO_BYTES = MAX_AI_SONG_BYTES;
+export const VALID_MODEL_KIND = /^[a-z0-9_]{1,32}$/;
+export const VALID_MEDIA_JOB_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const MUSIC_MODEL_PATTERN = /lyria|music|song|ace[-_]?step|heartmula/i;
+const MUSIC_JOB_MODEL_PATTERN = /ace[-_]?step|heartmula/i;
+const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export type AudioMime = AiSongMime;
 export interface AiAudio { bytes: Uint8Array; mime: AudioMime }
+export interface MusicModelEntry { id: string; kind?: string; metered?: boolean }
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -100,6 +107,58 @@ export function parseAiSongResponse(raw: unknown): AiAudio {
     : undefined);
 }
 
+function isValidModelId(model: unknown): model is string {
+  return typeof model === "string" && model.length > 0 && model.length <= 200 && !/[\x00-\x1f\x7f]/.test(model);
+}
+
+export function isMusicModelName(model: string): boolean {
+  return isValidModelId(model) && MUSIC_MODEL_PATTERN.test(model);
+}
+
+export function isMusicJobModelName(model: string): boolean {
+  return isValidModelId(model) && MUSIC_JOB_MODEL_PATTERN.test(model);
+}
+
+export function parseModelInfo(raw: unknown, allowedModels?: readonly string[]): Record<string, AiModelInfo> {
+  const source = object(raw);
+  if (!source) return {};
+  const allowed = allowedModels ? new Set(allowedModels) : undefined;
+  const entries: [string, AiModelInfo][] = [];
+  for (const [key, value] of Object.entries(source)) {
+    if (FORBIDDEN_RECORD_KEYS.has(key) || !isValidModelId(key)) continue;
+    if (allowed && !allowed.has(key)) continue;
+    const item = object(value);
+    if (!item) continue;
+    const kind = typeof item.kind === "string" && VALID_MODEL_KIND.test(item.kind) ? item.kind : undefined;
+    const metered = item.metered === true ? true : undefined;
+    if (!kind && !metered) continue;
+    entries.push([key, { ...(kind ? { kind } : {}), ...(metered ? { metered } : {}) }]);
+    if (entries.length >= 256) break;
+  }
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(entries);
+}
+
+export function filterMusicModels(entries: readonly MusicModelEntry[]): string[] {
+  const merged = new Map<string, { kind?: string }>();
+  for (const entry of entries) {
+    if (!entry || !isValidModelId(entry.id)) continue;
+    const validKind = typeof entry.kind === "string" && VALID_MODEL_KIND.test(entry.kind) ? entry.kind : undefined;
+    const existing = merged.get(entry.id);
+    if (!existing) {
+      merged.set(entry.id, validKind ? { kind: validKind } : {});
+    } else if (!existing.kind && validKind) {
+      existing.kind = validKind;
+    }
+  }
+  const result: string[] = [];
+  for (const [id, info] of merged) {
+    if (info.kind === "music") result.push(id);
+    else if (!info.kind && isMusicModelName(id)) result.push(id);
+  }
+  return result;
+}
+
 export function musicModels(models: string[]): string[] {
-  return [...new Set(models.filter(model => typeof model === "string" && model.length <= 200 && /lyria|music|song/i.test(model)))];
+  return filterMusicModels(models.map(id => ({ id })));
 }

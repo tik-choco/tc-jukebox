@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AiSongResponseError, MAX_AI_AUDIO_BYTES, aiResponseStructure, detectAudioMime,
-  musicModels, parseAiSongResponse, validateAiAudio } from "../src/shared/ai-song-response";
+  filterMusicModels, isMusicJobModelName, isMusicModelName, musicModels,
+  parseAiSongResponse, parseModelInfo, validateAiAudio } from "../src/shared/ai-song-response";
 
 const bytes = (value: string) => Uint8Array.from(value, character => character.charCodeAt(0));
 const base64 = (value: string) => btoa(value);
@@ -84,7 +85,33 @@ describe("AI song response parsing", () => {
   });
 
   it("filters music candidates and retains manual model choice separately", () => {
-    expect(musicModels(["dummy-chat", "dummy-Lyria", "dummy-music", "dummy-song", "dummy-Lyria"]))
-      .toEqual(["dummy-Lyria", "dummy-music", "dummy-song"]);
+    expect(musicModels(["dummy-chat", "dummy-Lyria", "dummy-music", "dummy-song", "dummy-Lyria", "ace-step-1.5-turbo", "heartmula-oss-3b"]))
+      .toEqual(["dummy-Lyria", "dummy-music", "dummy-song", "ace-step-1.5-turbo", "heartmula-oss-3b"]);
+    expect(isMusicModelName("ace-step-1.5-turbo")).toBe(true);
+    expect(isMusicModelName("heartmula-oss-3b")).toBe(true);
+    expect(isMusicJobModelName("ace-step-1.5-turbo")).toBe(true);
+    expect(isMusicJobModelName("heartmula-oss-3b")).toBe(true);
+    expect(isMusicJobModelName("google/lyria-3-pro")).toBe(false);
+  });
+
+  it("parses bounded modelInfo safely and filters music models by kind first", () => {
+    const oversized: Record<string, unknown> = {};
+    for (let i = 0; i < 300; i++) oversized[`model-${String(i).padStart(3, "0")}`] = { kind: "music" };
+    expect(Object.keys(parseModelInfo(oversized))).toHaveLength(256);
+
+    const polluted = JSON.parse('{"__proto__":{"kind":"music"},"constructor":{"kind":"music"},"b-model":{"kind":"music","metered":true},"a-model":{"kind":"BadKind","metered":"yes"},"c-model":{"kind":"chat"},"unlisted":{"kind":"music"}}');
+    expect(parseModelInfo(polluted, ["a-model", "b-model", "c-model"])).toEqual({
+      "b-model": { kind: "music", metered: true },
+      "c-model": { kind: "chat" },
+    });
+
+    expect(filterMusicModels([
+      { id: "custom-synth", kind: "music" },
+      { id: "lyria-chat", kind: "chat" },
+      { id: "video-music", kind: "video" },
+      { id: "ace-step-1.5-turbo" },
+      { id: "heartmula-oss-3b" },
+      { id: "custom-synth", kind: "chat" },
+    ])).toEqual(["custom-synth", "ace-step-1.5-turbo", "heartmula-oss-3b"]);
   });
 });
