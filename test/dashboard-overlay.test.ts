@@ -168,7 +168,7 @@ it("reflects popup preference changes while preserving an unsaved name and exclu
     const input = [...container.querySelectorAll("label")].find(node => node.textContent?.includes(label))!.querySelector<HTMLInputElement>("input")!;
     expect(input.checked).toBe(false);
   }
-  expect(container.querySelector<HTMLSelectElement>("select")?.value).toBe("panel");
+  expect(container.querySelector<HTMLSelectElement>("label:has(option[value=panel]) select")?.value).toBe("panel");
   await click("設定を保存");
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "settings-update", settings: {
     displayName: "編集中の名前", spotifyClientId: "",
@@ -215,7 +215,7 @@ it("shows a shortened public DID and labels the friend name and anonymous sharin
 
 it("saves the selected playback target immediately without consent UI", async () => {
   await mount();
-  const select = container.querySelector<HTMLSelectElement>("select")!;
+  const select = container.querySelector<HTMLSelectElement>("label:has(option[value=panel]) select")!;
   expect(select.value).toBe("tab");
   expect([...select.options].map(option => option.textContent)).toEqual(["裏の YouTube タブ (ミニプレーヤーから操作)", "サイドパネル"]);
   await act(async () => {

@@ -1,10 +1,12 @@
 import { confirmDialog } from "../shared/confirm-dialog";
+import { installTheme } from "../shared/theme-runtime";
 import { BrandLogo } from "../shared/brand";
 import { PlayerBar } from "./player-bar";
 import { NowPlaying } from "./now-playing";
 import { LyricsSettings } from "./lyrics-settings";
 import { NetworkDiagnosticsPanel } from "./network-diagnostics";
 import { AboutSection } from "./about";
+import { AppearanceSettings } from "./appearance-settings";
 import type { PlayerView } from "../shared/messages";
 import { QueueTrackActions } from "./queue-track-actions";
 import { openDashboardQueue } from "./queue-dialog";
@@ -317,6 +319,7 @@ function SettingsForm({ consent, aiConsent, settings, did, overlayFocus, aiStatu
   };
   return <div class="settings-layout">
     {!consent && <ConsentPanel pending={pending} send={send} />}
+    <AppearanceSettings settings={settings} pending={pending} send={send} />
     <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}>
       <h2>基本設定</h2>
       <label>フレンドに表示する名前<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label>
@@ -430,4 +433,4 @@ function TasteMap({ library, peers }: { library: LibraryEntry[]; peers: PeerStat
   return <section class="panel map-panel"><div class="section-toolbar"><p class="description">ドラッグして回転できます。</p><button onClick={() => { angle.current = { yaw: -0.45, pitch: 0.3 }; draw.current(); }}>向きをリセット</button></div><canvas ref={canvas} tabIndex={0} aria-label="好みの3次元散布図。矢印キーでも回転できます。" onPointerDown={event => { pointer.current = { x: event.clientX, y: event.clientY }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { if (!pointer.current) return; angle.current.yaw += (event.clientX - pointer.current.x) * 0.008; angle.current.pitch = Math.max(-1.4, Math.min(1.4, angle.current.pitch + (event.clientY - pointer.current.y) * 0.008)); pointer.current = { x: event.clientX, y: event.clientY }; draw.current(); }} onPointerUp={() => { pointer.current = undefined; }} onPointerCancel={() => { pointer.current = undefined; }} onKeyDown={event => { if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return; event.preventDefault(); angle.current.yaw += event.key === "ArrowLeft" ? -0.1 : event.key === "ArrowRight" ? 0.1 : 0; angle.current.pitch += event.key === "ArrowUp" ? -0.1 : event.key === "ArrowDown" ? 0.1 : 0; draw.current(); }} /><div class="legend"><span><i class="self" />自分</span><span><i class="near" />近くのピア</span><span><i class="peer" />ピア</span><span><i class="track" />いいねした曲</span></div></section>;
 }
 
-render(<App />, document.getElementById("app")!);
+void installTheme().ready.then(() => render(<App />, document.getElementById("app")!));

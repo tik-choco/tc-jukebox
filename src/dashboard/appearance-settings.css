@@ -1,0 +1,16 @@
+.appearance-settings > .segmented { width: 100%; }
+.custom-theme-editor { display: grid; gap: var(--space-controls); }
+.custom-theme-editor h3 { margin: 0; font: var(--type-title-small); }
+.theme-color-inputs { display: flex; flex-wrap: wrap; gap: var(--space-controls); }
+.theme-color-inputs > label { flex: 1 1 10rem; }
+.theme-color-inputs input[type="color"] { min-block-size: var(--target-size); padding: .25rem; cursor: pointer; }
+.theme-preview { display: grid; gap: var(--space-controls); padding: var(--space-card); border: 1px solid var(--color-outline); border-radius: var(--shape-medium); background: var(--color-surface); color: var(--color-on-surface); }
+.theme-preview-secondary { color: var(--color-on-surface-variant); }
+.theme-preview-error { color: var(--color-error); }
+@media (prefers-contrast: more) {
+  .theme-preview { --color-outline: var(--color-on-surface) !important; --color-on-surface-variant: var(--color-on-surface) !important; }
+}
+@media (forced-colors: active) {
+  .theme-preview { background: Canvas; color: CanvasText; border-color: CanvasText; --color-focus: Highlight !important; }
+  .theme-preview-secondary, .theme-preview-error { color: CanvasText; }
+}
