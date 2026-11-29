@@ -10,6 +10,31 @@ TC Jukebox のロゴの字形は Mr Dafoe に基づき、SVG のパスとして�
 
 [ライセンス全文](licenses/MrDafoe-OFL.txt)
 
+## テーマ別ロゴの字形
+
+ロゴの「TC Jukebox」と小型の「TC」は、開発時に Google Fonts のフォントから SVG パスへ変換しています。取得元はコミット `5026800714d07231937d92eb4cceabf06e05d74e` に固定しました。`opentype.js` 1.3.4 を一時ディレクトリで使い、100 px・カーニング有効・座標小数点1桁でアウトライン化しています。字形を変えず、輪郭の外接矩形に6 pxの余白を加えています。
+
+| テーマ | 書体と取得元 | ライセンス全文 |
+| --- | --- | --- |
+| Miami Neon '86 | 既存の Mr Dafoe | [OFL 1.1](licenses/MrDafoe-OFL.txt) |
+| New York Concrete | [Anton Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/anton/Anton-Regular.ttf) | [OFL 1.1](licenses/Anton-OFL.txt) |
+| Los Angeles '92 | [UnifrakturCook Bold](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/unifrakturcook/UnifrakturCook-Bold.ttf) | [OFL 1.1](licenses/UnifrakturCook-OFL.txt) |
+| San Francisco Fog | [Michroma Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/michroma/Michroma-Regular.ttf) | [OFL 1.1](licenses/Michroma-OFL.txt) |
+| Las Vegas Jackpot | [Monoton Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/monoton/Monoton-Regular.ttf) | [OFL 1.1](licenses/Monoton-OFL.txt) |
+| Los Angeles Money | [Kaushan Script Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/kaushanscript/KaushanScript-Regular.ttf) | [OFL 1.1](licenses/KaushanScript-OFL.txt) |
+| Miami Sunset | [Yellowtail Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/apache/yellowtail/Yellowtail-Regular.ttf) | [Apache 2.0](licenses/Yellowtail-Apache-2.0.txt) |
+
+- Anton — Copyright 2020 The Anton Project Authors.
+- UnifrakturCook — Copyright (c) 2010, j. 'mach' wust, with Reserved Font Name UnifrakturCook. Copyright (c) 2009, Peter Wiegel.
+- Michroma — Copyright 2011 The Michroma Project Authors.
+- Monoton — Copyright (c) 2011 by vernon adams, with Reserved Font Name Monoton.
+- Kaushan Script — Copyright (c) 2011, Pablo Impallari and Igino Marini, with Reserved Font Name Kaushan Script.
+- Yellowtail — Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI). SVG パス化によりファイル形式を変更しています。
+
+本文は OS のシステムフォントを使います。Montserrat、Inter、Poppins、Noto Sans JP は採用せず、幅の広い Michroma もロゴに限定しています。日本語フォントの同梱サイズと本文の読みやすさを考慮した方針です。フォントファイルは配布物に含めず、実行時にリモートフォントを取得しません。
+
+New York Concrete は他社ブランドのロゴ書体として知られる Pricedown の模倣を避けるため Anton を使います。Rage Italic と Old English Text MT は商用フォントのため採用せず、Miami Neon '86 は Mr Dafoe、Los Angeles '92 は UnifrakturCook を使います。
+
 ## MusicBrainz genre names
 
 タグ語彙には MusicBrainz のジャンル名から選んだ 113 件を使用しています。既存の語彙への親子関係は TC Jukebox で選定しています。
