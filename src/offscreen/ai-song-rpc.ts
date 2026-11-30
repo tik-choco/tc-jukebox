@@ -11,15 +11,15 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
   let active: { id: string; consentTarget: string; aiRevision?: string; controller: AbortController } | undefined;
   let discovery: { consentTarget?: string; aiRevision?: string } | undefined;
   const cancelled = () => new Error("作曲をキャンセルしました。");
+  // Offscreen documents can only use chrome.runtime, so the service worker forwards
+  // consent and settings changes as an "ai-approval-changed" message.
+  const approvalListeners = new Set<() => void>();
   const composer = createAiComposition({
     ensureRoomNode,
     hasHostPermission: async () => (await readAiSongAiContext()).httpAllowed,
     subscribeApprovalChanges(listener) {
-      const changed = (changes: { [key: string]: chrome.storage.StorageChange }, area: string) => {
-        if (area === "local" && (changes.aiConsent || changes.consent || changes.settings)) listener();
-      };
-      chrome.storage.onChanged.addListener(changed);
-      return () => chrome.storage.onChanged.removeListener(changed);
+      approvalListeners.add(listener);
+      return () => { approvalListeners.delete(listener); };
     },
     async getData() {
       const data = await readAiSongAiContext();
@@ -71,6 +71,7 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
   return {
     cancel,
     dispose,
+    approvalChanged() { for (const listener of [...approvalListeners]) listener(); },
     async handle(message: AiSongOffscreenRequest): Promise<AiSongReply> {
       try { return await handle(message); }
       catch (error) {

@@ -60,7 +60,7 @@ import { deleteExtensionDatabases } from "./clear-data";
 import { createAiSongManager, songReferencePatch } from "./ai-songs";
 import { AI_SONG_ID, isAiSongTrack, publicMusicLibrary } from "../shared/ai-songs";
 import { isAiSongDashboardRequest, isAiSongInternalRequest } from "../shared/ai-song-messages";
-import type { AiSongContextReply, AiSongContextRequest, AiSongDashboardRequest, AiSongInternalRequest, AiSongReply } from "../shared/ai-song-messages";
+import type { AiSongContextReply, AiSongContextRequest, AiSongDashboardRequest, AiSongInternalRequest, AiSongOffscreenRequest, AiSongReply } from "../shared/ai-song-messages";
 import type { LocalAudioEvent } from "../shared/local-audio";
 import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiPreviewEvent, type GlobalAiPreviewRequest } from "../shared/global-ai";
 import { createGlobalAiCatalog } from "./global-ai-catalog";
@@ -108,6 +108,11 @@ const lyrics = createLyricsService({ storage: chrome.storage.local, permissions:
 chrome.permissions.onRemoved?.addListener(() => { void lyrics.permissionsRemoved().catch(() => {}); });
 chrome.storage.onChanged?.addListener((changes, area) => {
   if (area === "local" && changes.lyricsConsent) lyrics.cancel();
+  // A running composition re-checks its consent and destination; offscreen documents cannot observe storage.
+  if (area === "local" && (changes.aiConsent || changes.consent || changes.settings)) {
+    const message: AiSongOffscreenRequest = { target: "offscreen", type: "ai-approval-changed" };
+    void chrome.runtime.sendMessage(message).catch(() => {});
+  }
 });
 interface PagePlayback {
   site: string;

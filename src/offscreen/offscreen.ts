@@ -286,6 +286,10 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | 
     }).then(sendResponse, () => sendResponse({ ok: false, error: "フレンドへの AI 曲の共有操作を完了できませんでした。" }));
     return true;
   }
+  if (message.type === "ai-approval-changed") {
+    aiSongRpc.approvalChanged();
+    return;
+  }
   if (message.type === "ai-song-compose" || message.type === "ai-song-models" || message.type === "ai-song-cancel") {
     void aiSongRpc.handle(message).then(sendResponse);
     return true;

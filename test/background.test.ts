@@ -104,6 +104,7 @@ async function startBackground(
       onConnect: event<[unknown]>(), onStartup: event(), onInstalled: event<[chrome.runtime.InstalledDetails]>(),
     },
     storage: {
+      onChanged: event<[Record<string, chrome.storage.StorageChange>, string]>(),
       local: {
         get: async () => structuredClone(data),
         clear: vi.fn(async () => { for (const key of Object.keys(data) as (keyof LocalData)[]) delete data[key]; }),
@@ -225,6 +226,17 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("forwards AI consent and settings changes to the offscreen document, which cannot observe storage", async () => {
+  const { chrome } = await startBackground();
+  chrome.runtime.sendMessage.mockClear();
+  const forwarded = () => chrome.runtime.sendMessage.mock.calls.filter(([message]) => message?.type === "ai-approval-changed");
+  chrome.storage.onChanged.emit({ library: { newValue: [] } }, "local");
+  chrome.storage.onChanged.emit({ aiConsent: { newValue: undefined } }, "session");
+  expect(forwarded()).toHaveLength(0);
+  for (const key of ["aiConsent", "consent", "settings"]) chrome.storage.onChanged.emit({ [key]: { newValue: {} } }, "local");
+  expect(forwarded()).toEqual(Array(3).fill([{ target: "offscreen", type: "ai-approval-changed" }]));
 });
 
 it("exposes transient incompatible peer counts only to developer dashboards without saving senders", async () => {

@@ -31,6 +31,7 @@ export type AiSongDashboardRequest = { target: "background" } & (
 export type AiSongOffscreenRequest = { target: "offscreen" } & (
   | { type: "ai-song-models"; consentTarget?: string; aiRevision?: string }
   | { type: "ai-song-cancel"; requestId: string }
+  | { type: "ai-approval-changed" }
   | { type: "ai-song-compose"; requestId: string; model: string; prompt: string; consentTarget: string; aiRevision?: string }
   | { type: "ai-song-share" | "ai-song-revoke"; id: string }
 );

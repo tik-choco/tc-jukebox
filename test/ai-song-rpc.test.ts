@@ -89,22 +89,16 @@ it.each(["ai-song-compose", "ai-song-models"] as const)("passes safe origin perm
   expect(JSON.stringify(response)).not.toContain(request.prompt);
 });
 
-it("revalidates active approval on local settings or consent changes", () => {
-  type StorageListener = Parameters<typeof chrome.storage.onChanged.addListener>[0];
-  const addListener = vi.fn<(listener: StorageListener) => void>();
-  const removeListener = vi.fn<(listener: StorageListener) => void>();
-  vi.stubGlobal("chrome", { storage: { onChanged: { addListener, removeListener } } });
-  fixture();
+it("revalidates active approval when the service worker forwards a change, without chrome.storage", () => {
+  // Offscreen documents expose only chrome.runtime. Subscribing must not touch chrome.storage.
+  vi.stubGlobal("chrome", { runtime: { sendMessage: mocks.send } });
+  const { rpc } = fixture();
   const approvalChanged = vi.fn();
   const unsubscribe = mocks.createComposer.mock.calls[0][0].subscribeApprovalChanges(approvalChanged);
-  const listener = addListener.mock.calls[0][0];
-  listener({ aiConsent: {} }, "sync");
-  listener({ library: {} }, "local");
-  expect(approvalChanged).not.toHaveBeenCalled();
-  listener({ aiConsent: {} }, "local");
-  listener({ consent: {} }, "local");
-  listener({ settings: {} }, "local");
-  expect(approvalChanged).toHaveBeenCalledTimes(3);
+  rpc.approvalChanged();
+  rpc.approvalChanged();
+  expect(approvalChanged).toHaveBeenCalledTimes(2);
   unsubscribe();
-  expect(removeListener).toHaveBeenCalledExactlyOnceWith(listener);
+  rpc.approvalChanged();
+  expect(approvalChanged).toHaveBeenCalledTimes(2);
 });
