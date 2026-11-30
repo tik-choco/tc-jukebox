@@ -52,8 +52,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("adds the playing snapshot from a checklist inside the closed shadow root", async () => {
-  update(state);
+it("adds the playing snapshot to a playlist in the managed YouTube tab", async () => {
+  receive({ type: "state", state, isPlayerTab: true, siteHidden: false });
   root.querySelector<HTMLButtonElement>(".playlist-add")!.click();
   await flush();
   expect(document.querySelector(".playlist-picker")).toBeNull();
@@ -61,6 +61,7 @@ it("adds the playing snapshot from a checklist inside the closed shadow root", a
   root.querySelector<HTMLInputElement>('.playlist-picker input[type="checkbox"]')!.click();
   await flush();
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "playlist-add", id: "dummy-list", tracks: [track] });
+  expect(root.querySelector('.completion-snackbar[aria-live="polite"]')?.textContent).toBe("✓ 選ぶ に追加しました");
   const frames = animation.mock.calls.map(([frames]) => frames).flat() as Keyframe[];
   expect(frames.every(frame => frame.transform === undefined)).toBe(true);
 });
@@ -79,8 +80,25 @@ it("adds provider page songs while previewing and while another song plays", asy
   root.querySelector<HTMLInputElement>('.playlist-picker input[type="checkbox"]')!.click();
   await flush();
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "playlist-add-page", id: "dummy-list", trackId: page.trackId });
-  expect(root.querySelector('.playlist-picker [role="status"]')?.textContent).toBe("選ぶに追加しました");
-  expect(root.querySelector('.completion-snackbar[role="status"]')?.textContent).toBe("選ぶに追加しました");
+  expect(root.querySelector('.playlist-picker [role="status"]')?.textContent).toBe("✓ 選ぶ に追加しました");
+  expect(root.querySelector('.completion-snackbar[role="status"]')?.textContent).toBe("✓ 選ぶ に追加しました");
+});
+
+it("times out and re-enables a playlist checkbox when the add response is missing", async () => {
+  update(state, page);
+  root.querySelector<HTMLButtonElement>(".page-playlist-add")!.click();
+  await flush();
+  sendMessage.mockReturnValueOnce(new Promise(() => undefined));
+  const checkbox = root.querySelector<HTMLInputElement>('.playlist-picker input[type="checkbox"]')!;
+  checkbox.click();
+  expect(checkbox.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(root.querySelector('.playlist-picker [role="status"]')?.textContent).toBe("追加できませんでした");
+  expect(checkbox.checked).toBe(false);
+  expect(checkbox.disabled).toBe(false);
+  checkbox.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(root.querySelector('.playlist-picker [role="status"]')?.textContent).toBe("✓ 選ぶ に追加しました");
 });
 
 it("offers the Spotify track URL before the page reports media playback", async () => {

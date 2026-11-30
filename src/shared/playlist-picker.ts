@@ -7,6 +7,7 @@ interface PickerOptions {
   notify?(message: string, completed: boolean): void;
   animate?(node: HTMLElement): void;
   nameInAddResult?: boolean;
+  addTimeoutMs?: number;
 }
 
 /** Mount inside the caller's document or closed shadow root. */
@@ -66,6 +67,18 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
     if (!reply?.ok) throw new Error(reply?.error ?? "操作に失敗しました。");
     return reply;
   };
+  const add = async (message: object) => {
+    const response = request(message);
+    if (options.addTimeoutMs === undefined) return response;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([response, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("追加できませんでした")), options.addTimeoutMs);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const report = (message: string, completed = false) => { status.textContent = message; options.notify?.(message, completed); };
   form.addEventListener("submit", event => {
     event.preventDefault();
@@ -98,10 +111,10 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
       checkbox.disabled = checkbox.checked;
       checkbox.addEventListener("change", () => {
         checkbox.disabled = true;
-        void request(page ? { type: "playlist-add-page", id: playlist.id, trackId: page.trackId }
+        void add(page ? { type: "playlist-add-page", id: playlist.id, trackId: page.trackId }
           : { type: "playlist-add", id: playlist.id, tracks }).then(() => {
           const message = options.nameInAddResult
-            ? `${playlist.name || "無題のプレイリスト"}に追加しました` : "プレイリストに追加しました。";
+            ? `✓ ${playlist.name || "無題のプレイリスト"} に追加しました` : "プレイリストに追加しました。";
           report(message, true);
         })
           .catch(error => { checkbox.checked = false; checkbox.disabled = false; report(error instanceof Error ? error.message : "追加に失敗しました。"); });

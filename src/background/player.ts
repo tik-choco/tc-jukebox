@@ -212,7 +212,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   function applyTabAudio({ volume, muted }: AudioSettings) {
     postTab({ type: "yt-cmd", cmd: "audio", volume, muted });
   }
-  async function updateAudio(previous: Settings, next: AudioSettings, fromEmbed = false) {
+  async function updateAudio(previous: Settings, next: AudioSettings) {
     const volumeChanged = next.volume !== previous.volume;
     const muteChanged = next.muted !== previous.muted;
     if (!volumeChanged && !muteChanged) return;
@@ -221,7 +221,6 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       if (volumeChanged) await preview.audio("volume", next.volume);
       if (muteChanged) await preview.audio("mute", Number(next.muted));
     }
-    if (fromEmbed) return;
     if (output === "tab") { applyTabAudio(next); return; }
     if (output === "local") {
       if (volumeChanged) await localCommand({ target: "offscreen", type: "local-audio", generation, cmd: "volume", value: next.volume });
@@ -322,10 +321,12 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       await embed.stop(token);
       await stopTab();
       await dependencies.ensureOffscreen?.();
+      const { settings } = await dependencies.getData();
+      if (token !== generation) return;
       output = "local";
       try {
         await localCommand({ target: "offscreen", type: "local-audio", generation: token, cmd: "load", id: track.localAudioId,
-          position: playback.position, playing: wantsPlay, volume: data.settings.volume, muted: data.settings.muted });
+          position: playback.position, playing: wantsPlay, volume: settings.volume, muted: settings.muted });
       } catch (error) {
         wantsPlay = false;
         awaitingPlayback = false;
@@ -337,8 +338,10 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     }
     if (embed.available && track.youtubeId && track.youtubeId !== embedFailedVideo && !options.forceTab) {
       await stopTab();
+      const { settings } = await dependencies.getData();
+      if (token !== generation) return;
       output = "embed";
-      embed.load(token, track.youtubeId, playback.position, wantsPlay, data.settings.volume, data.settings.muted);
+      embed.load(token, track.youtubeId, playback.position, wantsPlay, settings.volume, settings.muted);
       await persistSession();
       return;
     }
@@ -541,9 +544,13 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     async handleEmbed(port: chrome.runtime.Port, token: number, event: EmbedEvent) {
       if (output !== "embed" || !embed.owns(port) || token !== generation) return;
       if (event.type === "volume") {
-        if (!isVolume(event.volume) || typeof event.muted !== "boolean") return;
+        // Older panels may still report native iframe volume. It is telemetry,
+        // so restore the current settings without writing it back to storage.
         const { settings } = await dependencies.getData();
-        return updateAudio(settings, event, true);
+        if (token !== generation || output !== "embed" || !embed.owns(port)) return;
+        if (event.volume !== settings.volume) embed.command(generation, "volume", settings.volume);
+        if (event.muted !== settings.muted) embed.command(generation, "mute", Number(settings.muted));
+        return;
       }
       if (event.type === "error") {
         embedFailedVideo = playbackVideoId;

@@ -140,31 +140,78 @@ it("ignores a pending play rejection after disconnect and an unauthorised reconn
   expect(reconnectedPort.postMessage).not.toHaveBeenCalled();
 });
 
-it("keeps saved audio during background startup and respects subsequent native changes", () => {
-  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+it.each([
+  { hidden: false, elapsed: 0 },
+  { hidden: false, elapsed: 6_000 },
+  { hidden: true, elapsed: 6_000 },
+])("restores managed audio on volumechange with hidden=$hidden after $elapsed ms", ({ hidden, elapsed }) => {
+  vi.spyOn(document, "hidden", "get").mockReturnValue(hidden);
   vi.spyOn(video, "paused", "get").mockReturnValue(false);
   audio(40, true);
   video.dispatchEvent(new Event("playing"));
-  video.volume = 1;
+  vi.advanceTimersByTime(elapsed);
+  video.volume = 0.7;
   video.muted = false;
-  video.currentTime = 0.5;
-  vi.advanceTimersByTime(1_000);
+  video.dispatchEvent(new Event("volumechange"));
   expect(video.volume).toBe(0.4);
   expect(video.muted).toBe(true);
+});
 
-  video.volume = 1;
-  vi.advanceTimersByTime(1_000);
-  expect(video.volume).toBe(0.4);
-
-  hidden.mockReturnValue(false);
-  video.volume = 0.7;
-  vi.advanceTimersByTime(1_000);
-  expect(video.volume).toBe(0.7);
-
-  hidden.mockReturnValue(true);
-  vi.advanceTimersByTime(5_000);
+it("restores managed audio after an ad ends without correcting audio during the ad", () => {
+  const player = document.body.appendChild(document.createElement("div"));
+  player.id = "movie_player";
+  audio(30, true);
+  player.classList.add("ad-showing");
   video.volume = 0.8;
   video.muted = false;
+  video.dispatchEvent(new Event("volumechange"));
+  vi.advanceTimersByTime(1_000);
+  expect(video.volume).toBe(0.8);
+  expect(video.muted).toBe(false);
+
+  player.classList.remove("ad-showing");
+  vi.advanceTimersByTime(1_000);
+  expect(video.volume).toBe(0.3);
+  expect(video.muted).toBe(true);
+});
+
+it("does not rewrite matching audio or loop on synchronous volumechange events", () => {
+  let volume = 1;
+  let muted = false;
+  const setVolume = vi.fn((value: number) => {
+    volume = value;
+    video.dispatchEvent(new Event("volumechange"));
+  });
+  const setMuted = vi.fn((value: boolean) => {
+    muted = value;
+    video.dispatchEvent(new Event("volumechange"));
+  });
+  Object.defineProperties(video, {
+    volume: { configurable: true, get: () => volume, set: setVolume },
+    muted: { configurable: true, get: () => muted, set: setMuted },
+  });
+  audio(25, true);
+  expect(setVolume).toHaveBeenCalledTimes(1);
+  expect(setMuted).toHaveBeenCalledTimes(1);
+
+  volume = 0.9;
+  muted = false;
+  video.dispatchEvent(new Event("volumechange"));
+  expect(volume).toBe(0.25);
+  expect(muted).toBe(true);
+  expect(setVolume).toHaveBeenCalledTimes(2);
+  expect(setMuted).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(10_000);
+  expect(setVolume).toHaveBeenCalledTimes(2);
+  expect(setMuted).toHaveBeenCalledTimes(2);
+});
+
+it("stops correcting volumechange events when the tab is no longer managed", () => {
+  audio(20, true);
+  command({ type: "yt-observe", active: false });
+  video.volume = 0.8;
+  video.muted = false;
+  video.dispatchEvent(new Event("volumechange"));
   vi.advanceTimersByTime(1_000);
   expect(video.volume).toBe(0.8);
   expect(video.muted).toBe(false);

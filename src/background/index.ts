@@ -1135,7 +1135,7 @@ function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry
   return library;
 }
 
-async function addCurrent(tabId: number): Promise<void> {
+async function addCurrent(tabId: number): Promise<boolean> {
   const generation = await run(async () => {
     if (tabId === player.tabId) throw new Error("再生タブ以外の YouTube 動画から追加してください。");
     return dataGeneration;
@@ -1147,13 +1147,16 @@ async function addCurrent(tabId: number): Promise<void> {
   const video = await fetchYouTubeTrack(videoId);
   const track = sanitizeTrack(video);
   if (!track) throw new Error("動画の情報を取得できませんでした。");
-  await saveAddedTracks([track], generation, false, video.aiVideoSource);
+  return saveAddedTracks([track], generation, false, video.aiVideoSource);
 }
 
-async function saveAddedTracks(tracks: Track[], generation: number, liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"]): Promise<void> {
-  await run(async () => {
+async function saveAddedTracks(tracks: Track[], generation: number, liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"]): Promise<boolean> {
+  return run(async () => {
     if (generation !== dataGeneration) throw new Error("ライブラリが初期化されました。再度追加してください。");
-    await saveManualEntries(addEntries(tracks, liked, aiVideoSource));
+    const library = addEntries(tracks, liked, aiVideoSource);
+    const alreadyAdded = library.length === local.library.length;
+    await saveManualEntries(library);
+    return alreadyAdded;
   });
 }
 
@@ -1187,13 +1190,13 @@ function newListenedEntry(track: Track, source: string, now: number): LibraryEnt
   };
 }
 
-async function addPageTrack(port: chrome.runtime.Port, tabId: number, liked?: boolean): Promise<void> {
+async function addPageTrack(port: chrome.runtime.Port, tabId: number, liked?: boolean): Promise<boolean> {
   const page = pagePlaybackForOverlay(port.sender, tabId);
   if (!page) throw new Error("このページの曲情報を取得できませんでした。曲を再生してからお試しください。");
   const existing = findListenedEntry(page.track);
   if (!existing) {
     await saveManualEntries([...local.library, { ...newListenedEntry(page.track, page.site, Date.now()), liked: liked === true }]);
-    return;
+    return false;
   }
   const spotifyId = existing.track.spotifyId ?? page.track.spotifyId;
   const artwork = existing.track.artwork ?? page.track.artwork;
@@ -1205,10 +1208,11 @@ async function addPageTrack(port: chrome.runtime.Port, tabId: number, liked?: bo
   const aliasKeys = mergeAliasKeys(existing.aliasKeys ?? [], trackKeys(existing.track), trackKeys(page.track), trackKeys(track));
   const aliasesUnchanged = aliasKeys.length === existing.aliasKeys?.length
     && aliasKeys.every((key, at) => key === existing.aliasKeys?.[at]);
-  if (track === existing.track && nextLiked === existing.liked && disliked === existing.disliked && aliasesUnchanged) return;
+  if (track === existing.track && nextLiked === existing.liked && disliked === existing.disliked && aliasesUnchanged) return true;
   const library = local.library.map((entry) => entry === existing ? { ...entry, track, aliasKeys, liked: nextLiked, disliked } : entry);
   if (track === existing.track) await save({ library });
   else await player.updateLibraryTrack(library, existing.track, track);
+  return true;
 }
 
 async function recordListened(track: Track, source: string, eventId?: string, aiVideoSource?: LibraryEntry["aiVideoSource"]): Promise<void> {
@@ -1301,7 +1305,7 @@ async function youtubeMessage(id: number, port: chrome.runtime.Port, message: Yo
 
 type OverlayAdd = Extract<OverlayInbound, { type: "add-current" | "add-page" | "add-page-url" }>;
 
-async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise<void> {
+async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise<boolean> {
   const generation = await run(async () => {
     if (tabId === player.tabId || !port.sender || nowPlayingSource(port.sender) !== "Spotify") {
       throw new Error("追加する Spotify のページを開いてください。");
@@ -1311,7 +1315,7 @@ async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise
   // The port's sender is captured at connection time. Read the tab's latest URL after SPA navigation.
   const { url } = await chrome.tabs.get(tabId);
   if (!url || !parseSpotifyUrl(url)) throw new Error("追加する Spotify の曲・アルバム・プレイリストのページを開いてください。");
-  await saveAddedTracks(await importSpotifyUrl(url), generation);
+  return saveAddedTracks(await importSpotifyUrl(url), generation);
 }
 
 async function addFromOverlay(port: chrome.runtime.Port, message: OverlayAdd): Promise<void> {
@@ -1319,10 +1323,10 @@ async function addFromOverlay(port: chrome.runtime.Port, message: OverlayAdd): P
   if (id === undefined) return;
   const response = { type: "overlay-result", ...(Number.isSafeInteger(message.requestId) ? { requestId: message.requestId } : {}) } as const;
   try {
-    if (message.type === "add-current") await addCurrent(id);
-    else if (message.type === "add-page-url") await addSpotifyPage(port, id);
-    else await run(() => addPageTrack(port, id, typeof message.liked === "boolean" ? message.liked : undefined));
-    postOverlay(port, { ...response, ok: true });
+    const alreadyAdded = message.type === "add-current" ? await addCurrent(id)
+      : message.type === "add-page-url" ? await addSpotifyPage(port, id)
+      : await run(() => addPageTrack(port, id, typeof message.liked === "boolean" ? message.liked : undefined));
+    postOverlay(port, { ...response, ok: true, ...(alreadyAdded ? { alreadyAdded: true } : {}) });
   } catch (error) {
     postOverlay(port, { ...response, ...errorResult(error) });
   }

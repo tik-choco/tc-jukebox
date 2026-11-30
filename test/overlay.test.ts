@@ -685,6 +685,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".heart").textContent).toBe("♡ いいね");
     node<HTMLButtonElement>(".page-add").click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page" }));
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
     node<HTMLButtonElement>(".heart").click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: true }));
   });
@@ -698,6 +699,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node<HTMLElement>(".controls").hidden).toBe(false);
     node<HTMLButtonElement>(".page-row button").click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page" }));
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
     node<HTMLButtonElement>(".page-row button:last-child").click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: true }));
     node<HTMLButtonElement>(".heart").click();
@@ -721,13 +723,14 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".heart").getAttribute("aria-pressed")).toBe("true");
     node<HTMLButtonElement>(".heart").click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: false }));
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true, alreadyAdded: true });
     update({ current, playing: true }, { ...page, inLibrary: true, liked: true });
     expect(node<HTMLButtonElement>(".page-row button").disabled).toBe(true);
     expect(node(".page-row button:last-child").getAttribute("aria-pressed")).toBe("true");
     node<HTMLButtonElement>(".page-row button:last-child").click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: false }));
-    receive({ type: "overlay-result", ok: true });
-    expect(node('.completion-snackbar[role="status"]').textContent).toBe("ライブラリを更新しました");
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true, alreadyAdded: true });
+    expect(node('.completion-snackbar[role="status"]').textContent).toBe("✓ 追加済みです");
   });
 
   it("外部文字列をテキストとして表示し、画像失敗時は背景に戻る", async () => {
@@ -760,7 +763,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     add.click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page-url" }));
     receive({ type: "overlay-result", ok: false, error: "取得失敗" });
-    expect(node('[role="status"]').textContent).toBe("取得失敗");
+    expect(node(".completion-snackbar").textContent).toBe("取得失敗");
   });
 
   it("Spotifyのhistory遷移を検知し、対象外URLでは追加を隠す", async () => {
@@ -816,16 +819,88 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     add.click();
     const requestId = postMessage.mock.lastCall![0].requestId;
     receive({ type: "overlay-result", requestId, ok: false, error: "内部の失敗" });
-    expect(add.nextElementSibling?.textContent).toBe("追加できませんでした");
+    expect(add.nextElementSibling?.querySelector("span")?.textContent).toBe("追加できませんでした");
     expect(add.disabled).toBe(false);
-    add.click();
+    node<HTMLButtonElement>(".add-result button").click();
     const retryId = postMessage.mock.lastCall![0].requestId;
     expect(retryId).not.toBe(requestId);
     history.pushState({}, "", "/watch?v=dummyVid002");
     document.dispatchEvent(new Event("yt-navigate-finish"));
     receive({ type: "overlay-result", requestId: retryId, ok: true });
     expect(add.textContent).toBe("＋ この曲を追加");
-    expect(add.nextElementSibling?.textContent).toBe("");
+    expect(node<HTMLElement>(".add-result").hidden).toBe(true);
+    expect(node(".completion-snackbar").textContent).toBe("✓ 追加しました");
+  });
+
+  it("YouTubeの曲情報のキーが応答前に変わっても結果を表示し、次の曲のボタンは更新しない", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    const youtubePage = { ...page, site: "YouTube" };
+    update({}, youtubePage);
+    node<HTMLButtonElement>(".page-add").click();
+    const requestId = postMessage.mock.lastCall![0].requestId;
+    expect(node(".add-result span").textContent).toBe("追加しています…");
+    update({}, { ...youtubePage, title: "更新後の曲情報" });
+    receive({ type: "overlay-result", requestId, ok: true });
+    expect(node<HTMLElement>(".add-result").hidden).toBe(true);
+    expect(node(".completion-snackbar").textContent).toBe("✓ 追加しました");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(node<HTMLButtonElement>(".page-add").disabled).toBe(false);
+    expect(node(".completion-snackbar").textContent).toBe("✓ 追加しました");
+  });
+
+  it.each([true, false])("YouTube再生タブへ変わって折りたたまれても追加結果をlive regionに表示する（ok=%s）", async ok => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    update({ current }, null);
+    node<HTMLButtonElement>(".body > .add:not(.page-add)").click();
+    const requestId = postMessage.mock.lastCall![0].requestId;
+    node<HTMLButtonElement>(".header button").click();
+    update({ current, playing: true }, null, { isPlayerTab: true });
+    const toast = node<HTMLElement>('.completion-snackbar[role="status"][aria-live="polite"]');
+    expect(toast.textContent).toBe("");
+    receive(ok ? { type: "overlay-result", requestId, ok } : { type: "overlay-result", requestId, ok, error: "失敗" });
+    expect(node(".player").classList.contains("minimized")).toBe(true);
+    expect(node(".body").contains(toast)).toBe(false);
+    expect(toast.textContent).toBe(ok ? "✓ 追加しました" : "追加できませんでした");
+    expect(node<HTMLElement>(".add-result").hidden).toBe(true);
+  });
+
+  it("10秒応答がなければ失敗と再試行を表示し、再試行中に前の応答が到着しても待機を続ける", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    update({ current }, null);
+    const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
+    const retry = node<HTMLButtonElement>(".add-result button");
+    add.click();
+    const requestId = postMessage.mock.lastCall![0].requestId;
+    expect(add.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(node(".add-result span").textContent).toBe("追加しています…");
+    expect(retry.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(node(".completion-snackbar").textContent).toBe("追加できませんでした");
+    expect(node(".add-result span").textContent).toBe("追加できませんでした");
+    expect(retry.textContent).toBe("再試行");
+    expect(retry.hidden).toBe(false);
+    expect(add.disabled).toBe(false);
+    retry.click();
+    const retryId = postMessage.mock.lastCall![0].requestId;
+    expect(retryId).not.toBe(requestId);
+    receive({ type: "overlay-result", requestId, ok: true });
+    expect(node(".add-result span").textContent).toBe("追加しています…");
+    receive({ type: "overlay-result", requestId: retryId, ok: true, alreadyAdded: true });
+    expect(node<HTMLElement>(".add-result").hidden).toBe(true);
+    expect(node(".completion-snackbar").textContent).toBe("✓ 追加済みです");
+  });
+
+  it("追加の応答前にポートが切断されても失敗を通知して再試行できる", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    update({ current }, null);
+    node<HTMLButtonElement>(".body > .add:not(.page-add)").click();
+    const first = postMessage.mock.lastCall![0];
+    disconnect();
+    expect(node(".completion-snackbar").textContent).toBe("追加できませんでした");
+    await vi.advanceTimersByTimeAsync(500);
+    node<HTMLButtonElement>(".add-result button").click();
+    expect(postMessage.mock.lastCall![0]).toEqual({ type: "add-current", requestId: first.requestId + 1 });
   });
 
   it("検出したページ曲の追加結果を保ち、同じURLのミックス曲変更でリセットする", async () => {
@@ -847,11 +922,11 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(add.disabled).toBe(false);
     node<HTMLButtonElement>(".page-row button").click();
     receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: false, error: "失敗" });
-    expect(node(".page-row").nextElementSibling?.textContent).toBe("追加できませんでした");
+    expect(node(".page-row").nextElementSibling?.querySelector("span")?.textContent).toBe("追加できませんでした");
     update({ current, playing: true }, { ...page, trackId: "yt:dummyVid003", inLibrary: true });
     await vi.advanceTimersByTimeAsync(500);
     expect(add.textContent).toBe("✓ 追加済み");
-    expect(node(".page-row").nextElementSibling?.textContent).toBe("");
+    expect(node<HTMLElement>(".add-result").hidden).toBe(true);
   });
 
   it("YouTube視聴ページの追加と最小化を維持し、再生タブではページ操作を隠す", async () => {
@@ -938,8 +1013,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
 
     receive({ type: "overlay-result", ok: true });
     receive({ type: "overlay-result", ok: false, error: "ダミーの追加エラー" });
-    expect(node('[role="status"]').textContent).toBe("ダミーの追加エラー");
-    expect(node<HTMLElement>('[role="status"]').hidden).toBe(true);
+    expect(node(".completion-snackbar").textContent).toBe("");
     expect([host.style.left, host.style.top, host.style.transform]).toEqual(draggedStyle);
     expect(animateElement).not.toHaveBeenCalled();
     expect(postMessage).not.toHaveBeenCalled();
@@ -949,15 +1023,15 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(host.style.left).toBe(reduced ? `${innerWidth + 110}px` : "100px");
     expect(host.style.transform).toBe(reduced ? "" : `translate3d(${innerWidth + 10}px, ${innerHeight - 10}px, 0)`);
     pointer(pill, "pointerup", innerWidth + 120, innerHeight + 120);
-    expect(node<HTMLElement>('[role="status"]').hidden).toBe(false);
+    expect(node(".completion-snackbar").textContent).toBe("ダミーの追加エラー");
     expect(savedUi()).toEqual({ x: innerWidth - 318 - 12, y: innerHeight - 52 - 12, minimized: true });
     expect(host.style.transform).toBe("");
     expect(animateElement.mock.contexts.filter(target => target === host)).toHaveLength(1);
-    expect(animateElement.mock.contexts.filter(target => target === player)).toHaveLength(1);
+    expect(animateElement.mock.contexts.filter(target => target === player)).toHaveLength(0);
     expect(postMessage.mock.calls.filter(([message]) => message.type === "overlay-ui")).toHaveLength(1);
   });
 
-  it("ドラッグ閾値未満で受信した追加結果もポインターを離した後に表示を補正する", async () => {
+  it("ドラッグ閾値未満で受信した追加結果はポインターを離してから8秒表示する", async () => {
     await mount();
     update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
     const pill = node<HTMLElement>(".pill");
@@ -965,11 +1039,18 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     animateElement.mockClear();
     receive({ type: "overlay-result", ok: true });
     expect(animateElement).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(8500);
+    expect(node(".completion-snackbar").textContent).toBe("");
     pointer(pill, "pointerup", 110, 130);
-    expect(animateElement.mock.contexts.filter(target => target === node(".player"))).toHaveLength(1);
+    expect(animateElement.mock.contexts.filter(target => target === node(".completion-snackbar"))).toHaveLength(1);
+    expect(node(".completion-snackbar").textContent).toBe("✓ 追加しました");
     expect(savedUi()).toBeUndefined();
     pill.click();
     expect(node(".player").classList.contains("minimized")).toBe(false);
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(node(".completion-snackbar").textContent).toBe("✓ 追加しました");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(node(".completion-snackbar").textContent).toBe("");
   });
 
   it("退出中のページ行のクローンをTab順から外し、元の行の操作を保つ", async () => {

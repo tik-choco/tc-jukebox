@@ -80,6 +80,22 @@ describe("ローカル AI 曲の再生", () => {
     await player.reset();
     expect(sent.at(-1)?.cmd).toBe("stop");
   });
+  it("曲切り替えの offscreen 待機中に変更した音量を新しい曲へ引き継ぐ", async () => {
+    await player.play("library");
+    let resume!: () => void;
+    const ensureOffscreen = vi.fn(async () => {});
+    player = createPlayerController({ getData: async () => structuredClone(data),
+      save: async patch => { Object.assign(data, patch); }, changed: vi.fn(), ensureOffscreen });
+    await player.play("library");
+    ensureOffscreen.mockImplementationOnce(() => new Promise(resolve => { resume = resolve; }));
+    const next = player.command("next");
+    await vi.waitFor(() => expect(resume).toBeDefined());
+    await player.command("volume", 25);
+    await player.command("mute");
+    resume();
+    await next;
+    expect(sent.at(-1)).toMatchObject({ cmd: "load", id: data.library[1].track.id, volume: 25, muted: true });
+  });
   it("停止中に offscreen が閉じられても再作成して再開する", async () => {
     await player.play("library");
     await state(false, 10, false);

@@ -141,7 +141,7 @@ export type OverlayVisibilityResult = {
 
 export type OverlayOutbound = OverlayState | OverlayVisibilityResult
   | { type: "overlay-ui-saved"; requestId: number }
-  | ({ type: "overlay-result"; requestId?: number } & DashboardResult);
+  | ({ type: "overlay-result"; requestId?: number } & ({ ok: true; alreadyAdded?: boolean } | Extract<DashboardResult, { ok: false }>));
 
 export interface VideoMetadata {
   title: string;

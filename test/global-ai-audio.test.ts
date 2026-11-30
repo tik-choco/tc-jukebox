@@ -55,3 +55,20 @@ it("cannot play rejected or superseded previews", async () => {
   expect(makeUrl).not.toHaveBeenCalled();
   expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ token: request.token, event: "stopped" }));
 });
+
+it("keeps volume and mute changed during preview loading and applies fresh settings to the next preview", async () => {
+  const { controller, source, element } = fixture();
+  let resolve!: (preview: ReturnType<typeof result>) => void;
+  source.preview.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  const loading = controller.command(request);
+  await controller.command({ ...request, cmd: "volume", value: 25 });
+  await controller.command({ ...request, cmd: "mute", value: 1 });
+  resolve(result());
+  await loading;
+  expect(element.volume).toBe(0.25);
+  expect(element.muted).toBe(true);
+  await controller.command({ ...request, token: "22345678-1234-1234-1234-123456789abc", volume: 25, muted: true });
+  expect(element.volume).toBe(0.25);
+  expect(element.muted).toBe(true);
+  controller.reset();
+});

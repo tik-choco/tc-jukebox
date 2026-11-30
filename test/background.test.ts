@@ -1272,6 +1272,14 @@ it("echoes overlay add request ids on success and failure", async () => {
   expect(await overlay.add({ type: "add-page", requestId: 42 })).toMatchObject({ type: "overlay-result", ok: false, requestId: 42 });
 });
 
+it("reports existing library entries on overlay add responses", async () => {
+  const { data, overlayTab } = await startBackground({ library: [{ ...libraryEntry, track: youtubeTrack }] });
+  const overlay = overlayTab(80, "https://www.youtube.com/watch?v=dummyVid001");
+  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce(youtubeTrack);
+  expect(await overlay.add({ type: "add-current", requestId: 43 })).toEqual({ type: "overlay-result", ok: true, requestId: 43, alreadyAdded: true });
+  expect(data.library).toHaveLength(1);
+});
+
 it("adds dashboard and overlay oEmbed results alongside writes made while fetching", async () => {
   const { chrome, dashboard, data } = await startBackground({ library: [libraryEntry] });
   const dashboardTrack = { ...youtubeTrack, id: "yt:abcdefghijk", youtubeId: "abcdefghijk", title: "New", tags: [] };
@@ -1291,7 +1299,7 @@ it("adds dashboard and overlay oEmbed results alongside writes made while fetchi
   dashboardResponse.resolve(dashboardTrack);
   overlayResponse.resolve(youtubeTrack);
   expect(await add).toEqual({ ok: true });
-  await vi.waitFor(() => expect(overlay.postMessage).toHaveBeenCalledWith({ type: "overlay-result", ok: true }));
+  await vi.waitFor(() => expect(overlay.postMessage).toHaveBeenCalledWith({ type: "overlay-result", ok: true, alreadyAdded: true }));
   expect(data.library?.map(({ track, liked }) => [track.id, liked])).toEqual([
     [youtubeTrack.id, true], [dashboardTrack.id, false],
   ]);

@@ -101,6 +101,8 @@ style.replaceSync(fixedRem(`
   .footer button { padding: 3px; }
   .open-tab { font: var(--type-body-small); color: var(--glass-on-action); display: flex; margin: 0 auto 10px; }
   .notice { color: var(--glass-on-surface-variant); font: var(--type-body-small); margin: 0 0 12px; }
+  .add-result { display: flex; align-items: center; gap: 6px; }
+  .add-result button { color: var(--glass-on-action); }
   .empty, .add, .playlist-add, .page-playlist-add, .url-playlist-add { display: flex; width: 100%; color: var(--glass-on-action); border: 1px solid var(--color-outline-variant); margin: 8px 0 14px; padding: 9px; }
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
   .pill > button:first-child { flex-shrink: 0; }
@@ -114,7 +116,8 @@ style.replaceSync(fixedRem(`
   .close-toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); padding: 8px 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
   .close-toast button { flex-shrink: 0; }
   .close-toast .snackbar-message { min-width: 0; overflow-wrap: anywhere; }
-  :is(.close-menu, .close-toast):not([hidden]) ~ .completion-snackbar { display: none; }
+  .completion-snackbar .snackbar-message { white-space: normal; overflow-wrap: anywhere; }
+  :is(.close-menu, .close-toast):not([hidden]) ~ .completion-snackbar { inset-block: max(1rem, env(safe-area-inset-top)) auto; }
   @media (any-hover: none), (pointer: coarse) { .pill .pill-close { opacity: 1; } }
   .player.minimized { border-radius: var(--shape-full); }
   .minimized .header, .minimized .body, .minimized .footer { display: none; }
@@ -184,8 +187,13 @@ let latestPage: OverlayState["page"];
 let libraryUrlKey = "";
 let urlInLibrary = false;
 let addedKey = "";
+type AddMessage = Extract<OverlayInbound, { type: "add-current" | "add-page" | "add-page-url" }>;
+type AddTarget = { message: AddMessage; key: string; fromPage: boolean };
 let addRequestId = 0;
-let pendingAdd: { requestId: number; key: string; page: boolean } | undefined;
+let pendingAdd: (AddTarget & { requestId: number }) | undefined;
+let retryAdd: AddTarget | undefined;
+const addTimeoutMs = 10000;
+let addTimer: ReturnType<typeof setTimeout> | undefined;
 let addContext = "";
 let pageInitialized = false;
 let pagePaused = false;
@@ -199,7 +207,7 @@ let reconnectDelay = 500;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let dragging = false;
 let deferredLayout: DOMRect | undefined;
-let deferredResult: { text: string; completed: boolean } | undefined;
+let deferredResult: string | undefined;
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const animations = new Map<Element, Animation>();
 let uiRequestId = 0;
@@ -311,7 +319,7 @@ const rowAdd = button("＋ 追加", () => addPage());
 const rowHeart = button("♡ いいね", () => { animateHeart(rowHeart); addPage(!page?.liked); });
 pageRow.append(pageSummary, rowAdd, rowHeart);
 const pageAdd = button("＋ この曲を追加", () => addPage(), undefined, "add page-add");
-const playlistPickerOptions = { notify: showResult, nameInAddResult: true, animate: (node: HTMLElement) => animateElement(node,
+const playlistPickerOptions = { notify: showResult, nameInAddResult: true, addTimeoutMs, animate: (node: HTMLElement) => animateElement(node,
   [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]) };
 const playlistAdd = button("＋ この曲をプレイリストに追加", () => {
   if (preview && pageKey(page) !== pageKey(latestPage)) return;
@@ -375,10 +383,14 @@ const openPlayerTab = button("プレーヤーのタブを開く", () => {
   }).catch(() => showResult("プレーヤーのタブを開けませんでした。"));
 }, undefined, "open-tab");
 const empty = button("ダッシュボードで曲を追加", () => send({ type: "open-dashboard" }), undefined, "empty");
-const result = element("p", "notice");
+const addFeedback = element("div", "notice add-result");
+const result = element("span");
+const retry = button("再試行", () => {
+  if (retryAdd && sameAddTarget(retryAdd)) requestAdd(retryAdd.message, retryAdd.key, retryAdd.fromPage);
+});
+addFeedback.append(result, retry);
+addFeedback.hidden = true;
 const completion = createSnackbar();
-result.hidden = true;
-result.setAttribute("role", "status");
 const add = button("＋ この曲を追加", () => {
   if (usesPageAdd() && latestPage) { addPage(); return; }
   requestAdd({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" }, urlAddKey(), false);
@@ -387,7 +399,7 @@ const consentNotice = element("p", "consent-notice", "ネットワーク機能�
 const welcome = button("はじめに", () => send({ type: "open-dashboard", welcome: true }));
 consentNotice.append(welcome);
 consentNotice.hidden = true;
-body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, controls, notice, openPlayerTab, empty, add, urlPlaylistAdd, result);
+body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, controls, notice, openPlayerTab, empty, add, urlPlaylistAdd, addFeedback);
 const footer = element("div", "footer");
 const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
@@ -667,26 +679,16 @@ function animateHeart(node: HTMLElement): void {
   animateElement(node, [{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.25)", opacity: 1, offset: .45 }, { transform: "scale(1)", opacity: 1 }]);
 }
 
-function paintResult(text: string, completed: boolean): void {
-  result.textContent = completed ? "" : text;
-  result.hidden = completed;
-  if (completed) completion.show(text);
-  else completion.dismiss();
-  animateElement(completed ? completion.element : result, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]);
+function paintResult(text: string): void {
+  completion.show(text);
+  animateElement(completion.element, [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]);
 }
 
-function showResult(text: string, completed = false): void {
+function showResult(text: string): void {
   if (stopped) return;
-  if (gesture) {
-    deferredLayout ??= player.getBoundingClientRect();
-    if (!completed) result.textContent = text;
-    deferredResult = { text, completed };
-    return;
-  }
-  const first = player.getBoundingClientRect();
-  paintResult(text, completed);
-  positionHost(true, true);
-  flipPlayer(first);
+  // Dragging can transform the host into the fixed snackbar's containing block.
+  if (gesture) deferredResult = text;
+  else paintResult(text);
 }
 
 function fadeOld(node: HTMLElement | SVGElement): void {
@@ -716,15 +718,32 @@ function usesPageAdd(): boolean {
   return spotify?.type !== "album" && spotify?.type !== "playlist";
 }
 
-function requestAdd(message: Extract<OverlayInbound, { type: "add-current" | "add-page" | "add-page-url" }>, key: string, page: boolean): void {
+function sameAddTarget({ key, fromPage }: AddTarget): boolean {
+  return !isPlayerTab && key === (fromPage ? pageKey(latestPage) : urlAddKey());
+}
+
+function requestAdd(message: AddMessage, key: string, fromPage: boolean): void {
+  if (pendingAdd) return;
   const requestId = ++addRequestId;
-  pendingAdd = { requestId, key, page };
-  (page ? preview ? pageAdd : pageRow : add).after(result);
-  showResult("追加しています…");
-  if (!send({ ...message, requestId })) {
-    pendingAdd = undefined;
-    showResult("追加できませんでした");
+  pendingAdd = { requestId, key, fromPage, message };
+  retryAdd = undefined;
+  render();
+  addTimer = setTimeout(() => finishAdd(false), addTimeoutMs);
+  if (!send({ ...message, requestId })) finishAdd(false);
+}
+
+function finishAdd(ok: boolean, alreadyAdded = false): void {
+  const target = pendingAdd;
+  if (!target) return;
+  pendingAdd = undefined;
+  clearTimeout(addTimer);
+  addTimer = undefined;
+  if (sameAddTarget(target)) {
+    if (ok) addedKey = target.key;
+    else retryAdd = target;
   }
+  render();
+  showResult(ok ? alreadyAdded ? "✓ 追加済みです" : "✓ 追加しました" : "追加できませんでした");
 }
 
 function render(): void {
@@ -733,11 +752,8 @@ function render(): void {
   if (addContext !== context) {
     addContext = context;
     addedKey = "";
-    result.textContent = "";
-    result.hidden = true;
-    completion.dismiss();
-    deferredResult = undefined;
   }
+  if (retryAdd && !sameAddTarget(retryAdd)) retryAdd = undefined;
   volumeControl.update(state?.volume, state?.muted);
   pillVolume.update(state?.volume, state?.muted);
   if (!state) return;
@@ -791,15 +807,17 @@ function render(): void {
     addButton.textContent = added ? "✓ 追加済み" : addButton === pageAdd ? "＋ この曲を追加" : "＋ 追加";
     addButton.title = addButton.textContent;
     addButton.setAttribute("aria-label", addButton.textContent);
-    addButton.disabled = added;
+    addButton.disabled = added || !!pendingAdd;
   }
   rowHeart.textContent = visiblePage?.liked ? "♥ いいね" : "♡ いいね";
   rowHeart.setAttribute("aria-pressed", String(!!visiblePage?.liked));
   rowHeart.setAttribute("aria-label", visiblePage?.liked ? "いいねを解除" : "いいね");
+  rowHeart.disabled = !!pendingAdd;
   likes.textContent = `${current?.likedBy || 0}人のピアがいいね`;
   likes.hidden = preview || !current?.likedBy;
   const liked = preview ? visiblePage?.liked : current?.liked;
   heart.hidden = !!globalPreview;
+  heart.disabled = preview && !!pendingAdd;
   previous.disabled = !!globalPreview;
   next.disabled = !!globalPreview;
   toggle.disabled = globalPreview?.loading === true;
@@ -867,13 +885,23 @@ function render(): void {
   add.hidden = isPlayerTab || (!isWatchPage() && !spotify);
   const added = usesPageAdd() && visiblePage ? !!visiblePage.inLibrary || addedKey === pageKey(visiblePage)
     : addedKey === urlAddKey() || libraryUrlKey === urlAddKey() && urlInLibrary;
-  add.disabled = usesPageAdd() && !!latestPage && pageKey(page) !== pageKey(latestPage);
+  add.disabled = !!pendingAdd || usesPageAdd() && !!latestPage && pageKey(page) !== pageKey(latestPage);
   const addLabel = added ? "✓ 追加済み" : spotify?.type === "album" ? "＋ このアルバムを追加"
     : spotify?.type === "playlist" ? "＋ このプレイリストを追加" : "＋ この曲を追加";
   add.textContent = addLabel;
   add.disabled ||= added;
   add.title = addLabel;
   add.setAttribute("aria-label", addLabel);
+  const feedback = pendingAdd ?? retryAdd;
+  const firstFeedbackHidden = addFeedback.hidden;
+  addFeedback.hidden = !feedback || !sameAddTarget(feedback);
+  retry.hidden = !retryAdd;
+  result.textContent = addFeedback.hidden ? "" : pendingAdd ? "追加しています…" : "追加できませんでした";
+  if (feedback && !addFeedback.hidden) {
+    const anchor = feedback.fromPage ? preview ? pageAdd : pageRow : add;
+    if (anchor.nextElementSibling !== addFeedback) anchor.after(addFeedback);
+  }
+  if (firstFeedbackHidden !== addFeedback.hidden && gesture) deferredLayout ??= first;
   player.classList.toggle("minimized", ui?.minimized || false);
   if (!ui) {
     const bounds = player.getBoundingClientRect();
@@ -966,7 +994,7 @@ function finishDrag(event?: PointerEvent): void {
   host.style.willChange = "";
   host.style.transform = "";
   if (deferredResult) {
-    paintResult(deferredResult.text, deferredResult.completed);
+    paintResult(deferredResult);
     deferredResult = undefined;
   }
   if ((moved || pendingLayout) && ui) {
@@ -1114,15 +1142,10 @@ function receive(message: OverlayOutbound): void {
   if (message.type === "overlay-result") {
     if (message.requestId !== undefined) {
       if (message.requestId !== pendingAdd?.requestId) return;
-      const pending = pendingAdd;
-      pendingAdd = undefined;
-      if (pending.key !== (pending.page ? pageKey(latestPage) : urlAddKey())) return;
-      if (message.ok) addedKey = pending.key;
-      render();
-      showResult(message.ok ? "ライブラリを更新しました" : "追加できませんでした", message.ok);
+      finishAdd(message.ok, message.ok && message.alreadyAdded);
       return;
     }
-    showResult(message.ok ? "ライブラリを更新しました" : message.error, message.ok);
+    showResult(message.ok ? message.alreadyAdded ? "✓ 追加済みです" : "✓ 追加しました" : message.error);
     return;
   }
   if (message.type !== "state" || !message.state) return;
@@ -1182,6 +1205,7 @@ function connect(): void {
       port = undefined;
       detachPort?.();
       failVisibility();
+      finishAdd(false);
       scheduleReconnect();
     };
     detachPort = () => {
@@ -1214,6 +1238,7 @@ function stop(): void {
   clearTimeout(reconnectTimer);
   clearTimeout(hideTimer);
   clearTimeout(toastTimer);
+  clearTimeout(addTimer);
   clearTimeout(suppressClickTimer);
   clearInterval(navigationTimer);
   clearInterval(progressTimer);

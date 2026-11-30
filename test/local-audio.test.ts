@@ -73,6 +73,18 @@ describe("offscreen の audio 要素", () => {
     await pending;
     expect(audio.hasAttribute("src")).toBe(false);
   });
+  it("音声データの読み込み中に変更した音量とミュートを読み込み完了後も維持する", async () => {
+    const { player, audio, load, read, command } = fixture();
+    let finish!: (blob: Blob) => void;
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = player.command(load);
+    await command("volume", 25);
+    await command("mute", 1);
+    finish(new Blob(["ID3"]));
+    await pending;
+    expect(audio.volume).toBe(0.25);
+    expect(audio.muted).toBe(true);
+  });
   it("自動再生拒否を通知し、破棄済み音声のエラーを送らない", async () => {
     const { player, audio, load, events } = fixture();
     vi.mocked(audio.play).mockRejectedValue(new Error("blocked"));

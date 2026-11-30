@@ -22,8 +22,10 @@ export function createLocalAudio(
   let revision = 0;
   let wantsPlay = false;
   let position = 0;
+  let audioSettings: { volume: number; muted: boolean } | undefined;
   function stop() {
     revision++;
+    audioSettings = undefined;
     if (audio) {
       const previous = audio;
       audio = undefined;
@@ -60,13 +62,19 @@ export function createLocalAudio(
         id = message.id;
         wantsPlay = message.playing;
         position = message.position;
+        audioSettings = { volume: message.volume, muted: message.muted };
         const token = revision;
-        const blob = await readAudio(id);
+        let blob: Blob;
+        try { blob = await readAudio(id); }
+        catch (error) {
+          if (token === revision) audioSettings = undefined;
+          throw error;
+        }
         if (token !== revision) return;
         const current = makeAudio();
         audio = current;
-        current.volume = Math.max(0, Math.min(100, message.volume)) / 100;
-        current.muted = message.muted;
+        current.volume = Math.max(0, Math.min(100, audioSettings.volume)) / 100;
+        current.muted = audioSettings.muted;
         for (const event of ["timeupdate", "play", "pause", "ended", "durationchange"]) {
           current.addEventListener(event, () => { if (audio === current) state(); });
         }
@@ -84,16 +92,24 @@ export function createLocalAudio(
         current.load();
         return;
       }
-      if (!audio) throw new Error("音声を読み直してください。");
       if (message.generation !== generation) return;
+      if (audioSettings && (message.cmd === "volume" || message.cmd === "mute")) {
+        if (message.cmd === "volume" && Number.isFinite(message.value)) audioSettings.volume = Math.max(0, Math.min(100, message.value!));
+        if (message.cmd === "mute") audioSettings.muted = Boolean(message.value);
+        if (audio) {
+          audio.volume = audioSettings.volume / 100;
+          audio.muted = audioSettings.muted;
+        }
+        state();
+        return;
+      }
+      if (!audio) throw new Error("音声を読み直してください。");
       if (message.cmd === "play") { wantsPlay = true; await play(audio); }
       if (message.cmd === "pause") { wantsPlay = false; audio.pause(); }
       if (message.cmd === "seek" && Number.isFinite(message.value)) {
         position = Math.max(0, Math.min(message.value!, Number.isFinite(audio.duration) ? audio.duration : message.value!));
         audio.currentTime = position;
       }
-      if (message.cmd === "volume" && Number.isFinite(message.value)) audio.volume = Math.max(0, Math.min(100, message.value!)) / 100;
-      if (message.cmd === "mute") audio.muted = Boolean(message.value);
       state();
     },
   };

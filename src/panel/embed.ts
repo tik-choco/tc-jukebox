@@ -19,27 +19,21 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let volume = DEFAULT_VOLUME;
   let muted = false;
-  let sentAudio: { volume: number; muted: boolean; expires: number } | undefined;
 
   function send(func: string, args: unknown[] = []) {
     frame?.contentWindow?.postMessage(embedCommand(func, args), EMBED_ORIGIN);
   }
   function applyAudio() {
     if (!ready) return;
-    sentAudio = { volume, muted, expires: Date.now() + 500 };
     send("setVolume", [volume]);
     send(muted ? "mute" : "unMute");
   }
   function receiveAudio(info: EmbedInfo) {
     if (!ready || (info.volume === undefined && info.muted === undefined)) return;
-    const echo = sentAudio && Date.now() < sentAudio.expires ? sentAudio : undefined;
-    const nextVolume = info.volume === undefined || (echo && Math.abs(info.volume - echo.volume) <= 1)
-      ? volume : info.volume;
-    const nextMuted = info.muted === undefined || info.muted === echo?.muted ? muted : info.muted;
-    if (volume === nextVolume && muted === nextMuted) return;
-    volume = nextVolume;
-    muted = nextMuted;
-    report(generation, { type: "volume", volume, muted });
+    // Telemetry cannot distinguish native user changes from delayed or restored
+    // YouTube settings. Keep TC settings authoritative for managed playback.
+    if ((info.volume !== undefined && Math.round(info.volume) !== Math.round(volume))
+      || (info.muted !== undefined && info.muted !== muted)) applyAudio();
   }
   function expectPlayback() {
     clearTimeout(watchdog);
@@ -85,8 +79,8 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
       return;
     }
     if (message.type === "info") {
+      const previouslyConfirmed = confirmed;
       if (message.info.videoId) {
-        const previouslyConfirmed = confirmed;
         reportedVideoId = message.info.videoId;
         confirmed = reportedVideoId === videoId;
         if (!confirmed) {
@@ -107,7 +101,7 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
         }
       }
       if (!confirmed) return;
-      receiveAudio(message.info);
+      if (previouslyConfirmed) receiveAudio(message.info);
       state = { ...state, ...message.info };
     } else {
       if (!confirmed) return;
@@ -126,7 +120,6 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
     frame = undefined;
     frameGeneration = undefined;
     ready = false;
-    sentAudio = undefined;
     confirmed = false;
     reportedVideoId = "";
     pendingEvents = [];

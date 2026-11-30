@@ -3,7 +3,6 @@ import { isVolume } from "../shared/volume";
 import { isYoutubeAd, shouldReportEnded } from "./playback";
 import { connectVisualizerSource } from "./visualizer-source";
 
-const STARTUP_AUDIO_WINDOW_MS = 5_000;
 let port: chrome.runtime.Port | undefined;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let video: HTMLVideoElement | undefined;
@@ -14,7 +13,6 @@ let resolutionTimer: ReturnType<typeof setTimeout> | undefined;
 let resolvedUrl = "";
 let playingVideoId = "";
 let started = false;
-let startupAudioDeadline = 0;
 let managed = false;
 let disposeVisualizer: (() => void) | undefined;
 function stopVisualizer() { disposeVisualizer?.(); disposeVisualizer = undefined; }
@@ -44,11 +42,7 @@ function report() {
   if (!managed || !video || !videoId()) return;
   const ad = adShowing();
   const playing = started && !video.paused && !video.ended;
-  if (!ad && audio && playing && document.hidden && Date.now() < startupAudioDeadline
-    && (video.volume !== audio.volume / 100 || video.muted !== audio.muted)) {
-    // YouTube can restore its own volume while initializing the watch player.
-    applyAudio();
-  }
+  if (!ad) applyAudio();
   if (!playingVideoId && !ad && !video.ended && video.readyState >= 1) playingVideoId = videoId();
   send({ type: "yt-state", videoId: videoId(), currentTime: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0, paused: video.paused, ended: video.ended, playing, ad });
 }
@@ -68,12 +62,15 @@ async function play() {
 }
 function applyAudio() {
   if (!managed || !video || !audio) return;
-  video.volume = audio.volume / 100;
-  video.muted = audio.muted;
+  if (video.volume !== audio.volume / 100) video.volume = audio.volume / 100;
+  if (video.muted !== audio.muted) video.muted = audio.muted;
+}
+function restoreAudio() {
+  // YouTube may restore its saved audio on any player transition.
+  if (!adShowing()) applyAudio();
 }
 function onPlaying() {
   started = true;
-  startupAudioDeadline ||= Date.now() + STARTUP_AUDIO_WINDOW_MS;
   applyAudio();
   report();
 }
@@ -99,10 +96,10 @@ function attachVideo() {
     video.removeEventListener("emptied", onPaused);
     video.removeEventListener("ended", onEnded);
     video.removeEventListener("loadedmetadata", onLoaded);
+    video.removeEventListener("volumechange", restoreAudio);
   }
   video = found;
   started = false;
-  startupAudioDeadline = 0;
   playingVideoId = "";
   if (!video) return;
   if (!adShowing() && video.readyState >= 1) playingVideoId = videoId();
@@ -112,13 +109,13 @@ function attachVideo() {
   video.addEventListener("emptied", onPaused);
   video.addEventListener("ended", onEnded);
   video.addEventListener("loadedmetadata", onLoaded);
+  video.addEventListener("volumechange", restoreAudio);
   applyAudio();
   if (wantsPlay) void play();
   report();
 }
 function onLoaded() {
   if (!managed) return;
-  startupAudioDeadline = started ? Date.now() + STARTUP_AUDIO_WINDOW_MS : 0;
   if (!adShowing()) playingVideoId = videoId();
   if (wantsPlay) void play();
   else applyAudio();

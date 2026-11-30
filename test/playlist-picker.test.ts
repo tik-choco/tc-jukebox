@@ -29,7 +29,7 @@ it("lists existing playlists as text and sends the selected track snapshot", asy
   checkboxes[0].click();
   await flush();
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "playlist-add", id: "dummy-list", tracks: [track] });
-  expect(document.querySelector('[role="status"]')?.textContent).toBe("<img src=x>に追加しました");
+  expect(document.querySelector('[role="status"]')?.textContent).toBe("✓ <img src=x> に追加しました");
   expect(document.querySelector('[role="status"] img')).toBeNull();
 });
 

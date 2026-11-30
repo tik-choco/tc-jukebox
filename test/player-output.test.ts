@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { stubIframeWindows } from "./iframe-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayerController, type PlayerData, type PlayerDependencies } from "../src/background/player";
 import { createPanelEmbed } from "../src/panel/embed";
@@ -62,6 +63,8 @@ describe("再生先の切り替え", () => {
   });
   it("最後の曲を削除すると iframe を破棄し、停止応答後に空キューを保存する", async () => {
     const iframeSrc = vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(() => {});
+
+    stubIframeWindows();
     vi.stubGlobal("location", { origin: `chrome-extension://${"a".repeat(32)}` });
     const container = document.body.appendChild(document.createElement("div"));
     const player = createPanelEmbed(container, () => {});
@@ -110,7 +113,7 @@ describe("再生先の切り替え", () => {
     expect(messages.at(-1)).toMatchObject({ type: "embed-stop" });
     expect(await controller.view(options)).toMatchObject({ queueLength: 0, playing: false });
   });
-  it("埋め込みの変更を保存して反射送信せず、曲と再生先の切り替えに引き継ぐ", async () => {
+  it("埋め込みの古い音量報告で設定を戻さず、曲と再生先に TC の設定を引き継ぐ", async () => {
     await controller.panelReady(panel);
     await controller.play("library");
     const originalGeneration = session.playerGeneration as number;
@@ -120,21 +123,24 @@ describe("再生先の切り替え", () => {
     expect(messages.at(-1)).toMatchObject({ type: "embed-command", cmd: "mute", value: 1 });
     const count = messages.length;
     await event({ type: "volume", volume: 45, muted: false });
-    expect(messages).toHaveLength(count);
-    expect(await controller.view(options)).toMatchObject({ volume: 45, muted: false });
+    expect(messages).toHaveLength(count + 2);
+    expect(messages.slice(-2)).toMatchObject([{ cmd: "volume", value: 35 }, { cmd: "mute", value: 1 }]);
+    expect(await controller.view(options)).toMatchObject({ volume: 35, muted: true });
     await controller.command("next");
-    expect(messages.at(-1)).toMatchObject({ type: "embed-load", videoId: "dummyVid002", volume: 45, muted: false });
+    expect(messages.at(-1)).toMatchObject({ type: "embed-load", videoId: "dummyVid002", volume: 35, muted: true });
     await controller.handleEmbed(panel, originalGeneration, { type: "volume", volume: 100, muted: true });
     await event({ type: "error", code: 150 });
     const postMessage = vi.fn();
     await controller.connectYoutube({ sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port);
-    expect(postMessage).toHaveBeenNthCalledWith(1, { type: "yt-cmd", cmd: "audio", volume: 45, muted: false });
+    expect(postMessage).toHaveBeenNthCalledWith(1, { type: "yt-cmd", cmd: "audio", volume: 35, muted: true });
     expect(postMessage).toHaveBeenNthCalledWith(2, { type: "yt-cmd", cmd: "play" });
     await controller.command("mute");
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "yt-cmd", cmd: "audio", volume: 45, muted: true });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "yt-cmd", cmd: "audio", volume: 35, muted: false });
   });
   it("曲切り替え直後の旧動画エラーで新しい曲をタブへ移さない", async () => {
     const iframeSrc = vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(() => {});
+
+    stubIframeWindows();
     vi.stubGlobal("location", { origin: `chrome-extension://${"a".repeat(32)}` });
     const container = document.body.appendChild(document.createElement("div"));
     const events: Promise<void>[] = [];
@@ -274,6 +280,19 @@ describe("再生先の切り替え", () => {
     delete data.library[0].track.youtubeId;
     await controller.play("library");
     expect(chrome.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining("tcjb=resolve") }));
+  });
+  it("動画解決中に変更した TC の音量を埋め込みの読み込みに使う", async () => {
+    delete data.library[0].track.youtubeId;
+    let finish!: (value: string) => void;
+    resolveVideo.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await controller.panelReady(panel);
+    const pending = controller.play("library");
+    await vi.waitFor(() => expect(resolveVideo).toHaveBeenCalledOnce());
+    await controller.command("volume", 25);
+    await controller.command("mute");
+    finish("dummyVid003");
+    await pending;
+    expect(messages.at(-1)).toMatchObject({ type: "embed-load", volume: 25, muted: true });
   });
   it("完走を一度記録し、選択・いいね・シーク・自動再生拒否を共通状態へ反映する", async () => {
     await controller.panelReady(panel);

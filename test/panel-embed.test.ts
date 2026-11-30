@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { stubIframeWindows } from "./iframe-fixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPanelEmbed } from "../src/panel/embed";
 import { EMBED_ORIGIN } from "../src/shared/yt-embed";
@@ -10,6 +11,8 @@ describe("panel iframe lifecycle", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(() => {});
+
+    stubIframeWindows();
     vi.stubGlobal("location", { origin: `chrome-extension://${"a".repeat(32)}` });
     container = document.createElement("div");
     document.body.append(container);

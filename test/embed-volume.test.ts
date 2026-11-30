@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { stubIframeWindows } from "./iframe-fixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPanelEmbed } from "../src/panel/embed";
 import { EMBED_ORIGIN, embedCommand, parseEmbedMessage } from "../src/shared/yt-embed";
@@ -10,6 +11,8 @@ describe("embedded audio settings", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(() => {});
+
+    stubIframeWindows();
     vi.stubGlobal("location", { origin: `chrome-extension://${"a".repeat(32)}` });
     container = document.createElement("div");
     document.body.append(container);
@@ -69,77 +72,51 @@ describe("embedded audio settings", () => {
     expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [70]), EMBED_ORIGIN);
     expect(post).toHaveBeenCalledWith(embedCommand("mute"), EMBED_ORIGIN);
   });
-  it("imports user changes once and ignores command echoes and unconfirmed identities", () => {
+  it("restores TC audio after delayed stale telemetry without reporting a setting change", () => {
     const post = start(80, false);
+    player.command("volume", 35);
+    player.command("mute", 1);
+    receive("infoDelivery", { volume: 35, muted: true });
+    vi.advanceTimersByTime(6_000);
+    post.mockClear();
     receive("infoDelivery", { volume: 80, muted: false });
     expect(report).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(100);
-    post.mockClear();
-    receive("infoDelivery", { volume: 25, muted: true });
-    expect(report).toHaveBeenCalledExactlyOnceWith(1, { type: "volume", volume: 25, muted: true });
-    expect(post).not.toHaveBeenCalled();
-    receive("infoDelivery", { volume: 25, muted: true });
-    expect(report).toHaveBeenCalledTimes(1);
-    player.command("pause");
-    vi.advanceTimersByTime(100);
-    player.command("play");
-    expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [25]), EMBED_ORIGIN);
+    expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [35]), EMBED_ORIGIN);
     expect(post).toHaveBeenCalledWith(embedCommand("mute"), EMBED_ORIGIN);
-    player.command("volume", 55);
-    player.command("mute", 0);
-    receive("infoDelivery", { volume: 55, muted: false });
-    expect(report).toHaveBeenCalledTimes(1);
-    player.load(2, "dummyVid002", 0);
-    receive("infoDelivery", { videoData: { video_id: "dummyVid001" }, volume: 5, muted: true });
-    expect(report).toHaveBeenCalledTimes(1);
+    post.mockClear();
+    receive("infoDelivery", { volume: 35, muted: true });
+    expect(post).not.toHaveBeenCalled();
+    player.command("play");
+    expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [35]), EMBED_ORIGIN);
   });
-  it.each([-1, 0, 1])("ignores matching echoes with a volume difference of %s", difference => {
-    const post = start(80, false);
-    receive("infoDelivery", { volume: 80 + difference, muted: false });
-    receive("infoDelivery", { volume: 80 + difference });
+  it.each(["infoDelivery", "initialDelivery"])("restores TC settings when %s carries YouTube saved audio after loading", event => {
+    const post = start(35, true);
+    player.load(2, "dummyVid002", 0, true, 35, true);
+    post.mockClear();
+    receive(event, { videoData: { video_id: "dummyVid002" }, volume: 100, muted: false });
+    expect(report).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [35]), EMBED_ORIGIN);
+    expect(post).toHaveBeenCalledWith(embedCommand("mute"), EMBED_ORIGIN);
+    vi.advanceTimersByTime(1_000);
+    post.mockClear();
+    receive(event, { volume: 100, muted: false });
+    expect(report).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [35]), EMBED_ORIGIN);
+  });
+  it.each([80, 80.25])("ignores matching and rounded volume echoes (%s) without a feedback loop", echo => {
+    const post = start(80.25, false);
+    post.mockClear();
+    receive("infoDelivery", { volume: echo, muted: false });
+    receive("infoDelivery", { volume: echo });
     receive("infoDelivery", { muted: false });
     expect(report).not.toHaveBeenCalled();
-    post.mockClear();
-    player.command("play");
-    expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [80]), EMBED_ORIGIN);
+    expect(post).not.toHaveBeenCalled();
   });
-  it("imports partial volume and mute changes immediately after an extension command", () => {
+  it("restores the saved volume even when it differs by only one point", () => {
     const post = start(80, false);
-    player.command("volume", 60);
-    receive("infoDelivery", { volume: 25 });
-    receive("infoDelivery", { muted: true });
-    expect(report.mock.calls).toEqual([
-      [1, { type: "volume", volume: 25, muted: false }],
-      [1, { type: "volume", volume: 25, muted: true }],
-    ]);
     post.mockClear();
-    player.command("play");
-    expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [25]), EMBED_ORIGIN);
-    expect(post).toHaveBeenCalledWith(embedCommand("mute"), EMBED_ORIGIN);
-  });
-  it("keeps the requested volume when a rounding echo accompanies a user mute change", () => {
-    const post = start(80, false);
-    receive("infoDelivery", { volume: 79, muted: true });
-    expect(report).toHaveBeenCalledExactlyOnceWith(1, { type: "volume", volume: 80, muted: true });
-    post.mockClear();
-    player.command("play");
+    receive("infoDelivery", { volume: 81, muted: false });
     expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [80]), EMBED_ORIGIN);
-    expect(post).toHaveBeenCalledWith(embedCommand("mute"), EMBED_ORIGIN);
-  });
-  it("accepts a return to the last sent settings after the echo window", () => {
-    const post = start(80, false);
-    vi.advanceTimersByTime(100);
-    receive("infoDelivery", { volume: 25, muted: true });
-    vi.advanceTimersByTime(400);
-    receive("infoDelivery", { volume: 80, muted: false });
-    expect(report.mock.calls).toEqual([
-      [1, { type: "volume", volume: 25, muted: true }],
-      [1, { type: "volume", volume: 80, muted: false }],
-    ]);
-    post.mockClear();
-    player.command("play");
-    expect(post).toHaveBeenCalledWith(embedCommand("setVolume", [80]), EMBED_ORIGIN);
-    expect(post).toHaveBeenCalledWith(embedCommand("unMute"), EMBED_ORIGIN);
   });
   it.each([-1, 101, NaN, Infinity])("rejects invalid audio values %s", value => {
     const post = start();
