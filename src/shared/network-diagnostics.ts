@@ -68,6 +68,7 @@ const allowedStrings = {
     "all-connections-lost", "room-join-failed", "send", "send-failed", "receive", "rejected", "network-status", "event",
     "transition", "state", "request", "ignored", "composition-progress", "composition-error"],
   room: ["GLOBAL", "pair", "invite", "outgoing", "AI"],
+  kind: ["overlay", "neighbors", "refresh", "position", "aoi-nodes"],
   direction: ["in", "out", "receive", "send", "inbound", "outbound"],
   messageType: ["hello", "list-req", "list", "gai-list-req", "gai-list", "gai-fetch", "gai-chunk", "friend-hello",
     "friend-req", "friend-approved", "friend-sealed", "friend-ok", "friend-no", "friend-req-ack", "friend-bye",
@@ -87,7 +88,7 @@ const allowedStrings = {
     "musicbrainz-artist", "lyrics-get", "lyrics-search", "relay-list", "ai-models", "ai-chat", "other"],
   method: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "OTHER"],
 };
-const numericFields = ["bytes", "count", "delayMs", "durationMs", "statusCode"];
+const numericFields = ["bytes", "count", "delayMs", "durationMs", "statusCode", "suppressed"];
 
 export function sanitizeDiagnosticHost(hostname: string): string {
   return allowedStrings.host.includes(hostname) ? hostname : "custom-endpoint";

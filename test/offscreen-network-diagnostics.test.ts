@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EVENT_OVERLAY, EVENT_NEIGHBORS, EVENT_NODE_POSITION_UPDATED, EVENT_AOI_NODES, EVENT_PEER_CONNECTED,
+  EVENT_ALL_CONNECTIONS_LOST } from "@tik-choco/mistlib-web";
 import { PROTOCOL_VERSION } from "../src/core/constants";
 import { networkDiagnostics } from "../src/shared/network-diagnostics";
 import { recordRoomEvent, recordWire } from "../src/offscreen/network-diagnostics";
@@ -6,6 +8,7 @@ import { recordRoomEvent, recordWire } from "../src/offscreen/network-diagnostic
 afterEach(() => {
   networkDiagnostics.setEnabled(false);
   networkDiagnostics.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -70,9 +73,75 @@ describe("offscreen network diagnostics", () => {
   });
 
   it("records topology events without external payloads", () => {
+    vi.useFakeTimers();
     networkDiagnostics.setEnabled(true);
-    recordRoomEvent("pair", 4, "dummy-peer");
-    expect(networkDiagnostics.snapshot()[0].details).toMatchObject({ event: "topology", room: "pair" });
+    for (const type of [EVENT_OVERLAY, EVENT_NEIGHBORS, EVENT_NODE_POSITION_UPDATED, EVENT_AOI_NODES]) {
+      recordRoomEvent("pair", type, "dummy-peer", { body: "private-topology" });
+    }
+    recordRoomEvent("pair", EVENT_NEIGHBORS, "", null);
+    expect(networkDiagnostics.snapshot().map(entry => [entry.details.event, entry.details.room, entry.details.kind])).toEqual([
+      ["topology", "pair", "overlay"], ["topology", "pair", "neighbors"], ["topology", "pair", "position"],
+      ["topology", "pair", "aoi-nodes"], ["topology", "pair", "refresh"],
+    ]);
+    expect(networkDiagnostics.snapshot()[0].details.peer).toMatch(/^[0-9a-f]{8}$/);
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toMatch(/dummy-peer|private-topology/);
+  });
+
+  it("recognizes only empty-peer null neighbors as refresh", () => {
+    vi.useFakeTimers();
+    networkDiagnostics.setEnabled(true);
+    recordRoomEvent("AI", EVENT_NEIGHBORS, "dummy-peer", null);
+    recordRoomEvent("GLOBAL", EVENT_NEIGHBORS, "", {});
+    recordRoomEvent("pair", EVENT_NEIGHBORS, "", undefined);
+    recordRoomEvent("invite", EVENT_OVERLAY, "", null);
+    recordRoomEvent("AI", EVENT_NEIGHBORS, "", null);
+    expect(networkDiagnostics.snapshot().map(entry => entry.details.kind)).toEqual(["neighbors", "neighbors", "neighbors", "overlay", "refresh"]);
+  });
+
+  it("coalesces topology logs per room and kind and reports suppressed counts", () => {
+    vi.useFakeTimers();
+    networkDiagnostics.setEnabled(true);
+    const refresh = () => recordRoomEvent("AI", EVENT_NEIGHBORS, "", null);
+    refresh();
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(1_000);
+      refresh();
+    }
+    recordRoomEvent("GLOBAL", EVENT_NEIGHBORS, "", null);
+    recordRoomEvent("AI", EVENT_OVERLAY, "");
+    for (let i = 0; i < 2; i++) {
+      recordRoomEvent("AI", EVENT_PEER_CONNECTED, "dummy-peer");
+      recordRoomEvent("AI", EVENT_ALL_CONNECTIONS_LOST, "");
+    }
+    expect(networkDiagnostics.snapshot().map(entry => entry.details.event)).toEqual([
+      "topology", "topology", "topology", "peer-connected", "all-connections-lost", "peer-connected", "all-connections-lost",
+    ]);
+    vi.advanceTimersByTime(999);
+    refresh();
+    expect(networkDiagnostics.snapshot()).toHaveLength(7);
+    vi.advanceTimersByTime(1);
+    refresh();
+    expect(networkDiagnostics.snapshot().at(-1)?.details).toEqual({ event: "topology", room: "AI", kind: "refresh", suppressed: 5 });
+    vi.advanceTimersByTime(5_000);
+    refresh();
+    expect(networkDiagnostics.snapshot().at(-1)?.details).toEqual({ event: "topology", room: "AI", kind: "refresh" });
+  });
+
+  it("resets topology suppression on diagnostics clear and disable", () => {
+    vi.useFakeTimers();
+    const refresh = () => recordRoomEvent("AI", EVENT_NEIGHBORS, "", null);
+    networkDiagnostics.setEnabled(true);
+    refresh();
+    refresh();
+    networkDiagnostics.clear();
+    refresh();
+    expect(networkDiagnostics.snapshot().map(entry => entry.details)).toEqual([{ event: "topology", room: "AI", kind: "refresh" }]);
+    refresh();
+    networkDiagnostics.setEnabled(false);
+    refresh();
+    networkDiagnostics.setEnabled(true);
+    refresh();
+    expect(networkDiagnostics.snapshot().map(entry => entry.details)).toEqual([{ event: "topology", room: "AI", kind: "refresh" }]);
   });
 
   it("preserves the event names and levels for every public room event number", () => {

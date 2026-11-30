@@ -14,7 +14,7 @@ export abstract class FriendEvents extends FriendInvites {
   protected async event(received: Received): Promise<void> {
     if (!this.isCurrent(received)) return;
     const { room, type, from, payload } = received;
-    if (type !== EVENT_RAW) recordRoomEvent(room.kind === "friend" ? "pair" : room.kind, type, from);
+    if (type !== EVENT_RAW) recordRoomEvent(room.kind === "friend" ? "pair" : room.kind, type, from, payload);
     const { id } = room;
     const lost = type === EVENT_ALL_CONNECTIONS_LOST || type === EVENT_ROOM_JOIN_FAILED;
     const stale = type === EVENT_NEIGHBORS && room.ready && this.node.isRoomJoined?.(id) === false;
