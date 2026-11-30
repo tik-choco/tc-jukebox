@@ -74,7 +74,7 @@ const allowedStrings = {
     "lib-req", "lib", "rev", "ai-song-offer", "ai-song-fetch", "ai-song-ack", "ai-song-chunk", "ai-song-cancel", "ai-song-revoke",
     "unknown"],
   reason: ["format", "version", "length", "sender", "queue-limit", "rate-limit", "authentication", "stale-revision", "join-timeout",
-    "network-disabled", "start-failed", "lock-unavailable", "nostr", "global-joining", "global-joined", "global-left", "global-join-failed",
+    "network-disabled", "start-failed", "lock-unavailable", "nostr", "nostr-auto", "global-joining", "global-joined", "global-left", "global-join-failed",
     "offscreen-start-failed", "all-connections-lost", "offscreen-start", "offscreen-sync-failed", "offscreen-reported",
     "recording-enabled", "worker-start", "global-disabled", "ok", "http-4xx", "http-5xx", "http-status", "timeout", "aborted",
     "network-or-cors", "network-error", "origin-not-allowed"],
@@ -269,7 +269,9 @@ export function exportNetworkDiagnostics(entries: readonly NetworkDiagnosticEntr
   extensionVersion: string;
   browser: string;
   network: NetworkStatus;
+  buildId?: string;
 }): string {
   return JSON.stringify({ extensionVersion: metadata.extensionVersion, protocolVersion: PROTOCOL_VERSION,
+    ...(metadata.buildId ? { buildId: metadata.buildId } : {}),
     browser: metadata.browser, network: metadata.network, entries }, null, 2);
 }

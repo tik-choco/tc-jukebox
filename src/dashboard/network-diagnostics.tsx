@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { diagnosticBrowserVersion, exportNetworkDiagnostics, NETWORK_DIAGNOSTICS_KEY } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticEntry, NetworkDiagnosticsResult } from "../shared/network-diagnostics";
+import { BUILD_ID } from "../shared/build-info";
 import "./network-diagnostics.css";
 
 export function NetworkDiagnosticsPanel({ showDeveloperInfo }: { showDeveloperInfo: boolean }) {
@@ -52,6 +53,7 @@ function NetworkDiagnosticsControls() {
     const current = await request("snapshot");
     return exportNetworkDiagnostics(current.entries, {
       extensionVersion: chrome.runtime.getManifest().version,
+      buildId: BUILD_ID,
       browser: diagnosticBrowserVersion(navigator), network: current.network,
     });
   };

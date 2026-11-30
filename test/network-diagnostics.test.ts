@@ -159,3 +159,13 @@ it("exports version, protocol, minimal browser version, network state, and entri
   ]);
   expect(JSON.parse(output).entries).toEqual(entries);
 });
+
+it("labels #23 relay comparison logs with the build ID and the nostr-auto signaling reason", () => {
+  const diagnostics = createNetworkDiagnostics();
+  diagnostics.setEnabled(true);
+  diagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: "nostr-auto", count: 0 }));
+  expect(diagnostics.snapshot()[0].details).toEqual({ event: "signaling-start", reason: "nostr-auto", count: 0 });
+  const output = JSON.parse(exportNetworkDiagnostics([], {
+    extensionVersion: "0.1.0", browser: "Chrome/132", network: "online", buildId: "0000000 (2026-12-01) relay:library" }));
+  expect(output.buildId).toBe("0000000 (2026-12-01) relay:library");
+});

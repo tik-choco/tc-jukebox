@@ -1,4 +1,8 @@
 import { diagnosticFetch } from "../shared/diagnostic-fetch";
+declare const __RELAY_MODE__: string | undefined;
+/** "library" only in #23 comparison builds (scripts/build.mjs --relay-library). */
+export const RELAY_MODE: "library" | "extension" =
+  typeof __RELAY_MODE__ === "string" && __RELAY_MODE__ === "library" ? "library" : "extension";
 export const RELAY_LIST_URL = "https://data.tik-choco.com/server/relays.json";
 export const FALLBACK_RELAYS = [
   "wss://nostr.fediverse.jp",

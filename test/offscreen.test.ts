@@ -466,7 +466,7 @@ describe("offscreen の接続管理", () => {
   });
 });
 
-async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
+async function browserEntry(lockAvailable: boolean, vaultEnabled = false, relayMode: "extension" | "library" = "extension") {
   vi.resetModules();
   const disableVault = vi.fn();
   vi.doMock("../src/offscreen/vault-runtime", () => ({ createVaultRuntime: () => ({
@@ -507,7 +507,8 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
     },
     acquireRoom: rooms.acquire, subscribeRoom: rooms.subscribe,
   }));
-  vi.doMock("../src/offscreen/relays", () => ({ resolveRelays: async () => ["wss://dummy.example"] }));
+  const resolveRelays = vi.fn(async () => ["wss://dummy.example"]);
+  vi.doMock("../src/offscreen/relays", () => ({ RELAY_MODE: relayMode, resolveRelays }));
   type BrowserSender = { id: string; url?: string; tab?: object };
   let listener: (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender, sendResponse: (value: unknown) => void) => void = () => {};
   const respond = vi.fn();
@@ -714,6 +715,18 @@ describe("offscreen のブラウザー入口", () => {
     const { signaling } = browser.configure.mock.calls[0][0].config;
     expect(signaling).toEqual({ mode: "nostr", nostr: {
       relays: ["wss://dummy.example"], discoveryKind: 25049, messageKind: 25050,
+      ttlSeconds: 600, inviteSalt: "tik-choco-v1", inviteCode: "tik-choco-public-v1",
+    } });
+    browser.close();
+  });
+
+  it("#23 の比較用の版では、リレー一覧を取得せず mistseed の既定 (nostr_auto) に任せる", async () => {
+    const browser = await browserEntry(true, false, "library");
+    browser.receive(published, { id: "extension-id" });
+    await vi.waitFor(() => expect(browser.configure).toHaveBeenCalledTimes(1));
+    const { signaling } = browser.configure.mock.calls[0][0].config;
+    expect(signaling).toEqual({ mode: "nostr_auto", nostr: {
+      relays: [], discoveryKind: 25049, messageKind: 25050,
       ttlSeconds: 600, inviteSalt: "tik-choco-v1", inviteCode: "tik-choco-public-v1",
     } });
     browser.close();

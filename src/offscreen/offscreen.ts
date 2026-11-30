@@ -11,7 +11,7 @@ import { configureSongSharing } from "./ai-song-friends";
 import { friendInviteInputKey } from "../shared/friends";
 import type { FriendCommand, FriendTrack } from "../shared/friends";
 import { OffscreenHost, deadline, retryDelay, sharedRooms } from "./host";
-import { resolveRelays } from "./relays";
+import { RELAY_MODE, resolveRelays } from "./relays";
 import { createVaultRuntime } from "./vault-runtime";
 import { hasAiConsent } from "../shared/ai-consent";
 import { aiRpcFailure } from "../shared/ai-errors";
@@ -203,14 +203,16 @@ async function start(message: PublishMessage): Promise<void> {
       networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-start" }));
       await init({ module_or_path: chrome.runtime.getURL("mistlib_wasm_bg.wasm") });
       if (closing) return;
-      const relays = await resolveRelays();
+      // #23 comparison builds hand relay discovery to mistseed's default (nostr_auto).
+      const libraryRelays = RELAY_MODE === "library";
+      const relays = libraryRelays ? [] : await resolveRelays();
       if (closing) return;
       if (!configured) {
         const { signaling } = mistSignalingConfig();
-        networkDiagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: "nostr", count: relays.length }));
+        networkDiagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: libraryRelays ? "nostr-auto" : "nostr", count: relays.length }));
         // A fresh key prevents session restore from retaining a GLOBAL transport identity.
         configureNode({ app: "tc-jukebox", nodeIdKey: `tc-jukebox:node-id:${crypto.randomUUID()}`, config: {
-          signaling: { ...signaling, mode: "nostr", nostr: {
+          signaling: libraryRelays ? signaling : { ...signaling, mode: "nostr", nostr: {
             ...signaling.nostr, relays,
           } },
           aoiRange: AOI_RANGE,
