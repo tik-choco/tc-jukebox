@@ -360,6 +360,9 @@ const aiQueue = createAiQueue({
   run, save, getData: () => local, findCurrent: findCurrentEntry,
   getGeneration: () => dataGeneration, getMetadataDeps: requestMetadata,
   metadataAllowed,
+  // An attempted check that left metaCheckedAt unset failed. Manual tagging runs after the batch ends.
+  metadataCheckFailed: entry => entry.metaCheckedAt === undefined && !metadataBatchRunning
+    && metadataAttempts.has(entryJobKey(entry)),
   apply: (entry, result) => applyMetadata(entry, {
     ...entry.track,
     ...("tags" in result ? { tags: result.tags } : "name" in result ? result.name : undefined),

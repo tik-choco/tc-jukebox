@@ -931,6 +931,26 @@ it("waits for the info check before counting manual tagging targets", async () =
   expect(request).toHaveBeenCalledOnce();
 });
 
+it("includes songs whose info check failed only when tagging is requested manually", async () => {
+  const request = vi.fn<typeof fetch>(async () => aiCompletion('{"tracks":[{"i":0,"tags":["j-pop"]}]}'));
+  vi.stubGlobal("fetch", request);
+  // MusicBrainz returning 503 leaves the info check incomplete.
+  vi.mocked(enrichKeyless).mockRejectedValue(new MetadataError("MusicBrainz", 503));
+  const { data, dashboard } = await startBackground({
+    settings: aiHttpSettings, library: [{ ...eligibleEntry, metaCheckedAt: undefined }],
+  });
+  await vi.waitFor(() => expect(enrichKeyless).toHaveBeenCalled());
+  await vi.advanceTimersByTimeAsync(20);
+  expect(request).not.toHaveBeenCalled();
+  expect(await dashboard({ type: "ai-tag-now" })).toEqual({ ok: true });
+  await vi.waitFor(() => expect(data.aiStatus?.tagging).toEqual({ state: "completed", total: 1, processed: 1 }));
+  expect(request).toHaveBeenCalledOnce();
+  expect(data.library?.[0].metaCheckedAt).toBeUndefined();
+  expect(data.library?.[0].aiCheckedAt).toEqual(expect.any(Number));
+  vi.mocked(enrichKeyless).mockReset();
+  vi.mocked(enrichKeyless).mockImplementation(async (track) => track);
+});
+
 it("includes the background tagging HTTP request in the developer diagnostics snapshot", async () => {
   const fetchImpl = vi.fn<typeof fetch>(async () => aiCompletion('{"tracks":[{"i":0,"tags":["j-pop"]}]}'));
   vi.stubGlobal("fetch", fetchImpl);

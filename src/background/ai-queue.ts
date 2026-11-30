@@ -35,6 +35,8 @@ interface QueueDeps {
   findCurrent(entry: LibraryEntry): LibraryEntry | undefined;
   apply(entry: LibraryEntry, result: AiEnrichment): Promise<void>;
   metadataAllowed(entry: LibraryEntry): boolean;
+  /** True when the free info check (iTunes / MusicBrainz) ran but could not complete. */
+  metadataCheckFailed?(entry: LibraryEntry): boolean;
   getMetadataDeps(signal: AbortSignal, isCurrent: () => boolean): MetadataDeps;
 }
 
@@ -164,9 +166,15 @@ export function createAiQueue(deps: QueueDeps) {
     await deps.save({ aiTagCache: Object.fromEntries(Object.entries(cache).slice(-500)) });
   }
 
-  function pendingEntry(entry: LibraryEntry): LibraryEntry | undefined {
+  // Automatic tagging waits for the free info check so songs with free tags are never sent to AI.
+  // A manual run also includes songs whose info check failed (e.g. MusicBrainz returning 503).
+  function infoSettled(entry: LibraryEntry, manual: boolean): boolean {
+    return entry.metaCheckedAt !== undefined || (manual && deps.metadataCheckFailed?.(entry) === true);
+  }
+
+  function pendingEntry(entry: LibraryEntry, manual = false): LibraryEntry | undefined {
     const current = deps.findCurrent(entry);
-    if (current?.metaCheckedAt !== undefined && deps.metadataAllowed(current) && needsAiTagging(current)) return current;
+    if (current && infoSettled(current, manual) && deps.metadataAllowed(current) && needsAiTagging(current)) return current;
   }
 
   function dueNameLookup(entry: LibraryEntry, now: number) {
@@ -283,14 +291,14 @@ export function createAiQueue(deps: QueueDeps) {
   }
 
   async function processBatch(entries: LibraryEntry[], settings: AiTarget, signal: AbortSignal, isCurrent: () => boolean,
-    onProcessed: () => void): Promise<TaggingBatchResult> {
+    onProcessed: () => void, manual = false): Promise<TaggingBatchResult> {
     const generation = deps.getGeneration();
     const includeNames = combinedNames(settings);
     const plan = await deps.run(async () => {
       if (!isCurrent()) return;
       const batch: LibraryEntry[] = [];
       for (const entry of entries) {
-        const current = pendingEntry(entry);
+        const current = pendingEntry(entry, manual);
         if (!current) continue;
         const key = aiCacheKey(current.track);
         const cached = key ? data().aiTagCache?.[key] : undefined;
@@ -315,7 +323,7 @@ export function createAiQueue(deps: QueueDeps) {
     };
 
     try {
-      const canSend = () => isCurrent() && (!includeNames || combinedNames(settings)) && batch.every(entry => !!pendingEntry(entry));
+      const canSend = () => isCurrent() && (!includeNames || combinedNames(settings)) && batch.every(entry => !!pendingEntry(entry, manual));
       const content = await request(settings, "tagging", messages, signal, canSend);
       if (content === undefined || !canSend()) return stalled();
       let results: AiTagResult[];
@@ -332,7 +340,7 @@ export function createAiQueue(deps: QueueDeps) {
         const entry = batch[result.i];
         await deps.run(async () => {
           if (!isCurrent()) return;
-          const current = pendingEntry(entry);
+          const current = pendingEntry(entry, manual);
           if (!current || current.track.title !== entry.track.title || current.track.artist !== entry.track.artist) return;
           const { tags, artist, title } = result;
           const enrichment: AiCachedTags = { checkedAt: Date.now(), tags };
@@ -376,7 +384,7 @@ export function createAiQueue(deps: QueueDeps) {
         const { config, localSettings, settings, batches } = await deps.run(async () => ({
           config: data().settings.ai, localSettings: data().settings.aiLocal,
           settings: resolveAiTarget(data().settings, "tagging"),
-          batches: aiBatches(data().library.filter((entry) => entry.metaCheckedAt !== undefined && deps.metadataAllowed(entry))),
+          batches: aiBatches(data().library.filter((entry) => infoSettled(entry, manualRun) && deps.metadataAllowed(entry))),
         }));
         if (!taggingEnabled()) return;
         const isCurrent = () => !controller.signal.aborted && generation === deps.getGeneration()
@@ -394,7 +402,7 @@ export function createAiQueue(deps: QueueDeps) {
         let failure: TaggingBatchResult["failure"];
         if (settings && hasAiConsent(data(), "tagging")) {
           for (const batch of batches) {
-            const result = await serialize(() => processBatch(batch, settings, controller.signal, isCurrent, () => { processed++; }));
+            const result = await serialize(() => processBatch(batch, settings, controller.signal, isCurrent, () => { processed++; }, manualRun));
             failure = result.failure ?? failure;
             await processNames(controller.signal, isCurrent);
             await deps.run(async () => {
