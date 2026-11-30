@@ -3,7 +3,7 @@ import { MistaiError } from "@tik-choco/mistai";
 import type { RoomLease, RoomEventHandler } from "@tik-choco/mistseed";
 import {
   DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_AOI_ENTERED, EVENT_AOI_LEFT,
-  EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED, EVENT_NEIGHBORS,
+  EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED, EVENT_ROOM_LEFT,
 } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import type { OffscreenEvent, PublishMessage } from "../shared/messages";
@@ -14,6 +14,7 @@ import { GlobalAiSongs, type GlobalAiOptions } from "./global-ai-songs";
 import { globalAiEnvelope } from "./global-ai-wire";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import { recordRoomEvent, recordWire } from "./network-diagnostics";
+import { createTopologyRefreshThrottle, isTopologyRefresh } from "./topology-refresh";
 
 export interface NodeTransport {
   isRoomJoined?(room: string): boolean;
@@ -29,9 +30,7 @@ export interface RoomManager {
 
 export const sharedRooms: RoomManager = { ensureReady: ensureNode, acquire: acquireRoom, subscribe: subscribeRoom };
 
-/** mistseed normalizes unattributed topology events into a room-local refresh. */
-export const isTopologyRefresh = (type: number, from: string, payload: unknown): boolean =>
-  type === EVENT_NEIGHBORS && from === "" && payload === null;
+export { isTopologyRefresh };
 
 export async function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -67,6 +66,8 @@ export class OffscreenHost {
   private lease?: RoomLease;
   private unsubscribe?: () => void;
   private readonly globalPeers = new Set<string>();
+  private readonly topologyRefresh = createTopologyRefreshThrottle(() => this.protocol.hello(),
+    () => this.joined && this.node.isRoomJoined?.(JUKEBOX_ROOM_ID) === true);
 
   constructor(private readonly node: NodeTransport, private readonly notify: (event: OffscreenEvent) => unknown,
     private readonly rooms: RoomManager = sharedRooms, private readonly selfPeerId?: string, globalAiOptions?: GlobalAiOptions) {
@@ -232,6 +233,7 @@ export class OffscreenHost {
   }
 
   private releaseRoom(): void {
+    this.topologyRefresh.reset();
     this.globalPeers.clear();
     this.joinGeneration++;
     this.joining = false;
@@ -243,10 +245,11 @@ export class OffscreenHost {
 
   private event(type: number, from: string, payload: unknown): void {
     if (this.stopped || this.global === "off") return;
-    if (type !== EVENT_RAW) recordRoomEvent("GLOBAL", type, from, payload, JUKEBOX_ROOM_ID);
+    if (type !== EVENT_RAW) recordRoomEvent("GLOBAL", type, from, payload);
+    if (type === EVENT_ROOM_LEFT) this.topologyRefresh.reset();
     if (isTopologyRefresh(type, from, payload)) {
       if (this.node.isRoomJoined?.(JUKEBOX_ROOM_ID)) {
-        if (this.joined) this.protocol.hello();
+        if (this.joined) this.topologyRefresh.request();
         return;
       }
       type = EVENT_ALL_CONNECTIONS_LOST;

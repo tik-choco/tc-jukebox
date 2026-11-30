@@ -2,16 +2,17 @@ import { ConsumerService, decode, encode, helloServices, MistaiError, selectProv
 import type { MistaiErrorCode, ProtocolMessage } from "@tik-choco/mistai";
 import { checkDidHello, DID_HELLO_TYPE } from "@tik-choco/mistai/identity";
 import { DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED,
-  EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED } from "@tik-choco/mistlib-web";
+  EVENT_PEER_DISCONNECTED, EVENT_RAW, EVENT_ROOM_JOIN_FAILED, EVENT_ROOM_LEFT } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import { AI_ROOM_DEFAULT_MODEL } from "../shared/ai-config";
 import type { AiMessage, AiProvider } from "../shared/ai-config";
 import { redactMistaiError } from "../shared/ai-errors";
-import { isTopologyRefresh, sharedRooms } from "./host";
+import { sharedRooms } from "./host";
 import type { NodeTransport, RoomManager } from "./host";
 import type { RoomLease } from "@tik-choco/mistseed";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import { recordRoomEvent, recordWire } from "./network-diagnostics";
+import { createTopologyRefreshThrottle, isTopologyRefresh } from "./topology-refresh";
 import { parseModelInfo } from "../shared/ai-song-response";
 
 const MAX_WIRE_BYTES = 65_536;
@@ -46,6 +47,8 @@ export class AiNetwork {
   private providerNotification?: ReturnType<typeof setTimeout>;
   private lease?: RoomLease;
   private unsubscribe?: () => void;
+  private readonly topologyRefresh = createTopologyRefreshThrottle(() => this.hello(),
+    () => this.joined && this.node.isRoomJoined?.(this.room) === true);
 
   constructor(private readonly node: NodeTransport, private readonly changed: (roomId: string, providers: AiProvider[], status: "connecting" | "online" | "error") => void,
     private readonly rooms: RoomManager = sharedRooms) {
@@ -128,10 +131,11 @@ export class AiNetwork {
 
   event(type: number, from: string, payload: unknown, room: string): void {
     if (!this.room || room !== this.room) return;
-    if (type !== EVENT_RAW) recordRoomEvent("AI", type, from, payload, room);
+    if (type !== EVENT_RAW) recordRoomEvent("AI", type, from, payload);
+    if (type === EVENT_ROOM_LEFT) this.topologyRefresh.reset();
     if (isTopologyRefresh(type, from, payload)) {
       if (this.node.isRoomJoined?.(this.room)) {
-        if (this.joined) this.hello();
+        if (this.joined) this.topologyRefresh.request();
         return;
       }
       type = EVENT_ALL_CONNECTIONS_LOST;
@@ -193,6 +197,7 @@ export class AiNetwork {
   }
 
   private releaseRoom(): void {
+    this.topologyRefresh.reset();
     this.joinGeneration++;
     const lease = this.lease;
     this.lease = undefined;
@@ -213,6 +218,7 @@ export class AiNetwork {
     try { this.send(to, { v: 1, type: "consumer_hello" }); }
     catch {
       this.joined = false;
+      this.topologyRefresh.reset();
       this.changed(this.room, this.providerList(), "error");
       this.scheduleRetry(this.generation);
     }

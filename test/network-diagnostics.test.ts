@@ -96,6 +96,21 @@ it("retains only approved values in AI diagnostic fields", () => {
   ]);
 });
 
+it("retains only approved topology kinds and bounded numeric suppression counts", () => {
+  const diagnostics = createNetworkDiagnostics();
+  diagnostics.setEnabled(true);
+  const record = (kind: unknown, suppressed: unknown) => diagnostics.record("p2p", "info", () => ({
+    event: "topology", room: "AI", kind, suppressed, payload: "private-topology",
+  }));
+  for (const kind of ["overlay", "neighbors", "refresh", "position", "aoi-nodes"]) record(kind, 3);
+  for (const count of [-1, Infinity, NaN, 0x100000000, "private-count"]) record("private-kind", count);
+  expect(diagnostics.snapshot().map(entry => entry.details)).toEqual([
+    ...["overlay", "neighbors", "refresh", "position", "aoi-nodes"].map(kind => ({ event: "topology", room: "AI", kind, suppressed: 3 })),
+    ...Array.from({ length: 5 }, () => ({ event: "topology", room: "AI" })),
+  ]);
+  expect(JSON.stringify(diagnostics.snapshot())).not.toContain("private-");
+});
+
 it("replaces arbitrary AI type, code and error kind values and drops raw error details", () => {
   const diagnostics = createNetworkDiagnostics();
   diagnostics.setEnabled(true);

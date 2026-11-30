@@ -2,7 +2,8 @@ import { acquireExtraRoom } from "@tik-choco/mistseed";
 import { ConsumerService } from "@tik-choco/mistai";
 import { createDidHello, createDidIdentity, DID_HELLO_TYPE, nodeIdForDid } from "@tik-choco/mistai/identity";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
+import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW,
+  EVENT_NEIGHBORS, EVENT_ROOM_LEFT } from "@tik-choco/mistlib-web";
 import { JUKEBOX_ROOM_ID } from "../src/core/constants";
 import { AiNetwork } from "../src/offscreen/ai-network";
 import { OffscreenHost } from "../src/offscreen/host";
@@ -50,6 +51,113 @@ afterEach(() => {
 });
 
 describe("AI Network consumer", () => {
+  it("topology refresh の hello は即時と 5 秒ごとの trailing にまとめ、個別 hello と announce は遅らせない", async () => {
+    vi.useFakeTimers();
+    networkDiagnostics.setEnabled(true);
+    const { node, rooms, emit } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    expect(node.sendMessage).toHaveBeenCalledExactlyOnceWith("", wireBytes({ type: "consumer_hello" }), 0, room);
+    node.isRoomJoined.mockReturnValue(true);
+    node.sendMessage.mockClear();
+    await vi.advanceTimersByTimeAsync(58_000);
+    const refresh = () => emit(EVENT_NEIGHBORS, "", null);
+    refresh();
+    refresh();
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    expect(networkDiagnostics.snapshot().at(-1)?.details.messageType).toBe("consumer_hello");
+    expect(networkDiagnostics.snapshot().some(entry => entry.details.kind === "refresh" && entry.details.room === "AI")).toBe(true);
+    emit(EVENT_PEER_CONNECTED);
+    expect(node.sendMessage.mock.calls.map(([to]) => to)).toEqual(["", "dummy-peer"]);
+    vi.advanceTimersByTime(1_000);
+    refresh();
+    vi.advanceTimersByTime(1_000);
+    expect(node.sendMessage.mock.calls.map(([to]) => to)).toEqual(["", "dummy-peer", ""]);
+    vi.advanceTimersByTime(2_999);
+    refresh();
+    expect(node.sendMessage).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(1);
+    expect(node.sendMessage).toHaveBeenCalledTimes(4);
+    refresh();
+    vi.advanceTimersByTime(4_999);
+    expect(node.sendMessage).toHaveBeenCalledTimes(4);
+    vi.advanceTimersByTime(1);
+    expect(node.sendMessage).toHaveBeenCalledTimes(5);
+    vi.advanceTimersByTime(5_000);
+    expect(node.sendMessage).toHaveBeenCalledTimes(5);
+    expect(node.sendMessage.mock.calls.every(([, payload]) => parseSent(payload).type === "consumer_hello")).toBe(true);
+    ai.disconnect();
+  });
+
+  it.each(["disconnect", "room switch", "room left"])("保留中の refresh hello を %s で解除する", async action => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    node.isRoomJoined.mockReturnValue(true);
+    const timers = vi.getTimerCount();
+    emit(EVENT_NEIGHBORS, "", null);
+    vi.advanceTimersByTime(1_000);
+    emit(EVENT_NEIGHBORS, "", null);
+    expect(vi.getTimerCount()).toBe(timers + 1);
+    node.sendMessage.mockClear();
+    if (action === "disconnect") ai.disconnect();
+    else if (action === "room switch") {
+      await ai.setRoom("next-dummy-room");
+      expect(node.sendMessage).toHaveBeenCalledExactlyOnceWith("", wireBytes({ type: "consumer_hello" }), 0, "next-dummy-room");
+      emit(EVENT_NEIGHBORS, "", null, "next-dummy-room");
+      expect(node.sendMessage).toHaveBeenCalledTimes(2);
+    } else emit(EVENT_ROOM_LEFT, "", null);
+    expect(vi.getTimerCount()).toBe(action === "disconnect" ? 0 : timers);
+    node.sendMessage.mockClear();
+    vi.advanceTimersByTime(5_000);
+    expect(node.sendMessage).not.toHaveBeenCalled();
+    ai.disconnect();
+  });
+
+  it.each([EVENT_ALL_CONNECTIONS_LOST, EVENT_NEIGHBORS])("全切断（event %s）で refresh の保留を破棄し再参加時にリセットする", async type => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = fakeNode();
+    const changed = vi.fn();
+    const ai = new AiNetwork(node, changed, rooms);
+    await ai.setRoom(room);
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_NEIGHBORS, "", null);
+    vi.advanceTimersByTime(1_000);
+    emit(EVENT_NEIGHBORS, "", null);
+    node.sendMessage.mockClear();
+    node.isRoomJoined.mockReturnValue(false);
+    emit(type, "", null);
+    expect(changed).toHaveBeenLastCalledWith(room, [], "error");
+    expect(vi.getTimerCount()).toBe(2); // announce and retry
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(node.sendMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_NEIGHBORS, "", null);
+    expect(node.sendMessage).toHaveBeenCalledTimes(2);
+    ai.disconnect();
+  });
+
+  it("trailing の時点でルームに未参加なら refresh hello を送らない", async () => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_NEIGHBORS, "", null);
+    emit(EVENT_NEIGHBORS, "", null);
+    node.sendMessage.mockClear();
+    node.isRoomJoined.mockReturnValue(false);
+    vi.advanceTimersByTime(5_000);
+    expect(node.sendMessage).not.toHaveBeenCalled();
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_NEIGHBORS, "", null);
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    ai.disconnect();
+  });
+
   it("mistai に AbortSignal を渡し要求失敗でも一度だけ呼び出す", async () => {
     const { node, rooms } = fakeNode();
     const ai = new AiNetwork(node, vi.fn(), rooms);

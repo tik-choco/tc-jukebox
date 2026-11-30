@@ -1,11 +1,11 @@
 import { networkDiagnostics, sanitizeDiagnosticMessageType } from "../shared/network-diagnostics";
 import { PROTOCOL_VERSION } from "../core/constants";
-import { fnv1a } from "../core/features";
 import {
   EVENT_OVERLAY, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_NEIGHBORS,
   EVENT_AOI_ENTERED, EVENT_AOI_LEFT, EVENT_NODE_POSITION_UPDATED, EVENT_AOI_NODES,
   EVENT_ALL_CONNECTIONS_LOST, EVENT_ROOM_JOINED, EVENT_ROOM_JOIN_FAILED, EVENT_ROOM_LEFT,
 } from "@tik-choco/mistlib-web";
+import { isTopologyRefresh } from "./topology-refresh";
 
 let encoder: TextEncoder | undefined;
 const events: Record<number, string> = {
@@ -16,6 +16,13 @@ const events: Record<number, string> = {
   [EVENT_ALL_CONNECTIONS_LOST]: "all-connections-lost", [EVENT_ROOM_JOINED]: "joined",
   [EVENT_ROOM_JOIN_FAILED]: "room-join-failed", [EVENT_ROOM_LEFT]: "leave",
 };
+const topologyKinds: Partial<Record<number, string>> = {
+  [EVENT_OVERLAY]: "overlay", [EVENT_NEIGHBORS]: "neighbors",
+  [EVENT_NODE_POSITION_UPDATED]: "position", [EVENT_AOI_NODES]: "aoi-nodes",
+};
+const TOPOLOGY_LOG_INTERVAL_MS = 5_000;
+const topologyRecords = new Map<string, { time: number; suppressed: number }>();
+let topologyGeneration = networkDiagnostics.generation;
 
 /** Only envelope metadata reaches the shared sanitizer. Bodies never enter a log entry. */
 export function recordWire(room: string, peerId: string, direction: "send" | "receive", payload: unknown, reason?: string, decodedType?: string,
@@ -43,31 +50,27 @@ export function recordWire(room: string, peerId: string, direction: "send" | "re
   });
 }
 
-const topology = new Map<string, number>();
-let topologyGeneration = -1;
-
-export function recordRoomEvent(room: string, type: number, peerId: string, payload?: unknown, roomId = room): void {
+export function recordRoomEvent(room: "GLOBAL" | "AI" | "pair" | "invite" | "outgoing", type: number, peerId: string, payload?: unknown): void {
   if (!networkDiagnostics.enabled) return;
-  if (topologyGeneration !== networkDiagnostics.generation) {
-    topology.clear();
-    topologyGeneration = networkDiagnostics.generation;
-  }
-  const key = JSON.stringify([roomId, peerId]);
-  const event = events[type] ?? "event";
-  if (event === "topology") {
-    // mistseed can emit the same normalized refresh for several native hints and
-    // subscribers. Retain only a fingerprint, never the external payload.
-    let fingerprint: number;
-    try { fingerprint = fnv1a(JSON.stringify(payload) ?? ""); }
-    catch { fingerprint = fnv1a(""); }
-    if (topology.get(key) === fingerprint) return;
-    if (topology.size >= 1_000) topology.delete(topology.keys().next().value!);
-    topology.set(key, fingerprint);
-  } else {
-    // Lifecycle events allow a later refresh of the same state to be recorded.
-    topology.delete(key);
+  const kind = isTopologyRefresh(type, peerId, payload) ? "refresh" : topologyKinds[type];
+  let suppressed = 0;
+  if (kind) {
+    if (topologyGeneration !== networkDiagnostics.generation) {
+      topologyGeneration = networkDiagnostics.generation;
+      topologyRecords.clear();
+    }
+    const key = `${room}:${kind}`;
+    const time = performance.now();
+    const previous = topologyRecords.get(key);
+    if (previous && time - previous.time < TOPOLOGY_LOG_INTERVAL_MS) {
+      previous.suppressed++;
+      return;
+    }
+    suppressed = previous?.suppressed ?? 0;
+    topologyRecords.set(key, { time, suppressed: 0 });
   }
   networkDiagnostics.record("p2p", type === EVENT_ALL_CONNECTIONS_LOST || type === EVENT_ROOM_JOIN_FAILED ? "warn" : "info", () => ({
-    event, room, peerId,
+    event: events[type] ?? "event", room, peerId,
+    ...(kind ? { kind } : {}), ...(suppressed ? { suppressed } : {}),
   }));
 }

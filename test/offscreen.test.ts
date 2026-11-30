@@ -1,6 +1,7 @@
 import { acquireExtraRoom } from "@tik-choco/mistseed";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
+import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW,
+  EVENT_NEIGHBORS, EVENT_ROOM_LEFT } from "@tik-choco/mistlib-web";
 import { FEATURE_DIM, JUKEBOX_ROOM_ID, PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
 import type { FriendOffscreenRequest, OffscreenEvent, PublishMessage } from "../src/shared/messages";
 import { OffscreenHost, retryDelay } from "../src/offscreen/host";
@@ -8,6 +9,7 @@ import { deadline } from "../src/offscreen/host";
 import type { RoomManager } from "../src/offscreen/host";
 import type { RoomEventHandler } from "@tik-choco/mistseed";
 import type { NetworkDiagnosticsRequest } from "../src/shared/network-diagnostics";
+import { networkDiagnostics } from "../src/shared/network-diagnostics";
 import { fitSharedTracks, ProtocolHost } from "../src/offscreen/protocol";
 
 const published: PublishMessage = {
@@ -18,6 +20,7 @@ const published: PublishMessage = {
 const hello = (rev = 5) => JSON.stringify({ t: "hello", v: PROTOCOL_VERSION, name: "相手", profile: published.profile, rev, count: 1 });
 
 afterEach(() => {
+  networkDiagnostics.setEnabled(false);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.doUnmock("@tik-choco/mistlib");
@@ -462,6 +465,117 @@ describe("offscreen の接続管理", () => {
     expect(JSON.parse(node.sendMessage.mock.calls[0][1]).t).toBe("hello");
     expect(node.joinRoomAsync).toHaveBeenCalledTimes(1);
     expect(notify).not.toHaveBeenCalled();
+    host.stop();
+  });
+
+  it("GLOBAL の topology refresh は 5 秒間でまとめ、個別 hello と announce は間引かない", async () => {
+    vi.useFakeTimers();
+    networkDiagnostics.setEnabled(true);
+    const { node, rooms, emit } = mockNode();
+    const host = new OffscreenHost(node, vi.fn(), rooms);
+    host.publish(published);
+    await host.start();
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    node.isRoomJoined.mockReturnValue(true);
+    node.sendMessage.mockClear();
+    await vi.advanceTimersByTimeAsync(58_000);
+    const refresh = () => emit(EVENT_PEER_CONNECTED, "", null, "");
+    refresh();
+    refresh();
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    expect(networkDiagnostics.snapshot().some(entry => entry.details.kind === "refresh" && entry.details.room === "GLOBAL")).toBe(true);
+    emit(EVENT_PEER_CONNECTED);
+    expect(node.sendMessage.mock.calls.map(([to]) => to)).toEqual(["", "peer"]);
+    vi.advanceTimersByTime(1_000);
+    refresh();
+    vi.advanceTimersByTime(1_000);
+    expect(node.sendMessage.mock.calls.map(([to]) => to)).toEqual(["", "peer", ""]);
+    vi.advanceTimersByTime(2_999);
+    refresh();
+    expect(node.sendMessage).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(1);
+    expect(node.sendMessage).toHaveBeenCalledTimes(4);
+    refresh();
+    vi.advanceTimersByTime(4_999);
+    expect(node.sendMessage).toHaveBeenCalledTimes(4);
+    vi.advanceTimersByTime(1);
+    expect(node.sendMessage).toHaveBeenCalledTimes(5);
+    vi.advanceTimersByTime(5_000);
+    expect(node.sendMessage).toHaveBeenCalledTimes(5);
+    expect(node.sendMessage.mock.calls.every(([, payload]) => JSON.parse(payload).t === "hello")).toBe(true);
+    host.stop();
+  });
+
+  it.each(["stop", "off", "room left"])("GLOBAL の保留中の refresh hello を %s で解除する", async action => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = mockNode();
+    const host = new OffscreenHost(node, vi.fn(), rooms);
+    host.publish(published);
+    await host.start();
+    node.isRoomJoined.mockReturnValue(true);
+    const timers = vi.getTimerCount();
+    emit(EVENT_NEIGHBORS, "", null);
+    vi.advanceTimersByTime(1_000);
+    emit(EVENT_NEIGHBORS, "", null);
+    expect(vi.getTimerCount()).toBe(timers + 1);
+    if (action === "stop") host.stop();
+    else if (action === "off") {
+      host.publish({ ...published, global: "off" });
+      host.publish(published);
+      await vi.advanceTimersByTimeAsync(0);
+      node.sendMessage.mockClear();
+      emit(EVENT_NEIGHBORS, "", null);
+      expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    } else emit(EVENT_ROOM_LEFT, "", null);
+    expect(vi.getTimerCount()).toBe(action === "stop" ? 0 : timers);
+    node.sendMessage.mockClear();
+    vi.advanceTimersByTime(5_000);
+    expect(node.sendMessage).not.toHaveBeenCalled();
+    host.stop();
+  });
+
+  it.each([EVENT_ALL_CONNECTIONS_LOST, EVENT_NEIGHBORS])("GLOBAL の全切断（event %s）で refresh の保留を破棄する", async type => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = mockNode();
+    const notify = vi.fn();
+    const host = new OffscreenHost(node, notify, rooms);
+    host.publish(published);
+    await host.start();
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_NEIGHBORS, "", null);
+    vi.advanceTimersByTime(1_000);
+    emit(EVENT_NEIGHBORS, "", null);
+    node.sendMessage.mockClear();
+    node.isRoomJoined.mockReturnValue(false);
+    emit(type, "", null);
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "offline", reason: "all-connections-lost" });
+    expect(vi.getTimerCount()).toBe(2); // announce and retry
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_NEIGHBORS, "", null);
+    expect(node.sendMessage).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(node.sendMessage).toHaveBeenCalledTimes(2);
+    host.stop();
+  });
+
+  it("GLOBAL の trailing 時点でルームに未参加なら refresh hello を送らない", async () => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = mockNode();
+    const host = new OffscreenHost(node, vi.fn(), rooms);
+    host.publish(published);
+    await host.start();
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_NEIGHBORS, "", null);
+    emit(EVENT_NEIGHBORS, "", null);
+    node.sendMessage.mockClear();
+    node.isRoomJoined.mockReturnValue(false);
+    vi.advanceTimersByTime(5_000);
+    expect(node.sendMessage).not.toHaveBeenCalled();
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_NEIGHBORS, "", null);
+    expect(node.sendMessage).toHaveBeenCalledTimes(1);
     host.stop();
   });
 });
