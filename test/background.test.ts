@@ -915,6 +915,22 @@ it("reports no tagging targets after the manual dashboard command", async () => 
   expect(request).not.toHaveBeenCalled();
 });
 
+it("waits for the info check before counting manual tagging targets", async () => {
+  const request = vi.fn<typeof fetch>(async () => aiCompletion('{"tracks":[{"i":0,"tags":["j-pop"]}]}'));
+  vi.stubGlobal("fetch", request);
+  const enrichment = deferred<Track>();
+  vi.mocked(enrichKeyless).mockReturnValueOnce(enrichment.promise);
+  const { chrome, data, dashboard } = await startBackground({
+    settings: aiHttpSettings, library: [{ ...eligibleEntry, metaCheckedAt: undefined }],
+  });
+  expect(await dashboard({ type: "ai-tag-now" })).toEqual({ ok: true });
+  enrichment.resolve({ ...youtubeTrack, tags: [] });
+  await vi.waitFor(() => expect(data.aiStatus?.tagging).toEqual({ state: "completed", total: 1, processed: 1 }));
+  const states = chrome.storage.local.set.mock.calls.map(([patch]) => (patch as Partial<LocalData>).aiStatus?.tagging?.state);
+  expect(states).not.toContain("empty");
+  expect(request).toHaveBeenCalledOnce();
+});
+
 it("includes the background tagging HTTP request in the developer diagnostics snapshot", async () => {
   const fetchImpl = vi.fn<typeof fetch>(async () => aiCompletion('{"tracks":[{"i":0,"tags":["j-pop"]}]}'));
   vi.stubGlobal("fetch", fetchImpl);

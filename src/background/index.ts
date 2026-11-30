@@ -160,6 +160,8 @@ const metadataJobs = new Map<string, Promise<void>>();
 const metadataAttempts = new Map<string, number>();
 let metadataBatchRunning: AbortSignal | undefined;
 let metadataBatchRequested = false;
+// "Tag now" waits for the metadata batch: songs become tagging targets only after their info check.
+let manualTaggingRequested = false;
 let metadataRetryRequested = false;
 
 function run<T>(task: () => Promise<T>): Promise<T> {
@@ -1007,7 +1009,11 @@ function scheduleMetadataBatch(retry = false): void {
     if (metadataBatchRunning !== signal) return;
     metadataBatchRunning = undefined;
     if (metadataBatchRequested) scheduleMetadataBatch();
-    else aiQueue.schedule();
+    else {
+      const manual = manualTaggingRequested;
+      manualTaggingRequested = false;
+      aiQueue.schedule(manual);
+    }
   });
 }
 
@@ -1876,8 +1882,9 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
     case "ai-tag-now":
       if (!hasAiConsent(local, "tagging") && !hasAiConsent(local, "name")) throw new Error("設定で AI の接続先と送信内容を確認してください。");
       if (!local.settings.aiTaggingEnabled) throw new Error("設定で AI タグ付けを有効にしてください。");
+      // Tagging runs when the info check finishes, so newly added songs are counted as targets.
+      manualTaggingRequested = true;
       scheduleMetadataBatch(true);
-      aiQueue.schedule(true);
       break;
     case "ai-probe-mistl":
     case "ai-models":
