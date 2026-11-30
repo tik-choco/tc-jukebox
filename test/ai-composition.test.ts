@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAiComposition, compositionBody } from "../src/offscreen/ai-composition";
-import { CHAT_COMPOSITION_TIMEOUT_MS, CompositionRequestError, compositionRoomTransport } from "../src/offscreen/ai-composition-transport";
+import { CHAT_COMPOSITION_TIMEOUT_MS, CompositionRequestError, compositionRoomTransport, HELLO_REPLY_INTERVAL_MS } from "../src/offscreen/ai-composition-transport";
 import { createRoomConsumers, MistaiError, OAI_MEDIA_TIMEOUT_MS, resolveOaiEndpoint, routeOaiProviders } from "@tik-choco/mistai";
 import type { JobHandle, OaiMediaRequestOptions, RoomConsumers } from "@tik-choco/mistai";
-import { createSharedMistaiNode } from "@tik-choco/mistseed";
 import { AiSongResponseError, MAX_AI_AUDIO_BYTES } from "../src/shared/ai-song-response";
 import { aiTarget } from "../src/shared/ai-consent";
 import { defaultAiSettings } from "../src/shared/ai-config";
@@ -44,7 +43,7 @@ describe("AI composition public media API", () => {
     const { composition, requestMusic, disconnectRoom } = fixture();
     const onProgress = vi.fn();
     expect(await composition.start("dummy-music", "ダミーの楽曲", undefined, onProgress)).toEqual({ bytes, mime: "audio/mpeg" });
-    expect(createRoomConsumers).toHaveBeenCalledWith(createSharedMistaiNode, expect.objectContaining({ strictModel: true, retry: false }));
+    expect(createRoomConsumers).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ strictModel: true, retry: false }));
     expect(vi.mocked(createRoomConsumers).mock.calls[0][1]).not.toHaveProperty("requestTimeoutMs");
     expect(requestMusic).toHaveBeenCalledWith("dummy-room", { model: "dummy-music", prompt: "ダミーの楽曲" }, expect.objectContaining({
       signal: expect.any(AbortSignal), strictModel: true, maxBytes: MAX_AI_AUDIO_BYTES,
@@ -52,7 +51,9 @@ describe("AI composition public media API", () => {
     expect(requestMusic.mock.calls[0][2]).not.toHaveProperty("timeoutMs");
     expect(onProgress.mock.calls.map(([progress]) => progress.stage)).toEqual(["polling", "downloading", "completed"]);
     expect(onProgress.mock.calls[1][0].bytesReceived).toBe(bytes.length);
-    expect(disconnectRoom).toHaveBeenCalledWith("dummy-room");
+    expect(disconnectRoom).not.toHaveBeenCalled();
+    composition.dispose();
+    expect(disconnectRoom).toHaveBeenCalledExactlyOnceWith("dummy-room");
   });
 
   it.each(["missing", "stale", "mismatch"])("blocks %s consent before creating a consumer", async kind => {
@@ -85,7 +86,7 @@ describe("AI composition public media API", () => {
       if (!policy.allowed) throw new Error("unexpected endpoint rejection");
       expect(routeOaiProviders(providers, policy, { model: body.model as string, strictModel: options?.strictModel }))
         .toMatchObject({ ok: false, code: "MODEL_NOT_FOUND" });
-      throw new MistaiError("PROVIDER_NOT_FOUND", "private-model");
+      throw new MistaiError("MODEL_NOT_SHARED", "private-model");
     });
     await expect(composition.start("dummy-music", "dummy")).rejects.toThrow();
     expect(requestMusic).toHaveBeenCalledOnce();
@@ -110,7 +111,7 @@ describe("AI composition public media API", () => {
     await expect(composition.start("dummy-music", "dummy")).resolves.toHaveProperty("mime", "audio/mpeg");
   });
 
-  it("honors already-aborted callers and leaves the room deadline to mistai while cancellation still interrupts an unresponsive mock", async () => {
+  it("honors already-aborted callers and caps all room attempts at the media deadline", async () => {
     vi.useFakeTimers();
     const { composition, requestMusic } = fixture();
     const caller = new AbortController(); caller.abort();
@@ -118,13 +119,9 @@ describe("AI composition public media API", () => {
     expect(requestMusic).not.toHaveBeenCalled();
     requestMusic.mockImplementation(() => new Promise(() => {}));
     const pending = composition.start("dummy", "dummy");
-    let settled = false;
-    void pending.then(() => { settled = true; }, () => { settled = true; });
+    const rejected = expect(pending).rejects.toThrow("3 時間");
     await vi.advanceTimersByTimeAsync(OAI_MEDIA_TIMEOUT_MS + 1);
     expect(requestMusic).toHaveBeenCalledOnce();
-    expect(settled).toBe(false);
-    const rejected = expect(pending).rejects.toThrow("キャンセル");
-    composition.cancel();
     await rejected;
   });
 
@@ -231,9 +228,11 @@ describe("AI composition public media API", () => {
     approvalChanged();
     await rejected;
     expect(signal?.aborted).toBe(true);
-    await vi.waitFor(() => expect(unsubscribeApproval).toHaveBeenCalledOnce());
+    expect(unsubscribeApproval).not.toHaveBeenCalled();
     // Cancelling the job is a transmission too, so it must not reach a destination that is no longer approved.
     expect(deleteJob).not.toHaveBeenCalled();
+    composition.dispose();
+    expect(unsubscribeApproval).toHaveBeenCalledOnce();
   });
 
   it("rechecks destination after node preparation before calling requestMusic", async () => {
@@ -260,6 +259,80 @@ describe("AI composition public media API", () => {
     expect(requestMusic).toHaveBeenCalledOnce();
   });
 
+  it("limits provider-not-found to one retry even when the new session has no provider", async () => {
+    vi.useFakeTimers();
+    const { composition, requestMusic, disconnectRoom } = fixture();
+    requestMusic.mockRejectedValue(new MistaiError("PROVIDER_NOT_FOUND", "dummy-provider"));
+    const rejected = expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("プロバイダー");
+    await vi.advanceTimersByTimeAsync(HELLO_REPLY_INTERVAL_MS * 2);
+    await rejected;
+    expect(createRoomConsumers).toHaveBeenCalledOnce();
+    expect(requestMusic).toHaveBeenCalledTimes(2);
+    expect(disconnectRoom).toHaveBeenCalledExactlyOnceWith("dummy-room");
+  });
+
+  it("never retries job creation when the pinned provider disappears after the POST", async () => {
+    vi.useFakeTimers();
+    const { composition, requestMusic } = fixture();
+    requestMusic.mockImplementationOnce(async (_room, _body, options) => {
+      options?.onProgress?.({ job, stage: "polling", status: { status: "queued" }, bytesReceived: 0 });
+      throw new MistaiError("PROVIDER_NOT_FOUND", "dummy-provider");
+    });
+    await expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("プロバイダー");
+    await vi.advanceTimersByTimeAsync(HELLO_REPLY_INTERVAL_MS);
+    expect(requestMusic).toHaveBeenCalledOnce();
+  });
+
+  it.each(["consent", "destination", "revision"])("rechecks %s before a retry even without a change notification", async change => {
+    vi.useFakeTimers();
+    const { composition, data, requestMusic, disconnectRoom } = fixture();
+    requestMusic.mockRejectedValueOnce(new MistaiError("PROVIDER_NOT_FOUND", "dummy-provider"));
+    const rejected = expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("キャンセル");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestMusic).toHaveBeenCalledOnce();
+    if (change === "consent") data.aiConsent.at = 0;
+    if (change === "destination") data.settings.ai.roomId = "other-dummy-room";
+    if (change === "revision") data.aiRevision = "revision-2";
+    await vi.advanceTimersByTimeAsync(HELLO_REPLY_INTERVAL_MS);
+    await rejected;
+    expect(requestMusic).toHaveBeenCalledOnce();
+    expect(disconnectRoom).toHaveBeenCalledExactlyOnceWith("dummy-room");
+  });
+
+  it("cancels the cooldown wait and releases the room without retrying", async () => {
+    vi.useFakeTimers();
+    const { composition, requestMusic, disconnectRoom } = fixture();
+    requestMusic.mockRejectedValueOnce(new MistaiError("PROVIDER_NOT_FOUND", "dummy-provider"));
+    const rejected = expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("キャンセル");
+    await vi.advanceTimersByTimeAsync(0);
+    composition.cancel();
+    await rejected;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(requestMusic).toHaveBeenCalledOnce();
+    expect(disconnectRoom).toHaveBeenCalledExactlyOnceWith("dummy-room");
+  });
+
+  it.each(["consent", "destination", "revision"])("releases an idle scope when %s changes", async change => {
+    const { composition, data, approvalChanged, disconnectRoom } = fixture();
+    await composition.start("dummy-music", "dummy-prompt");
+    approvalChanged();
+    await Promise.resolve();
+    expect(disconnectRoom).not.toHaveBeenCalled();
+    if (change === "consent") data.aiConsent.at = 0;
+    if (change === "destination") {
+      data.settings.ai.roomId = "other-dummy-room";
+      data.aiConsent.target = aiTarget(data.settings.ai);
+    }
+    if (change === "revision") data.aiRevision = "revision-2";
+    approvalChanged();
+    await vi.waitFor(() => expect(disconnectRoom).toHaveBeenCalledExactlyOnceWith("dummy-room"));
+    if (change === "consent") data.aiConsent.at = 2;
+    await composition.start("dummy-music", "dummy-prompt");
+    expect(createRoomConsumers).toHaveBeenCalledTimes(2);
+    composition.dispose();
+    expect(disconnectRoom).toHaveBeenCalledTimes(2);
+  });
+
   it("discovers music and metered metadata from the public provider table", async () => {
     const { client, composition } = fixture();
     const providers = [
@@ -275,7 +348,7 @@ describe("AI composition public media API", () => {
   it("prevents public consumer creation after an already-aborted discovery", async () => {
     fixture();
     const controller = new AbortController(); controller.abort();
-    await expect(compositionRoomTransport().discover("dummy-room", controller.signal)).rejects.toThrow();
+    await expect(compositionRoomTransport("dummy-room").discover(controller.signal)).rejects.toThrow();
     expect(createRoomConsumers).not.toHaveBeenCalled();
   });
 });

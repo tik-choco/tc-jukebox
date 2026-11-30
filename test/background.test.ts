@@ -222,7 +222,8 @@ beforeEach(() => {
   vi.mocked(resolveYouTubeId).mockResolvedValue(undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await vi.advanceTimersByTimeAsync(0);
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -903,6 +904,43 @@ it("never sends an AI request with AI disabled, including on an enrichment alarm
   expect(send).not.toHaveBeenCalled();
   expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message.type).filter(type => type !== "friend-publish")).toEqual(["publish"]);
   expect(data.library?.[0].aiCheckedAt).toBeUndefined();
+});
+
+it("reports no tagging targets after the manual dashboard command", async () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  const { data, dashboard } = await startBackground({ settings: aiHttpSettings });
+  expect(await dashboard({ type: "ai-tag-now" })).toEqual({ ok: true });
+  await vi.waitFor(() => expect(data.aiStatus?.tagging).toEqual({ state: "empty", total: 0, processed: 0 }));
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("includes the background tagging HTTP request in the developer diagnostics snapshot", async () => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => aiCompletion('{"tracks":[{"i":0,"tags":["j-pop"]}]}'));
+  vi.stubGlobal("fetch", fetchImpl);
+  const settings = { ...aiHttpSettings, aiTaggingEnabled: false, showDeveloperInfo: true,
+    ai: migrateAiSettings({ ...defaultAiSettings, mode: "http", baseUrl: "http://127.0.0.1:6478/v1",
+      apiKey: "dummy-private-key", model: "dummy-private-model" }) };
+  const track = { ...eligibleEntry.track, title: "dummy-private-title" };
+  const { chrome, data, dashboard } = await startBackground({ settings, library: [{ ...eligibleEntry, track }] });
+  const diagnostics = { target: "background", type: "network-diagnostics" } as const;
+  const send = (request: NetworkDiagnosticsRequest) => new Promise<NetworkDiagnosticsResult>(resolve => chrome.runtime.onMessage.emit(
+    request, { id: "test", url: chrome.runtime.getURL("dashboard.html#settings") }, result => resolve(result as NetworkDiagnosticsResult)));
+  expect(await send({ ...diagnostics, action: "configure", enabled: true })).toMatchObject({ enabled: true });
+  await dashboard({ type: "settings-update", settings: { aiTaggingEnabled: true } });
+  await vi.waitFor(() => expect(data.aiStatus?.tagging).toMatchObject({ state: "completed", processed: 1 }));
+  const snapshot = await send({ ...diagnostics, action: "snapshot" });
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  expect(snapshot.entries).toContainEqual(expect.objectContaining({ source: "background", kind: "http",
+    details: { event: "request", host: "local-endpoint", path: "ai-chat", method: "POST", statusCode: 200,
+      durationMs: expect.any(Number), reason: "ok" } }));
+  expect(JSON.stringify(snapshot)).not.toMatch(/dummy-private|127\.0\.0\.1|6478|Authorization/);
+});
+
+it("clears persisted running tagging progress when the background restarts", async () => {
+  const { data } = await startBackground({ aiStatus: { providers: [], running: true,
+    tagging: { state: "running", total: 3, processed: 1 } } });
+  expect(data.aiStatus).toMatchObject({ running: false, tagging: { state: "cancelled", total: 3, processed: 1 } });
 });
 
 it("pauses in-flight AI tagging from the popup and resumes with the same configuration", async () => {

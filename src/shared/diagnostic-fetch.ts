@@ -1,5 +1,5 @@
 import { networkDiagnostics, sanitizeDiagnosticHost } from "./network-diagnostics";
-import { isMistlOriginDenied } from "./ai-errors";
+import { isLocalMistlUrl, isMistlOriginDenied } from "./ai-errors";
 
 /** Fixed categories prevent IDs, credentials and search text from entering diagnostics. */
 function requestMetadata(resource: RequestInfo | URL, init?: RequestInit) {
@@ -7,7 +7,7 @@ function requestMetadata(resource: RequestInfo | URL, init?: RequestInit) {
   let path = "other";
   try {
     const url = new URL(resource instanceof Request ? resource.url : String(resource));
-    host = url.hostname;
+    host = isLocalMistlUrl(url.href) ? "local-endpoint" : url.hostname;
     const pathname = url.pathname.replace(/\/+$/, "");
     if (host === "accounts.spotify.com" && pathname === "/api/token") path = "spotify-token";
     else if (host === "api.spotify.com" && pathname === "/v1/me") path = "spotify-profile";

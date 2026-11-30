@@ -128,7 +128,7 @@ export class AiNetwork {
 
   event(type: number, from: string, payload: unknown, room: string): void {
     if (!this.room || room !== this.room) return;
-    if (type !== EVENT_RAW) recordRoomEvent("AI", type, from);
+    if (type !== EVENT_RAW) recordRoomEvent("AI", type, from, payload, room);
     if (isTopologyRefresh(type, from, payload)) {
       if (this.node.isRoomJoined?.(this.room)) {
         if (this.joined) this.hello();

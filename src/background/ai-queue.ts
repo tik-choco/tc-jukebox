@@ -25,6 +25,8 @@ function aiFailureStatus(error: unknown, fallback: string) {
     errorCode: safe instanceof InvalidAiResponseError ? undefined : safe?.code };
 }
 
+type TaggingBatchResult = { proceed: boolean; failure?: ReturnType<typeof aiFailureStatus> };
+
 interface QueueDeps {
   run<T>(task: () => Promise<T>): Promise<T>;
   getData(): LocalData;
@@ -45,6 +47,7 @@ export async function requireAiHost(baseUrl: string): Promise<void> {
 
 export function createAiQueue(deps: QueueDeps) {
   let requested = false;
+  let manualRequested = false;
   let active: AbortController | undefined;
   let mixRequests = new AbortController();
   let pending = Promise.resolve();
@@ -279,7 +282,8 @@ export function createAiQueue(deps: QueueDeps) {
     }
   }
 
-  async function processBatch(entries: LibraryEntry[], settings: AiTarget, signal: AbortSignal, isCurrent: () => boolean): Promise<boolean> {
+  async function processBatch(entries: LibraryEntry[], settings: AiTarget, signal: AbortSignal, isCurrent: () => boolean,
+    onProcessed: () => void): Promise<TaggingBatchResult> {
     const generation = deps.getGeneration();
     const includeNames = combinedNames(settings);
     const plan = await deps.run(async () => {
@@ -293,30 +297,38 @@ export function createAiQueue(deps: QueueDeps) {
         if (cached && (!includeNames || !current.aiTitleFallback || cached.nameProposal !== undefined)) {
           await deps.apply(current, { checkedAt: cached.checkedAt, tags: resolveAiTags(cached.tags),
             ...(includeNames && cached.nameProposal !== undefined ? { nameProposal: cached.nameProposal } : {}) });
+          onProcessed();
         } else batch.push(current);
       }
       return batch;
     });
-    if (!plan) return false;
+    if (!plan) return { proceed: false };
     const batch = plan;
-    if (!batch.length) return true;
+    if (!batch.length) return { proceed: true };
     const messages = buildTaggingMessages(batch, includeNames);
+    const previousStatus = data().aiStatus;
+    const stalled = (): TaggingBatchResult => {
+      const status = data().aiStatus;
+      const { error, errorCode, lastFailureAt } = status ?? {};
+      return { proceed: false, failure: error && lastFailureAt !== undefined && status !== previousStatus
+        ? { error, errorCode, lastFailureAt } : aiFailureStatus(undefined, "AI の応答を取得できませんでした。") };
+    };
 
     try {
       const canSend = () => isCurrent() && (!includeNames || combinedNames(settings)) && batch.every(entry => !!pendingEntry(entry));
       const content = await request(settings, "tagging", messages, signal, canSend);
-      if (content === undefined || !canSend()) return false;
+      if (content === undefined || !canSend()) return stalled();
       let results: AiTagResult[];
       try {
         results = parseTaggingResponse(content, batch.length);
       } catch (error) {
         if (!(error instanceof InvalidAiResponseError)) throw error;
         const retry = await request(settings, "tagging", messages, signal, canSend);
-        if (retry === undefined || !canSend()) return false;
+        if (retry === undefined || !canSend()) return stalled();
         results = parseTaggingResponse(retry, batch.length);
       }
       for (const result of results) {
-        if (!isCurrent()) return false;
+        if (!isCurrent()) return { proceed: false };
         const entry = batch[result.i];
         await deps.run(async () => {
           if (!isCurrent()) return;
@@ -327,6 +339,7 @@ export function createAiQueue(deps: QueueDeps) {
           if (includeNames && entry.aiTitleFallback) enrichment.nameProposal = artist && title ? { artist, title } : null;
           await cacheTags(aiCacheKey(entry.track), enrichment);
           await deps.apply(current, enrichment);
+          onProcessed();
         });
       }
       await deps.run(async () => {
@@ -334,14 +347,10 @@ export function createAiQueue(deps: QueueDeps) {
         await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
           lastSuccessAt: Date.now() } });
       });
-      return true;
+      return { proceed: true };
     } catch (error) {
-      await deps.run(async () => {
-        if (!isCurrent()) return;
-        await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
-          ...aiFailureStatus(error, "AI に接続できないか、応答を取得できませんでした。") } });
-      });
-      return error instanceof InvalidAiResponseError;
+      return { proceed: error instanceof InvalidAiResponseError,
+        failure: aiFailureStatus(error, "AI に接続できないか、応答を取得できませんでした。") };
     } finally {
       await deps.run(async () => {
         if (generation === deps.getGeneration() && currentTarget(settings, "tagging") && data().aiStatus?.running) {
@@ -351,9 +360,10 @@ export function createAiQueue(deps: QueueDeps) {
     }
   }
 
-  function schedule(): void {
+  function schedule(manual = false): void {
     if (!taggingEnabled()) return;
     requested = true;
+    manualRequested ||= manual;
     if (active) return;
     const controller = new AbortController();
     const generation = deps.getGeneration();
@@ -361,6 +371,8 @@ export function createAiQueue(deps: QueueDeps) {
     void (async () => {
       while (requested && !controller.signal.aborted) {
         requested = false;
+        const manualRun = manualRequested;
+        manualRequested = false;
         const { config, localSettings, settings, batches } = await deps.run(async () => ({
           config: data().settings.ai, localSettings: data().settings.aiLocal,
           settings: resolveAiTarget(data().settings, "tagging"),
@@ -369,24 +381,64 @@ export function createAiQueue(deps: QueueDeps) {
         if (!taggingEnabled()) return;
         const isCurrent = () => !controller.signal.aborted && generation === deps.getGeneration()
           && taggingEnabled() && data().settings.ai === config && data().settings.aiLocal === localSettings;
+        const total = settings && hasAiConsent(data(), "tagging") ? batches.reduce((count, batch) => count + batch.length, 0) : 0;
+        const reportProgress = manualRun || total > 0;
+        let processed = 0;
+        if (reportProgress) await deps.run(async () => {
+          if (isCurrent()) await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
+            running: true, error: undefined, errorCode: undefined, tagging: { state: "running", total, processed } } });
+        });
         await processNames(controller.signal, isCurrent);
         await processNameProposals(controller.signal, isCurrent);
         await processNames(controller.signal, isCurrent);
-        if (!settings || !hasAiConsent(data(), "tagging")) continue;
-        for (const batch of batches) {
-          const proceed = await serialize(() => processBatch(batch, settings, controller.signal, isCurrent));
-          await processNames(controller.signal, isCurrent);
-          if (!proceed || !isCurrent()) break;
+        let failure: TaggingBatchResult["failure"];
+        if (settings && hasAiConsent(data(), "tagging")) {
+          for (const batch of batches) {
+            const result = await serialize(() => processBatch(batch, settings, controller.signal, isCurrent, () => { processed++; }));
+            failure = result.failure ?? failure;
+            await processNames(controller.signal, isCurrent);
+            await deps.run(async () => {
+              if (!isCurrent()) return;
+              const status = data().aiStatus;
+              await deps.save({ aiStatus: { ...status, providers: status?.providers ?? [], ...result.failure,
+                tagging: { state: "running", total, processed } } });
+            });
+            if (!result.proceed || !isCurrent()) break;
+          }
         }
+        if (reportProgress) await deps.run(async () => {
+          if (!isCurrent()) return;
+          const status = data().aiStatus;
+          await deps.save({ aiStatus: { ...status, providers: status?.providers ?? [], running: false, ...failure,
+            tagging: { state: failure ? "failed" : total ? "completed" : "empty", total, processed } } });
+        });
       }
-    })().catch(() => {}).finally(() => {
-      active = undefined;
-      if (requested) schedule();
-    });
+    })().catch(async error => {
+      await deps.run(async () => {
+        if (controller.signal.aborted || generation !== deps.getGeneration() || !taggingEnabled()) return;
+        const status = data().aiStatus;
+        await deps.save({ aiStatus: { ...status, providers: status?.providers ?? [], running: false,
+          ...aiFailureStatus(error, "AI タグ付けを完了できませんでした。"),
+          tagging: { total: status?.tagging?.total ?? 0, processed: status?.tagging?.processed ?? 0, state: "failed" } } });
+      });
+    }).finally(async () => {
+      try {
+        await deps.run(async () => {
+          const status = data().aiStatus;
+          if (status?.tagging?.state === "running") {
+            await deps.save({ aiStatus: { ...status, running: false, tagging: { ...status.tagging, state: "cancelled" } } });
+          }
+        });
+      } finally {
+        active = undefined;
+        if (requested) schedule();
+      }
+    }).catch(() => { /* Status persistence itself failed. The queue can still run again. */ });
   }
 
   function stopTagging(): void {
     requested = false;
+    manualRequested = false;
     active?.abort();
   }
 

@@ -55,6 +55,25 @@ it("renders Japanese mistai tabs without contacting endpoints or reading a stale
   expect(send).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["empty", 0, 0, "タグ付けする曲はありません。"],
+  ["running", 3, 1, "タグ付け中…"],
+  ["completed", 3, 3, "タグ付けが完了しました。"],
+  ["failed", 3, 1, "タグ付けに失敗しました。"],
+] as const)("shows %s tagging status and processing counts", async (state, total, processed, message) => {
+  await mount(httpConfig(), { status: { providers: [], tagging: { state, total, processed } } });
+  expect(container.querySelector(".ai-status")?.textContent).toContain(message);
+  expect(container.querySelector(".ai-status")?.textContent).toContain(`対象 ${total} 件・処理済み ${processed} 件`);
+});
+
+it("requests manual tagging without a lasting start notice", async () => {
+  const config = httpConfig();
+  await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
+  await click("タスク");
+  await click("今すぐタグ付け");
+  expect(send).toHaveBeenCalledWith({ type: "ai-tag-now" });
+});
+
 it("uses the confirmed model catalog returned by background, preserving revision", async () => {
   const config = httpConfig(); await mount(config, { aiConsent: { at: 1, target: aiTarget(config) } });
   await click("モデル一覧を取得");

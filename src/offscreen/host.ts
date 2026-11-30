@@ -243,7 +243,7 @@ export class OffscreenHost {
 
   private event(type: number, from: string, payload: unknown): void {
     if (this.stopped || this.global === "off") return;
-    if (type !== EVENT_RAW) recordRoomEvent("GLOBAL", type, from);
+    if (type !== EVENT_RAW) recordRoomEvent("GLOBAL", type, from, payload, JUKEBOX_ROOM_ID);
     if (isTopologyRefresh(type, from, payload)) {
       if (this.node.isRoomJoined?.(JUKEBOX_ROOM_ID)) {
         if (this.joined) this.protocol.hello();

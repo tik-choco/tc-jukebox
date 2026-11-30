@@ -75,9 +75,37 @@ describe("offscreen network diagnostics", () => {
     expect(networkDiagnostics.snapshot()[0].details).toMatchObject({ event: "topology", room: "pair" });
   });
 
+  it("records topology only when room, peer or content changes across duplicate subscribers", () => {
+    networkDiagnostics.setEnabled(true);
+    const payload = { neighbors: ["dummy-neighbor-a"] };
+    recordRoomEvent("AI", 4, "dummy-peer", payload, "dummy-room-a");
+    recordRoomEvent("AI", 4, "dummy-peer", { ...payload }, "dummy-room-a");
+    recordRoomEvent("AI", 1, "dummy-peer", { ...payload }, "dummy-room-a");
+    recordRoomEvent("AI", 4, "dummy-peer", { neighbors: ["dummy-neighbor-b"] }, "dummy-room-a");
+    recordRoomEvent("AI", 4, "dummy-peer", payload, "dummy-room-b");
+    recordRoomEvent("AI", 4, "dummy-other-peer", payload, "dummy-room-a");
+    expect(networkDiagnostics.snapshot()).toHaveLength(4);
+    expect(JSON.stringify(networkDiagnostics.snapshot())).not.toMatch(/dummy-/);
+  });
+
+  it("suppresses repeated normalized hints and resets topology history after clearing or lifecycle changes", () => {
+    networkDiagnostics.setEnabled(true);
+    for (let index = 0; index < 10; index++) recordRoomEvent("GLOBAL", 4, "", null);
+    expect(networkDiagnostics.snapshot()).toHaveLength(1);
+    networkDiagnostics.clear();
+    recordRoomEvent("GLOBAL", 4, "", null);
+    recordRoomEvent("GLOBAL", 9, "", null);
+    recordRoomEvent("GLOBAL", 4, "", null);
+    expect(networkDiagnostics.snapshot().map(entry => entry.details.event)).toEqual(["topology", "all-connections-lost", "topology"]);
+    networkDiagnostics.setEnabled(false);
+    networkDiagnostics.setEnabled(true);
+    recordRoomEvent("GLOBAL", 4, "", null);
+    expect(networkDiagnostics.snapshot()).toHaveLength(1);
+  });
+
   it("preserves the event names and levels for every public room event number", () => {
     networkDiagnostics.setEnabled(true);
-    for (let type = 1; type <= 12; type++) recordRoomEvent("AI", type, "dummy-peer");
+    for (let type = 1; type <= 12; type++) recordRoomEvent("AI", type, "dummy-peer", { count: type });
     expect(networkDiagnostics.snapshot().map(entry => [entry.details.event, entry.level])).toEqual([
       ["topology", "info"], ["peer-connected", "info"], ["peer-disconnected", "info"], ["topology", "info"],
       ["aoi-entered", "info"], ["aoi-left", "info"], ["topology", "info"], ["topology", "info"],

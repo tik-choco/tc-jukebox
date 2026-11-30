@@ -1,7 +1,6 @@
 import { diagnosticFetch } from "../shared/diagnostic-fetch";
 import { sanitizeDiagnosticCode } from "../shared/network-diagnostics";
-import { formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
-import { createRoomConsumers } from "@tik-choco/mistai";
+import { createRoomConsumers, formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
 import type { RoomConsumers } from "@tik-choco/mistai";
 import { createMemoryLlmConfigStore } from "@tik-choco/mistai/llm-config";
 import { createSharedMistaiNode } from "@tik-choco/mistseed";
@@ -15,7 +14,9 @@ import { isMistlOriginDenied, MistlOriginNotAllowedError } from "../shared/ai-er
 export const CHAT_COMPOSITION_TIMEOUT_MS = 300_000;
 const MAX_JSON_BYTES = Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4 + 1_048_576;
 const MAX_ERROR_BODY_BYTES = 65_536;
-export type CompositionRoomClient = Pick<RoomConsumers, "requestMusic" | "deleteJob" | "roomConsumer" | "disconnectRoom">;
+// mistl providers answer consumer_hello from the same peer at most once every 5 seconds.
+// AI consumers on this page share one node, so they look like one peer.
+export const HELLO_REPLY_INTERVAL_MS = 5_000;
 
 export class CompositionRequestError extends Error {
   readonly status?: number;
@@ -65,23 +66,23 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-/** Public mistai consumers share the page's existing mistseed node. */
-export function compositionRoomTransport() {
-  let consumers: CompositionRoomClient | undefined;
-  const rooms = new Set<string>();
-  const client = () => consumers ??= createRoomConsumers(createSharedMistaiNode, {
-    store: createMemoryLlmConfigStore(),
-    strictModel: true, retry: false,
-  });
+/** A composition scope owns one room. Public mistai consumers share the page's mistseed node. */
+export function compositionRoomTransport(roomId: string) {
+  const room = roomId.trim();
+  let consumers: RoomConsumers | undefined;
+  let connected = false;
+  const client = () => {
+    connected = true;
+    return consumers ??= createRoomConsumers(createSharedMistaiNode, {
+      store: createMemoryLlmConfigStore(),
+      strictModel: true, retry: false,
+    });
+  };
   return {
-    requestMusic: (...args: Parameters<RoomConsumers["requestMusic"]>) => {
-      rooms.add(args[0]);
-      return client().requestMusic(...args);
-    },
+    requestMusic: (...args: Parameters<RoomConsumers["requestMusic"]>) => client().requestMusic(...args),
     deleteJob: (...args: Parameters<RoomConsumers["deleteJob"]>) => client().deleteJob(...args),
-    async discover(room: string, signal: AbortSignal): Promise<MusicModelEntry[]> {
+    async discover(signal: AbortSignal): Promise<MusicModelEntry[]> {
       signal.throwIfAborted();
-      rooms.add(room);
       const consumer = client().roomConsumer(room);
       await raceAbort(consumer.connect(room), signal);
       return new Promise((resolve, reject) => {
@@ -122,7 +123,11 @@ export function compositionRoomTransport() {
         if (signal.aborted) abort(); else update();
       });
     },
-    disconnect() { for (const room of rooms) consumers?.disconnectRoom(room); rooms.clear(); },
+    disconnect() {
+      if (!connected) return;
+      connected = false;
+      consumers?.disconnectRoom(room);
+    },
   };
 }
 

@@ -1,5 +1,6 @@
 import { networkDiagnostics, sanitizeDiagnosticMessageType } from "../shared/network-diagnostics";
 import { PROTOCOL_VERSION } from "../core/constants";
+import { fnv1a } from "../core/features";
 import {
   EVENT_OVERLAY, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_NEIGHBORS,
   EVENT_AOI_ENTERED, EVENT_AOI_LEFT, EVENT_NODE_POSITION_UPDATED, EVENT_AOI_NODES,
@@ -42,8 +43,31 @@ export function recordWire(room: string, peerId: string, direction: "send" | "re
   });
 }
 
-export function recordRoomEvent(room: string, type: number, peerId: string): void {
+const topology = new Map<string, number>();
+let topologyGeneration = -1;
+
+export function recordRoomEvent(room: string, type: number, peerId: string, payload?: unknown, roomId = room): void {
+  if (!networkDiagnostics.enabled) return;
+  if (topologyGeneration !== networkDiagnostics.generation) {
+    topology.clear();
+    topologyGeneration = networkDiagnostics.generation;
+  }
+  const key = JSON.stringify([roomId, peerId]);
+  const event = events[type] ?? "event";
+  if (event === "topology") {
+    // mistseed can emit the same normalized refresh for several native hints and
+    // subscribers. Retain only a fingerprint, never the external payload.
+    let fingerprint: number;
+    try { fingerprint = fnv1a(JSON.stringify(payload) ?? ""); }
+    catch { fingerprint = fnv1a(""); }
+    if (topology.get(key) === fingerprint) return;
+    if (topology.size >= 1_000) topology.delete(topology.keys().next().value!);
+    topology.set(key, fingerprint);
+  } else {
+    // Lifecycle events allow a later refresh of the same state to be recorded.
+    topology.delete(key);
+  }
   networkDiagnostics.record("p2p", type === EVENT_ALL_CONNECTIONS_LOST || type === EVENT_ROOM_JOIN_FAILED ? "warn" : "info", () => ({
-    event: events[type] ?? "event", room, peerId,
+    event, room, peerId,
   }));
 }

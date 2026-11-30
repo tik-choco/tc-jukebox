@@ -271,7 +271,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
                 </option>)}
               </select></label>
               <label class="toggle-row">AI タグ付け<Switch label="AI タグ付け" checked={taggingEnabled} onChange={enabled => void send({ type: "settings-update", settings: { aiTaggingEnabled: enabled } })} /></label>
-              <button type="button" disabled={!taggingEnabled || !canTag || status?.running} onClick={() => void send({ type: "ai-tag-now" }, "タグ付けを開始しました。")}>今すぐタグ付け</button>
+              <button type="button" disabled={!taggingEnabled || !canTag || status?.running || status?.tagging?.state === "running"} onClick={() => void send({ type: "ai-tag-now" })}>今すぐタグ付け</button>
             </>}
           </div>} />
       </LlmEnvironmentProvider>
@@ -280,7 +280,12 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
       editConfig(ai => patchProvider(ai, provider.id, { apiKey: "" }), true);
     }}>{provider.label || "接続先"}の API キーを削除</button>)}
     <div role="status" aria-live="polite" class="description ai-status">
-      {status?.running && <p>タグ付け中…</p>}
+      {status?.tagging && <p>{status.tagging.state === "running" ? "タグ付け中…"
+        : status.tagging.state === "empty" ? "タグ付けする曲はありません。"
+        : status.tagging.state === "completed" ? "タグ付けが完了しました。"
+        : status.tagging.state === "failed" ? "タグ付けに失敗しました。" : "タグ付けを中止しました。"}
+        {` 対象 ${status.tagging.total} 件・処理済み ${status.tagging.processed} 件`}</p>}
+      {status?.running && !status.tagging && <p>AI 処理中…</p>}
       {status?.lastSuccessAt && <p>最後の成功 {new Date(status.lastSuccessAt).toLocaleString("ja-JP")}</p>}
       {status?.lastFailureAt && <p>最後の失敗 {new Date(status.lastFailureAt).toLocaleString("ja-JP")}{status.error ? `・${status.error}` : ""}{status.errorCode === MISTL_ORIGIN_NOT_ALLOWED && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>mistl の設定手順</a></>}</p>}
       {notice && <p>{notice}{originFailure && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>mistl の設定手順</a></>}</p>}

@@ -22,6 +22,7 @@ import {
   compositionHttpJson,
   CompositionRequestError,
   compositionRoomTransport,
+  HELLO_REPLY_INTERVAL_MS,
 } from "./ai-composition-transport";
 import type { JobHandle, OaiMediaProgress, RoomConsumers } from "@tik-choco/mistai";
 import type { MusicModelEntry } from "../shared/ai-song-response";
@@ -95,6 +96,12 @@ function compositionRequestMessage(error: CompositionRequestError): string {
 }
 
 interface CompositionData { consent?: unknown; aiConsent?: AiConsent; settings: { ai: AiSettings }; aiRevision?: string }
+interface CompositionApproval { target: string; revision?: string }
+interface CompositionRoom extends CompositionApproval {
+  consentAt?: number;
+  transport: ReturnType<typeof compositionRoomTransport>;
+  hasJob?: boolean;
+}
 interface CompositionDeps {
   getData(): CompositionData | Promise<CompositionData>;
   fetchImpl?: typeof fetch;
@@ -160,13 +167,43 @@ export function compositionBody(model: string, prompt: string, settings?: AiSett
 
 export function createAiComposition(deps: CompositionDeps) {
   let active: AbortController | undefined;
+  let activeApproval: CompositionApproval | undefined;
+  let roomSession: CompositionRoom | undefined;
+  let disposed = false;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const pollIntervalMs = deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const httpModelKinds = new Map<string, Map<string, AiModelInfo>>();
   const cancelled = () => new DOMException("作曲をキャンセルしました。", "AbortError");
 
+  const matchesApproval = (data: CompositionData, approval: CompositionApproval) =>
+    hasAiConsent(data, "composition") && aiTarget(data.settings.ai) === approval.target && data.aiRevision === approval.revision;
+  const matchesRoom = (data: CompositionData, session: CompositionRoom) =>
+    matchesApproval(data, session) && data.aiConsent?.at === session.consentAt;
+
+  function releaseRoom(session = roomSession, force = false): void {
+    if (!session) return;
+    if (roomSession === session) roomSession = undefined;
+    // Keep the pinned tunnel available until its in-flight job can be deleted.
+    if (force || !session.hasJob) session.transport.disconnect();
+  }
+
+  async function revalidateApproval(): Promise<void> {
+    const session = roomSession;
+    const controller = active;
+    const approval = activeApproval;
+    if (!session && !approval) return;
+    let latest: CompositionData | undefined;
+    try { latest = await deps.getData(); } catch { /* Approval could not be confirmed. */ }
+    const roomChanged = session !== undefined && roomSession === session && (!latest || !matchesRoom(latest, session));
+    if (active === controller && (roomChanged || approval && (!latest || !matchesApproval(latest, approval)))) controller?.abort();
+    if (roomChanged && roomSession === session) releaseRoom(session);
+  }
+
+  const unsubscribeApproval = deps.subscribeApprovalChanges?.(() => { void revalidateApproval(); });
+
   async function approved(): Promise<CompositionData> {
     const data = await deps.getData();
+    if (roomSession && !matchesRoom(data, roomSession)) releaseRoom();
     if (!hasAiConsent(data, "composition")) throw new Error(CONSENT_REQUIRED);
     const settings = data.settings.ai;
     const target = aiTarget(settings);
@@ -183,13 +220,15 @@ export function createAiComposition(deps: CompositionDeps) {
   }
 
   async function operation<T>(
-    task: (settings: AiSettings, signal: AbortSignal, assertApproved: ApprovalCheck, setDeadline: (timeoutMs: number) => void) => Promise<T>,
+    task: (settings: AiSettings, signal: AbortSignal, assertApproved: ApprovalCheck, setDeadline: (timeoutMs: number) => void,
+      session?: CompositionRoom) => Promise<T>,
     callerSignal?: AbortSignal,
     useDefaultDeadline = true,
   ): Promise<T> {
+    if (disposed) throw cancelled();
     if (active) throw new Error("作曲またはモデル一覧の取得が進行中です。");
     const controller = new AbortController();
-    let unsubscribeApproval: (() => void) | undefined;
+    let session: CompositionRoom | undefined;
     active = controller;
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -202,8 +241,10 @@ export function createAiComposition(deps: CompositionDeps) {
     };
     if (useDefaultDeadline) setDeadline(CHAT_COMPOSITION_TIMEOUT_MS);
     const interrupted = new Promise<never>((_, reject) => {
-      controller.signal.addEventListener("abort", () => reject(timedOut
-        ? new Error(timeoutMessage) : cancelled()), { once: true });
+      controller.signal.addEventListener("abort", () => {
+        releaseRoom(session);
+        reject(timedOut ? new Error(timeoutMessage) : cancelled());
+      }, { once: true });
     });
     const abort = () => controller.abort();
     callerSignal?.addEventListener("abort", abort, { once: true });
@@ -212,27 +253,28 @@ export function createAiComposition(deps: CompositionDeps) {
       return await Promise.race([interrupted, (async () => {
         const data = await approved();
         controller.signal.throwIfAborted();
-        const target = aiTarget(data.settings.ai);
-        const revision = data.aiRevision;
-        const holds = async () => {
-          const latest = await deps.getData();
-          return hasAiConsent(latest, "composition") && aiTarget(latest.settings.ai) === target && latest.aiRevision === revision;
-        };
+        const approval = { target: aiTarget(data.settings.ai), revision: data.aiRevision };
+        activeApproval = approval;
+        const holds = async () => matchesApproval(await deps.getData(), approval);
         const assertApproved: ApprovalCheck = Object.assign(async () => {
           controller.signal.throwIfAborted();
-          const ok = await holds();
+          const ok = await holds().catch(() => false);
           controller.signal.throwIfAborted();
-          if (!ok) throw cancelled();
+          if (!ok) {
+            releaseRoom(session);
+            throw cancelled();
+          }
         }, { holds });
         if (data.settings.ai.mode === "room" && deps.ensureRoomNode) {
           await deps.ensureRoomNode(controller.signal);
           await assertApproved();
         }
-        unsubscribeApproval = deps.subscribeApprovalChanges?.(() => {
-          void assertApproved().catch(() => controller.abort());
-        });
         await assertApproved();
-        const result = await task(data.settings.ai, controller.signal, assertApproved, setDeadline);
+        if (data.settings.ai.mode === "room") {
+          if (roomSession && !matchesRoom(data, roomSession)) releaseRoom();
+          session = roomSession ??= { ...approval, consentAt: data.aiConsent?.at, transport: compositionRoomTransport(data.settings.ai.roomId) };
+        }
+        const result = await task(data.settings.ai, controller.signal, assertApproved, setDeadline, session);
         await assertApproved();
         return result;
       })()]);
@@ -264,9 +306,8 @@ export function createAiComposition(deps: CompositionDeps) {
       throw new Error("AI で作曲できませんでした。接続先・モデル・応答形式を確認してください。(詳細は開発者モードのネットワークログ)");
     } finally {
       clearTimeout(timer);
-      unsubscribeApproval?.();
       callerSignal?.removeEventListener("abort", abort);
-      if (active === controller) active = undefined;
+      if (active === controller) { active = undefined; activeApproval = undefined; }
     }
   }
 
@@ -392,20 +433,23 @@ export function createAiComposition(deps: CompositionDeps) {
 
   async function composeRoom(
     settings: AiSettings, model: string, prompt: string, signal: AbortSignal,
-    assertApproved: ApprovalCheck,
+    assertApproved: ApprovalCheck, session: CompositionRoom,
     onProgress?: (progress: OaiMediaProgress) => void,
   ) {
-    const scope = compositionRoomTransport();
+    const scope = session.transport;
     const client = deps.roomClient ?? scope;
     let job: JobHandle | undefined;
+    let progressSeen = false;
     let completed = false;
     let stage: OaiMediaProgress["stage"] | undefined;
-    try {
+    const request = async () => {
       networkDiagnostics.record("p2p", "info", () => ({ event: "request", room: "AI" }));
-      const result = await client.requestMusic(settings.roomId, { model, prompt }, {
+      return client.requestMusic(settings.roomId, { model, prompt }, {
         signal, strictModel: true, maxBytes: MAX_AI_AUDIO_BYTES,
         onProgress(progress) {
+          progressSeen = true;
           job = progress.job;
+          session.hasJob = true;
           if (progress.stage !== stage) {
             stage = progress.stage;
             networkDiagnostics.record("ai", "info", () => ({ event: "composition-progress", stage: progress.stage,
@@ -417,31 +461,48 @@ export function createAiComposition(deps: CompositionDeps) {
           onProgress?.(progress);
         },
       });
+    };
+    try {
+      const firstRequestAt = Date.now();
+      const result = await request().catch(async error => {
+        // mistai OaiTunnelClient.requestMedia calls report("polling") immediately after
+        // createMediaJob returns a valid job handle, before polling or downloading.
+        // Its public onProgress callback therefore rules out retrying an existing job,
+        // including a pinned-provider PROVIDER_NOT_FOUND failure later in that job.
+        if (progressSeen || signal.aborted
+          || !(error instanceof MistaiError) || error.code !== "PROVIDER_NOT_FOUND") throw error;
+        // Public APIs expose no hello timestamp. The session sent its hello no later than
+        // the first request started, so waiting until then + the reply interval guarantees
+        // mistl will answer again without observing protocol messages. Rejoining sends a new hello.
+        scope.disconnect();
+        const retryAt = firstRequestAt + HELLO_REPLY_INTERVAL_MS;
+        await sleepAbortable(Math.max(0, retryAt - Date.now()), signal);
+        await assertApproved();
+        return request();
+      });
       job = result.job;
+      session.hasJob = true;
       signal.throwIfAborted();
       const mime = validateAiAudio(result.body);
       completed = true;
       return { bytes: result.body, mime };
     } finally {
       // Cancelling the job is still a transmission: skip it once consent or the destination has changed.
-      if (job && !completed && await stillApproved(assertApproved)) {
+      if (job && !completed && await stillApproved(assertApproved) && !disposed) {
         const cleanup = new AbortController();
         const timer = setTimeout(() => cleanup.abort(), DELETE_TIMEOUT_MS);
         try { await client.deleteJob(job, { signal: cleanup.signal }); }
         catch { /* Public API performs pinned, best-effort remote cancellation. */ }
         finally { clearTimeout(timer); }
       }
-      scope.disconnect();
+      session.hasJob = false;
+      if (signal.aborted || roomSession !== session) scope.disconnect();
     }
   }
 
   async function listModelEntries(): Promise<MusicModelEntry[]> {
-    return operation(async (settings, opSignal) => {
-      if (settings.mode === "room") {
-        const scope = compositionRoomTransport();
-        try { return await scope.discover(settings.roomId, opSignal); }
-        finally { scope.disconnect(); }
-      }
+    return operation(async (settings, opSignal, _assertApproved, _setDeadline, session) => {
+      if (session) return session.transport.discover(opSignal);
       const { json } = await compositionHttpJson(settings, "/models", "GET", undefined, opSignal, fetchImpl);
       const raw = json as { data?: { id?: unknown; kind?: unknown; metered?: unknown }[] };
       if (!raw || !Array.isArray(raw.data)) throw new Error();
@@ -472,8 +533,11 @@ export function createAiComposition(deps: CompositionDeps) {
       if (!prompt.trim() || prompt.length > 500) return Promise.reject(new Error("作曲用プロンプトは 1～500 文字で入力してください。"));
       const trimmedModel = model.trim();
       const trimmedPrompt = prompt.trim();
-      return operation(async (settings, opSignal, assertApproved, setDeadline) => {
-        if (settings.mode === "room") return composeRoom(settings, trimmedModel, trimmedPrompt, opSignal, assertApproved, onProgress);
+      return operation(async (settings, opSignal, assertApproved, setDeadline, session) => {
+        if (session) {
+          setDeadline(OAI_MEDIA_TIMEOUT_MS);
+          return composeRoom(settings, trimmedModel, trimmedPrompt, opSignal, assertApproved, session, onProgress);
+        }
         // HTTP media jobs share mistai's full job deadline. Chat audio retains the existing request deadline.
         const musicJob = () => {
           setDeadline(OAI_MEDIA_TIMEOUT_MS);
@@ -511,7 +575,12 @@ export function createAiComposition(deps: CompositionDeps) {
       }, signal, false);
     },
     listModelEntries,
-    cancel() { active?.abort(); },
-    dispose() { active?.abort(); },
+    cancel() { active?.abort(); if (!active) releaseRoom(); },
+    dispose() {
+      disposed = true;
+      unsubscribeApproval?.();
+      releaseRoom(roomSession, true);
+      active?.abort();
+    },
   };
 }

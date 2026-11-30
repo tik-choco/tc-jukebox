@@ -208,6 +208,7 @@ export interface AiStatus {
   rooms?: Record<string, { providers: AiProvider[]; roomStatus?: AiStatus["roomStatus"] }>;
   roomStatus?: "connecting" | "online" | "error";
   running?: boolean;
+  tagging?: { state: "running" | "completed" | "empty" | "failed" | "cancelled"; total: number; processed: number };
   lastSuccessAt?: number;
   lastFailureAt?: number;
   error?: string;

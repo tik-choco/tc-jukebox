@@ -703,7 +703,10 @@ async function initialize(): Promise<void> {
   pagePlaybackByTab = local.consent?.autoImport ? session.pagePlaybackByTab ?? {} : {};
   if (!local.consent?.autoImport && session.pagePlaybackByTab) await chrome.storage.session.remove(["pagePlaybackByTab"]);
   await reconcileAllSites();
-  if (local.aiStatus?.running) await save({ aiStatus: { ...local.aiStatus, running: false } });
+  if (local.aiStatus?.running || local.aiStatus?.tagging?.state === "running") {
+    await save({ aiStatus: { ...local.aiStatus, running: false,
+      ...(local.aiStatus.tagging?.state === "running" ? { tagging: { ...local.aiStatus.tagging, state: "cancelled" } } : {}) } });
+  }
   const alarm = await chrome.alarms.get(peerExpiryAlarm);
   if (alarm?.periodInMinutes !== 60) await chrome.alarms.create(peerExpiryAlarm, { periodInMinutes: 60 });
   const metadataTick = await chrome.alarms.get(metadataAlarm);
@@ -1874,7 +1877,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       if (!hasAiConsent(local, "tagging") && !hasAiConsent(local, "name")) throw new Error("設定で AI の接続先と送信内容を確認してください。");
       if (!local.settings.aiTaggingEnabled) throw new Error("設定で AI タグ付けを有効にしてください。");
       scheduleMetadataBatch(true);
-      aiQueue.schedule();
+      aiQueue.schedule(true);
       break;
     case "ai-probe-mistl":
     case "ai-models":
