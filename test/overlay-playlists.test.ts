@@ -35,7 +35,8 @@ beforeEach(async () => {
     vi.spyOn(target, "addEventListener").mockImplementation((type, listener, options) => { listeners.push([target, type, listener]); add(type, listener, options); });
   }
   vi.stubGlobal("chrome", {
-    runtime: { id: "dummy-extension", sendMessage, getURL: (path: string) => `chrome-extension://dummy-extension/${path}`, connect: () => ({
+    runtime: { id: "dummy-extension", sendMessage, getURL: (path: string) => `chrome-extension://dummy-extension/${path}`,
+      onMessage: { addListener: vi.fn(), removeListener: vi.fn() }, connect: () => ({
       postMessage: vi.fn(), onMessage: { addListener: (listener: typeof receive) => { receive = listener; } }, onDisconnect: { addListener: vi.fn() },
     }) },
     storage: { local: { get: vi.fn(async () => ({})) }, onChanged: { addListener: vi.fn() } },

@@ -1,5 +1,5 @@
 // Manual, live YouTube check. Build first with node scripts/build.mjs --dev.
-// node scripts/repro-youtube-spa.mjs [--player-tab] [--chrome <exe>] [--url <watch URL>] [--next <video ID>]
+// node scripts/repro-youtube-spa.mjs [--player-tab | --cross-tab] [--chrome <exe>] [--url <watch URL>] [--next <video ID>]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -11,9 +11,11 @@ import { parseArgs } from "node:util";
 import { connect, evaluate, until } from "./ui-cdp.mjs";
 
 const { values } = parseArgs({ options: {
-  chrome: { type: "string" }, url: { type: "string" }, next: { type: "string" }, "player-tab": { type: "boolean" },
+  chrome: { type: "string" }, url: { type: "string" }, next: { type: "string" }, "player-tab": { type: "boolean" }, "cross-tab": { type: "boolean" },
 } });
 const playerTab = values["player-tab"] === true;
+const crossTab = values["cross-tab"] === true;
+assert.ok(!(playerTab && crossTab), "Cross-tab preview requires an ordinary, unowned source tab.");
 const start = new URL(values.url ?? "https://www.youtube.com/watch?v=zKSsP2084nU&list=OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c");
 const nextId = values.next ?? (values.url || playerTab ? null : "_vOcbrUsmjM");
 // YouTube's watch_videos link opens a temporary playlist, including for a music -> non-music check.
@@ -32,7 +34,7 @@ const origin = `chrome-extension://${id}`;
 const temp = await realpath(tmpdir());
 const profile = await mkdtemp(join(temp, "tc-jukebox-spa-"));
 const output = `${profile}.json`;
-const report = { start: start.href, playerTab, chrome, samples: [], events: [] };
+const report = { start: start.href, playerTab, crossTab, chrome, samples: [], events: [] };
 const browser = spawn(chrome, ["--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
   `--load-extension=${extension}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking",
   "--autoplay-policy=no-user-gesture-required", "--window-size=1440,1000", "--mute-audio", "about:blank"],
@@ -166,7 +168,7 @@ async function readWorld(isolated) {
 
 async function sample() {
   const [main, isolated, background] = await Promise.all([readWorld(false), readWorld(true),
-    run(worker, "chrome.storage.session.get(['pagePlaybackByTab','playerTabId','playback','playerTabStart','playerWantsPlay'])")]);
+    run(worker, "chrome.storage.session.get(['pagePlaybackByTab','playerTabId','playerTabAdopted','playback','playerTabStart','playerWantsPlay'])")]);
   const entry = { at: Date.now(), main, isolated, background };
   report.samples.push(entry);
   return entry;
@@ -189,6 +191,61 @@ function showing(sample, title) {
   const overlay = sample.isolated?.overlay;
   return !!overlay?.visible && ((overlay.title === title && overlay.label === "YouTube で再生中")
     || overlay.row?.startsWith(`YouTube で再生中: ${title} — `));
+}
+
+async function checkCrossTab(baseline) {
+  // Use another supported host so the test needs no optional all-sites grant.
+  const { targetId } = await call("Target.createTarget", { url: "https://music.apple.com/jp/" });
+  const session = await attach(targetId);
+  const contexts = new Map();
+  call.on("Runtime.executionContextCreated", ({ context }, s) => { if (s === session) contexts.set(context.id, context); });
+  call.on("Runtime.executionContextDestroyed", ({ executionContextId }, s) => { if (s === session) contexts.delete(executionContextId); });
+  call.on("Runtime.executionContextsCleared", (_, s) => { if (s === session) contexts.clear(); });
+  await Promise.all([call("Page.enable", {}, session), call("Runtime.enable", {}, session)]);
+  const receiverFrame = (await call("Page.getFrameTree", {}, session)).frameTree.frame.id;
+  await call("Target.activateTarget", { targetId });
+  async function receiver(expression) {
+    const context = [...contexts.values()].find(c => c.auxData?.frameId === receiverFrame
+      && c.origin === origin && !c.auxData.isDefault);
+    if (!context) return null;
+    const { result, exceptionDetails } = await call("Runtime.evaluate", {
+      expression, contextId: context.id, returnByValue: true,
+    }, session).catch(error => {
+      if (/context/i.test(error.message)) return {};
+      throw error;
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result?.value ?? null;
+  }
+  function inspectReceiver() {
+    const host = document.querySelector("[data-tc-jukebox-player]");
+    const root = host && chrome.dom.openOrClosedShadowRoot(host);
+    const toggle = root?.querySelector(".toggle");
+    if (!toggle || toggle.disabled || !toggle.checkVisibility({ visibilityProperty: true })) return null;
+    const image = root.querySelector(".art img");
+    const rect = toggle.getBoundingClientRect();
+    return { title: root.querySelector(".details .title").textContent, label: root.querySelector(".page-label").textContent,
+      pressed: toggle.getAttribute("aria-pressed"), duration: root.querySelector(".progress").getAttribute("aria-valuemax"),
+      position: root.querySelector(".progress").getAttribute("aria-valuenow"),
+      localThumbnail: !image.hidden && image.complete && image.naturalWidth > 0 && image.src.startsWith("data:image/jpeg;base64,"),
+      x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  }
+  const readReceiver = () => receiver(`(${inspectReceiver})()`);
+  const before = await until(async () => {
+    const view = await readReceiver();
+    return view?.title === baseline.main.metadata.title && view.label === "別のタブの YouTube で再生中"
+      && view.pressed === "true" && Number(view.duration) > 0 && view.localThumbnail && view;
+  }, "the other tab's remote preview");
+  report.crossTabBefore = before;
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await call("Input.dispatchMouseEvent", { type, x: before.x, y: before.y, button: "left", clickCount: 1 }, session);
+  }
+  report.crossTabPaused = await until(async () => {
+    const [source, view] = await Promise.all([readWorld(false), readReceiver()]);
+    return source?.player.id === firstId && source.player.paused && view?.pressed === "false"
+      && view.label === "別のタブの YouTube で一時停止中" && { source: source.player, receiver: view };
+  }, "pause in the source tab and remote indicator");
+  console.log("Paused YouTube via the mini-player on a different site");
 }
 
 try {
@@ -265,12 +322,15 @@ try {
       : showing(current, main?.metadata?.title);
     if (playing && correctOverlay && isolated?.metadata?.title === main.metadata.title) {
       readySince ??= current.at;
-      if (current.at - readySince >= 15_000) { baseline = current; break; }
+      if (current.at - readySince >= (crossTab ? 2_000 : 15_000)) { baseline = current; break; }
     } else readySince = undefined;
     await assist();
     await nextSample(started);
   }
-  assert.ok(baseline, "No 15 s baseline of visible video playback. Inspect the last sample for player errors, consent and metadata.");
+  assert.ok(baseline, "No stable baseline of visible video playback. Inspect the last sample for player errors, consent and metadata.");
+  if (crossTab) {
+    await checkCrossTab(baseline);
+  } else {
   report.click = await until(() => run(page, `(${clickRelated})(${JSON.stringify(nextId)})`), "a different linked video");
   const destinationId = report.click.id;
   console.log(`Clicked ${baseline.main.player.title} -> ${report.click.text.replaceAll("\n", " ")}`);
@@ -308,6 +368,23 @@ try {
     assert.equal(new URL(tab.url).searchParams.get("v"), destinationId);
     const queue = await run(worker, "chrome.storage.local.get('player').then(x => x.player)");
     assert.equal(queue.queue[queue.queueIndex].youtubeId, firstId, "Original queue entry was lost");
+    // The released tab is now an ordinary represented YouTube page. It may
+    // have been unpinned by the user; playback must not repin it or open another tab.
+    await run(worker, `chrome.tabs.update(${ownedTabId}, {pinned:false})`);
+    const tabsBefore = await run(worker, "chrome.tabs.query({}).then(tabs => tabs.map(t => t.id).sort())");
+    const result = await run(dashboard, "chrome.runtime.sendMessage({target:'background',type:'start-playback',playbackTarget:'tab'})");
+    assert.equal(result?.ok, true, JSON.stringify(result));
+    report.readopted = await until(async () => {
+      const current = await sample();
+      return current.background.playerTabId === ownedTabId && current.background.playerTabAdopted === true
+        && !current.background.pagePlaybackByTab?.[ownedTabId] && current.background.playback?.playing === true
+        && current.main?.player?.id === firstId && current.isolated?.overlay?.title === "Player-tab fixture" && current;
+    }, "released tab to be readopted and play the queued track");
+    const tabsAfter = await run(worker, "chrome.tabs.query({}).then(tabs => tabs.map(t => t.id).sort())");
+    assert.deepEqual(tabsAfter, tabsBefore, "Playback opened a new tab");
+    assert.equal((await run(worker, `chrome.tabs.get(${ownedTabId})`)).pinned, false, "The adopted tab was pinned");
+    console.log("Readopted the released YouTube tab without opening or pinning another tab");
+  }
   }
   report.result = "passed";
 } catch (error) {

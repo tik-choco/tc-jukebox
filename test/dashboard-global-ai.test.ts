@@ -19,7 +19,7 @@ const song: AiSong = { id: `ai:${"a".repeat(64)}`, title: "自作曲", prompt: "
 const offer = { peer: "dummy-peer", gid: `g:${"a".repeat(22)}`, title: "<img src=x onerror=alert(1)>", mime: "audio/wav" as const, bytes: 12, durationSec: 125 };
 
 function data(global: "off" | "receive" | "share" = "share", item: AiSong = song): LocalData {
-  return { settings: defaultSettings, library: [], peers: {}, recommendations: [], overlayVisibilityTokens: {},
+  return { settings: defaultSettings, library: [], peers: {}, recommendations: [],
     player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "online", friendState: emptyFriendState(),
     mixes: [], mixTracks: {}, playlists: emptyPlaylists(), consent: { version: 1, decidedAt: 1, global, autoImport: false, allSites: false },
     aiSongs: { items: { [item.id]: item }, deleted: {} } };

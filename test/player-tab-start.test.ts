@@ -22,6 +22,8 @@ function fixture() {
   const existing = new Set([source.id]);
   const urls = new Map<number, string>();
   const session: Record<string, unknown> = {};
+  let reusableTab: number | undefined;
+  const onTabAdopted = vi.fn(async (_id: number) => {});
   const create = vi.fn(async (properties: chrome.tabs.CreateProperties) => {
     const id = nextId++;
     existing.add(id);
@@ -48,6 +50,7 @@ function fixture() {
       }),
     },
     windows: { update: vi.fn(async () => {}) },
+    scripting: { executeScript: vi.fn(async () => [{ result: true }]) },
   });
   const data: PlayerData = {
     library: videoIds.map(youtubeId => ({
@@ -62,11 +65,18 @@ function fixture() {
     getData: async () => structuredClone(data),
     save: async patch => { Object.assign(data, patch); },
     changed: vi.fn(),
+    findReusableTab: () => reusableTab,
+    onTabAdopted,
   });
   let controller = createController();
   return {
     get controller() { return controller; },
-    create, update, session, data, urls, view: () => controller.view(viewOptions),
+    create, update, session, data, urls, onTabAdopted, view: () => controller.view(viewOptions),
+    represent(id: number, url?: string) {
+      reusableTab = id;
+      if (url !== undefined) { existing.add(id); urls.set(id, url); }
+    },
+    close(id: number) { existing.delete(id); urls.delete(id); },
     async navigateTab(url: string) {
       urls.set(playerId, url);
       await controller.tabUpdated(playerId, url);
@@ -142,6 +152,88 @@ describe("背面 YouTube タブの再生開始", () => {
     expect(browser.controller.tabId).toBe(playerId);
     expect(browser.update).toHaveBeenCalledWith(playerId, { url: `https://www.youtube.com/watch?v=${videoIds[1]}`, pinned: true });
     expect(browser.create).toHaveBeenCalledOnce();
+  });
+
+  it.each([source.id, 99])("adopts a represented YouTube tab (%i), never pins or automatically activates it, including after restart", async id => {
+    const browser = fixture();
+    const oldUrl = "https://www.youtube.com/watch?v=okjnCrkO05A";
+    browser.represent(id, oldUrl);
+    await browser.controller.start(source);
+    expect(browser.create).not.toHaveBeenCalled();
+    expect(browser.update).toHaveBeenCalledExactlyOnceWith(id, { url: `https://www.youtube.com/watch?v=${videoIds[0]}` });
+    expect(browser.onTabAdopted).toHaveBeenCalledExactlyOnceWith(id);
+    expect(browser.session).toMatchObject({ playerTabId: id, playerTabAdopted: true, playerFirstTabPlay: false });
+    // A queued URL notification from before the extension navigated is stale.
+    await browser.controller.tabUpdated(id, oldUrl);
+    await browser.controller.start(source);
+    await browser.controller.command("toggle");
+    expect(browser.update).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(browser.controller.tabId).toBe(id);
+    expect(await browser.view()).toMatchObject({ preparing: true });
+    await browser.restart();
+    expect(browser.controller.tabId).toBe(id);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(await browser.view()).toMatchObject({ preparing: false, needsGesture: true });
+    expect(browser.activations()).toEqual([]);
+    await browser.controller.command("next");
+    expect(browser.update).toHaveBeenLastCalledWith(id, { url: `https://www.youtube.com/watch?v=${videoIds[1]}` });
+    await browser.controller.handleYoutube(id, videoState(true, 1));
+    expect(await browser.view()).toMatchObject({ playing: true, preparing: false });
+    expect(browser.create).not.toHaveBeenCalled();
+    await browser.controller.reset();
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    expect(chrome.scripting.executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: id } }));
+    expect(browser.session).toMatchObject({ playerTabId: null, playerTabAdopted: false });
+  });
+
+  it.each([undefined, "https://music.youtube.com/watch?v=okjnCrkO05A", "https://example.com/", "https://www.youtube.com.example.com/"])("creates a pinned tab if the represented source disappeared or is not www.youtube.com (%s)", async url => {
+    const browser = fixture();
+    browser.represent(99, url);
+    await browser.controller.start(source);
+    expect(browser.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ active: false, pinned: true }));
+    expect(browser.update).not.toHaveBeenCalled();
+    expect(browser.onTabAdopted).not.toHaveBeenCalled();
+    expect(browser.session).toMatchObject({ playerTabId: playerId, playerTabAdopted: false });
+  });
+
+  it("adopts for a resolve search and ignores a late previous watch URL", async () => {
+    const browser = fixture();
+    const oldUrl = "https://www.youtube.com/watch?v=okjnCrkO05A";
+    browser.represent(99, oldUrl);
+    delete browser.data.library[0].track.youtubeId;
+    await browser.controller.start(source);
+    expect(browser.urls.get(99)).toContain("tcjb=resolve");
+    await browser.controller.tabUpdated(99, oldUrl);
+    expect(browser.controller.tabId).toBe(99);
+    await browser.controller.handleYoutube(99, { type: "yt-resolved", videoId: videoIds[0] });
+    expect(browser.update).toHaveBeenLastCalledWith(99, { url: `https://www.youtube.com/watch?v=${videoIds[0]}` });
+    expect(browser.create).not.toHaveBeenCalled();
+  });
+
+  it("creates a pinned tab if the adoption candidate closes during the update", async () => {
+    const browser = fixture();
+    browser.represent(99, "https://www.youtube.com/watch?v=okjnCrkO05A");
+    browser.update.mockImplementationOnce(async () => { browser.close(99); throw new Error("missing"); });
+    await browser.controller.start(source);
+    expect(browser.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ active: false, pinned: true }));
+    expect(browser.onTabAdopted).not.toHaveBeenCalled();
+    expect(browser.session).toMatchObject({ playerTabId: playerId, playerTabAdopted: false });
+  });
+
+  it.each(["next", "prev"] as const)("readopts a released and represented tab on %s", async cmd => {
+    const browser = fixture();
+    await browser.controller.play("library", cmd === "next" ? 0 : 1, undefined, undefined, source);
+    await browser.controller.handleYoutube(playerId, { ...videoState(true, cmd === "next" ? 0 : 1), currentTime: 20 });
+    const oldUrl = "https://www.youtube.com/watch?v=okjnCrkO05A";
+    await browser.navigateTab(oldUrl);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(browser.controller.tabId).toBeUndefined();
+    browser.represent(playerId, oldUrl);
+    await browser.controller.command(cmd, undefined, source);
+    expect(browser.create).toHaveBeenCalledOnce();
+    expect(browser.session).toMatchObject({ playerTabId: playerId, playerTabAdopted: true });
+    expect(browser.update).toHaveBeenLastCalledWith(playerId, { url: `https://www.youtube.com/watch?v=${videoIds[cmd === "next" ? 1 : 0]}` });
   });
 
   it.each([false, true])("keeps the tab through YouTube autoplay and queue advancement (URL first=%s)", async urlFirst => {

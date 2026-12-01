@@ -94,9 +94,7 @@ export async function captureOverlayFixtures({ call, run, capture, screenSize, e
       console.log(`Overlay drag ${scheme}: ${samples.length} frame intervals, max ${Math.max(...samples).toFixed(1)}ms`);
       await call("Input.dispatchMouseEvent", { type: "mouseReleased", x: header.x + 66, y: header.y + 54, button: "left", clickCount: 1 }, sessionId);
       assert.equal(await run(sessionId, "fixtureRoot.querySelector('.player').classList.contains('dragging')"), false);
-      await run(sessionId, "fixtureRoot.querySelector('.header button[aria-label=\"閉じる\"]').click()");
-      await capture(sessionId, "overlay-menu", scheme);
-      await run(sessionId, "fixtureRoot.querySelector('.close-menu button').click()");
+      await run(sessionId, "fixtureRoot.querySelector('.header button[aria-label=\"このタブで閉じる\"]').click()");
       assert.equal(await run(sessionId, "!fixtureRoot.querySelector('.close-toast').hidden"), true);
       await capture(sessionId, "overlay-snackbar", scheme);
     }

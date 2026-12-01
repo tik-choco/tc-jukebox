@@ -13,6 +13,7 @@ import { playerTrackArtist } from "../shared/ai-songs";
 import { BrandLogo } from "../shared/brand";
 import { createArtworkLighting } from "../shared/artwork-lighting";
 import { PlayerExtras } from "../shared/player-extras";
+import { localPageArtwork } from "../shared/page-artwork";
 import "./style.css";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -101,13 +102,16 @@ function App() {
   const current = data?.state.current;
   const preview = data?.state.preview;
   const preparing = starting || data?.state.preparing === true;
+  const page = !preparing && !data?.state.playing && !preview && data?.settings.consent?.autoImport ? data.page : undefined;
+  const pagePlaying = page?.media?.available ? page.media.playing : page?.playing;
+  const pageArtwork = localPageArtwork(page?.thumbnail);
   const artwork = sanitizeArtwork(current?.track.artwork);
   useLayoutEffect(() => {
     const host = nowPlaying.current;
     if (!host) { lighting.current?.update(undefined); lighting.current = undefined; return; }
     if (lighting.current?.host !== host) lighting.current = { host, update: createArtworkLighting(host) };
     lighting.current.update(preview ? undefined : artwork);
-  }, [artwork, !!current, !!preview]);
+  }, [artwork, !!current, !!preview, !!page]);
   const playbackUnavailable = data?.state.consentPending ? "はじめにでネットワーク機能を設定すると再生できます。"
     : data?.state.recommendationsEnabled === false ? <>ダッシュボードの<a href="dashboard.html#settings/privacy" onClick={event => { event.preventDefault(); void send({ target: "background", type: "open-dashboard", settings: "privacy" }); }}>プライバシー</a>で GLOBAL のおすすめを有効にすると再生できます。</> : "";
   return <main>
@@ -118,6 +122,24 @@ function App() {
         <p class="title">{preview.title}</p><p class="hint">近くの人の AI 曲 (試聴)</p>
         <button class="filled playback-button playback-button--primary" aria-label={preview.playing ? "一時停止" : "再生"} aria-pressed={preview.playing} title={preview.playing ? "一時停止" : "再生"} aria-describedby={preview.loading ? "preview-loading" : undefined} disabled={pending || preview.loading} onClick={() => command("toggle")}>{preview.playing ? "Ⅱ" : "▶"}</button>
         {preview.loading && <p id="preview-loading" role="status" class="hint">試聴の音声を取得しています…</p>}
+      </section> : page ? <section key="page" class="now-playing glass" aria-label="再生中の曲">
+        <div class="track">
+          <div class="art">{pageArtwork && <img key={pageArtwork} src={pageArtwork} alt="" onError={event => { event.currentTarget.hidden = true; }} />}</div>
+          <div class="metadata"><p class="title">{page.title}</p><p class="artist">{page.artist}</p></div>
+        </div>
+        <p class="hint page-source">{page.remote ? "別のタブの " : ""}{page.site} で{pagePlaying ? "再生中" : "一時停止中"}</p>
+        <div class="controls">
+          <button class="filled playback-button playback-button--primary" disabled={pending || !page.media?.available} aria-label={pagePlaying ? "一時停止" : "再生"} aria-pressed={!!pagePlaying} title={pagePlaying ? "一時停止" : "再生"} onClick={() => void send({ target: "background", type: "popup-page-command", tabId: tab?.id, pageTarget: page.pageTarget, cmd: pagePlaying ? "pause" : "play" })}>{pagePlaying ? "Ⅱ" : "▶"}</button>
+          <button disabled={pending} aria-pressed={page.liked} aria-label={page.liked ? "いいねを解除" : "いいね"} onClick={() => void send({ target: "background", type: "popup-add-page", tabId: tab?.id, pageTarget: page.pageTarget, liked: !page.liked })}>{page.liked ? "♥" : "♡"}</button>
+        </div>
+        <div class="page-actions">
+          <button class="wide tonal" disabled={pending || page.inLibrary} onClick={() => void send({ target: "background", type: "popup-add-page", tabId: tab?.id, pageTarget: page.pageTarget }, "ライブラリに追加しました。")}>{page.inLibrary ? "✓ 追加済み" : "＋ この曲を追加"}</button>
+          <button class="wide tonal" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, { page: true, trackId: page.trackId, pageTarget: page.pageTarget, tabId: tab?.id }, { notify: (message, completed) => {
+            if (completed) setCompletion({ message });
+            else setStatus(message);
+          } }); }}>＋ プレイリストに追加</button>
+          <button class="wide text" disabled={pending} onClick={() => void send({ target: "background", type: "popup-page-command", tabId: tab?.id, pageTarget: page.pageTarget, cmd: "focus" })}>再生元のタブを開く</button>
+        </div>
       </section> : current ? <section key="current" ref={nowPlaying} class="now-playing glass" aria-label="再生中の曲">
         <div class="track">
           <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; lighting.current?.update(undefined); }} />}</div>
@@ -135,6 +157,12 @@ function App() {
           else setStatus(message);
         } }); }}>＋ プレイリストに追加</button>
       </section> : <><button class="wide filled" aria-describedby={preparing ? "youtube-preparing" : playbackUnavailable ? "playback-unavailable" : undefined} disabled={pending || preparing || data.state.consentPending || data.state.recommendationsEnabled === false} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>{playbackUnavailable && <p class="hint" id="playback-unavailable">{playbackUnavailable}</p>}</>}
+      {page && <section class="extension-resume" aria-label="TC Jukebox の操作">
+        <p class="hint">TC Jukebox のプレーヤー</p>
+        {current && <p class="title">{current.track.title}</p>}
+        <button class="wide filled" disabled={pending || (!current && (data.state.consentPending || data.state.recommendationsEnabled === false))} aria-describedby={!current && playbackUnavailable ? "playback-unavailable" : undefined} onClick={() => command("toggle")}>{current ? "▶ TC Jukebox で再生" : "おすすめミックスを再生"}</button>
+        {!current && playbackUnavailable && <p class="hint" id="playback-unavailable">{playbackUnavailable}</p>}
+      </section>}
       {preparing && <p id="youtube-preparing" role="status" class="hint">YouTube を準備しています…</p>}
       <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
         try {

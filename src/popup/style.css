@@ -22,6 +22,10 @@ button { padding: .5rem .625rem; }
 .artist, .hint, .site-name { color: var(--color-on-surface-variant); }
 .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-controls); margin: .75rem 0; }
 .controls button { min-width: max(2.5rem, var(--target-size)); }
+.page-source { margin-top: .5rem; }
+.page-actions, .extension-resume { display: grid; gap: var(--space-controls); }
+.extension-resume { margin-top: .75rem; }
+.extension-resume .title { font: var(--type-body-medium); }
 .volume-row { display: flex; justify-content: center; margin: .75rem 0; }
 .destinations { display: grid; gap: var(--space-controls); margin-top: .75rem; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }

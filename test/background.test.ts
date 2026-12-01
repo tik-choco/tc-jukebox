@@ -130,6 +130,7 @@ async function startBackground(
       onRemoved: event<[number]>(), onUpdated: event<[number, { url?: string; status?: string }, { url?: string }?]>(),
       onReplaced: event<[number, number]>(), onActivated: event<[{ tabId: number; windowId: number }]>(),
     },
+    windows: { update: vi.fn().mockResolvedValue(undefined) },
     sidePanel: { open: vi.fn().mockResolvedValue(undefined) },
   };
   vi.stubGlobal("chrome", chrome);
@@ -1749,41 +1750,49 @@ it("uses the provider ID for page snapshots of legacy library tracks", async () 
   expect(data.library?.[0].track.id).toBe(legacyId);
 });
 
-it("keeps page snapshots tab-local and clears them on disappearance, tab close and navigation", async () => {
+it("broadcasts the representative page, prefers the receiving tab's own page, and clears on disappearance, close and navigation", async () => {
   const { chrome, overlayTab, pageState } = await startBackground();
-  const spotify = overlayTab();
+  const spotify = overlayTab(95, "https://open.spotify.com/", "spotify-doc");
   const appleUrl = "https://music.apple.com/jp/";
-  const apple = overlayTab(96, appleUrl);
+  const apple = overlayTab(96, appleUrl, "apple-doc");
+  const other = overlayTab(97, "https://example.com/", "example-doc");
+  const spotifyState = (message: Parameters<typeof pageState>[0]) => pageState(message, 95, "https://open.spotify.com/", { documentId: "spotify-doc" });
+  const appleState = (message: Parameters<typeof pageState>[0]) => pageState(message, 96, appleUrl, { documentId: "apple-doc" });
   await vi.waitFor(() => expect(apple.latestState()).toBeDefined());
-  apple.postMessage.mockClear();
 
-  expect(await pageState({ ...spotifyPageTrack, artwork: "https://untrusted.example/art.jpg" })).toEqual({ accepted: true });
-  expect(spotify.latestState()?.page).toEqual({
+  expect(await spotifyState({ ...spotifyPageTrack, artwork: "https://untrusted.example/art.jpg" })).toEqual({ accepted: true });
+  expect(spotify.latestState()?.page).toMatchObject({
     trackId: `sp:${dummySpotifyTrackId}`, site: "Spotify", title: "Page Track", artist: "Page Artist", playing: true, inLibrary: false, liked: false,
+    pageTarget: expect.any(String),
   });
-  expect(apple.postMessage).not.toHaveBeenCalled();
-  expect(await pageState({ ...spotifyPageTrack, title: "Apple Track", playing: false }, 96, appleUrl)).toEqual({ accepted: true });
+  expect(spotify.latestState()?.page?.artwork).toBeUndefined();
+  expect(apple.latestState()?.page).toMatchObject({ title: "Page Track", remote: true });
+  expect(other.latestState()?.page).toMatchObject({ title: "Page Track", remote: true });
+  expect(await appleState({ ...spotifyPageTrack, title: "Apple Track", playing: false })).toEqual({ accepted: true });
   expect(apple.latestState()?.page).toMatchObject({ site: "Apple Music", title: "Apple Track", playing: false });
+  expect(apple.latestState()?.page?.remote).toBeUndefined();
   expect(spotify.latestState()?.page?.title).toBe("Page Track");
 
   chrome.tabs.onUpdated.emit(95, { url: "https://open.spotify.com/search" });
-  await pageState({ ...spotifyPageTrack, title: "Apple Track", playing: false }, 96, appleUrl);
+  await appleState({ ...spotifyPageTrack, title: "Apple Track", playing: false });
   expect(spotify.latestState()?.page?.title).toBe("Page Track");
 
-  expect(await pageState({ cleared: true })).toEqual({ accepted: true });
+  expect(await spotifyState({ cleared: true })).toEqual({ accepted: true });
   expect(spotify.latestState()?.page).toBeUndefined();
-  await pageState(spotifyPageTrack);
+  expect(other.latestState()?.page).toBeUndefined();
+  await spotifyState(spotifyPageTrack);
   chrome.tabs.onRemoved.emit(95);
   await vi.waitFor(async () => {
     const { pagePlaybackByTab } = await chrome.storage.session.get();
     expect(pagePlaybackByTab).not.toHaveProperty("95");
   });
+  expect(other.latestState()?.page).toBeUndefined();
   chrome.tabs.onUpdated.emit(96, { url: "https://example.invalid/" });
   await vi.waitFor(() => expect(apple.latestState()?.page).toBeUndefined());
   expect(await chrome.storage.session.get()).toMatchObject({ pagePlaybackByTab: {} });
 });
 
-it("restores the page snapshot for the same document after a worker restart", async () => {
+it("restores the page snapshot for the same document after a worker restart and discards it on document replacement", async () => {
   const session = {};
   const first = await startBackground({}, {}, session);
   await first.pageState(spotifyPageTrack, 95, "https://open.spotify.com/", { documentId: "music-document" });
@@ -1791,12 +1800,368 @@ it("restores the page snapshot for the same document after a worker restart", as
   vi.resetModules();
   const restarted = await startBackground(first.data, {}, session);
   const same = restarted.overlayTab(95, "https://open.spotify.com/", "music-document");
+  const remote = restarted.overlayTab(96, "https://example.com/", "remote-document");
+  await vi.waitFor(() => expect(same.latestState()?.page).toMatchObject({ site: "Spotify", title: "Page Track" }));
+  expect(remote.latestState()?.page).toMatchObject({ remote: true, title: "Page Track" });
   const different = restarted.overlayTab(95, "https://open.spotify.com/", "different-document");
   await vi.waitFor(() => expect(different.latestState()).toBeDefined());
-  expect(same.latestState()?.page).toMatchObject({ site: "Spotify", title: "Page Track" });
   expect(different.latestState()?.page).toBeUndefined();
+  expect(remote.latestState()?.page).toBeUndefined();
   expect(await restarted.pageState({ cleared: true }, 95, "https://open.spotify.com/", { documentId: "different-document" })).toEqual({ accepted: true });
-  expect(await restarted.chrome.storage.session.get()).toMatchObject({ pagePlaybackByTab: { 95: { documentId: "music-document" } } });
+  expect(await restarted.chrome.storage.session.get()).toMatchObject({ pagePlaybackByTab: {} });
+  expect(await restarted.pageState(spotifyPageTrack, 95, "https://open.spotify.com/", { documentId: "music-document" })).toEqual({ accepted: false });
+});
+
+const mediaSample = { available: true as const, playing: true, position: 20, duration: 120, seekable: true, rate: 1 };
+const watchUrl = "https://www.youtube.com/watch?v=dummyVid001";
+const nextWatchUrl = "https://www.youtube.com/watch?v=dummyVid002";
+const observedVideo = { title: "Video", artist: "Channel", playing: true };
+
+it("notifies watching popups of page changes and prefers the popup tab without requiring a receiver overlay", async () => {
+  const { chrome, overlayTab, pageState, popup } = await startBackground();
+  const watcher = {
+    name: "popup", sender: { id: "test", url: chrome.runtime.getURL("popup.html") },
+    onMessage: event<[{ type: string; tabId: number }]>(), onDisconnect: event(), postMessage: vi.fn(),
+  };
+  chrome.runtime.onConnect.emit(watcher);
+  watcher.onMessage.emit({ type: "popup-watch", tabId: 97 });
+  const read = (tabId = 97) => popup({ type: "popup-state", tabId });
+  const changed = () => {
+    expect(watcher.postMessage).toHaveBeenCalledWith({ type: "popup-state-changed" });
+    watcher.postMessage.mockClear();
+  };
+  const a = overlayTab(95, watchUrl, "doc-a");
+  const b = overlayTab(96, nextWatchUrl, "doc-b");
+  await read();
+  watcher.postMessage.mockClear();
+  await pageState(observedVideo, 95, watchUrl, { documentId: "doc-a" });
+  changed();
+  const aTarget = a.latestState()!.page!.pageTarget!;
+  expect(await read()).toMatchObject({ ok: true, page: { remote: true, title: "Video", artist: "Channel", pageTarget: aTarget, playing: true } });
+  expect(await read(95)).toMatchObject({ page: { pageTarget: aTarget } });
+  expect(await read(95)).not.toHaveProperty("page.remote");
+  expect(await read(95)).not.toHaveProperty("page.artwork");
+  expect(await read(95)).not.toHaveProperty("page.youtubePageKey");
+  const thumbnail = "data:image/jpeg;base64,AA==";
+  a.onMessage.emit({ type: "page-artwork", pageTarget: aTarget, thumbnail });
+  expect(await read()).toMatchObject({ page: { thumbnail } });
+  changed();
+  expect(await read(95)).toMatchObject({ page: { thumbnail } });
+
+  await pageState({ ...observedVideo, title: "Latest" }, 96, nextWatchUrl, { documentId: "doc-b" });
+  changed();
+  const bTarget = b.latestState()!.page!.pageTarget!;
+  expect(await read()).toMatchObject({ page: { pageTarget: bTarget, title: "Latest", remote: true } });
+  expect(await read(95)).toMatchObject({ page: { pageTarget: aTarget } });
+  b.onMessage.emit({ type: "page-media", pageTarget: bTarget, media: { ...mediaSample, playing: false } });
+  expect(await read()).toMatchObject({ page: { pageTarget: aTarget, playing: true } });
+  changed();
+  expect(await read(96)).toMatchObject({ page: { pageTarget: bTarget, playing: false } });
+  a.onMessage.emit({ type: "page-media", pageTarget: aTarget, media: { ...mediaSample, playing: false } });
+  expect(await read()).toMatchObject({ page: { pageTarget: aTarget, playing: false } });
+  changed();
+  await pageState({ ...observedVideo, title: "New song" }, 95, watchUrl, { documentId: "doc-a" });
+  changed();
+  expect(await read()).toMatchObject({ page: { title: "New song", playing: true } });
+  expect(await read()).not.toMatchObject({ page: { pageTarget: aTarget } });
+  await pageState({ cleared: true }, 95, watchUrl, { documentId: "doc-a" });
+  changed();
+  expect(await read()).toMatchObject({ page: { pageTarget: bTarget, playing: false } });
+  b.onDisconnect.emit();
+  expect(await read()).not.toHaveProperty("page");
+  changed();
+  // A persisted snapshot is eligible again only while its original source document is connected.
+  overlayTab(96, nextWatchUrl, "doc-b");
+  expect(await read()).toMatchObject({ page: { pageTarget: bTarget } });
+  changed();
+  chrome.tabs.onRemoved.emit(96);
+  expect(await read()).not.toHaveProperty("page");
+  changed();
+});
+
+it("relays popup page actions through the shared document validation for both own and other tabs", async () => {
+  const { chrome, data, dashboard, popup, playlistPicker, overlayTab, pageState } = await startBackground();
+  const source = overlayTab(95, watchUrl, "source-document");
+  chrome.tabs.get.mockResolvedValue({ url: watchUrl, windowId: 4 });
+  await pageState(observedVideo, 95, watchUrl, { documentId: "source-document" });
+  const { pageTarget, trackId } = source.latestState()!.page!;
+  const own = { tabId: 95, pageTarget: pageTarget! };
+  const other = { tabId: 97, pageTarget: pageTarget! };
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: { ...mediaSample, playing: false } });
+  expect(await popup({ type: "popup-page-command", ...own, cmd: "pause" })).toEqual({ ok: true });
+  expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(95,
+    { type: "page-media-command", pageTarget, cmd: "pause", value: undefined }, { frameId: 0, documentId: "source-document" });
+  expect(await popup({ type: "popup-state", tabId: 97 })).toMatchObject({ page: { playing: false, remote: true } });
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: mediaSample });
+  expect(await popup({ type: "popup-page-command", ...other, cmd: "play" })).toEqual({ ok: true });
+  expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(95,
+    { type: "page-media-command", pageTarget, cmd: "play", value: undefined }, { frameId: 0, documentId: "source-document" });
+  expect(await popup({ type: "popup-page-command", ...other, cmd: "focus" })).toEqual({ ok: true });
+  expect(chrome.tabs.update).toHaveBeenCalledWith(95, { active: true });
+  expect(chrome.windows.update).toHaveBeenCalledWith(4, { focused: true });
+  expect(await popup({ type: "popup-add-page", ...own })).toEqual({ ok: true });
+  expect(await popup({ type: "popup-add-page", ...other, liked: true })).toEqual({ ok: true });
+  expect(await popup({ type: "popup-state", tabId: 97 })).toMatchObject({ page: { inLibrary: true, liked: true } });
+  expect(data.library).toMatchObject([{ track: { id: trackId, title: "Video" }, liked: true, plays: 0 }]);
+  expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(95,
+    { type: "page-media-command", pageTarget, cmd: "validate", value: undefined }, { frameId: 0, documentId: "source-document" });
+  const sender = { id: "test", url: chrome.runtime.getURL("popup.html") };
+  const target = { ...other, trackId: trackId! };
+  await dashboard({ type: "playlist-create", name: "Songs" });
+  const [id] = Object.keys(data.playlists!.items);
+  expect(await playlistPicker({ type: "playlist-list", page: true, ...target }, sender)).toMatchObject({ ok: true, playlists: [{ id, containsTrack: false }] });
+  expect(await playlistPicker({ type: "playlist-add-page", id, ...target }, sender)).toMatchObject({ ok: true, id });
+  expect(data.playlists!.items[id].tracks).toMatchObject([{ id: trackId }]);
+  expect(await playlistPicker({ type: "playlist-create-page", name: "New", ...target }, sender)).toMatchObject({ ok: true });
+  expect(await playlistPicker({ type: "playlist-create-page", name: "Missing token", trackId: trackId! }, sender)).toMatchObject({ ok: false });
+
+  // A live source must validate the same song even for the popup's own tab.
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: false });
+  expect(await popup({ type: "popup-add-page", ...own, liked: false })).toMatchObject({ ok: false });
+  expect(await popup({ type: "popup-page-command", ...own, cmd: "pause" })).toMatchObject({ ok: false });
+  expect(await playlistPicker({ type: "playlist-create-page", name: "Stale", ...target }, sender)).toMatchObject({ ok: false });
+  expect(data.library?.[0].liked).toBe(true);
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: mediaSample });
+  // The token cannot be reused once another snapshot takes its place.
+  await pageState({ ...observedVideo, title: "New song" }, 95, watchUrl, { documentId: "source-document" });
+  const newTarget = source.latestState()!.page!.pageTarget!;
+  chrome.tabs.sendMessage.mockClear();
+  expect(await popup({ type: "popup-page-command", ...other, cmd: "pause" })).toMatchObject({ ok: false });
+  expect(await popup({ type: "popup-add-page", ...own })).toMatchObject({ ok: false });
+  expect(await playlistPicker({ type: "playlist-add-page", id, ...target }, sender)).toMatchObject({ ok: false });
+  expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+  await dashboard({ type: "consent-update", global: "share", autoImport: false, allSites: false });
+  expect(await popup({ type: "popup-state", tabId: 95 })).not.toHaveProperty("page");
+  expect(await popup({ type: "popup-page-command", tabId: 95, pageTarget: newTarget, cmd: "play" })).toMatchObject({ ok: false });
+});
+
+it("chooses the latest playing page, ignores periodic samples for priority, and retains the most recently paused song", async () => {
+  const { overlayTab, pageState, popup } = await startBackground();
+  const a = overlayTab(95, watchUrl, "doc-a");
+  const b = overlayTab(96, nextWatchUrl, "doc-b");
+  const receiver = overlayTab(97, "https://example.com", "doc-c");
+  await pageState(observedVideo, 95, watchUrl, { documentId: "doc-a" });
+  const aTarget = a.latestState()!.page!.pageTarget!;
+  expect(receiver.latestState()?.page).toMatchObject({ remote: true, title: "Video", pageTarget: aTarget });
+  // Same title and artist, but a different document and actual video.
+  await pageState(observedVideo, 96, nextWatchUrl, { documentId: "doc-b" });
+  const bTarget = b.latestState()!.page!.pageTarget!;
+  expect(bTarget).not.toBe(aTarget);
+  expect(b.latestState()?.page?.artwork).toBe(youtubeThumbnail("dummyVid002"));
+  expect(receiver.latestState()?.page).toMatchObject({ pageTarget: bTarget });
+  expect(receiver.latestState()?.page?.artwork).toBeUndefined();
+  // Provider URLs are not rendered on unrelated websites. Only the source's
+  // bounded local JPEG is delivered to the receiver.
+  const thumbnail = "data:image/jpeg;base64,AA==";
+  b.onMessage.emit({ type: "page-artwork", pageTarget: bTarget, thumbnail: youtubeThumbnail("dummyVid002") });
+  receiver.onMessage.emit({ type: "page-artwork", pageTarget: bTarget, thumbnail });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page?.thumbnail).toBeUndefined();
+  b.onMessage.emit({ type: "page-artwork", pageTarget: bTarget, thumbnail });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page?.thumbnail).toBe(thumbnail);
+  a.onMessage.emit({ type: "page-media", pageTarget: aTarget, media: mediaSample });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page?.pageTarget).toBe(bTarget);
+  expect(a.latestState()?.page).toMatchObject({ pageTarget: aTarget, media: { position: 20 } });
+  b.onMessage.emit({ type: "page-media", pageTarget: bTarget, media: { ...mediaSample, playing: false } });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page).toMatchObject({ pageTarget: aTarget, playing: true });
+  a.onMessage.emit({ type: "page-media", pageTarget: aTarget, media: { ...mediaSample, playing: false, position: 35 } });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page).toMatchObject({ pageTarget: aTarget, playing: false, media: { position: 35, playing: false } });
+  b.onMessage.emit({ type: "page-media", pageTarget: bTarget, media: mediaSample });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page).toMatchObject({ pageTarget: bTarget, playing: true });
+  // A receiver cannot impersonate the source of a progress sample.
+  receiver.onMessage.emit({ type: "page-media", pageTarget: bTarget, media: { ...mediaSample, position: 99 } });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page?.media).toMatchObject({ position: 20 });
+});
+
+it("invalidates remote YouTube Music playback on a video URL change and stops page handling when consent is revoked", async () => {
+  const { chrome, data, overlayTab, pageState, popup, dashboard } = await startBackground();
+  const musicUrl = "https://music.youtube.com/watch?v=dummyVid001";
+  const nextUrl = "https://music.youtube.com/watch?v=dummyVid002";
+  const source = overlayTab(95, musicUrl, "source-document");
+  const receiver = overlayTab(97, "https://example.com/", "receiver-document");
+  await vi.advanceTimersByTimeAsync(1000);
+  await popup({ type: "popup-state" });
+  const before = structuredClone(data);
+  chrome.runtime.sendMessage.mockClear();
+  chrome.storage.local.set.mockClear();
+  await pageState(observedVideo, 95, musicUrl, { documentId: "source-document" });
+  const oldTarget = source.latestState()!.page!.pageTarget!;
+  source.onMessage.emit({ type: "page-media", pageTarget: oldTarget, media: mediaSample });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page).toMatchObject({ remote: true, site: "YouTube Music", pageTarget: oldTarget, media: { position: 20 } });
+  expect(data).toEqual(before);
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "publish" }));
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "friend-publish" }));
+  chrome.tabs.onUpdated.emit(95, { url: nextUrl });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page).toBeUndefined();
+  await pageState(observedVideo, 95, nextUrl, { documentId: "source-document" });
+  expect(receiver.latestState()?.page?.pageTarget).not.toBe(oldTarget);
+  const currentTarget = source.latestState()!.page!.pageTarget!;
+  expect(await dashboard({ type: "consent-update", global: "share", autoImport: false, allSites: false })).toEqual({ ok: true });
+  await vi.waitFor(() => expect(receiver.latestState()?.page).toBeUndefined());
+  source.onMessage.emit({ type: "page-media", pageTarget: currentTarget, media: mediaSample });
+  await popup({ type: "popup-state" });
+  expect(await chrome.storage.session.get()).not.toHaveProperty("pagePlaybackByTab");
+  expect(await receiver.add({ type: "add-page", pageTarget: currentTarget })).toMatchObject({ ok: false });
+});
+
+it("relays explicit play, pause, seek and focus to the source document and validates remote manual additions", async () => {
+  const { chrome, data, overlayTab, pageState, popup, playlistPicker, dashboard } = await startBackground();
+  const source = overlayTab(95, watchUrl, "source-document");
+  const receiver = overlayTab(97, "https://example.com/", "receiver-document");
+  const sender = { id: chrome.runtime.id, frameId: 0, documentId: "receiver-document", tab: { id: 97, url: "https://example.com/" } as chrome.tabs.Tab };
+  chrome.tabs.get.mockResolvedValue({ url: watchUrl, windowId: 4 });
+  await pageState(observedVideo, 95, watchUrl, { documentId: "source-document" });
+  const { pageTarget, trackId } = receiver.latestState()!.page!;
+  expect(pageTarget).toBeTruthy();
+  source.onMessage.emit({ type: "page-media", pageTarget: pageTarget!, media: mediaSample });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page?.media).toMatchObject({ ...mediaSample, sampledAt: expect.any(Number) });
+  const command = async (cmd: "pause" | "play" | "seek" | "focus", value?: number) => {
+    receiver.postMessage.mockClear();
+    receiver.onMessage.emit({ type: "page-command", pageTarget: pageTarget!, cmd, value });
+    await vi.waitFor(() => expect(receiver.postMessage).toHaveBeenCalledWith({ type: "page-command-result", ok: true }));
+    expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(95,
+      { type: "page-media-command", pageTarget, cmd: cmd === "focus" ? "validate" : cmd, value },
+      { frameId: 0, documentId: "source-document" });
+  };
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: { ...mediaSample, playing: false } });
+  await command("pause");
+  expect(receiver.latestState()?.page?.playing).toBe(false);
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: mediaSample });
+  await command("play");
+  expect(receiver.latestState()?.page?.playing).toBe(true);
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: { ...mediaSample, position: 58 } });
+  await command("seek", 58);
+  expect(source.latestState()?.page?.media).toMatchObject({ position: 58 });
+  await command("focus");
+  expect(chrome.tabs.update).toHaveBeenCalledWith(95, { active: true });
+  expect(chrome.windows.update).toHaveBeenCalledWith(4, { focused: true });
+
+  expect(data.library ?? []).toEqual([]);
+  expect(await receiver.add({ type: "add-page", pageTarget })).toMatchObject({ ok: true });
+  expect(await receiver.add({ type: "add-page", pageTarget, liked: true })).toMatchObject({ ok: true });
+  expect(data.library).toMatchObject([{ track: { id: trackId, title: "Video", artist: "Channel" }, liked: true, plays: 0 }]);
+  expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(95,
+    { type: "page-media-command", pageTarget, cmd: "validate", value: undefined }, { frameId: 0, documentId: "source-document" });
+  await dashboard({ type: "playlist-create", name: "Remote" });
+  const [id] = Object.keys(data.playlists!.items);
+  expect(await playlistPicker({ type: "playlist-list", page: true, trackId: trackId!, pageTarget }, sender)).toMatchObject({ ok: true, playlists: [{ id, containsTrack: false }] });
+  expect(await playlistPicker({ type: "playlist-add-page", id, trackId: trackId!, pageTarget }, sender)).toMatchObject({ ok: true, id });
+  expect(data.playlists!.items[id].tracks).toMatchObject([{ id: trackId, title: "Video" }]);
+  expect(await playlistPicker({ type: "playlist-create-page", name: "New remote", trackId: trackId!, pageTarget }, sender)).toMatchObject({ ok: true });
+
+  // Same-URL reload or changed Media Session before a new snapshot is accepted.
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: false });
+  expect(await receiver.add({ type: "add-page", pageTarget, liked: false })).toMatchObject({ ok: false });
+  expect(await playlistPicker({ type: "playlist-add-page", id, trackId: trackId!, pageTarget }, sender)).toMatchObject({ ok: false });
+  expect(data.library?.[0].liked).toBe(true);
+  chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: mediaSample });
+  chrome.tabs.get.mockResolvedValue({ url: nextWatchUrl });
+  chrome.tabs.sendMessage.mockClear();
+  expect(await receiver.add({ type: "add-page", pageTarget })).toMatchObject({ ok: false });
+  expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+  chrome.tabs.onUpdated.emit(95, { url: nextWatchUrl, status: "loading" });
+  await popup({ type: "popup-state" });
+  expect(receiver.latestState()?.page).toBeUndefined();
+  // Even identical text on a different video invalidates the old token.
+  await pageState(observedVideo, 95, nextWatchUrl, { documentId: "source-document" });
+  expect(receiver.latestState()?.page?.pageTarget).not.toBe(pageTarget);
+  expect(await receiver.add({ type: "add-page", pageTarget })).toMatchObject({ ok: false });
+  expect(await playlistPicker({ type: "playlist-create-page", name: "Stale", trackId: trackId!, pageTarget }, sender)).toMatchObject({ ok: false });
+  receiver.onMessage.emit({ type: "page-command", pageTarget: pageTarget!, cmd: "pause" });
+  await vi.waitFor(() => expect(receiver.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "page-command-result", ok: false })));
+});
+
+it("removes remote previews when extension playback prepares or starts, and never represents its owned tab", async () => {
+  const { chrome, overlayTab, pageState, youtubeTab, popup } = await startBackground({
+    library: [libraryEntry], player: { queue: [youtubeTrack], queueIndex: 0, source: "library" },
+  });
+  const watcher = {
+    name: "popup", sender: { id: "test", url: chrome.runtime.getURL("popup.html") },
+    onMessage: event<[{ type: string; tabId: number }]>(), onDisconnect: event(), postMessage: vi.fn(),
+  };
+  chrome.runtime.onConnect.emit(watcher);
+  watcher.onMessage.emit({ type: "popup-watch", tabId: 95 });
+  overlayTab(95, watchUrl, "source-document");
+  const otherSource = overlayTab(96, nextWatchUrl, "other-document");
+  const receiver = overlayTab(97, "https://example.com/", "receiver-document");
+  await pageState({ ...observedVideo, title: "Other video" }, 96, nextWatchUrl, { documentId: "other-document" });
+  await pageState(observedVideo, 95, watchUrl, { documentId: "source-document" });
+  expect(receiver.latestState()?.page?.remote).toBe(true);
+  const target = receiver.latestState()!.page!.pageTarget!;
+  const read = () => popup({ type: "popup-state", tabId: 95 });
+  expect(await read()).toMatchObject({ page: { pageTarget: target }, state: { current: { track: { id: youtubeTrack.id } }, playing: false } });
+  watcher.postMessage.mockClear();
+  expect(await popup({ type: "start-playback", playbackTarget: "tab" })).toEqual({ ok: true });
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+  expect(chrome.tabs.update).toHaveBeenCalledExactlyOnceWith(95, { url: "https://www.youtube.com/watch?v=dummyVid001" });
+  await vi.waitFor(() => expect(receiver.latestState()?.page).toBeUndefined());
+  expect(await read()).not.toHaveProperty("page");
+  expect(await read()).toMatchObject({ state: { preparing: true } });
+  expect(watcher.postMessage).toHaveBeenCalledWith({ type: "popup-state-changed" });
+  watcher.postMessage.mockClear();
+  const player = overlayTab(95, "https://www.youtube.com/watch?v=dummyVid001", "player-document");
+  const report = youtubeTab(95);
+  report({ type: "yt-state", videoId: "dummyVid001", playing: true, paused: false, ended: false, currentTime: 20, duration: 120 });
+  await vi.waitFor(() => expect(receiver.latestState()?.state.playing).toBe(true));
+  expect(await read()).not.toHaveProperty("page");
+  expect(await read()).toMatchObject({ state: { playing: true } });
+  expect(watcher.postMessage).toHaveBeenCalledWith({ type: "popup-state-changed" });
+  expect(receiver.latestState()?.page).toBeUndefined();
+  expect(otherSource.latestState()?.page?.title).toBe("Other video"); // Other tabs' own row remains available.
+  expect(await pageState(observedVideo, 95, "https://www.youtube.com/watch?v=dummyVid001", { documentId: "player-document" })).toEqual({ accepted: false });
+  expect(player.latestState()).toMatchObject({ isPlayerTab: true, state: { current: { track: youtubeTrack } } });
+  expect(player.latestState()?.page).toBeUndefined();
+  expect((await chrome.storage.session.get()).pagePlaybackByTab).not.toHaveProperty("95");
+  expect(await receiver.add({ type: "add-page", pageTarget: target })).toMatchObject({ ok: false });
+  chrome.tabs.sendMessage.mockClear();
+  receiver.onMessage.emit({ type: "page-command", pageTarget: target, cmd: "pause" });
+  await popup({ type: "popup-state" });
+  expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
+  report({ type: "yt-state", videoId: "dummyVid001", playing: false, paused: true, ended: false, currentTime: 20, duration: 120 });
+  await vi.waitFor(() => expect(receiver.latestState()?.page).toMatchObject({ title: "Other video", remote: true }));
+  expect(await popup({ type: "popup-state", tabId: 97 })).toMatchObject({ page: { title: "Other video", remote: true } });
+});
+
+it.each([
+  { url: "https://music.youtube.com/watch?v=okjnCrkO05A", site: "YouTube Music" },
+  { url: "https://open.spotify.com/", site: "Spotify" },
+])("does not adopt a non-YouTube representative ($site), even with another YouTube preview", async ({ url, site }) => {
+  const session: Record<string, unknown> = {};
+  const { chrome, dashboard, popup, overlayTab, pageState } = await startBackground({ library: [libraryEntry] }, {}, session);
+  overlayTab(95, watchUrl, "youtube-document");
+  overlayTab(96, url, "other-document");
+  await pageState(observedVideo, 95, watchUrl, { documentId: "youtube-document" });
+  await pageState(observedVideo, 96, url, { documentId: "other-document" });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ page: { site, remote: true } });
+  expect(await dashboard({ type: "play", source: "library" })).toMatchObject({ ok: true });
+  expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pinned: true, active: false }));
+  expect(chrome.tabs.update).not.toHaveBeenCalled();
+  expect(session).toMatchObject({ playerTabId: 101, playerTabAdopted: false });
+});
+
+it("adopts the requesting YouTube tab ahead of a more recent remote source", async () => {
+  const { chrome, popup, overlayTab, pageState } = await startBackground({ library: [libraryEntry],
+    player: { queue: [youtubeTrack], queueIndex: 0, source: "library" } });
+  const own = overlayTab(95, watchUrl, "own-document");
+  overlayTab(96, nextWatchUrl, "remote-document");
+  await pageState({ ...observedVideo, playing: false }, 95, watchUrl, { documentId: "own-document" });
+  await pageState(observedVideo, 96, nextWatchUrl, { documentId: "remote-document" });
+  expect(await popup({ type: "popup-state", tabId: 95 })).toMatchObject({ page: { site: "YouTube", playing: false } });
+  chrome.tabs.query.mockResolvedValueOnce([{ id: 95, windowId: 2 }]);
+  expect(await popup({ type: "start-playback", playbackTarget: "tab" })).toMatchObject({ ok: true });
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+  expect(chrome.tabs.update).toHaveBeenCalledExactlyOnceWith(95, { url: "https://www.youtube.com/watch?v=dummyVid001" });
+  expect(own.latestState()).toMatchObject({ isPlayerTab: true, state: { preparing: true } });
 });
 
 it.each([
@@ -1901,6 +2266,7 @@ it("releases the extension's player after a related-video SPA navigation and acc
   const nextUrl = "https://www.youtube.com/watch?v=okjnCrkO05A&list=RDokjnCrkO05A&start_radio=1";
   const sender = { documentId: "same-youtube-document", url: firstUrl, origin: "https://www.youtube.com" };
   const overlay = overlayTab(101, firstUrl, sender.documentId);
+  const receiver = overlayTab(102, "https://example.com/", "receiver-document");
   youtubeTab(101)({ type: "yt-state", videoId: "dummyVid001", playing: true, paused: false, ended: false, currentTime: 20, duration: 200 });
   await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ isPlayerTab: true, state: { playing: true } }));
   expect(await pageState({ title: "Track", artist: "Artist", playing: true }, 101, firstUrl, sender)).toEqual({ accepted: false });
@@ -1913,17 +2279,28 @@ it("releases the extension's player after a related-video SPA navigation and acc
   await vi.waitFor(() => expect(session.playerTabId).toBeNull());
   expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(101, { type: "np-refresh" }, { frameId: 0 });
   expect(await pageState(video, 101, nextUrl, sender)).toEqual({ accepted: true });
+  expect(receiver.latestState()?.page).toMatchObject({ remote: true, title: video.title });
+  expect(receiver.latestState()?.page?.youtubePageKey).toBeUndefined();
   expect(overlay.latestState()).toMatchObject({ isPlayerTab: false, state: { playing: false, preparing: false, needsGesture: false,
     playerTabOpen: false, current: { track: youtubeTrack } }, page: { ...video, youtubePageKey: "yt:okjnCrkO05A" } });
   expect(await overlay.add({ type: "add-page" })).toMatchObject({ ok: true });
   expect(data.library).toContainEqual(expect.objectContaining({ track: expect.objectContaining({ title: video.title, artist: video.artist }), plays: 0 }));
   expect(data.player).toMatchObject({ queue: [youtubeTrack], queueIndex: 0 });
   expect(chrome.tabs.remove).not.toHaveBeenCalled();
-  chrome.tabs.create.mockResolvedValueOnce({ id: 102 });
-  await popup({ type: "start-playback" });
-  expect(chrome.tabs.create).toHaveBeenCalledTimes(2);
-  expect(session.playerTabId).toBe(102);
-  expect(chrome.tabs.update).not.toHaveBeenCalledWith(101, expect.objectContaining({ url: firstUrl }));
+  expect(await popup({ type: "start-playback" })).toEqual({ ok: true });
+  expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
+  expect(session).toMatchObject({ playerTabId: 101, playerTabAdopted: true });
+  expect(chrome.tabs.update).toHaveBeenCalledExactlyOnceWith(101, { url: firstUrl });
+  expect(overlay.latestState()).toMatchObject({ isPlayerTab: true, state: { preparing: true } });
+  expect(overlay.latestState()?.page).toBeUndefined();
+  expect(receiver.latestState()?.page).toBeUndefined();
+  expect(session.pagePlaybackByTab).toEqual({});
+  // tabs.onUpdated may deliver the old SPA URL after adoption.
+  chrome.tabs.get.mockResolvedValue({ url: firstUrl });
+  chrome.tabs.onUpdated.emit(101, { url: nextUrl });
+  await popup({ type: "popup-state" });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(session.playerTabId).toBe(101);
 });
 
 it("does not store an ordinary YouTube video snapshot without auto-import consent", async () => {
@@ -1932,9 +2309,11 @@ it("does not store an ordinary YouTube video snapshot without auto-import consen
   });
   const url = "https://www.youtube.com/watch?v=dummyVid001";
   const overlay = overlayTab(95, url, "youtube-document");
+  const receiver = overlayTab(96, "https://example.com/", "receiver-document");
   await vi.waitFor(() => expect(overlay.latestState()).toBeDefined());
   expect(await pageState({ title: "Video", artist: "Channel", playing: true }, 95, url, { documentId: "youtube-document" })).toEqual({ accepted: false });
   expect(overlay.latestState()?.page).toBeUndefined();
+  expect(receiver.latestState()?.page).toBeUndefined();
   expect(await chrome.storage.session.get()).not.toHaveProperty("pagePlaybackByTab");
 });
 
@@ -2214,14 +2593,33 @@ it("opens a new dashboard tab when none is open (other extension pages do not co
   expect(tabs.update).not.toHaveBeenCalled();
 });
 
-it("persists site hiding by hostname, broadcasts it only to matching tabs, and can undo it", async () => {
-  const { data, overlayTab, chrome } = await startBackground();
+it("hides only the source tab and supports undo and popup re-show", async () => {
+  const { data, overlayTab, chrome, popup } = await startBackground();
+  const source = overlayTab(1, "https://music.example.test/listen");
+  const other = overlayTab(2, "https://music.example.test/other");
+  chrome.tabs.get.mockResolvedValue({ url: "https://music.example.test/listen" });
+  expect(await source.visibility({ type: "overlay-hide", scope: "tab" })).toMatchObject({
+    type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true,
+  });
+  await vi.waitFor(() => {
+    expect(source.latestState()).toMatchObject({ tabHidden: true, siteHidden: false, state: { overlayEnabled: true } });
+    expect(other.latestState()).toMatchObject({ tabHidden: false, siteHidden: false });
+  });
+  expect(data.settings).toMatchObject({ overlayEnabled: true, overlayHiddenSites: [] });
+  expect(await popup({ type: "popup-state", tabId: 1 })).toMatchObject({ tabHidden: true });
+  expect(await source.visibility({ type: "overlay-unhide", scope: "tab" })).toMatchObject({ ok: true, changed: true });
+  expect(source.latestState()).toMatchObject({ tabHidden: false });
+  expect(await source.visibility({ type: "overlay-hide", scope: "tab" })).toMatchObject({ ok: true, changed: true });
+  expect(await popup({ type: "popup-overlay", scope: "tab", tabId: 1, visible: true })).toEqual({ ok: true });
+  expect(source.latestState()).toMatchObject({ tabHidden: false });
+});
+
+it("persists dashboard site hiding by hostname and broadcasts it only to matching tabs", async () => {
+  const { data, overlayTab, chrome, dashboard } = await startBackground();
   const source = overlayTab(1, "https://MUSIC.example.test:8443/listen");
   const sameSite = overlayTab(2, "", "second-document", "http://music.example.test/other");
   const otherSite = overlayTab(3, "https://other.music.example.test/");
-  expect(await source.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({
-    type: "overlay-visibility-result", request: "overlay-hide", scope: "site", ok: true, host: "music.example.test", changed: true,
-  });
+  expect(await dashboard({ type: "overlay-hide", scope: "site", host: "music.example.test" })).toEqual({ ok: true });
   expect(data.settings?.overlayHiddenSites).toEqual(["music.example.test"]);
   await vi.waitFor(() => {
     expect(source.latestState()).toMatchObject({ siteHidden: true, state: { overlayEnabled: true } });
@@ -2229,11 +2627,9 @@ it("persists site hiding by hostname, broadcasts it only to matching tabs, and c
     expect(otherSite.latestState()).toMatchObject({ siteHidden: false });
   });
   chrome.storage.local.set.mockClear();
-  expect(await sameSite.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: true, changed: false });
+  expect(await dashboard({ type: "overlay-hide", scope: "site", host: "music.example.test" })).toEqual({ ok: true });
   expect(chrome.storage.local.set).not.toHaveBeenCalled();
-  expect(await source.visibility({ type: "overlay-unhide", scope: "site", host: "music.example.test" })).toMatchObject({
-    request: "overlay-unhide", ok: true, changed: true,
-  });
+  expect(await dashboard({ type: "overlay-unhide", scope: "site", host: "music.example.test" })).toEqual({ ok: true });
   expect(data.settings?.overlayHiddenSites).toEqual([]);
   await vi.waitFor(() => expect(sameSite.latestState()).toMatchObject({ siteHidden: false }));
 });
@@ -2249,8 +2645,8 @@ it("restores a saved hidden site from the dashboard while leaving other sites hi
   await vi.waitFor(() => expect(hidden.latestState()).toMatchObject({ siteHidden: false }));
 });
 
-it("broadcasts hiding everywhere and undo while playback keeps running", async () => {
-  const { data, overlayTab, youtubeTab } = await startBackground({
+it("broadcasts popup global visibility changes while playback keeps running", async () => {
+  const { data, overlayTab, youtubeTab, popup } = await startBackground({
     settings: { ...defaultSettings, overlayHiddenSites: ["hidden.example.test"] },
     player: { queue: [youtubeTrack], queueIndex: 0, source: "library" },
   }, {}, { playerTabId: 7 });
@@ -2262,66 +2658,15 @@ it("broadcasts hiding everywhere and undo while playback keeps running", async (
     paused: false, ended: false, meta: { title: "Track", channel: "Artist", keywords: [] },
   });
   await vi.waitFor(() => expect(source.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: true } }));
-  expect(await source.visibility({ type: "overlay-hide", scope: "all" })).toMatchObject({ ok: true, changed: true });
+  expect(await popup({ type: "settings-update", settings: { overlayEnabled: false } })).toEqual({ ok: true });
   expect(data.settings).toMatchObject({ overlayEnabled: false, overlayHiddenSites: ["hidden.example.test"] });
   await vi.waitFor(() => {
     expect(source.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: false } });
     expect(other.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: false } });
   });
-  expect(await source.visibility({ type: "overlay-unhide", scope: "all" })).toMatchObject({ ok: true, changed: true });
+  expect(await popup({ type: "settings-update", settings: { overlayEnabled: true } })).toEqual({ ok: true });
   expect(data.settings).toMatchObject({ overlayEnabled: true, overlayHiddenSites: ["hidden.example.test"] });
   await vi.waitFor(() => expect(other.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: true } }));
-});
-
-it.each([
-  ["", undefined],
-  ["bad-url", undefined],
-  ["file:///C:/example.html", undefined],
-  ["https://invalid..example.test/", undefined],
-  ["https://example.test@wrong.example.test/", undefined],
-  ["https://source.example.test/", "https://wrong.example.test/"],
-])("rejects hiding requested by an invalid sender (%s, %s)", async (url, senderUrl) => {
-  const { data, overlayTab } = await startBackground({ settings: defaultSettings });
-  const port = overlayTab(1, url, undefined, senderUrl);
-  for (const scope of ["site", "all"] as const) {
-    expect(await port.visibility({ type: "overlay-hide", scope })).toMatchObject({ ok: false });
-  }
-  expect(data.settings).toMatchObject({ overlayEnabled: true, overlayHiddenSites: [] });
-});
-
-it("rejects a valid port attempting to unhide another hostname", async () => {
-  const { data, overlayTab } = await startBackground({
-    settings: { ...defaultSettings, overlayHiddenSites: ["hidden.example.test"] },
-  });
-  const port = overlayTab(1, "https://other.example.test/");
-  expect(await port.visibility({ type: "overlay-unhide", scope: "site", host: "hidden.example.test" })).toMatchObject({ ok: false });
-  expect(data.settings?.overlayHiddenSites).toEqual(["hidden.example.test"]);
-});
-
-it.each(["site", "all"] as const)("a stale %s undo cannot reverse a newer hide operation", async (scope) => {
-  const { data, dashboard, overlayTab } = await startBackground();
-  const firstTab = overlayTab(1, "https://music.example.test/");
-  const secondTab = overlayTab(2, "https://music.example.test/");
-  const firstHide = await firstTab.visibility({ type: "overlay-hide", scope });
-  if (!firstHide || !firstHide.ok || !("undoToken" in firstHide) || !firstHide.undoToken) throw new Error("expected undo token");
-  const firstToken = firstHide.undoToken;
-
-  if (scope === "site") await dashboard({ type: "overlay-unhide", scope: "site", host: "music.example.test" });
-  else await dashboard({ type: "settings-update", settings: { overlayEnabled: true } });
-  const secondHide = await secondTab.visibility({ type: "overlay-hide", scope });
-  if (!secondHide || !secondHide.ok || !("undoToken" in secondHide) || !secondHide.undoToken) throw new Error("expected replacement undo token");
-  const secondToken = secondHide.undoToken;
-  expect(secondToken).not.toBe(firstToken);
-
-  const staleUndo = await firstTab.visibility({
-    type: "overlay-unhide", scope, ...(scope === "site" ? { host: "music.example.test" } : {}), undoToken: firstToken,
-  });
-  expect(staleUndo).toMatchObject({ ok: true, changed: false });
-  if (scope === "site") expect(data.settings?.overlayHiddenSites).toContain("music.example.test");
-  else expect(data.settings?.overlayEnabled).toBe(false);
-  expect(await secondTab.visibility({
-    type: "overlay-unhide", scope, ...(scope === "site" ? { host: "music.example.test" } : {}), undoToken: secondToken,
-  })).toMatchObject({ ok: true, changed: true });
 });
 
 it("acknowledges an overlay UI save only to its sender and keeps other tabs' positions", async () => {
@@ -2346,7 +2691,7 @@ it("acknowledges an overlay UI save only to its sender and keeps other tabs' pos
 it("rejects iframe overlay ports even when their URL matches the tab", async () => {
   const { data, overlayTab } = await startBackground({ settings: defaultSettings });
   const iframe = overlayTab(1, "https://music.example.test/", undefined, "https://music.example.test/frame", 4);
-  iframe.onMessage.emit({ type: "overlay-hide", scope: "site" });
+  iframe.onMessage.emit({ type: "overlay-hide", scope: "tab" });
   await Promise.resolve();
   expect(data.settings?.overlayHiddenSites).toEqual([]);
   expect(data.settings?.overlayEnabled).toBe(true);
@@ -2355,17 +2700,17 @@ it("rejects iframe overlay ports even when their URL matches the tab", async () 
 
 it("caps hidden hostnames at 200 and allows another one after restoring a saved site", async () => {
   const sites = Array.from({ length: 200 }, (_, index) => `site-${index}.example.test`);
-  const { data, dashboard, overlayTab } = await startBackground({
+  const { data, dashboard } = await startBackground({
     settings: { ...defaultSettings, overlayHiddenSites: sites.slice(0, -1) },
   });
-  const last = overlayTab(1, `https://${sites[199]}/`);
-  const extra = overlayTab(2, "https://extra.example.test/");
-  expect(await last.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: true, changed: true });
-  expect(await extra.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: false, error: expect.stringContaining("200") });
-  expect(await last.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: true, changed: false });
+  const last = { type: "overlay-hide", scope: "site", host: sites[199] } as const;
+  const extra = { type: "overlay-hide", scope: "site", host: "extra.example.test" } as const;
+  expect(await dashboard(last)).toEqual({ ok: true });
+  expect(await dashboard(extra)).toMatchObject({ ok: false, error: expect.stringContaining("200") });
+  expect(await dashboard(last)).toEqual({ ok: true });
   expect(data.settings?.overlayHiddenSites).toEqual(sites);
   expect(await dashboard({ type: "overlay-unhide", scope: "site", host: sites[0] })).toEqual({ ok: true });
-  expect(await extra.visibility({ type: "overlay-hide", scope: "site" })).toMatchObject({ ok: true, changed: true });
+  expect(await dashboard(extra)).toEqual({ ok: true });
   expect(data.settings?.overlayHiddenSites).toEqual([...sites.slice(1), "extra.example.test"]);
 });
 

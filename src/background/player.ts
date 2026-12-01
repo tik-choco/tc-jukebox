@@ -113,6 +113,8 @@ export interface PlayerDependencies {
   ensureOffscreen?(): Promise<void>;
   resolveVideo?(track: Track): Promise<string | undefined>;
   onEnded?(): Promise<boolean>;
+  findReusableTab?(origin: PlaybackOrigin | undefined, allowRemote: boolean): number | undefined;
+  onTabAdopted?(id: number): Promise<void>;
 }
 
 export function createPlayerController(initialDependencies: PlayerDependencies) {
@@ -137,6 +139,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     },
   };
   let tabId: number | undefined;
+  let adoptedTab = false;
   let playback: PlaybackStatus = { playing: false, position: 0, duration: 0, needsGesture: false };
   let resolvingTrackId: string | undefined;
   let playbackVideoId: string | undefined;
@@ -186,7 +189,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   }
 
   async function persistSession() {
-    await chrome.storage.session.set({ playerOutput: output, playerTabId: tabId ?? null, playerTabOrigin: tabOrigin ?? null, playerFirstTabPlay: firstTabPlay, playerTabStart: tabStart.saved, playback, playbackVideoId: playbackVideoId ?? null, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
+    await chrome.storage.session.set({ playerOutput: output, playerTabId: tabId ?? null, playerTabAdopted: adoptedTab, playerTabOrigin: tabOrigin ?? null, playerFirstTabPlay: firstTabPlay, playerTabStart: tabStart.saved, playback, playbackVideoId: playbackVideoId ?? null, resolvingTrackId: resolvingTrackId ?? null, playerResolveDeadline: resolveDeadline, playerWantsPlay: wantsPlay, playerGeneration: generation, playerCompletedGeneration: completedGeneration });
     dependencies.changed();
   }
   // A watch URL identifies the actual output, even if library enrichment has
@@ -201,6 +204,15 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       return hostname === "youtube.com" || hostname.endsWith(".youtube.com");
     } catch { return false; }
   }
+  function isReusableYoutubeUrl(url: string | undefined): boolean {
+    return url !== undefined && URL.canParse(url) && new URL(url).origin === "https://www.youtube.com";
+  }
+  function disconnectTabPort(id: number) {
+    const port = ports.get(id);
+    ports.delete(id);
+    metadata.delete(id);
+    try { port?.disconnect?.(); } catch { /* Port already gone. */ }
+  }
   function clearDeparture() {
     clearTimeout(departureTimer);
     departureTimer = undefined;
@@ -214,6 +226,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     ports.delete(id);
     metadata.delete(id);
     tabId = undefined;
+    adoptedTab = false;
     if (!removed) {
       try { port?.postMessage({ type: "yt-observe", active: false }); } catch { /* Port already gone. */ }
       try { port?.disconnect?.(); } catch { /* Port already gone. */ }
@@ -303,6 +316,29 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     clearDeparture();
     await tabStart.finish();
     const previousId = tabId;
+    if (adoptedTab) {
+      // Adoption grants playback control, not permission to close the user's tab.
+      const tab = await chrome.tabs.get(previousId).catch(() => undefined);
+      if (tab && isReusableYoutubeUrl(tab.pendingUrl ?? tab.url)) {
+        postTab({ type: "yt-cmd", cmd: "pause" });
+        const result = await chrome.scripting?.executeScript({ target: { tabId: previousId }, func: () => {
+          if (location.origin !== "https://www.youtube.com") return true;
+          const media = [...document.querySelectorAll<HTMLMediaElement>("video, audio")];
+          media.forEach(element => element.pause());
+          return media.every(element => element.paused);
+        } }).catch(() => undefined);
+        if (!result?.some(frame => frame.result === true) && await chrome.tabs.get(previousId).catch(() => undefined)) {
+          throw new Error("YouTube タブの停止を確認できませんでした。");
+        }
+      }
+      postTab({ type: "yt-observe", active: false });
+      disconnectTabPort(previousId);
+      tabId = undefined;
+      adoptedTab = false;
+      firstTabPlay = false;
+      void chrome.tabs.sendMessage?.(previousId, { type: "np-refresh" }, { frameId: 0 }).catch(() => {});
+      return;
+    }
     // Closing the owned tab unloads its media even if its content port is gone.
     try { await chrome.tabs.remove(previousId); }
     catch {
@@ -316,6 +352,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     metadata.delete(previousId);
     port?.disconnect?.();
     tabId = undefined;
+    adoptedTab = false;
   }
   async function stopQueuePlayback() {
     await settleDeparture();
@@ -358,10 +395,13 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     return resolved(track);
   }
   async function navigate(options: { position?: number; playing?: boolean; forceTab?: boolean; origin?: PlaybackOrigin; afterEnd?: boolean } = {}) {
-    // Explicit playback requests during a departure must not reuse the user's
-    // tab. A genuine ended event, however, owns the queue's next navigation.
+    // Settle user departures before selecting a represented page to adopt.
+    // A genuine ended event, however, owns the queue's next navigation.
     if (!options.afterEnd) await settleDeparture();
     clearDeparture();
+    // Capture whether a remote page was represented before the new request
+    // changes playback/preparing state (e.g. during a resolve search).
+    let allowRemotePage = !playback.playing && !preparingTab() && !preview.current;
     await preview.stop();
     const requestedAt = Date.now();
     await tabStart.finish();
@@ -373,12 +413,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     const token = ++generation;
     if (keepCompletion) completedGeneration = token;
     pendingSeek = undefined;
-    if (tabId !== undefined) {
-      const previousPort = ports.get(tabId);
-      ports.delete(tabId);
-      metadata.delete(tabId);
-      previousPort?.disconnect?.();
-    }
+    if (tabId !== undefined) disconnectTabPort(tabId);
     clearTimeout(resolveTimer);
     resolvingTrackId = undefined;
     resolveDeadline = 0;
@@ -426,27 +461,53 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         ? `https://www.youtube.com/watch?v=${encodeURIComponent(track.youtubeId)}`
         : `https://www.youtube.com/results?search_query=${encodeURIComponent(`${track.artist} ${track.title}`)}&tcjb=resolve`;
       if (!track.youtubeId) { resolvingTrackId = track.id; resolveDeadline = Date.now() + 10_000; }
+      const updateProperties = { url, ...(!adoptedTab ? { pinned: true } : {}) };
       if (tabId !== undefined) {
-        try { await chrome.tabs.update(tabId, { url, pinned: true }); }
+        try { await chrome.tabs.update(tabId, updateProperties); }
         catch (error) {
           const replacedId = currentTabId(tabId);
           if (replacedId !== tabId) {
             tabId = replacedId;
-            await chrome.tabs.update(tabId, { url, pinned: true });
+            await chrome.tabs.update(tabId, updateProperties);
           } else {
             const existing = await chrome.tabs.get(tabId).catch(() => undefined);
             if (existing) throw error;
             tabId = undefined;
+            adoptedTab = false;
+            allowRemotePage = true;
           }
         }
       }
+      let adoptedId: number | undefined;
       if (tabId === undefined) {
         if (!tabOrigin && chrome.tabs.query) {
           const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
           if (active?.id !== undefined) tabOrigin = { id: active.id, windowId: active.windowId };
         }
+        // The background supplies exactly the page currently represented in
+        // the UI, not an arbitrary YouTube tab. Recheck its current/pending URL.
+        const candidate = dependencies.findReusableTab?.(tabOrigin, allowRemotePage);
+        if (candidate !== undefined) {
+          const tab = await chrome.tabs.get(candidate).catch(() => undefined);
+          if (tab && isReusableYoutubeUrl(tab.pendingUrl ?? tab.url)) {
+            try {
+              await chrome.tabs.update(candidate, { url });
+              // Do not consume telemetry from the previous video/document.
+              disconnectTabPort(candidate);
+              tabId = adoptedId = candidate;
+              adoptedTab = true;
+              firstTabPlay = false;
+            } catch (error) {
+              if (await chrome.tabs.get(candidate).catch(() => undefined)) throw error;
+              // The source closed between validation and navigation.
+            }
+          }
+        }
+      }
+      if (tabId === undefined) {
         const windowId = tabOrigin?.windowId;
         tabId = (await chrome.tabs.create({ url, active: false, pinned: true, ...(windowId === undefined ? {} : { windowId }) })).id;
+        adoptedTab = false;
         firstTabPlay = true;
       }
       if (tabId === undefined) throw new Error("YouTube タブを開けませんでした。");
@@ -457,6 +518,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       }
       if (token !== generation) return;
       await persistSession();
+      if (adoptedId !== undefined) await dependencies.onTabAdopted?.(adoptedId);
       if (resolvingTrackId) scheduleResolveTimeout();
     } catch (error) {
       if (token === generation) {
@@ -693,7 +755,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         data.player = limited;
         await dependencies.save({ player: limited });
       }
-      const session = await chrome.storage.session.get(["playerOutput", "playerTabId", "playerTabOrigin", "playerFirstTabPlay", "playback", "playbackVideoId", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration", "playerSleepTimer"]);
+      const session = await chrome.storage.session.get(["playerOutput", "playerTabId", "playerTabAdopted", "playerTabOrigin", "playerFirstTabPlay", "playback", "playbackVideoId", "resolvingTrackId", "playerWantsPlay", "playerResolveDeadline", "playerGeneration", "playerCompletedGeneration", "playerSleepTimer"]);
       const timer = session.playerSleepTimer as { deadline?: unknown } | undefined;
       const expired = typeof timer?.deadline === "number" && Number.isSafeInteger(timer.deadline) && timer.deadline > 0 && timer.deadline <= Date.now();
       if (typeof session.playerGeneration === "number" && Number.isSafeInteger(session.playerGeneration) && session.playerGeneration >= 0) generation = session.playerGeneration;
@@ -728,6 +790,9 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         // A restored worker waits for the visible panel to reconnect before sending media commands.
         tabId = undefined;
       }
+      // Older sessions only ever contained extension-created tabs.
+      adoptedTab = tabId !== undefined && session.playerTabAdopted === true;
+      if (adoptedTab) firstTabPlay = false;
       if (session.playback) {
         playback = session.playback as PlaybackStatus;
         if (tabId === undefined) playback = { ...playback, playing: false, needsGesture: false };
@@ -881,7 +946,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       }
       if (cmd === "next") return next();
       if (cmd === "prev") {
-        if (playback.position >= 5) { await sendCommand("seek", 0); playback.position = 0; return persistSession(); }
+        if (loadedTrack && playback.position >= 5) { await sendCommand("seek", 0); playback.position = 0; return persistSession(); }
         await dependencies.save({ player: selectQueueIndex(data.player, Math.max(0, data.player.queueIndex - 1)) });
         return navigate();
       }

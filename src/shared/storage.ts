@@ -85,7 +85,6 @@ export interface LocalData {
   peersProtocol?: number;
   recommendations: Recommendation[];
   settings: Settings;
-  overlayVisibilityTokens: Record<string, string>;
   player: PlayerState;
   overlayUiDefault?: OverlayUi;
   /** Legacy shared position, removed after migration. */
@@ -303,7 +302,6 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     aiSongs: readAiSongs(stored.aiSongs),
     recommendations: !globalEnabled || !peersCompatible ? [] : recommendations,
     settings,
-    overlayVisibilityTokens: stored.overlayVisibilityTokens ?? {},
   };
 }
 

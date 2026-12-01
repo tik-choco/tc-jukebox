@@ -13,6 +13,6 @@ export function vaultEntry(updatedAt = 2): LibraryEntry {
 export function vaultLocal(): LocalData {
   return { library: [vaultEntry()], libraryDeleted: {}, playlists: emptyPlaylists(), mixes: [], mixTracks: {},
     settings: { ...defaultSettings, ai: { ...defaultSettings.ai }, overlayHiddenSites: [] }, settingsUpdatedAt: 1,
-    peers: {}, recommendations: [], overlayVisibilityTokens: {}, player: { ...defaultPlayer, queue: [] },
+    peers: {}, recommendations: [], player: { ...defaultPlayer, queue: [] },
     onlinePeerIds: [], network: "offline", friendState: emptyFriendState() };
 }
