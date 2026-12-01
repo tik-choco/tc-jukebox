@@ -7,6 +7,19 @@ import { brandPaths, standardBrandPaths, themeBrandPaths } from "../src/shared/b
 
 afterEach(() => { delete document.documentElement.dataset.theme; });
 
+function expectGradient(logo: Element | null, theme: string) {
+  const peach = theme === "peach-sky";
+  const gradient = logo?.querySelector("linearGradient");
+  expect(gradient?.getAttribute("x1")).toBe("0%");
+  expect(gradient?.getAttribute("y1")).toBe("0%");
+  expect(gradient?.getAttribute("x2")).toBe("100%");
+  expect(gradient?.getAttribute("y2")).toBe(peach ? "100%" : "0%");
+  expect(Array.from(gradient?.children ?? [], stop => stop.getAttribute("offset"))).toEqual(
+    peach ? ["0%", "50%", "100%"] : ["0%", "100%"],
+  );
+  expect(logo?.classList.contains("brand-logo--peach-sky")).toBe(peach);
+}
+
 it("uses Poppins SemiBold wordmark and mark for Standard and the initial theme", () => {
   for (const theme of [undefined, "standard"]) {
     const target = document.createElement("div");
@@ -49,11 +62,12 @@ it("switches every themed wordmark and mark live inside a closed shadow root", (
       expect(logo.getAttribute("viewBox")).toBe(artwork[variant].viewBox);
       expect(logo.querySelector("path")?.getAttribute("d")).toBe(artwork[variant].path);
       expect(logo.getAttribute("aria-label")).toBe("TC Jukebox");
+      expectGradient(logo, theme);
       expect(artwork[variant].path).toMatch(/^M.+Z$/);
     }
     paths.add(artwork.wordmark.path);
   }
-  expect(paths.size).toBe(6);
+  expect(paths.size).toBe(8);
   for (const theme of ["standard", undefined]) {
     if (theme) target.dataset.theme = theme;
     else delete target.dataset.theme;
@@ -61,6 +75,7 @@ it("switches every themed wordmark and mark live inside a closed shadow root", (
     for (const [variant, logo] of [["wordmark", wordmark], ["mark", mark]] as const) {
       expect(logo.getAttribute("viewBox")).toBe(standardBrandPaths[variant].viewBox);
       expect(logo.querySelector("path")?.getAttribute("d")).toBe(standardBrandPaths[variant].path);
+      expectGradient(logo, "standard");
     }
   }
   expect(host.shadowRoot).toBeNull();
@@ -86,6 +101,7 @@ it("updates both Preact logos between Poppins Standard and the other theme outli
         const logo = container.querySelector(`.brand-logo--${variant}`);
         expect(logo?.getAttribute("viewBox")).toBe(artwork[variant].viewBox);
         expect(logo?.querySelector("path")?.getAttribute("d")).toBe(artwork[variant].path);
+        expectGradient(logo, theme);
       }
     }
     await act(async () => {

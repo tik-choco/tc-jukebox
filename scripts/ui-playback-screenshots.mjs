@@ -40,7 +40,7 @@ function artworkPng(kind) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", header), pngChunk("IDAT", deflateSync(rows)), pngChunk("IEND", Buffer.alloc(0))]);
 }
 
-function fixtureScript(popupData, overlay, fixtureUrl) {
+export function fixtureScript(popupData, overlay, fixtureUrl) {
   return `(() => {
     const base = ${JSON.stringify(popupData)};
     let state = { ...base.state, playing: true, position: 64, duration: 240, volume: 65, muted: false,

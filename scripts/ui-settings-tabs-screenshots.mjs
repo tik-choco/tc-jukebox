@@ -27,7 +27,7 @@ const tablist = '[role="tablist"][aria-label="設定"]';
 const tabs = [["general", "一般"], ["appearance", "外観"], ["privacy", "プライバシー"],
   ["integrations", "連携"], ["ai", "AI"], ["backup", "バックアップ"], ["advanced", "詳細"]];
 const themes = ["standard", "neon", "miami-neon-86", "new-york-concrete", "los-angeles-92",
-  "san-francisco-fog", "las-vegas-jackpot", "los-angeles-money", "miami-sunset"];
+  "san-francisco-fog", "las-vegas-jackpot", "los-angeles-money", "miami-sunset", "mint-night", "peach-sky"];
 const captures = [];
 const checks = [];
 

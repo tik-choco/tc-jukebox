@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { defaultSettings, readLocal } from "../src/shared/storage";
+import { defaultSettings, readLocal, writeLocal } from "../src/shared/storage";
 import { THEME_PRESETS } from "../src/shared/theme-colors";
 import { normalizeThemeSettings, parseCustomTheme } from "../src/shared/theme-settings";
 import { portableVaultSettings } from "../src/shared/vault-settings-fields";
@@ -7,9 +7,9 @@ import { portableVaultSettings } from "../src/shared/vault-settings-fields";
 const custom = { id: "custom-sample", name: "Sample", accent: "#ABCDEF", surface: "#fefefe" };
 afterEach(() => vi.unstubAllGlobals());
 
-it("normalizes all nine preset IDs and falls back to Standard for unknown IDs", () => {
+it("normalizes all eleven preset IDs and falls back to Standard for unknown IDs", () => {
   const ids = ["standard", "neon", "miami-neon-86", "new-york-concrete", "los-angeles-92",
-    "san-francisco-fog", "las-vegas-jackpot", "los-angeles-money", "miami-sunset"];
+    "san-francisco-fog", "las-vegas-jackpot", "los-angeles-money", "miami-sunset", "mint-night", "peach-sky"];
   expect(THEME_PRESETS.map(preset => preset.id)).toEqual(ids);
   for (const theme of ids) {
     for (const appearance of ["light", "dark", "system"]) {
@@ -17,6 +17,22 @@ it("normalizes all nine preset IDs and falls back to Standard for unknown IDs", 
     }
   }
   expect(normalizeThemeSettings({ theme: "miami-neon-87", appearance: "dark" }).theme).toBe("standard");
+});
+
+it.each([
+  ["mint-night", "Mint Night", { accent: "#18A862", surface: "#1A1E1C" }],
+  ["peach-sky", "Peach Sky", { accent: "#E0609A", surface: "#1E1B22" }],
+] as const)("saves and restores %s with each appearance", async (theme, name, seed) => {
+  let stored = {};
+  vi.stubGlobal("chrome", { storage: { local: {
+    get: async () => structuredClone(stored),
+    set: async (patch: object) => { stored = { ...stored, ...structuredClone(patch) }; },
+  } } });
+  expect(THEME_PRESETS.find(preset => preset.id === theme)).toMatchObject({ name: { ja: name, en: name }, seed });
+  for (const appearance of ["light", "dark", "system"] as const) {
+    await writeLocal({ settings: { ...defaultSettings, theme, appearance, customThemes: [custom] } });
+    expect((await readLocal()).settings).toMatchObject({ theme, appearance, customThemes: [{ ...custom, accent: "#abcdef" }] });
+  }
 });
 
 it("loads Standard and system appearance for existing users and invalid settings", async () => {

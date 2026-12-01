@@ -40,6 +40,14 @@ export const THEME_PRESETS = [
     light: { primary: "#C81E70", secondary: "#6B2FA8", accent: "#D96A12", surface: "#FFFFFF" },
     dark: { primary: "#F0338D", secondary: "#FF9A3C", accent: "#FFD166", surface: "#2A1547" },
   } },
+  { id: "mint-night", name: { ja: "Mint Night", en: "Mint Night" }, seed: { accent: "#18A862", surface: "#1A1E1C" }, swatches: {
+    light: { primary: "#18A862", secondary: "#5E6662", accent: "#0E7A55", surface: "#FFFFFF" },
+    dark: { primary: "#24D17F", secondary: "#AEB5B1", accent: "#A7E8C9", surface: "#1A1E1C" },
+  } },
+  { id: "peach-sky", name: { ja: "Peach Sky", en: "Peach Sky" }, seed: { accent: "#E0609A", surface: "#1E1B22" }, swatches: {
+    light: { primary: "#E0609A", secondary: "#4A6CF0", accent: "#E8794A", surface: "#FFFFFF" },
+    dark: { primary: "#F984B6", secondary: "#7C95FF", accent: "#FF9A6B", surface: "#1E1B22" },
+  } },
 ] as const satisfies readonly { id: string; name: { ja: string; en: string }; seed: CustomThemeSeed; swatches: Record<ThemeAppearance, ThemeSwatch> }[];
 
 export type ThemePresetId = (typeof THEME_PRESETS)[number]["id"];

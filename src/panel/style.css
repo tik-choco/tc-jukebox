@@ -28,7 +28,7 @@ input[type="range"] { width: 100%; accent-color: var(--color-primary-text); min-
 .queue li { margin: .75rem 0; }
 .queue button { text-align: left; width: 100%; overflow-wrap: anywhere; }
 .queue button { background: var(--color-surface-container-low); border-color: var(--color-control-outline, var(--color-outline-variant)); border-radius: var(--shape-medium); padding: .75rem; }
-.queue button[aria-current="true"] { background: var(--color-secondary-container); color: var(--color-on-secondary-container); font-weight: var(--weight-bold); }
+.queue button[aria-current="true"] { background: var(--color-secondary-container); color: var(--theme-on-selected, var(--color-on-secondary-container)); font-weight: var(--weight-bold); }
 .description { font: var(--type-body-small); }
 .status { min-height: 1.5em; }
 @media (max-width: 223px) { main { padding-left: 0; padding-right: 0; } }

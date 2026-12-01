@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { connect, evaluate, until } from "./ui-cdp.mjs";
+import { fixtureScript } from "./ui-playback-screenshots.mjs";
 
 const [chromePath, extensionPath = "dist", mode = "after"] = process.argv.slice(2);
 const compareLegacy = process.argv.includes("--compare");
@@ -25,12 +26,10 @@ const exited = once(browser, "exit");
 void exited.catch(() => {});
 const call = connect(browser);
 const run = (sessionId, expression) => evaluate(call, sessionId, expression);
+const presetThemeIds = ["standard", "neon", "miami-neon-86", "new-york-concrete", "los-angeles-92",
+  "san-francisco-fog", "las-vegas-jackpot", "los-angeles-money", "miami-sunset", "mint-night", "peach-sky"];
 const themeSettings = {
-  standard: { theme: "standard", appearance: "system", customThemes: [] },
-  neon: { theme: "neon", appearance: "system", customThemes: [] },
-  ...Object.fromEntries(["miami-neon-86", "new-york-concrete", "los-angeles-92", "san-francisco-fog",
-    "las-vegas-jackpot", "los-angeles-money", "miami-sunset"].map(theme =>
-    [theme, { theme, appearance: "system", customThemes: [] }])),
+  ...Object.fromEntries(presetThemeIds.map(theme => [theme, { theme, appearance: "system", customThemes: [] }])),
   custom: { theme: "custom-10000000-0000-4000-8000-000000000001", appearance: "system", customThemes: [{
     id: "custom-10000000-0000-4000-8000-000000000001", name: "静かな緑", accent: "#687a45", surface: "#b0a38b",
   }] },
@@ -56,6 +55,8 @@ const expectedColors = {
   "las-vegas-jackpot": { light: ["#9a6f00", "#fff9e8"], dark: ["#ffc72c", "#0d0b0b"] },
   "los-angeles-money": { light: ["#3d7a27", "#f4f7f2"], dark: ["#6db84f", "#16181a"] },
   "miami-sunset": { light: ["#c81e70", "#fff3ea"], dark: ["#f0338d", "#1a0b2e"] },
+  "mint-night": { light: ["#18a862", "#f4f7f5"], dark: ["#24d17f", "#111413"] },
+  "peach-sky": { light: ["#e0609a", "#fff7f2"], dark: ["#f984b6", "#141218"] },
 };
 
 function media(sessionId, scheme, extra = []) {
@@ -70,12 +71,13 @@ async function attach(targetId) {
   return sessionId;
 }
 
-async function tab(url, scheme, width, height = 900) {
+async function tab(url, scheme, width, height = 900, fixture) {
   const { targetId } = await call("Target.createTarget", { url: "about:blank" });
   const sessionId = await attach(targetId);
   await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
   await media(sessionId, scheme);
   if (url) {
+    if (fixture) await call("Page.addScriptToEvaluateOnNewDocument", { source: fixture }, sessionId);
     await call("Page.navigate", { url }, sessionId);
     await until(() => run(sessionId, ready), url);
   }
@@ -168,6 +170,7 @@ async function popup(origin, controller, data, scheme, theme, language, full, ch
       assert.equal(initial.scrollWidth, initial.clientWidth, "Native popup must not scroll sideways");
       assert.equal(initial.controlRows, 1, "Playback controls should fit on one row at the preferred width");
     }
+    if (theme === "peach-sky") await checkPeachPlayback(sessionId, "document.documentElement", scheme, "popup");
     await capture(sessionId, `popup-${theme}-${scheme}-${language}`);
     if (full) {
       for (const section of ["privacy-settings", "spotify-details"]) {
@@ -317,11 +320,11 @@ async function checkThemePicker(page) {
   await key("ArrowRight", 39);
   await checked("standard");
   await key("ArrowLeft", 37);
-  await checked("miami-sunset");
+  await checked(presetThemeIds.at(-1));
   await key("Home", 36);
   await checked("standard");
   await key("End", 35);
-  await checked("miami-sunset");
+  await checked(presetThemeIds.at(-1));
   await call("Emulation.setDeviceMetricsOverride", { width: 360, height: 1000, deviceScaleFactor: 1, mobile: false }, sessionId);
   await until(() => run(sessionId, "!document.querySelector('.status.snackbar')?.textContent"), "theme saved notice cleared");
   await run(sessionId, `(() => {
@@ -361,6 +364,50 @@ async function checkHighContrast(sessionId, root, name, theme, scheme) {
   await media(sessionId, scheme);
   assert.deepEqual(await read(), normal, `${name} ${theme} ${scheme} must restore normal contrast`);
   contrastChecks.push({ surface: name, theme, scheme });
+}
+
+async function checkPeachPlayback(sessionId, root, scheme, surface) {
+  const selector = ".playback-button--primary:enabled";
+  const computed = () => run(sessionId, `(() => {
+    const root = ${root};
+    const style = element => getComputedStyle(element);
+    return {
+      buttons: [...root.querySelectorAll(${JSON.stringify(selector)})].map(button => ({
+        fill: style(button).backgroundColor, image: style(button).backgroundImage, ink: style(button).color,
+      })),
+      logos: [...root.querySelectorAll('.brand-logo')].map(logo => ({
+        fill: style(logo.querySelector('path')).fill,
+        stops: [...logo.querySelectorAll('stop')].map(stop => style(stop).stopColor),
+      })),
+    };
+  })()`);
+  const rgb = hex => `rgb(${hex.slice(1).match(/.{2}/g).map(channel => Number.parseInt(channel, 16)).join(", ")})`;
+  const stops = ["#ff9a6b", "#f984b6", "#5a7bff"].map(rgb);
+  const primary = rgb(expectedColors["peach-sky"][scheme][0]);
+  await until(() => run(sessionId, `!!(${root}).querySelector(${JSON.stringify(selector)})`), `${surface} playback button`);
+  const normal = await computed();
+  for (const { fill, image, ink } of normal.buttons) {
+    assert.equal(fill, primary, `${surface} primary fill under the gradient`);
+    assert.deepEqual(image.match(/rgb\([^)]*\)/g), stops, `${surface} playback gradient`);
+    assert.equal(ink, rgb("#141218"), `${surface} playback icon`);
+  }
+  for (const logo of normal.logos) assert.deepEqual(logo.stops, stops, `${surface} logo gradient`);
+  for (const feature of [
+    { name: "prefers-reduced-transparency", value: "reduce" },
+    { name: "prefers-contrast", value: "more" },
+    { name: "forced-colors", value: "active" },
+  ]) {
+    await media(sessionId, scheme, [feature]);
+    const fallback = await computed();
+    for (const { fill, image, ink } of fallback.buttons) {
+      assert.equal(fill, primary, `${surface} ${feature.name} fallback fill`);
+      assert.equal(image, "none", `${surface} ${feature.name} must remove the playback gradient`);
+      assert.equal(ink, rgb("#141218"), `${surface} ${feature.name} playback icon`);
+    }
+    for (const logo of fallback.logos) assert.equal(logo.fill, primary, `${surface} ${feature.name} logo fill`);
+  }
+  await media(sessionId, scheme);
+  assert.deepEqual(await computed(), normal, `${surface} gradient should return after restoring normal media`);
 }
 
 async function checkAccessibleMedia(page, scheme) {
@@ -403,8 +450,9 @@ try {
   for (const theme of mode === "before" ? ["standard", "neon"] : Object.keys(themeSettings)) {
     await setSettings(themeSettings[theme]);
     for (const scheme of ["light", "dark"]) {
-      const dashboard = await tab(`${origin}/dashboard.html`, scheme, 1280);
-      const panel = await tab(`${origin}/player.html`, scheme, 360);
+      const playback = theme === "mint-night" || theme === "peach-sky" ? fixtureScript(data, false) : undefined;
+      const dashboard = await tab(`${origin}/dashboard.html`, scheme, 1280, 900, playback);
+      const panel = await tab(`${origin}/player.html`, scheme, 360, 900, playback);
       const mini = await overlay(overlayBundle, data, themeSettings[theme], scheme);
       const open = [["dashboard", dashboard, "document.documentElement"], ["panel", panel, "document.documentElement"],
         ["mini-player", mini, "fixtureRoot.querySelector('.theme-root')"]];
@@ -431,6 +479,7 @@ try {
           assert.equal(await run(page.sessionId,
             "getComputedStyle(fixtureRoot.querySelector('.rail')).outlineStyle"), "solid", "Quiet progress rail must retain a visible boundary");
         }
+        if (theme === "peach-sky") await checkPeachPlayback(page.sessionId, root, scheme, name);
         await capture(page.sessionId, `${name}-${theme}-${scheme}`);
       }
       if (mode === "after") {
@@ -452,12 +501,13 @@ try {
             return [Math.floor(left), Math.floor(top), Math.ceil(right), Math.ceil(bottom)];
           })`);
         if (theme === "miami-sunset" && scheme === "dark") {
-          // Restore Standard before walking all nine presets through the real radio inputs.
+          // Restore Standard before walking the presets through the real radio inputs.
           await setSettings(themeSettings.standard);
           await until(() => run(dashboard.sessionId,
             "document.querySelector('input[name=\"appearance-theme\"][value=\"standard\"]').checked"), "standard picker selection");
           await checkThemePicker(dashboard);
           await setSettings(themeSettings[theme]);
+          await until(async () => (await appearance(dashboard.sessionId)).theme === theme, "restored picker theme");
           await checkAccessibleMedia(dashboard, scheme);
         }
       }

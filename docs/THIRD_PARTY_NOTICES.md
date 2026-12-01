@@ -35,6 +35,8 @@ Neon、Miami Neon '86、カスタムテーマのロゴの字形は Mr Dafoe に�
 | Las Vegas Jackpot | [Monoton Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/monoton/Monoton-Regular.ttf) | [OFL 1.1](licenses/Monoton-OFL.txt) |
 | Los Angeles Money | [Kaushan Script Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/kaushanscript/KaushanScript-Regular.ttf) | [OFL 1.1](licenses/KaushanScript-OFL.txt) |
 | Miami Sunset | [Yellowtail Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/apache/yellowtail/Yellowtail-Regular.ttf) | [Apache 2.0](licenses/Yellowtail-Apache-2.0.txt) |
+| Mint Night | [Archivo Black Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/archivoblack/ArchivoBlack-Regular.ttf) | [OFL 1.1](licenses/ArchivoBlack-OFL.txt) |
+| Peach Sky | [Rubik Mono One Regular](https://github.com/google/fonts/blob/5026800714d07231937d92eb4cceabf06e05d74e/ofl/rubikmonoone/RubikMonoOne-Regular.ttf) | [OFL 1.1](licenses/RubikMonoOne-OFL.txt) |
 
 - Poppins — Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins). OFL の著作権表示に予約フォント名の指定はありません。標準テーマでは静的な SemiBold (600) の字形を使います。
 - Anton — Copyright 2020 The Anton Project Authors.
@@ -43,6 +45,8 @@ Neon、Miami Neon '86、カスタムテーマのロゴの字形は Mr Dafoe に�
 - Monoton — Copyright (c) 2011 by vernon adams, with Reserved Font Name Monoton.
 - Kaushan Script — Copyright (c) 2011, Pablo Impallari and Igino Marini, with Reserved Font Name Kaushan Script.
 - Yellowtail — Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI). SVG パス化によりファイル形式を変更しています。
+- Archivo Black — Copyright 2017 The Archivo Black Project Authors (https://github.com/Omnibus-Type/ArchivoBlack).
+- Rubik Mono One — Copyright 2015 The Rubik Project Authors. 等幅の書体のため、「TC」と「Jukebox」を別々にアウトライン化し、語の間隔だけを 85 から 28 に詰めています。字形は変えていません。
 
 本文は OS のシステムフォントを使います。Poppins SemiBold と幅の広い Michroma はロゴに限定しています。Montserrat、Inter、Noto Sans JP は採用していません。日本語フォントの同梱サイズと本文の読みやすさを考慮した方針です。フォントファイルは配布物に含めず、実行時にリモートフォントを取得しません。
 

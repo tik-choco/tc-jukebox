@@ -13,7 +13,7 @@ const [neonLight] = blocks(':root[data-theme="neon"], :host([data-theme="neon"])
 const [neonDark] = blocks(':root[data-theme="neon"][data-appearance="dark"], :host([data-theme="neon"][data-appearance="dark"])');
 const newPresets = [
   "miami-neon-86", "new-york-concrete", "los-angeles-92", "san-francisco-fog",
-  "las-vegas-jackpot", "los-angeles-money", "miami-sunset",
+  "las-vegas-jackpot", "los-angeles-money", "miami-sunset", "mint-night", "peach-sky",
 ];
 const presetSchemes = newPresets.flatMap(id => {
   const [light] = blocks(`:root[data-theme="${id}"], :host([data-theme="${id}"])`);
@@ -276,7 +276,12 @@ it("adjusts extreme custom accents and falls back safely for invalid CSS values"
   }
 });
 
-it("provides nine complete preset palettes with equivalent system-dark and explicit-dark selectors", () => {
+const addedBackgrounds = {
+  "mint-night": { light: "#f4f7f5", dark: "#111413" },
+  "peach-sky": { light: "#fff7f2", dark: "#141218" },
+};
+
+it("provides eleven complete preset palettes with equivalent system-dark and explicit-dark selectors", () => {
   expect(THEME_PRESETS.map(preset => preset.id)).toEqual(["standard", "neon", ...newPresets]);
   for (const id of newPresets) {
     const [light] = blocks(`:root[data-theme="${id}"], :host([data-theme="${id}"])`);
@@ -296,6 +301,7 @@ it("provides nine complete preset palettes with equivalent system-dark and expli
     const preset = THEME_PRESETS.find(item => item.id === id);
     for (const [scheme, theme] of [["light", light], ["dark", dark]]) {
       const swatch = preset.swatches[scheme];
+      if (addedBackgrounds[id]) expect(theme["color-background"]).toBe(addedBackgrounds[id][scheme]);
       for (const [token, fill] of [["primary", swatch.primary], ["secondary", swatch.secondary], ["tertiary", swatch.accent], ["surface", swatch.surface]]) {
         expect(theme["color-" + token], `${id} ${scheme} ${token}`).toBe(fill.toLowerCase());
       }
@@ -303,16 +309,50 @@ it("provides nine complete preset palettes with equivalent system-dark and expli
   }
 });
 
-it.each([...schemes.slice(0, 2), ...presetSchemes])("%sの主操作の境界とロゴのグラデーションが識別できる", (_, theme) => {
+const peachStops = ["theme-logo-start", "theme-logo-middle", "theme-logo-end"];
+
+it.each([...schemes.slice(0, 2), ...presetSchemes])("%sの主操作の境界とロゴのグラデーションが識別できる", (name, theme) => {
   const primary = rgb(theme, "color-primary");
-  const start = rgb(theme, "theme-logo-start");
-  const end = rgb(theme, "theme-logo-end");
+  const peach = name.startsWith("peach-sky ");
+  const stops = (peach ? peachStops : ["theme-logo-start", "theme-logo-end"]).map(role => rgb(theme, role));
+  const outline = theme["theme-logo-outline"] && theme["theme-logo-outline"] !== "none" ? rgb(theme, "theme-logo-outline") : undefined;
+  if (theme["theme-filled-border"]) expect(theme["theme-filled-border"]).toBe("1px solid var(--color-outline)");
+  const boundary = theme["theme-filled-border"] ? rgb(theme, "color-outline") : primary;
   for (const surface of surfaces) {
     const background = rgb(theme, "color-" + surface);
-    expect(contrast(primary, background), `primary fill on ${surface}`).toBeGreaterThanOrEqual(3);
-    for (let step = 0; step <= 10; step++) {
-      expect(contrast(composite(start, end, step / 10), background), `logo gradient ${step} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(boundary, background), `primary button boundary on ${surface}`).toBeGreaterThanOrEqual(3);
+    if (outline) expect(contrast(outline, background), `logo outline on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    for (let segment = 1; segment < stops.length; segment++) {
+      for (let step = 0; step <= 10; step++) {
+        const fill = composite(stops[segment], stops[segment - 1], step / 10);
+        expect(contrast(fill, outline ?? background), `logo gradient ${segment}/${step} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
     }
+    if (peach) expect(contrast(primary, outline ?? background), "solid logo fallback").toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+it.each(presetSchemes.filter(([name]) => name.startsWith("peach-sky ")))("%sの再生アイコンは3色と操作状態の上で 3:1 以上", (_, theme) => {
+  expect(peachStops.map(role => theme[role])).toEqual(["#ff9a6b", "#f984b6", "#5a7bff"]);
+  expect(theme["theme-playback-gradient"]).toBe("linear-gradient(to bottom right, var(--theme-logo-start), var(--theme-logo-middle), var(--theme-logo-end))");
+  const icon = rgb(theme, "color-on-primary");
+  const state = rgb(theme, "color-primary-state");
+  const stops = peachStops.map(role => rgb(theme, role));
+  for (let segment = 1; segment < stops.length; segment++) {
+    for (let step = 0; step <= 10; step++) {
+      const fill = composite(stops[segment], stops[segment - 1], step / 10);
+      for (const opacity of [0, ...interactionOpacities(theme)]) {
+        expect(contrast(icon, composite(state, fill, opacity)), `gradient ${segment}/${step} at ${opacity}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  }
+});
+
+it.each(presetSchemes.filter(([name]) => name.startsWith("mint-night ")))("%sの選択済み操作は 4.5:1 以上", (_, theme) => {
+  const ink = rgb(theme, "theme-on-selected");
+  const selected = rgb(theme, "color-secondary-container");
+  for (const opacity of [0, ...interactionOpacities(theme)]) {
+    expect(contrast(ink, composite(ink, selected, opacity))).toBeGreaterThanOrEqual(4.5);
   }
 });
 

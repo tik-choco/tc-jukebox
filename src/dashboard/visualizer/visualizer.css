@@ -39,6 +39,7 @@
   aspect-ratio: 4 / 3;
   background: radial-gradient(ellipse at 50% 45%, var(--visualizer-stage), var(--visualizer-background) 72%);
 }
+:root[data-theme="peach-sky"] .visualizer-stage { background: var(--visualizer-stage); }
 .visualizer canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .visualizer-console {
   --glass-on-surface: var(--visualizer-text);

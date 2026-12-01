@@ -3,6 +3,7 @@ import { brandPaths, standardBrandPaths, themeBrandPaths } from "./brand-paths";
 
 type BrandVariant = keyof typeof brandPaths;
 const svgNamespace = "http://www.w3.org/2000/svg";
+const logoStops = [["0%", "brand-logo-start"], ["50%", "brand-logo-middle"], ["100%", "brand-logo-end"]] as const;
 
 function artworkFor(theme: string | undefined, variant: BrandVariant) {
   if (theme === undefined || theme === "standard") return standardBrandPaths[variant];
@@ -32,18 +33,25 @@ export function createBrandLogo(variant: BrandVariant = "wordmark", themeTarget:
   gradient.setAttribute("y1", "0%");
   gradient.setAttribute("x2", "100%");
   gradient.setAttribute("y2", "0%");
-  for (const [offset, className] of [["0%", "brand-logo-start"], ["100%", "brand-logo-end"]]) {
+  const [start, middle, end] = logoStops.map(([offset, className]) => {
     const stop = document.createElementNS(svgNamespace, "stop");
     stop.setAttribute("offset", offset);
     stop.setAttribute("class", className);
-    gradient.append(stop);
-  }
+    return stop;
+  });
+  gradient.append(start, end);
   defs.append(gradient);
   const path = document.createElementNS(svgNamespace, "path");
   path.setAttribute("fill", `url(#${id})`);
   svg.append(defs, path);
   const update = () => {
-    const artwork = artworkFor(themeTarget.dataset.theme, variant);
+    const theme = themeTarget.dataset.theme;
+    const peach = theme === "peach-sky";
+    const artwork = artworkFor(theme, variant);
+    svg.classList.toggle("brand-logo--peach-sky", peach);
+    gradient.setAttribute("y2", peach ? "100%" : "0%");
+    if (peach && !middle.parentNode) end.before(middle);
+    if (!peach) middle.remove();
     svg.setAttribute("viewBox", artwork.viewBox);
     path.setAttribute("d", artwork.path);
   };
@@ -64,12 +72,13 @@ export function BrandLogo({ variant = "wordmark" }: { variant?: BrandVariant }) 
     return () => target.removeEventListener("themechange", update);
   }, []);
   const artwork = artworkFor(theme, variant);
-  return <svg class={`brand-logo brand-logo--${variant}`} viewBox={artwork.viewBox}
+  const peach = theme === "peach-sky";
+  return <svg class={`brand-logo brand-logo--${variant}${peach ? " brand-logo--peach-sky" : ""}`} viewBox={artwork.viewBox}
     role="img" aria-label="TC Jukebox" focusable="false">
     <defs>
-      <linearGradient id={id} x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" class="brand-logo-start" />
-        <stop offset="100%" class="brand-logo-end" />
+      <linearGradient id={id} x1="0%" y1="0%" x2="100%" y2={peach ? "100%" : "0%"}>
+        {logoStops.filter(([offset]) => peach || offset !== "50%").map(([offset, className]) =>
+          <stop key={offset} offset={offset} class={className} />)}
       </linearGradient>
     </defs>
     <path d={artwork.path} fill={`url(#${id})`} />

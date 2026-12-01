@@ -1,6 +1,6 @@
 # プリセットテーマの配色
 
-指定の背景・面・境界の淡色・primary・secondary・accent は塗りの値をそのまま保持する。本文用システムフォントは共通。後述の都市テーマの派生色は HSL の色相と彩度を固定して明度だけを調整し、丸めた sRGB 値で検査する。補助文字と操作文字は hover・focus・pressed・dragged・disabled の合成色も検査する。glass は不透明にして背景画像に依存せず検査する。
+指定の背景・面・境界の淡色・primary・secondary・accent は塗りの値をそのまま保持する。本文用システムフォントは共通。後述のプリセットの派生文字色は HSL の色相と彩度を固定して明度だけを調整し、丸めた sRGB 値で検査する。補助文字と操作文字は hover・focus・pressed・dragged・disabled の合成色も検査する。glass は不透明にして背景画像に依存せず検査する。
 
 ## 標準テーマ
 
@@ -71,7 +71,7 @@
 | secondary | color-secondary, color-accent。文字は color-accent-text |
 | accent | color-tertiary, color-sub。文字は color-sub-text |
 | 操作の境界 | color-control-outline は新プリセットのみ color-outline を参照。サイドパネルのキューボタンで使用 |
-| ロゴのグラデーション | theme-logo-start は primary、theme-logo-end は secondary の明度補正。各端点7:1、補間色4.5:1以上 |
+| 都市テーマのロゴのグラデーション | theme-logo-start は primary、theme-logo-end は secondary の明度補正。各端点7:1、補間色4.5:1以上 |
 
 ## 明度補正の一覧
 
@@ -187,9 +187,37 @@
 | Miami Sunset | dark | `--color-on-primary-container` | #f0338d | #f359a2 | コンテナー文字・操作状態4.5:1 |
 | Miami Sunset | dark | `--theme-logo-start` | #f0338d | #f687bc | グラデーション全体の文字4.5:1を保つ余裕 |
 
+## Mint Night と Peach Sky
+
+| テーマと外観 | 背景 | 面 | primary | secondary | accent (tertiary) |
+|---|---|---|---|---|---|
+| Mint Night light | #f4f7f5 | #ffffff | #18a862 | #5e6662 | #0e7a55 |
+| Mint Night dark | #111413 | #1a1e1c | #24d17f | #aeb5b1 | #a7e8c9 |
+| Peach Sky light | #fff7f2 | #ffffff | #e0609a | #4a6cf0 | #e8794a |
+| Peach Sky dark | #141218 | #1e1b22 | #f984b6 | #7c95ff | #ff9a6b |
+
+Mint Night のカスタム作成時の初期値はアクセント #18A862、面 #1A1E1C。ロゴには Archivo Black の字形を使い、色はアクション用の緑に揃える。再生、いいね、選択中の操作には緑を使い、通常面と選択済み操作のコンテナーは灰色寄りにする。
+
+Peach Sky の初期値はアクセント #E0609A、面 #1E1B22。ロゴには Rubik Mono One の字形を使う。ロゴと popup・パネル・ミニプレーヤー・ダッシュボードのプレーヤーバーにある主再生／一時停止ボタンは、ライト・ダークとも左上から右下へ #FF9A6B → #F984B6 → #5A7BFF。再生アイコンとライトのロゴの縁取りには #141218 を使う。この色と3色の最小比は 5.06:1。透過の軽減・高コントラスト・強制カラー時は単色の primary に切り替える。強制カラー時はロゴとボタンの境界にシステムの CanvasText を使う。
+
+「同じ」は対応する指定色を使用する。選択中の Mint Night の文字色は primary コンテナー上の文字色を使う。ライトの指定 primary で塗った操作には `--color-outline` の境界を付ける。文字は状態を含め 4.5:1、必要な境界は 3:1 で検査する。
+
+| 派生トークン | Mint Night light | Mint Night dark | Peach Sky light | Peach Sky dark |
+|---|---|---|---|---|
+| `--color-primary-text`、`--color-focus` | #18a862 → #107243 | 同じ | #e0609a → #d22976 | 同じ |
+| `--color-action`、`--glass-on-action` | #18a862 → #0d5833 | 同じ | #e0609a → #aa215f | 同じ |
+| `--color-accent-text`、`--color-chart-peer` | 同じ | 同じ | #4a6cf0 → #1944ec | 同じ |
+| `--color-sub-text` | #0e7a55 → #0d714f | 同じ | #e8794a → #b54617 | 同じ |
+| `--color-on-primary-container` | #18a862 → #0e6138 | 同じ | #e0609a → #ac2160 | 同じ |
+| `--color-on-secondary-container` | #5e6662 → #535a57 | 同じ | #4a6cf0 → #133de0 | 同じ |
+| `--color-on-tertiary-container` | #0e7a55 → #0b5f42 | 同じ | #e8794a → #a13e14 | 同じ |
+| `--color-on-surface-variant`、`--color-on-disabled`、`--glass-on-surface-variant` | #5e6662 → #4f5653 | 同じ | #5e5261 | #b8adbf |
+| `--color-outline`、`--glass-outline` | #d4dad7 → #737875 | #353c38 → #707773 | #e5d9df → #827682 | #403847 → #79707e |
+| `--color-on-primary` | #000000 | #000000 | #141218 | #141218 |
+
 ## エラーの区別
 
-Las Vegas Jackpot と San Francisco Fog は紫系、Miami Neon と Los Angeles Money はそれぞれ青系とマゼンタ系、Los Angeles 92 と Miami Sunset はシアン系、New York Concrete はマゼンタ系を選ぶ。各テーマの primary・secondary・accent と色相を離し、文字と境界の既存の表示も併用する。エラー文字は操作状態を含めて4.5:1を満たすまで明度を補正する。
+Las Vegas Jackpot と San Francisco Fog は紫系、Miami Neon と Los Angeles Money はそれぞれ青系とマゼンタ系、Los Angeles 92 と Miami Sunset はシアン系、New York Concrete はマゼンタ系、Mint Night は赤系、Peach Sky は緑系を選ぶ。各テーマの primary・secondary・accent と色相を離し、文字と境界の既存の表示も併用する。エラー文字は操作状態を含めて4.5:1を満たすまで明度を補正する。
 
 | テーマ | 外観 | error / error-action |
 |---|---|---|
@@ -207,3 +235,7 @@ Las Vegas Jackpot と San Francisco Fog は紫系、Miami Neon と Los Angeles M
 | los-angeles-money | dark | #fa98d5 |
 | miami-sunset | light | #006376 |
 | miami-sunset | dark | #62dbe9 |
+| mint-night | light | #9a273b |
+| mint-night | dark | #ffa1ad |
+| peach-sky | light | #006447 |
+| peach-sky | dark | #69d4ae |

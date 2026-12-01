@@ -74,6 +74,7 @@ style.replaceSync(fixedRem(`
   button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: var(--shape-full); }
   button { position: relative; min-width: var(--target-size); min-height: var(--target-size); font: var(--type-label-large); }
   button.filled { background: var(--color-primary); color: var(--color-on-primary); }
+  button.filled:where(:enabled) { border: var(--theme-filled-border, 0); }
   button:focus-visible, .progress:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -3px; }
   button:is(.filled, .toggle):focus-visible, .pill > button:first-child:focus-visible { outline-color: var(--color-on-primary); }
   .player button:disabled { color: var(--glass-on-surface-variant); cursor: default; }
