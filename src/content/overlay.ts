@@ -15,6 +15,7 @@ import { playlistPageTrackId } from "../shared/playlist-page";
 import { AI_SONG_LABEL, playerTrackArtist } from "../shared/ai-songs";
 import { createArtworkLighting } from "../shared/artwork-lighting";
 import { createPlaybackModes } from "../shared/player-controls";
+import { isYoutubeAd } from "./playback";
 
 const motion = {
   easeOut: "cubic-bezier(0.05, 0.7, 0.1, 1)",
@@ -86,6 +87,7 @@ style.replaceSync(fixedRem(`
   .page-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .page-row button { flex-shrink: 0; padding: 4px; color: var(--glass-on-action); }
   .progress { height: var(--target-size); width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
+  .progress[aria-disabled="true"] { cursor: default; }
   .rail { width: 100%; height: 4px; border-radius: var(--shape-full); background: var(--glass-progress-rail); overflow: hidden; }
   .theme-root:not([data-theme="neon"]) .rail { outline: 1px solid var(--glass-outline); }
   .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--glass-on-action); border-radius: inherit; transition: transform 1s linear; }
@@ -266,6 +268,8 @@ function send(message: OverlayInbound): boolean {
 }
 
 function command(cmd: "toggle" | "next" | "prev" | "like" | "seek" | "repeat" | "shuffle", value?: number): void {
+  if (preview) return;
+  if ((playbackRequested || state?.preparing) && ["toggle", "next", "prev", "seek"].includes(cmd)) return;
   if (state?.preview && !["toggle", "seek"].includes(cmd)) return;
   if (cmd === "seek") {
     seekUntil = performance.now() + 1200;
@@ -276,6 +280,17 @@ function command(cmd: "toggle" | "next" | "prev" | "like" | "seek" | "repeat" | 
 }
 
 function togglePlayback(): void {
+  if (playbackRequested || state?.preparing) return;
+  if (preview) {
+    const media = previewMedia();
+    if (!media) { refreshPagePlayback(); return; }
+    if (mediaPlaying(media)) media.pause();
+    else void media.play().catch(() => {
+      if (previewMedia() === media) showResult("ページの曲を再生できませんでした。");
+    });
+    refreshPagePlayback();
+    return;
+  }
   if (state?.playing || state?.preview) command("toggle");
   else requestPlayback();
 }
@@ -322,13 +337,13 @@ const pageAdd = button("＋ この曲を追加", () => addPage(), undefined, "ad
 const playlistPickerOptions = { notify: showResult, nameInAddResult: true, addTimeoutMs, animate: (node: HTMLElement) => animateElement(node,
   [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]) };
 const playlistAdd = button("＋ この曲をプレイリストに追加", () => {
-  if (preview && pageKey(page) !== pageKey(latestPage)) return;
+  if (preview && (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage))) return;
   const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId }
     : state?.current ? [state.current.track] : undefined;
   if (target) void openPlaylistPicker(themeRoot, target, playlistPickerOptions);
 }, undefined, "playlist-add");
 const pagePlaylistAdd = button("＋ ページの曲をプレイリストに追加", () => {
-  if (pageKey(page) !== pageKey(latestPage)) return;
+  if (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage)) return;
   if (page?.trackId) void openPlaylistPicker(themeRoot, { page: true, trackId: page.trackId }, playlistPickerOptions);
 }, undefined, "page-playlist-add");
 const urlPlaylistAdd = button("＋ この曲をプレイリストに追加", () => {
@@ -345,17 +360,20 @@ const fill = element("div", "fill");
 rail.append(fill);
 progress.append(rail);
 progress.addEventListener("click", event => {
-  if (!state?.duration) return;
+  const target = progressTarget();
+  if (!target) return;
   const bounds = progress.getBoundingClientRect();
-  command("seek", Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) * state.duration);
+  if (bounds.width <= 0) return;
+  target.seek(Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) * target.duration);
 }, { signal: lifecycle.signal });
 progress.addEventListener("keydown", event => {
-  if (!state?.duration || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const target = progressTarget();
+  if (!target || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  let position = currentPosition() + (event.key === "ArrowLeft" ? -5 : 5);
+  let position = target.position + (event.key === "ArrowLeft" ? -5 : 5);
   if (event.key === "Home") position = 0;
-  if (event.key === "End") position = state.duration;
-  command("seek", Math.max(0, Math.min(state.duration, position)));
+  if (event.key === "End") position = target.duration;
+  target.seek(Math.max(0, Math.min(target.duration, position)));
 }, { signal: lifecycle.signal });
 const controls = element("div", "controls");
 controls.setAttribute("role", "group");
@@ -364,18 +382,25 @@ const toggle = button("再生", togglePlayback, "play", "toggle filled playback-
 const previous = button("前へ", () => command("prev"), "prev", "tonal playback-button");
 const next = button("次へ", () => command("next"), "next", "tonal playback-button");
 controls.append(previous, toggle, next);
-const volumeControl = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { collapsible: true });
+const volumeControl = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { collapsible: true });
 controls.append(volumeControl.element);
-const playbackModes = createPlaybackModes((cmd, value) => send({ type: "cmd", cmd, value }));
+const playbackModes = createPlaybackModes((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); });
 controls.append(playbackModes.element);
 const notice = element("p", "notice");
 notice.id = "playback-notice";
 notice.setAttribute("aria-live", "polite");
 for (const control of [previous, toggle, next, progress]) control.setAttribute("aria-describedby", notice.id);
+let playbackRequested = false;
 function requestPlayback(): void {
+  if (playbackRequested || state?.preparing) return;
+  playbackRequested = true;
+  render();
   void chrome.runtime.sendMessage({ target: "background", type: "start-playback", playbackTarget: state?.playbackTarget }).then(reply => {
     if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : "再生を開始できませんでした。");
-  }).catch(() => showResult("再生を開始できませんでした。"));
+  }).catch(() => showResult("再生を開始できませんでした。")).finally(() => {
+    playbackRequested = false;
+    render();
+  });
 }
 const openPlayerTab = button("プレーヤーのタブを開く", () => {
   void chrome.runtime.sendMessage({ target: "background", type: "open-player-tab" }).then(reply => {
@@ -392,6 +417,7 @@ addFeedback.append(result, retry);
 addFeedback.hidden = true;
 const completion = createSnackbar();
 const add = button("＋ この曲を追加", () => {
+  discardNavigatedPage();
   if (usesPageAdd() && latestPage) { addPage(); return; }
   requestAdd({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" }, urlAddKey(), false);
 }, undefined, "add");
@@ -418,7 +444,7 @@ pillToggle.setAttribute("aria-describedby", pillTitle.id);
 const pillClose = button("閉じる", () => openCloseMenu(pillClose), undefined, "pill-close");
 pillClose.textContent = "×";
 pillClose.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
-const pillVolume = createVolumeControl((cmd, value) => send({ type: "cmd", cmd, value }), { iconOnly: true });
+const pillVolume = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { iconOnly: true });
 pill.append(pillToggle, pillTitle, pillVolume.element, pillClose);
 pill.addEventListener("click", () => setMinimized(false), { signal: lifecycle.signal });
 pill.addEventListener("keydown", event => {
@@ -613,6 +639,60 @@ function currentPosition(): number {
   return Math.max(0, Math.min(state.duration || state.position, state.position + elapsed));
 }
 
+function previewMedia(): HTMLMediaElement | undefined {
+  // Resolve again on every action: SPA navigation, replacement media and ads
+  // can change the target between a state update and a click.
+  if (!preview || !state || !playerVisible || isPlayerTab || pagePaused
+    || !pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage)) return;
+  let media: HTMLMediaElement | undefined;
+  if (location.hostname === "www.youtube.com" || location.hostname === "music.youtube.com") {
+    const player = document.querySelector("#movie_player") ?? document.querySelector(".html5-video-player");
+    if (player && isYoutubeAd(player.classList)) return;
+    const candidates = player?.querySelectorAll<HTMLVideoElement>("video") ?? document.querySelectorAll<HTMLVideoElement>("video.html5-main-video");
+    media = player?.querySelector<HTMLVideoElement>("video.html5-main-video") ?? (candidates.length === 1 ? candidates[0] : undefined);
+    const mediaPlayer = media?.closest("#movie_player, .html5-video-player");
+    if (mediaPlayer && isYoutubeAd(mediaPlayer.classList)) return;
+  } else {
+    // Avoid guessing which song owns the Media Session when there are several
+    // possible sources, or reaching into another document/embedded player.
+    const candidates = document.querySelectorAll<HTMLMediaElement>("video, audio");
+    if (candidates.length === 1) media = candidates[0];
+  }
+  // HAVE_METADATA (1) or later; don't operate an unloaded element.
+  return media && media.readyState >= 1 && !media.error ? media : undefined;
+}
+
+function mediaPlaying(media: HTMLMediaElement): boolean {
+  return !media.paused && !media.ended;
+}
+
+function mediaDuration(media: HTMLMediaElement | undefined): number {
+  return media && Number.isFinite(media.duration) && media.duration > 0 && Number.isFinite(media.currentTime)
+    ? media.duration : 0;
+}
+
+function progressTarget(): { position: number; duration: number; seek: (position: number) => void } | undefined {
+  if (progress.hidden) return;
+  if (preview) {
+    const media = previewMedia();
+    const duration = mediaDuration(media);
+    if (!media || !duration || !media.seekable.length) return;
+    return { position: media.currentTime, duration, seek(position) {
+      // A finite-duration stream may have a limited seekable window.
+      const ranges = media.seekable;
+      let closest: number | undefined;
+      for (let i = 0; i < ranges.length; i++) {
+        const candidate = Math.max(ranges.start(i), Math.min(ranges.end(i), position));
+        if (closest === undefined || Math.abs(candidate - position) < Math.abs(closest - position)) closest = candidate;
+      }
+      if (closest === undefined) return;
+      try { media.currentTime = closest; } catch { /* Some site players do not allow seeking. */ }
+      refreshPagePlayback();
+    } };
+  }
+  if (state?.duration) return { position: currentPosition(), duration: state.duration, seek: position => command("seek", position) };
+}
+
 function saveUi(): void {
   if (ui) {
     localUiPending = { type: "overlay-ui", overlayUi: { ...ui }, requestId: ++uiRequestId };
@@ -705,7 +785,7 @@ function isWatchPage(): boolean {
 }
 
 function addPage(liked?: boolean): void {
-  if (pageKey(page) !== pageKey(latestPage)) return;
+  if (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage)) return;
   requestAdd(liked === undefined ? { type: "add-page" } : { type: "add-page", liked }, pageKey(page), true);
 }
 
@@ -719,7 +799,7 @@ function usesPageAdd(): boolean {
 }
 
 function sameAddTarget({ key, fromPage }: AddTarget): boolean {
-  return !isPlayerTab && key === (fromPage ? pageKey(latestPage) : urlAddKey());
+  return !isPlayerTab && key === (fromPage ? pageKey(pageForCurrentUrl(latestPage)) : urlAddKey());
 }
 
 function requestAdd(message: AddMessage, key: string, fromPage: boolean): void {
@@ -748,6 +828,7 @@ function finishAdd(ok: boolean, alreadyAdded = false): void {
 
 function render(): void {
   if (stopped) return;
+  discardNavigatedPage();
   const context = usesPageAdd() && page ? `page:${pageKey(page)}` : `url:${urlAddKey()}`;
   if (addContext !== context) {
     addContext = context;
@@ -766,19 +847,24 @@ function render(): void {
   consentNotice.hidden = !state.consentPending;
   const current = state.current;
   const globalPreview = state.preview;
+  const preparing = state.preparing === true || playbackRequested && state.playbackTarget === "tab" && !current?.track.localAudioId;
   const visiblePage = isPlayerTab ? undefined : page;
   const wasPagePreview = preview;
-  preview = !globalPreview && !!visiblePage && !state.playing;
+  preview = !globalPreview && !!visiblePage && !state.playing && !preparing;
+  if (wasPagePreview !== preview) seekUntil = 0;
   track.hidden = !current && !preview && !globalPreview;
-  progress.hidden = (!current && !globalPreview) || preview;
-  controls.hidden = !current && !globalPreview;
+  controls.hidden = !current && !globalPreview && !preview;
+  controls.setAttribute("aria-label", preview ? "ページの再生操作" : "TC Jukebox の再生操作");
+  previous.hidden = next.hidden = preview;
+  volumeControl.element.hidden = pillVolume.element.hidden = playbackModes.element.hidden = preview;
   empty.hidden = !!current || preview || !!globalPreview;
-  notice.hidden = (!state.needsGesture || preview) && !globalPreview;
+  notice.hidden = !preparing && (!state.needsGesture || preview) && !globalPreview;
   openPlayerTab.hidden = !state.playerTabOpen;
-  notice.textContent = globalPreview ? globalPreview.loading ? "試聴の音声を取得しています…" : "試聴中は前後の曲へ移動できません。" : state.output === "local" ? "▶ 再生を押してください" : state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
+  notice.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? globalPreview.loading ? "試聴の音声を取得しています…" : "試聴中は前後の曲へ移動できません。" : state.output === "local" ? "▶ 再生を押してください" : state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
     : "プレーヤーのタブを開いて ▶ 再生を押してください";
   const displayed = globalPreview ? { title: globalPreview.title, artist: "近くの人の AI 曲 (試聴)", artwork: undefined } : preview ? visiblePage : current?.track;
-  const trackKey = JSON.stringify([displayed?.title, displayed?.artist, displayed?.artwork]);
+  const trackKey = JSON.stringify([globalPreview ? undefined : preview ? pageKey(visiblePage) : current?.track.id,
+    displayed?.title, displayed?.artist, displayed?.artwork]);
   const trackChanged = displayedTrack !== trackKey;
   const oldTitle = title.textContent || "";
   const oldImage = trackChanged && !image.hidden && image.hasAttribute("src") ? image.cloneNode(true) as HTMLImageElement : undefined;
@@ -818,16 +904,17 @@ function render(): void {
   const liked = preview ? visiblePage?.liked : current?.liked;
   heart.hidden = !!globalPreview;
   heart.disabled = preview && !!pendingAdd;
-  previous.disabled = !!globalPreview;
-  next.disabled = !!globalPreview;
-  toggle.disabled = globalPreview?.loading === true;
+  previous.disabled = next.disabled = preview || !!globalPreview || preparing || playbackRequested;
   heart.replaceChildren(preview ? document.createTextNode(liked ? "♥ いいね" : "♡ いいね") : icon("heart"));
   heart.setAttribute("aria-pressed", String(!!liked));
   heart.setAttribute("aria-label", liked ? "いいねを解除" : "いいね");
   heart.firstElementChild?.setAttribute("fill", liked ? "currentColor" : "none");
   const artwork = sanitizeArtwork(displayed && "artwork" in displayed ? displayed.artwork : undefined);
   image.hidden = !artwork || artwork === failedArtwork;
-  if (artwork && image.getAttribute("src") !== artwork) {
+  if (!artwork) {
+    image.removeAttribute("src");
+    failedArtwork = undefined;
+  } else if (image.getAttribute("src") !== artwork) {
     failedArtwork = undefined;
     image.src = artwork;
     image.hidden = false;
@@ -856,33 +943,27 @@ function render(): void {
     animateElement(incoming, [{ opacity: 0 }, { opacity: 1 }], motion.fade);
   }
   displayedTrack = trackKey;
-  const label = state.playing ? "一時停止" : "再生";
-  for (const control of [toggle, pillToggle]) {
-    if (displayedPlaying !== state.playing) {
-      const previous = control.firstElementChild as SVGSVGElement | null;
-      const next = icon(state.playing ? "pause" : "play");
-      control.replaceChildren(next);
-      if (displayedPlaying !== undefined && previous) {
-        previous.classList.add("icon-old");
-        control.append(previous);
-        fadeOld(previous);
-        animateElement(next, [{ opacity: 0 }, { opacity: 1 }], motion.fast);
-      }
-    }
-    control.title = label;
-    control.setAttribute("aria-label", label);
-    control.setAttribute("aria-pressed", String(state.playing));
+  if (preview) {
+    updatePagePlayback();
+  } else {
+    updatePlaybackIndicator(state.playing);
+    toggle.disabled = globalPreview?.loading === true || preparing || playbackRequested;
+    pillToggle.disabled = (!current && !globalPreview) || toggle.disabled;
+    progress.hidden = !current && !globalPreview;
+    progress.removeAttribute("aria-disabled");
+    progress.tabIndex = 0;
+    updateExtensionProgress();
   }
-  displayedPlaying = state.playing;
-  pillToggle.disabled = (!current && !globalPreview) || globalPreview?.loading === true;
-  pillTitle.textContent = globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? "音声を取得しています…" : "近くの人の AI 曲 (試聴)"}` : displayed && "localAudioId" in displayed && displayed.localAudioId
+  pillTitle.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? "音声を取得しています…" : "近くの人の AI 曲 (試聴)"}` : displayed && "localAudioId" in displayed && displayed.localAudioId
     ? `${displayed.title} · ${AI_SONG_LABEL}` : displayed?.title || "ダッシュボードで曲を追加";
   peerInfo.hidden = state.showDeveloperInfo !== true;
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";
   const spotify = parseSpotifyUrl(location.href);
   const urlTrackId = playlistPageTrackId(location.href);
-  urlPlaylistAdd.hidden = isPlayerTab || !urlTrackId || visiblePage?.trackId === urlTrackId;
-  add.hidden = isPlayerTab || (!isWatchPage() && !spotify);
+  // The page song's own buttons (preview or row) already add this page; don't repeat them for the URL.
+  const pageButtonsShown = !!visiblePage && usesPageAdd();
+  urlPlaylistAdd.hidden = isPlayerTab || !urlTrackId || visiblePage?.trackId === urlTrackId || pageButtonsShown;
+  add.hidden = isPlayerTab || (!isWatchPage() && !spotify) || pageButtonsShown;
   const added = usesPageAdd() && visiblePage ? !!visiblePage.inLibrary || addedKey === pageKey(visiblePage)
     : addedKey === urlAddKey() || libraryUrlKey === urlAddKey() && urlInLibrary;
   add.disabled = !!pendingAdd || usesPageAdd() && !!latestPage && pageKey(page) !== pageKey(latestPage);
@@ -1080,12 +1161,29 @@ function pageKey(value: OverlayState["page"]): string {
   return value ? value.trackId || JSON.stringify([value.site, value.title, value.artist]) : "";
 }
 
+function pageForCurrentUrl(value: OverlayState["page"]): OverlayState["page"] {
+  if (value?.site === "YouTube" && value.youtubePageKey !== (playlistPageTrackId(location.href) ?? null)) return;
+  return value;
+}
+
+function discardNavigatedPage(): void {
+  // Do not debounce a previous watch page into the new URL. Keep the 500ms
+  // stabilisation for changes within the same page (or other music sites).
+  if (page && !pageForCurrentUrl(page)) page = undefined;
+  if (latestPage && !pageForCurrentUrl(latestPage)) {
+    latestPage = undefined;
+    cancelPageUpdate();
+  }
+}
+
 function cancelPageUpdate(): void {
   if (pageUpdateTimer) clearTimeout(pageUpdateTimer);
   pageUpdateTimer = undefined;
 }
 
 function acceptPage(value: OverlayState["page"]): void {
+  discardNavigatedPage();
+  if (value && !pageForCurrentUrl(value)) return;
   const previousKey = pageKey(latestPage);
   latestPage = value;
   // Initialize the first snapshot directly, and keep status changes for the displayed song current.
@@ -1150,8 +1248,10 @@ function receive(message: OverlayOutbound): void {
   }
   if (message.type !== "state" || !message.state) return;
   state = message.state;
-  libraryUrlKey = urlAddKey();
-  urlInLibrary = message.addedToLibrary === true;
+  if (message.urlTrackId === (playlistPageTrackId(location.href) ?? null)) {
+    libraryUrlKey = message.urlTrackId ?? "";
+    urlInLibrary = message.addedToLibrary === true;
+  }
   playbackModes.update(state);
   siteHidden = message.siteHidden || false;
   tabHidden = message.tabHidden || false;
@@ -1165,7 +1265,10 @@ function receive(message: OverlayOutbound): void {
       animations.delete(outgoing);
       outgoing.remove();
     }
-  } else acceptPage(message.page);
+  } else if (location.hostname !== "www.youtube.com" || message.urlTrackId === undefined
+    || message.urlTrackId === (playlistPageTrackId(location.href) ?? null)) {
+    acceptPage(message.page);
+  }
   receivedAt = performance.now();
   acceptUi(message.overlayUi);
   render();
@@ -1257,18 +1360,75 @@ function stop(): void {
   host.remove();
 }
 
-function updateProgress(position: number): void {
-  fill.style.transform = `scaleX(${state && state.duration > 0 ? position / state.duration : 0})`;
-  progress.setAttribute("aria-valuemax", String(state?.duration || 0));
+function updateProgress(position: number, duration = state?.duration || 0): void {
+  fill.style.transform = `scaleX(${duration > 0 ? position / duration : 0})`;
+  progress.setAttribute("aria-valuemax", String(duration));
   progress.setAttribute("aria-valuenow", String(Math.floor(position)));
+}
+
+function updatePlaybackIndicator(playing: boolean): void {
+  const label = playing ? "一時停止" : "再生";
+  for (const control of [toggle, pillToggle]) {
+    if (displayedPlaying !== playing) {
+      const previous = control.firstElementChild as SVGSVGElement | null;
+      const next = icon(playing ? "pause" : "play");
+      control.replaceChildren(next);
+      if (displayedPlaying !== undefined && previous) {
+        previous.classList.add("icon-old");
+        control.append(previous);
+        fadeOld(previous);
+        animateElement(next, [{ opacity: 0 }, { opacity: 1 }], motion.fast);
+      }
+    }
+    control.title = label;
+    control.setAttribute("aria-label", label);
+    control.setAttribute("aria-pressed", String(playing));
+  }
+  displayedPlaying = playing;
+}
+
+function updatePagePlayback(): void {
+  const media = previewMedia();
+  const playing = media ? mediaPlaying(media) : !!page?.playing;
+  updatePlaybackIndicator(playing);
+  if (page) pageLabel.textContent = `${page.site} で${playing ? "再生中" : "一時停止中"}`;
+  toggle.disabled = pillToggle.disabled = !media;
+  const duration = mediaDuration(media);
+  progress.hidden = !duration;
+  const seekable = !!duration && !!media?.seekable.length;
+  progress.setAttribute("aria-disabled", String(!seekable));
+  progress.tabIndex = seekable ? 0 : -1;
+  // Page media updates much more frequently than the background state. Don't
+  // lag behind the actual playback position with the one-second transition.
+  fill.classList.add("seeking");
+  updateProgress(duration && media ? Math.max(0, Math.min(duration, media.currentTime)) : 0, duration);
+}
+
+function refreshPagePlayback(): void {
+  const wasHidden = progress.hidden;
+  updatePagePlayback();
+  if (wasHidden !== progress.hidden && !gesture) positionHost(false, true);
+}
+
+function updateExtensionProgress(): void {
+  if (!state) return;
+  fill.classList.toggle("seeking", performance.now() < seekUntil || !state.playing);
+  updateProgress(currentPosition());
 }
 
 function animate(): void {
   if (playerVisible && state && !document.hidden) {
-    const position = currentPosition();
-    fill.classList.toggle("seeking", performance.now() < seekUntil || !state.playing);
-    updateProgress(position);
+    if (preview) refreshPagePlayback();
+    else updateExtensionProgress();
   }
+}
+// Native media events do not bubble; listen in the capture phase so replaced
+// elements (including SPA navigations) don't require an individual listener.
+for (const name of ["play", "playing", "pause", "ended", "timeupdate", "seeking", "seeked",
+  "durationchange", "loadedmetadata", "emptied", "progress", "error"]) {
+  document.addEventListener(name, event => {
+    if (preview && playerVisible && state && event.target instanceof HTMLMediaElement) refreshPagePlayback();
+  }, { capture: true, signal: lifecycle.signal });
 }
 connect();
 if (!stopped) progressTimer = setInterval(animate, 1000);

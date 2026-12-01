@@ -192,7 +192,7 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 - 曲情報・再生状態が変わったときだけ、最短 1 秒間隔で `{ type: "np-state", title, artist, album?, playing }` を送る。曲情報が消えたら `{ type: "np-state", cleared: true }` を送る。応答は `{ accepted: boolean }`。
 - 同じ曲を累計 30 秒再生すると `{ type: "np-listened", eventId, title, artist, album? }` を 1 回送る。曲変更時にカウンターをリセットする。文字数上限は両メッセージで共通し、title は 200、artist は 120、album は 200。
 - background は `consent.autoImport` が有効な場合に両メッセージを処理し、`sender.id === chrome.runtime.id` と送信元 URL の HTTPS ホスト完全一致を検査する。対象は `www.youtube.com`、`open.spotify.com`、`music.youtube.com`、`music.apple.com`、`soundcloud.com`、`music.amazon.co.jp`、`music.amazon.com`。対象ホストへの `host_permissions` は送信元の検証にも使う。
-- `np-state` はタブごとの最新状態をメモリと `chrome.storage.session` に保持する。`cleared`、タブの終了、対象ホスト外への移動で削除する。ライブラリの一致状態といいねを合わせて `OverlayState.page` を作る。
+- `np-state` はタブごとの最新状態をメモリと `chrome.storage.session` に保持する。`cleared`、タブの終了、対象ホスト外への移動で削除する。ライブラリの一致状態といいねを合わせて `OverlayState.page` を作る。通常の YouTube では音楽判定を満たさない動画も表示・手動操作に利用できるが、`np-listened` はコンテンツ側・background 側ともに従来の音楽判定を必須とする。ページの状態から自動取り込み・聴取記録は行わない。
 - `trackKeys` の正規化された曲名・アーティストキー、YouTube ID、Spotify ID で既存曲を探す。一致時は `plays` と `lastPlayedAt` を更新する。新規時は liked=false、plays=1、shared=settings.shareByDefault として追加し、`source` にサイト名を保存する。推薦再計算と publish は既存の更新経路を使う。
 
 ### background ⇄ offscreen (`chrome.runtime.sendMessage`、`target` で宛先を区別)

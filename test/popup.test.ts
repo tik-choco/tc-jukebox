@@ -38,6 +38,27 @@ it("starts the recommended mix and opens reused dashboard routes", async () => {
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", settings: true });
 });
 
+it("shows preparation immediately, keeps it after the response, and restores controls on gesture request", async () => {
+  await popup.mount();
+  let finish!: (value: { ok: boolean }) => void;
+  popup.sendMessage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const mix = [...popup.container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "おすすめミックスを再生")!;
+  await popup.act(async () => { mix.click(); });
+  expect(mix.disabled).toBe(true);
+  expect(popup.container.textContent).toContain("YouTube を準備しています…");
+  popup.data.state.preparing = true;
+  popup.data.state.current = { track: { id: "yt:dummyVid001", title: "曲", artist: "歌手", tags: [] }, liked: false, likedBy: 0 };
+  await popup.act(async () => { finish({ ok: true }); });
+  await popup.flush();
+  expect(popup.container.querySelector<HTMLButtonElement>(".playback-button--primary")?.disabled).toBe(true);
+  expect(popup.container.textContent).toContain("YouTube を準備しています…");
+  popup.data.state.preparing = false;
+  popup.data.state.needsGesture = true;
+  await popup.notify();
+  expect(popup.container.textContent).not.toContain("YouTube を準備しています…");
+  expect(popup.container.querySelector<HTMLButtonElement>(".playback-button--primary")?.disabled).toBe(false);
+});
+
 it("opens the privacy settings tab from the disabled recommendation explanation", async () => {
   popup.data.state.recommendationsEnabled = false;
   await popup.mount();

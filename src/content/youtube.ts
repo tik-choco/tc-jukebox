@@ -81,7 +81,7 @@ function onPaused() {
 function onEnded() {
   if (!managed) return;
   report();
-  if (video && shouldReportEnded({ ad: adShowing(), urlVideoId: videoId(), playingVideoId, duration: video.duration, currentTime: video.currentTime })) {
+  if (video && shouldReportEnded({ ad: adShowing(), urlVideoId: videoId(), playingVideoId, duration: video.duration, currentTime: video.currentTime, mediaEnded: video.ended })) {
     send({ type: "yt-ended", videoId: playingVideoId });
   }
 }
@@ -155,6 +155,12 @@ function connect() {
       if (message.type === "yt-observe") {
         setManaged(message.active);
         if (managed) { attachVideo(); report(); resolveSearch(); }
+        else {
+          // Explicit release differs from a service worker disconnect: this
+          // page is no longer a player, even if its media keeps playing.
+          wantsPlay = false;
+          audio = undefined;
+        }
         return;
       }
       if (message.type !== "yt-cmd") return;

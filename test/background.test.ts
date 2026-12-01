@@ -123,6 +123,7 @@ async function startBackground(
     },
     tabs: {
       get: vi.fn().mockResolvedValue({ url: "https://www.youtube.com/watch?v=dummyVid001" }),
+      sendMessage: vi.fn().mockResolvedValue(undefined),
       query: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockResolvedValue({ id: 101 }),
       update: vi.fn().mockResolvedValue({ id: 101 }), remove: vi.fn().mockResolvedValue(undefined),
@@ -449,7 +450,8 @@ it("registers a side panel port without a tab or frame sender and stops on disco
 });
 
 it("starts the mini-player in one pinned background tab by default", async () => {
-  const { chrome } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
+  const { chrome, popup, overlayTab, youtubeTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
+  const overlay = overlayTab();
   const reply = vi.fn();
   chrome.runtime.onMessage.emit({ target: "background", type: "start-playback" } as DashboardRequest, {
     id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
@@ -458,6 +460,13 @@ it("starts the mini-player in one pinned background tab by default", async () =>
   expect(chrome.sidePanel.open).not.toHaveBeenCalled();
   // 返事とタブの作成の順は負荷によって前後するため、作成されるまで待つ
   await vi.waitFor(() => expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: false, pinned: true, windowId: 7 }), { timeout: 5_000 });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { preparing: true, playing: false } });
+  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ state: { preparing: true } }));
+  await Promise.all([popup({ type: "start-playback" }), popup({ type: "player-command", cmd: "toggle" })]);
+  expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
+  expect(chrome.tabs.update).not.toHaveBeenCalled();
+  youtubeTab(101)({ type: "yt-state", videoId: "dummyVid001", playing: true, paused: false, ended: false, currentTime: 1, duration: 100 });
+  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ state: { preparing: false, playing: true } }));
 });
 
 it.each([false, true])("reuses the replacement player tab through the Chrome listener (cold worker %s)", async cold => {
@@ -1344,9 +1353,11 @@ it("reports URL library membership through existing track keys and refreshes it 
     track: { ...youtubeTrack, id: "sp:dummyCrossProvider", spotifyId: "dummyCrossProvider" } }] });
   const overlay = overlayTab(80, "https://www.youtube.com/watch?v=dummyVid001");
   await vi.waitFor(() => expect(overlay.latestState()?.addedToLibrary).toBe(true));
+  expect(overlay.latestState()?.urlTrackId).toBe("yt:dummyVid001");
   expect(overlay.latestState()).not.toHaveProperty("addedTrack");
   chrome.tabs.onUpdated.emit(80, { url: "https://www.youtube.com/watch?v=dummyVid002" });
   await vi.waitFor(() => expect(overlay.latestState()?.addedToLibrary).toBe(false));
+  expect(overlay.latestState()?.urlTrackId).toBe("yt:dummyVid002");
   expect(chrome.tabs.get).not.toHaveBeenCalled();
 });
 
@@ -1753,6 +1764,145 @@ it("restores the page snapshot for the same document after a worker restart", as
   expect(await restarted.chrome.storage.session.get()).toMatchObject({ pagePlaybackByTab: { 95: { documentId: "music-document" } } });
 });
 
+it.each([
+  [true, true, false], [true, true, true],
+  [true, false, false], [true, false, true],
+  [false, true, false], [false, true, true],
+  [false, false, false], [false, false, true],
+])("updates a YouTube SPA snapshot and thumbnail (music=%s -> music=%s, metadata first=%s)", async (firstMusic, nextMusic, metadataFirst) => {
+  const { chrome, pageState, overlayTab } = await startBackground();
+  const firstUrl = "https://www.youtube.com/watch?v=dummyVid001";
+  const nextUrl = "https://www.youtube.com/watch?v=dummyVid002";
+  // In Chrome the frame keeps its initial sender.url through watch-to-watch
+  // navigation. Only sender.tab.url (supplied by pageState) follows the video.
+  const sender = { documentId: "youtube-document", url: firstUrl, origin: "https://www.youtube.com" };
+  const overlay = overlayTab(95, firstUrl, sender.documentId);
+  const first = { title: "First", artist: firstMusic ? "Artist" : "First channel", album: firstMusic ? "Album" : undefined, playing: true };
+  expect(await pageState(first, 95, firstUrl, sender)).toEqual({ accepted: true });
+  expect(overlay.latestState()?.page).toMatchObject({
+    title: "First", artist: first.artist, trackId: externalTrackId(first.artist, "First"), youtubePageKey: "yt:dummyVid001",
+    artwork: "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg",
+  });
+  const next = { title: "Next", artist: nextMusic ? "Artist" : "Next channel", album: nextMusic ? "Album" : undefined, playing: true };
+  if (metadataFirst) {
+    expect(await pageState(next, 95, nextUrl, sender)).toEqual({ accepted: true });
+    // The sending tab already reflects the transition before tabs.onUpdated.
+    expect(overlay.latestState()).toMatchObject({ urlTrackId: "yt:dummyVid002", page: { title: "Next", youtubePageKey: "yt:dummyVid002" } });
+  }
+  chrome.tabs.onUpdated.emit(95, { url: nextUrl, status: "loading" });
+  if (!metadataFirst) {
+    await vi.waitFor(() => expect(overlay.latestState()?.page).toBeUndefined());
+    expect(await pageState({ cleared: true }, 95, nextUrl, sender)).toEqual({ accepted: true });
+    expect(await pageState(next, 95, nextUrl, sender)).toEqual({ accepted: true });
+  }
+  await vi.waitFor(() => expect(overlay.latestState()?.page).toMatchObject({
+    title: "Next", artist: next.artist, trackId: externalTrackId(next.artist, "Next"), youtubePageKey: "yt:dummyVid002",
+    artwork: "https://i.ytimg.com/vi/dummyVid002/hqdefault.jpg",
+  }));
+  expect(overlay.latestState()?.urlTrackId).toBe("yt:dummyVid002");
+  chrome.tabs.onUpdated.emit(95, { status: "loading" }, { url: nextUrl });
+  await vi.waitFor(() => expect(overlay.latestState()?.page?.title).toBe("Next"));
+  const invalid = { title: "Invalid", artist: " ", playing: true };
+  expect(await pageState(invalid, 95, nextUrl, { documentId: "other-document" })).toEqual({ accepted: false });
+  expect(overlay.latestState()?.page?.title).toBe("Next");
+  expect(await pageState(invalid, 95, nextUrl, sender)).toEqual({ accepted: false });
+  expect(overlay.latestState()?.page).toBeUndefined();
+});
+
+it("keeps an ordinary YouTube video preview out of automatic imports, but allows manual page operations", async () => {
+  const { chrome, data, overlayTab, pageState, listen, playlistPicker, popup } = await startBackground();
+  const url = "https://www.youtube.com/watch?v=dummyVid001";
+  const overlay = overlayTab(95, url, "youtube-document");
+  const sender = { id: chrome.runtime.id, url, tab: { id: 95, url } as chrome.tabs.Tab, frameId: 0, documentId: "youtube-document" };
+  const video = { title: "【Trails in the Sky 2nd Chapter】Whereabouts of Light Instrumental Ver.", artist: "殲滅天使レン" };
+  const trackId = externalTrackId(video.artist, video.title);
+  await vi.waitFor(() => expect(overlay.latestState()).toBeDefined());
+  // Drain the recommendation refresh scheduled on worker initialization.
+  await vi.advanceTimersByTimeAsync(1_000);
+  await popup({ type: "popup-state" });
+  const before = structuredClone(data);
+  chrome.storage.local.set.mockClear();
+  chrome.runtime.sendMessage.mockClear();
+
+  expect(await pageState({ ...video, playing: true }, 95, url, sender)).toEqual({ accepted: true });
+  expect(overlay.latestState()?.page).toMatchObject({
+    ...video, site: "YouTube", trackId, youtubePageKey: "yt:dummyVid001",
+    playing: true, inLibrary: false, liked: false,
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+  // Even an np-listened sent independently of the content-side guard is rejected.
+  expect(await listen(video, url)).toEqual({ accepted: false });
+  await popup({ type: "popup-state" });
+  expect(data).toEqual(before);
+  expect(chrome.storage.local.set).not.toHaveBeenCalled();
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "publish" }));
+  expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "friend-publish" }));
+  expect(await chrome.storage.session.get()).not.toHaveProperty("nowPlayingEventIds");
+  expect(enrichKeyless).not.toHaveBeenCalled();
+  expect(resolveYouTubeId).not.toHaveBeenCalled();
+
+  expect(await playlistPicker({ type: "playlist-create-page", name: "BGM", trackId }, sender)).toMatchObject({ ok: true });
+  expect(Object.values(data.playlists!.items)[0].tracks).toMatchObject([{ ...video, id: trackId }]);
+  const [playlist] = Object.values(data.playlists!.items);
+  expect(await playlistPicker({ type: "playlist-list", page: true, trackId }, sender)).toMatchObject({
+    ok: true, playlists: [{ id: playlist.id, containsTrack: true }],
+  });
+  expect(data.library ?? []).toEqual([]);
+  expect(await overlay.add({ type: "add-page" })).toMatchObject({ ok: true });
+  expect(data.library).toMatchObject([{ track: { ...video, id: trackId }, plays: 0, liked: false, metadataPermission: "manual" }]);
+  expect(await overlay.add({ type: "add-page", liked: true })).toMatchObject({ ok: true });
+  expect(overlay.latestState()?.page).toMatchObject({ inLibrary: true, liked: true });
+  expect(await listen(video, url)).toEqual({ accepted: false });
+  expect(data.library).toMatchObject([{ plays: 0, liked: true }]);
+});
+
+it("releases the extension's player after a related-video SPA navigation and accepts its ordinary video preview", async () => {
+  const session: Record<string, unknown> = {};
+  const { chrome, data, dashboard, popup, overlayTab, pageState, youtubeTab } = await startBackground({
+    library: [libraryEntry],
+  }, {}, session);
+  await dashboard({ type: "play", source: "library" });
+  const firstUrl = "https://www.youtube.com/watch?v=dummyVid001";
+  const nextUrl = "https://www.youtube.com/watch?v=okjnCrkO05A&list=RDokjnCrkO05A&start_radio=1";
+  const sender = { documentId: "same-youtube-document", url: firstUrl, origin: "https://www.youtube.com" };
+  const overlay = overlayTab(101, firstUrl, sender.documentId);
+  youtubeTab(101)({ type: "yt-state", videoId: "dummyVid001", playing: true, paused: false, ended: false, currentTime: 20, duration: 200 });
+  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ isPlayerTab: true, state: { playing: true } }));
+  expect(await pageState({ title: "Track", artist: "Artist", playing: true }, 101, firstUrl, sender)).toEqual({ accepted: false });
+  const video = { title: "Related video", artist: "Uploader", playing: true };
+  chrome.tabs.get.mockResolvedValue({ url: nextUrl });
+  chrome.tabs.onUpdated.emit(101, { url: nextUrl });
+  // The first snapshot races with the short autoplay/ended arbitration.
+  expect(await pageState(video, 101, nextUrl, sender)).toEqual({ accepted: false });
+  await vi.advanceTimersByTimeAsync(1_000);
+  await vi.waitFor(() => expect(session.playerTabId).toBeNull());
+  expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(101, { type: "np-refresh" }, { frameId: 0 });
+  expect(await pageState(video, 101, nextUrl, sender)).toEqual({ accepted: true });
+  expect(overlay.latestState()).toMatchObject({ isPlayerTab: false, state: { playing: false, preparing: false, needsGesture: false,
+    playerTabOpen: false, current: { track: youtubeTrack } }, page: { ...video, youtubePageKey: "yt:okjnCrkO05A" } });
+  expect(await overlay.add({ type: "add-page" })).toMatchObject({ ok: true });
+  expect(data.library).toContainEqual(expect.objectContaining({ track: expect.objectContaining({ title: video.title, artist: video.artist }), plays: 0 }));
+  expect(data.player).toMatchObject({ queue: [youtubeTrack], queueIndex: 0 });
+  expect(chrome.tabs.remove).not.toHaveBeenCalled();
+  chrome.tabs.create.mockResolvedValueOnce({ id: 102 });
+  await popup({ type: "start-playback" });
+  expect(chrome.tabs.create).toHaveBeenCalledTimes(2);
+  expect(session.playerTabId).toBe(102);
+  expect(chrome.tabs.update).not.toHaveBeenCalledWith(101, expect.objectContaining({ url: firstUrl }));
+});
+
+it("does not store an ordinary YouTube video snapshot without auto-import consent", async () => {
+  const { chrome, overlayTab, pageState } = await startBackground({
+    consent: { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false },
+  });
+  const url = "https://www.youtube.com/watch?v=dummyVid001";
+  const overlay = overlayTab(95, url, "youtube-document");
+  await vi.waitFor(() => expect(overlay.latestState()).toBeDefined());
+  expect(await pageState({ title: "Video", artist: "Channel", playing: true }, 95, url, { documentId: "youtube-document" })).toEqual({ accepted: false });
+  expect(overlay.latestState()?.page).toBeUndefined();
+  expect(await chrome.storage.session.get()).not.toHaveProperty("pagePlaybackByTab");
+});
+
 it("validates the extension, top frame, tab, host and metadata before storing a page snapshot", async () => {
   const { chrome, pageState } = await startBackground();
   for (const url of ["https://open.spotify.com.example.invalid/", "http://open.spotify.com/", "https://open.spotify.com:8443/"]) {
@@ -1983,7 +2133,7 @@ it("keeps a new ID-less entry local even when sharing is selected", async () => 
 });
 
 it("imports YouTube music Media Session notifications and ignores unclassified videos and its own player", async () => {
-  const owned = { ...youtubeTrack, id: "yt:abcdefghijk", youtubeId: "abcdefghijk", title: "Owned" };
+  const owned = { ...youtubeTrack, title: "Owned" };
   const { data, listen, pageState } = await startBackground({
     player: { queue: [owned], queueIndex: 0, source: "library" },
   }, {}, { playerTabId: 101 });

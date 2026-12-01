@@ -24,12 +24,14 @@ export function NowPlaying({ state, library, recommendations, send }: {
   const [queue, setQueue] = useState<Extract<QueueResult, { ok: true }>>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [seeking, setSeeking] = useState<number>();
   const [showVisualizer, setShowVisualizer] = useState(false);
   const artworkHost = useRef<HTMLElement>(null);
   const lighting = useRef<ReturnType<typeof createArtworkLighting>>();
   const track = state?.current?.track;
   const preview = state?.preview;
+  const preparing = starting || state?.preparing === true;
   const artwork = !preview && sanitizeArtwork(track?.artwork);
   const similar = useMemo(() => track && !preview ? similarTracks(track, library, recommendations).slice(0, 6) : [], [track, preview, library, recommendations]);
   useEffect(() => {
@@ -52,13 +54,16 @@ export function NowPlaying({ state, library, recommendations, send }: {
     } catch (reason) { setError(reason instanceof Error ? reason.message : "再生操作に失敗しました。"); }
   };
   const command = async (cmd: PlayerCommand, value?: number) => {
+    if (preparing && ["toggle", "next", "prev", "seek"].includes(cmd)) return;
     if (pending && !["seek", "volume", "mute"].includes(cmd)) return;
+    const startsTab = cmd === "toggle" && !state?.playing && !preview && state?.playbackTarget === "tab" && !track?.localAudioId;
+    if (startsTab) setStarting(true);
     setPending(true);
     try {
       await request(cmd === "toggle" && !state?.playing && !preview
         ? { type: "start-playback", playbackTarget: state?.playbackTarget }
         : { type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
-    } finally { setPending(false); }
+    } finally { if (startsTab) setStarting(false); setPending(false); }
   };
   if (!state || (!track && !preview)) return <section class="panel empty now-playing">曲を再生すると、ここに再生中の曲と歌詞が表示されます。</section>;
   const title = preview?.title ?? track?.title;
@@ -75,13 +80,14 @@ export function NowPlaying({ state, library, recommendations, send }: {
     <section class="panel now-playing-main" ref={artworkHost} aria-label="再生中の曲">
       <div class="now-playing-art" aria-hidden="true">{artwork ? <img src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : "♪"}</div>
       <div class="now-playing-details"><h2>{title}</h2><p class="artist">{artist}</p><p class="description">{source}</p></div>
-      <label class="now-playing-seek">再生位置<input type="range" min="0" max={duration || 0} step="0.1" value={seeking ?? position} aria-label="再生位置" disabled={!!preview || !duration} onInput={event => setSeeking(Number(event.currentTarget.value))} onChange={event => { void command("seek", Number(event.currentTarget.value)); setSeeking(undefined); }} /></label>
+      <label class="now-playing-seek">再生位置<input type="range" min="0" max={duration || 0} step="0.1" value={seeking ?? position} aria-label="再生位置" disabled={preparing || !!preview || !duration} onInput={event => setSeeking(Number(event.currentTarget.value))} onChange={event => { void command("seek", Number(event.currentTarget.value)); setSeeking(undefined); }} /></label>
       <div class="now-playing-time"><span>{time(seeking ?? position)}</span><span>{time(duration)}</span></div>
       <div class="now-playing-transport" role="group" aria-label="再生操作">
-        <button type="button" class="tonal playback-button" aria-label="前へ" disabled={pending || !!preview} onClick={() => void command("prev")}>⏮</button>
-        <button type="button" class="filled playback-button playback-button--primary" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} disabled={pending || preview?.loading} onClick={() => void command("toggle")}>{playing ? "Ⅱ" : "▶"}</button>
-        <button type="button" class="tonal playback-button" aria-label="次へ" disabled={pending || !!preview} onClick={() => void command("next")}>⏭</button>
+        <button type="button" class="tonal playback-button" aria-label="前へ" disabled={pending || preparing || !!preview} onClick={() => void command("prev")}>⏮</button>
+        <button type="button" class="filled playback-button playback-button--primary" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preparing ? "now-playing-preparing" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}>{playing ? "Ⅱ" : "▶"}</button>
+        <button type="button" class="tonal playback-button" aria-label="次へ" disabled={pending || preparing || !!preview} onClick={() => void command("next")}>⏭</button>
       </div>
+      {preparing && <p id="now-playing-preparing" role="status">YouTube を準備しています…</p>}
       <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void request({ type: "sleep-timer", value }); }} />
       <Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} />
       {error && <p role="alert">{error}</p>}

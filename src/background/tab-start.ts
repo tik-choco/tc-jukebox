@@ -49,6 +49,13 @@ export function createTabStart(run: ((task: () => Promise<void>) => void) | unde
     await persist();
   }
 
+  // Ownership was relinquished, not playback successfully started. Do not
+  // return focus to the originating tab when the user is browsing this one.
+  function cancel() {
+    clearTimeout(attempt?.timer);
+    attempt = undefined;
+  }
+
   async function expire() {
     await finish();
     await failed();
@@ -139,6 +146,6 @@ export function createTabStart(run: ((task: () => Promise<void>) => void) | unde
         await persist();
       }
     },
-    finish,
+    finish, cancel,
   };
 }

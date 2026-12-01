@@ -118,10 +118,14 @@ interface PagePlayback {
   site: string;
   origin: string;
   documentId?: string;
+  // Current watch-page association only; never copied into the library or np-* payloads.
+  youtubePageKey?: string | null;
   track: Track;
   album?: string;
   playing: boolean;
 }
+// Display and explicit page operations only. Automatic imports use np-listened
+// and its independent music-metadata validation, never this snapshot.
 let pagePlaybackByTab: Partial<Record<number, PagePlayback>> = {};
 const nearby = new Set<string>();
 let local: LocalData;
@@ -410,7 +414,12 @@ function pagePlaybackForOverlay(sender: chrome.runtime.MessageSender | undefined
   if (tabId === undefined || tabId === player.tabId || !sender) return;
   const origin = nowPlayingPage(sender)?.origin;
   const page = pagePlaybackByTab[tabId];
-  if (page && page.origin === origin && page.documentId === sender.documentId) return page;
+  if (!page || page.origin !== origin || page.documentId !== sender.documentId) return;
+  if (page.site === "YouTube") {
+    const url = overlayUrls.get(tabId) ?? sender.tab?.url ?? sender.url;
+    if (page.youtubePageKey !== (playlistPageTrackId(url) ?? null)) return;
+  }
+  return page;
 }
 
 function overlaySenderSite(sender: chrome.runtime.MessageSender | undefined): string | undefined {
@@ -446,13 +455,15 @@ async function sendOverlayState(ports?: Iterable<chrome.runtime.Port>): Promise<
     const entry = playback && findEntryByKeys(playback.track, local.library);
     const page = playback && {
       trackId: playback.track.id, site: playback.site, title: playback.track.title, artist: playback.track.artist,
-      artwork: playback.track.artwork, playing: playback.playing, inLibrary: Boolean(entry), liked: entry?.liked ?? false,
+      ...(playback.youtubePageKey !== undefined ? { youtubePageKey: playback.youtubePageKey } : {}),
+      artwork: playback.track.artwork ?? (playback.youtubePageKey ? youtubeThumbnail(playback.youtubePageKey.slice(3)) : undefined),
+      playing: playback.playing, inLibrary: Boolean(entry), liked: entry?.liked ?? false,
     };
     const host = overlaySenderSite(port.sender);
     const siteHidden = host !== undefined && local.settings.overlayHiddenSites.includes(host);
     const tab = tabId === undefined ? undefined : local.overlayUiDefault
       ? await overlayTabs.ensure(tabId, local.overlayUiDefault) : overlayTabs.get(tabId);
-    postOverlay(port, { type: "state", state, addedToLibrary, siteHidden, tabHidden: tab?.hidden ?? false, overlayUi: tab?.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
+    postOverlay(port, { type: "state", state, urlTrackId: trackId ?? null, addedToLibrary, siteHidden, tabHidden: tab?.hidden ?? false, overlayUi: tab?.overlayUi, isPlayerTab: tabId !== undefined && tabId === player.tabId, page });
   }
 }
 
@@ -1314,7 +1325,8 @@ async function youtubeMessage(id: number, port: chrome.runtime.Port, message: Yo
   if (youtubePorts.get(id) !== port || id !== player.tabId) return;
   if (message.type === "yt-resolved") {
     const tab = await chrome.tabs.get(id);
-    const url = tab.url ? new URL(tab.url) : undefined;
+    const currentUrl = tab.pendingUrl ?? tab.url;
+    const url = currentUrl ? new URL(currentUrl) : undefined;
     if (url?.pathname !== "/results" || url.searchParams.get("tcjb") !== "resolve") return;
   }
   await player.handleYoutube(id, message, port);
@@ -1930,6 +1942,13 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
     const tabId = sender.tab?.id;
     if (!source || tabId === undefined || tabId === player.tabId) return false;
     const { site, origin } = source;
+    // Chrome keeps sender.url at the document's initial URL across YouTube
+    // pushState. The top-level tab URL on this message reflects the current video.
+    const senderUrl = sender.tab?.url ?? overlayUrls.get(tabId) ?? sender.url;
+    if (site === "YouTube" && senderUrl && overlaySiteFromUrl(senderUrl) === "www.youtube.com"
+      && [...overlays].some(port => port.sender?.tab?.id === tabId && port.sender.documentId === sender.documentId)) {
+      overlayUrls.set(tabId, senderUrl);
+    }
     if ("cleared" in message) {
       if (message.cleared !== true) return false;
       const page = pagePlaybackByTab[tabId];
@@ -1941,8 +1960,16 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
       spotifyId: site === "Spotify" ? message.spotifyId : undefined,
     });
     const album = typeof message.album === "string" ? message.album.trim().slice(0, 200) || undefined : undefined;
-    if (!track || typeof message.playing !== "boolean" || (site === "YouTube" && !isYouTubeMusicMetadata(track.artist, album))) return false;
-    await setPagePlayback(tabId, { site, origin, documentId: sender.documentId, track, album, playing: message.playing });
+    if (!track || typeof message.playing !== "boolean") {
+      // A rejected YouTube snapshot must not keep the previous song on the same document.
+      const page = pagePlaybackByTab[tabId];
+      if (site === "YouTube" && page?.origin === origin && page.documentId === sender.documentId) await setPagePlayback(tabId);
+      return false;
+    }
+    // Chrome supplies the tab URL; keep only the current watch-page key in
+    // session state so an SPA snapshot cannot be shown on another video.
+    const youtubePageKey = site === "YouTube" ? playlistPageTrackId(senderUrl) ?? null : undefined;
+    await setPagePlayback(tabId, { site, origin, documentId: sender.documentId, youtubePageKey, track, album, playing: message.playing });
     return true;
   });
 }
@@ -2414,12 +2441,15 @@ chrome.tabs.onRemoved.addListener((id) => {
 // YouTube 内の URL は見え、YouTube 外へ出ると tab.url が undefined になる。それを「離脱」とみなす。
 chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
   if (url === undefined && status !== "loading") return;
-  const visible = url ?? tab?.url ?? "about:blank";
+  const visible = url ?? tab?.pendingUrl ?? tab?.url ?? "about:blank";
   if ([...overlays].some(port => port.sender?.tab?.id === id)) overlayUrls.set(id, visible);
   enqueue(async () => {
     await player.tabUpdated(id, visible);
     const page = pagePlaybackByTab[id];
-    if (page && (status === "loading" || !URL.canParse(visible) || new URL(visible).origin !== page.origin)) {
+    // YouTube SPA "loading" can arrive after the new np-state. A real reload
+    // has another documentId, and a different watch URL is filtered above.
+    const loadingDocument = status === "loading" && (page?.site !== "YouTube" || !page.documentId);
+    if (page && (loadingDocument || !URL.canParse(visible) || new URL(visible).origin !== page.origin)) {
       await setPagePlayback(id);
     }
     await sendOverlayState([...overlays].filter(port => port.sender?.tab?.id === id));
