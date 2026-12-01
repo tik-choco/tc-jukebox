@@ -6,6 +6,7 @@ const css = readFileSync(new URL("../src/shared/ui.css", import.meta.url), "utf8
 const parse = block => Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value]));
 const blocks = selector => [...css.matchAll(new RegExp(selector.replace(/[.*+?^$()|[\]\\]/g, "\\$&") + " \{([^}]+)\}", "g"))].map(([, block]) => parse(block));
 const [common, standardLight] = blocks(":root, :host");
+const [standardLightStateColors] = blocks(':root[data-theme="standard"], :host([data-theme="standard"])');
 const [standardDark] = blocks(':root[data-appearance="dark"], :host([data-appearance="dark"])');
 const [standardSystemDark] = blocks(':root:not([data-appearance="light"]), :host(:not([data-appearance="light"]))');
 const [neonLight] = blocks(':root[data-theme="neon"], :host([data-theme="neon"])');
@@ -21,7 +22,7 @@ const presetSchemes = newPresets.flatMap(id => {
 });
 const extremes = ["#ffff00", "#00ffff", "#ffffff", "#000000", "#ff0000", "#00ff00", "#0000ff", "#ff00ff", "#010101", "#fefefe", "#808080", "#ff8000", "#8000ff", "#008080", "#804020", "#ffb6c1", "#001133", "#33ff99", "#999900", "#ff0066"];
 const generated = (seed, scheme) => Object.fromEntries(Object.entries(generateTheme(seed, scheme).tokens).map(([key, value]) => [key.slice(2), value]));
-const standardLightTheme = { ...common, ...standardLight };
+const standardLightTheme = { ...common, ...standardLight, ...standardLightStateColors };
 const standardDarkTheme = { ...common, ...standardDark };
 const schemes = [
   ["標準 ライト", standardLightTheme],
@@ -53,8 +54,8 @@ it("ships mistai settings CSS without remote resources", () => {
   expect(mistaiCss).not.toMatch(/@import|url\s*\(/i);
 });
 
-function rgb(theme, name) {
-  const value = theme[name];
+function rgb(theme, name, fallback = name) {
+  const value = theme[name] === "initial" ? theme[fallback] : theme[name] ?? theme[fallback];
   const reference = value?.match(/^var\(--([\w-]+)\)$/);
   if (reference) return rgb(theme, reference[1]);
   expect(value, name).toMatch(/^#[\da-f]{6}$/);
@@ -88,7 +89,8 @@ const containerPairs = [
   ["on-accent", "accent"], ["on-sub", "sub"], ["on-error", "error"],
   ["on-error-container", "error-container"], ["inverse-on-surface", "inverse-surface"],
 ];
-const interactionOpacities = theme => ["hover", "focus", "pressed"].map(state => Number.parseFloat(theme[`state-${state}`]) / 100);
+const stateOpacity = (theme, state) => Number.parseFloat(theme[`state-${state}`]) / 100;
+const interactionOpacities = theme => ["hover", "focus", "pressed"].map(state => stateOpacity(theme, state));
 
 it.each(schemes)("%sの本文・補足・ボタンのコントラストを検査する", (_, theme) => {
   const color = name => rgb(theme, `color-${name}`);
@@ -120,15 +122,10 @@ it.each(schemes)("%sの本文・補足・ボタンのコントラストを検査
     ? ["surface-container-low", "surface"] : ["surface-container-low"];
   for (const surface of dragRowSurfaces) {
     const row = composite(rowInk, color(surface), drag);
-    for (const foreground of ["on-surface", "on-surface-variant", "action", "error-action"]) {
-      const ratio = contrast(color(foreground), row);
-      const label = `${foreground} on a dragged ${surface} row`;
-      if (theme === standardLightTheme && foreground === "on-surface-variant") {
-        // Standard's specified muted text falls below 4.5 after the dragged state layer.
-        expect(ratio, label).toBeCloseTo(surface === "surface" ? 4.3513 : 4.2812, 4);
-      } else {
-        expect(ratio, label).toBeGreaterThanOrEqual(4.5);
-      }
+    const muted = rgb(theme, "color-on-surface-variant-dragged", "color-on-surface-variant");
+    expect(contrast(muted, row), `muted text on a dragged ${surface} row`).toBeGreaterThanOrEqual(4.5);
+    for (const foreground of ["on-surface", "action", "error-action"]) {
+      expect(contrast(color(foreground), row), `${foreground} on a dragged ${surface} row`).toBeGreaterThanOrEqual(4.5);
     }
   }
   const disabled = Number.parseFloat(theme["state-disabled-container"]) / 100;
@@ -144,15 +141,12 @@ it.each(schemes.slice(0, 2))("%sのスイッチのつまみを 3:1 基準で検�
     ["outline", "surface-variant", "on-surface-variant"],
     ["on-primary", "primary", "primary-state"],
   ]) {
-    for (const opacity of [0, ...interactionOpacities(theme)]) {
-      const ratio = contrast(color(thumb), composite(color(stateInk), color(track), opacity));
-      const label = `${thumb} on ${track} at ${opacity}`;
-      if (theme === standardLightTheme && thumb === "outline" && opacity === 0.12) {
-        // The specified outline is also the unchecked thumb. Focus and press share this mix.
-        expect(ratio, label).toBeCloseTo(2.9071, 4);
-      } else {
-        expect(ratio, label).toBeGreaterThanOrEqual(3);
-      }
+    for (const state of ["rest", "hover", "focus", "pressed"]) {
+      const opacity = state === "rest" ? 0 : stateOpacity(theme, state);
+      const ink = thumb === "outline" && (state === "focus" || state === "pressed")
+        ? rgb(theme, "color-switch-thumb-unchecked-active", "color-outline") : color(thumb);
+      const ratio = contrast(ink, composite(color(stateInk), color(track), opacity));
+      expect(ratio, `${thumb} on ${track} during ${state}`).toBeGreaterThanOrEqual(3);
     }
   }
 });

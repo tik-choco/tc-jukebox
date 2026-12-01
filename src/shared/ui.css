@@ -121,6 +121,12 @@
   --theme-logo-end: #0f0f0f;
   --theme-logo-glow: none;
 }
+:root:not([data-theme]), :host(:not([data-theme])),
+:root[data-theme="standard"], :host([data-theme="standard"]) {
+  --color-on-surface-variant-dragged: #5c5f64;
+  --color-switch-thumb-unchecked-active: #7d8389;
+}
+
 @media (prefers-color-scheme: dark) {
 :root:not([data-appearance="light"]), :host(:not([data-appearance="light"])) {
   color-scheme: dark;
@@ -136,6 +142,8 @@
   --color-primary-state: #121214;
   --glass-on-surface: #e8e8ea;
   --color-on-surface-variant: #a9abb1;
+  --color-on-surface-variant-dragged: initial;
+  --color-switch-thumb-unchecked-active: initial;
   --color-on-disabled: #c7c9cc;
   --glass-on-surface-variant: #d0d2d6;
   --color-primary: #8ab4f8;
@@ -201,6 +209,8 @@
   --color-primary-state: #121214;
   --glass-on-surface: #e8e8ea;
   --color-on-surface-variant: #a9abb1;
+  --color-on-surface-variant-dragged: initial;
+  --color-switch-thumb-unchecked-active: initial;
   --color-on-disabled: #c7c9cc;
   --glass-on-surface-variant: #d0d2d6;
   --color-primary: #8ab4f8;
@@ -1816,6 +1826,8 @@
     --color-outline: var(--color-on-surface) !important;
     --color-outline-variant: var(--color-on-surface) !important;
     --color-on-surface-variant: var(--color-on-surface) !important;
+    --color-on-surface-variant-dragged: initial !important;
+    --color-switch-thumb-unchecked-active: initial !important;
     --color-on-disabled: var(--color-on-surface) !important;
     --glass-outline: var(--glass-on-surface) !important;
     --glass-on-surface-variant: var(--glass-on-surface) !important;
@@ -1856,6 +1868,7 @@
 :where(button, .state-layer, input[role="switch"]):where(:not(:disabled):focus-visible) { --state-opacity: var(--state-focus); }
 :where(button, .state-layer, input[role="switch"]):where(:not(:disabled):active) { --state-opacity: var(--state-pressed); }
 :where(.state-layer[data-dragging="true"]) { --state-opacity: var(--state-dragged); }
+.state-layer[data-dragging="true"] .description { color: var(--color-on-surface-variant-dragged, var(--color-on-surface-variant)); }
 
 :where(button) {
   appearance: none;
@@ -1974,6 +1987,10 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
 .toggle-row:hover input[role="switch"]:enabled { --state-opacity: var(--state-hover); }
 .toggle-row input[role="switch"]:enabled:focus-visible { --state-opacity: var(--state-focus); }
 .toggle-row:active input[role="switch"]:enabled { --state-opacity: var(--state-pressed); }
+.toggle-row input[role="switch"]:enabled:not(:checked):focus-visible,
+.toggle-row:active input[role="switch"]:enabled:not(:checked) {
+  --switch-thumb: var(--color-switch-thumb-unchecked-active, var(--color-outline));
+}
 
 :where(.glass, .snackbar) {
   --color-outline: var(--glass-outline);
