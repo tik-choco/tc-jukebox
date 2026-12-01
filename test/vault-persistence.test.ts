@@ -14,7 +14,7 @@ const entry = (): LibraryEntry => ({
 });
 const data = (): LocalData => ({
   library: [entry()], peers: {}, recommendations: [], settings: defaultSettings,
-  overlayVisibilityTokens: {}, player: defaultPlayer, onlinePeerIds: [], network: "offline",
+  player: defaultPlayer, onlinePeerIds: [], network: "offline",
   friendState: emptyFriendState(), mixes: [], mixTracks: {}, playlists: emptyPlaylists(),
 });
 

@@ -2008,7 +2008,7 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
       box-shadow: inset 0 1px var(--glass-highlight), 0 4px 16px var(--glass-shadow);
     }
     /* A foreground sheet gets the only blurred surface where it covers other controls. */
-    :where(.glass, .snackbar):where(:has(~ .playlist-picker-backdrop, ~ .close-menu:not([hidden]), ~ .close-toast:not([hidden])),
+    :where(.glass, .snackbar):where(:has(~ .playlist-picker-backdrop, ~ .close-toast:not([hidden])),
       .player:has(~ .completion-snackbar:not(:empty)),
       :root:has(dialog[open], .playlist-picker-surface) :not(dialog[open], .playlist-picker-surface),
       :root:has(.playlist-menu) .sidebar) {

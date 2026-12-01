@@ -20,7 +20,7 @@ GLOBAL は `off`、`receive`、`share` の選択を必須とする。`off` は�
 AI の送信直前にはタスクで解決した接続先とモデルを `aiConsent` と照合する。接続先・モデルまたは使用する API キーを変更した場合は再確認する。API キーの平文保存を設定画面に説明する。データ消去時は通信とキューを停止したうえで chrome.storage.local / session、拡張機能オリジンの IndexedDB、offscreen の localStorage を消去する。DID、フレンドの鍵と招待、保管庫のコードも削除し、未同意の「はじめに」へ戻る。
 
 ```text
- [任意のWebページ]                         [YouTube 再生タブ (拡張が開く)]
+ [任意のWebページ]                         [YouTube 再生タブ (新規/採用)]
   content/overlay.ts                         content/youtube.ts
   ミニプレーヤー (Shadow DOM)                 <video> の再生/一時停止/シーク/終了検知
         │ Port "overlay"                          │ Port "yt"
@@ -143,8 +143,8 @@ GLOBAL では表示名、DID、peer proof を送らない。旧クライアン�
 - `{ type: "add-page", liked?: boolean }` は、送信元タブの保持中の曲を手動追加する。`liked` を指定した場合は、その値をいいねの状態として適用する。`trackKeys` または Spotify ID が一致する既存曲へまとめ、新規曲の `source` はサイト名とする。追加後は通常のメタ情報補完と推薦再計算へ進む。手動操作は 30 秒の自動取り込みカウントから独立し、再生回数を増やさない。
 - `{ type: "add-page-url" }` は `sender.tab` で送信元を確認し、そのタブの最新 URL を `parseSpotifyUrl` で検証してから既存の公開 embed 取り込みを使う。HTTPS の `open.spotify.com` の曲・アルバム・プレイリスト URL と `/intl-xx/` 付き URL が対象で、最大 100 曲。
 - 追加操作の結果は `{ type: "overlay-result", ok: true }` または `{ type: "overlay-result", ok: false, error: string }` で返す。
-- `{ type: "overlay-hide", scope: "site" | "all" }` と `{ type: "overlay-unhide", scope: "site" | "all", host?: string }` はサイト単位または全体の表示を切り替える。background は `sender.tab.url` の HTTP(S) ホスト名を検証する。権限で URL が省略された場合はブラウザーが渡すトップフレームの `sender.url` を使う。`host` があれば送信元と一致することを確認する。保存後は各 overlay に状態を配信する。
-- 結果は `{ type: "overlay-visibility-result", request, scope, ok: true, changed, host?, undoToken? }` または `{ type: "overlay-visibility-result", request, scope, ok: false, error }` で返す。取り消し要求は同じ非表示操作の `undoToken` を送り、後続操作を巻き戻さない。操作したタブに 4 秒間の取り消しを表示する。
+- ミニプレーヤーの「×」は `{ type: "overlay-hide", scope: "tab" }` を即座に送り、そのタブだけを非表示にする。「元に戻す」は `{ type: "overlay-unhide", scope: "tab" }` を送る。サイト単位・全体の表示設定はポップアップやダッシュボードで変更する。
+- 結果は `{ type: "overlay-visibility-result", request, scope: "tab", ok: true, changed }` または `{ type: "overlay-visibility-result", request, scope: "tab", ok: false, error }` で返す。操作したタブに 4 秒間の取り消しを表示する。
 - background は `chrome.storage.session` の `overlayTabs` に、tabId をキーとして `{ overlayUi?, hidden }` を保存する。位置・最小化の変更は、そのタブの overlay にだけ送る。「このタブで閉じる」の `hidden` は再読み込み・ページ移動・SPA 遷移・service worker の再起動後も保持し、元に戻す操作やポップアップから解除する。`chrome.tabs.onRemoved` で該当タブのエントリーを削除する。
 - ドラッグ・最小化の確定時は、そのタブの session 状態と local の `overlayUiDefault` を更新する。状態のないタブは `overlayUiDefault` から初期化する。既存の他タブの状態には反映しない。旧 local の `overlayUi` は `overlayUiDefault` に移行する。画面内への位置補正は content script が端から 12px を基準に行う。
 
@@ -227,13 +227,15 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 
 - キューの種類: `mix` (既定。ライブラリのいいね曲 2 曲ごとにおすすめ 1 曲を挟む)、`library`、`recommendations`。
 - `player.ts` がキューと `PlayerView` を管理する。再生先はサイドパネルの `embed` と YouTube 視聴タブの `tab`。`settings.playbackTarget` は `"tab" | "panel"` で既定は `"tab"`。ミニプレーヤー、ポップアップ、ダッシュボードで同じ設定を使い、開いているサイドパネルを優先する。ミニプレーヤーは再生と音量などを操作するリモコンとして動く。
-- YouTube プレーヤータブは `active: false`、`pinned: true` で 1 つだけ作り、次の曲は同じタブ内で移動する。閉じると停止し、次の再生で作り直す。位置と再生先は `chrome.storage.session`、キューは `chrome.storage.local` に保存する。
+- YouTube プレーヤータブは最大 1 つを所有し、次の曲は同じタブ内で移動する。`navigate()` で所有タブがなければ、background の `selectedPage()` と同じ基準（操作元のページを優先し、それ以外では再生中、次いで直近に再生開始したページ）で代表ページを選ぶ。代表が `site: "YouTube"` で、`chrome.tabs.get()` の現在／遷移先 URL が `https://www.youtube.com` の場合だけ採用する。操作元と同じタブでもよい。YouTube Music や他サイト、消失したタブは採用せず、`active: false`、`pinned: true` で新規作成する。
+- 採用したタブは URL のみを更新し、固定状態・アクティブ状態を変えない。`playerTabAdopted` をタブ ID と共に `chrome.storage.session` に保存し、ワーカー再起動後やタブ置換後も区別する（旧セッションは拡張が作成したタブとして復元）。再生先を切り替えるなどで停止するときは採用タブを閉じず、一時停止を確認して所有権を解除する。位置と再生先は `chrome.storage.session`、キューは `chrome.storage.local` に保存する。
+- 所有タブでユーザーが別動画へ移動すると `releaseTab()` で管理を解除し、通常のページ再生の再報告を要求する。次の拡張の再生でそのタブも代表ページなら再採用できる。採用後は `pagePlaybackByTab` と一時サムネイルを消去し、全ミニプレーヤー・ポップアップを更新する。自タブは `isPlayerTab` として拡張の曲を表示する。拡張の URL 更新前に発生した古い通知は、`tabUpdated()` が現在／遷移先 URL を再確認することで誤った解放を防ぐ。
 - 音量とミュートは `chrome.storage.local` の `settings.volume` と `settings.muted` に保存する。初期値は 80 と false。ミニプレーヤー、サイドパネル、ポップアップは `PlayerView` で同じ値を受け取り、`volume` と `mute` を送る。音量コマンドは 0〜100 の有限値を受け付ける。ショートカットは同じ設定を 5 刻みで更新する。
 - 埋め込み出力のロード時に音量とミュートを渡し、プレーヤーの準備完了と曲の切り替え時に `setVolume` と `mute` または `unMute` を送る。埋め込みの `infoDelivery` は送信直後と曲の切り替え中を除いて取り込み、現在の出力と世代を照合して保存する。埋め込みから受け取った変更は操作画面に配信する。視聴タブでは所有する Port に設定を送り、`youtube.ts` が接続時と再生開始時に `video.volume` と `video.muted` を適用する。
 - `player.html` は `player-panel` ポートで background と接続する。`panel/embed.ts` は `shared/yt-embed.ts` と `postMessage` を使い、公式 iframe に再生コマンドを送り、イベントを受信する。iframe のオリジンとウィンドウを検証し、曲が替わっても同じ iframe に `loadVideoById` を送る。拡張機能のスクリプトはビルドに同梱する。
 - 埋め込みプレーヤーは表示領域を 200 × 200 CSS ピクセル以上に保ち、YouTube の公式コントロールを表示する。`sidePanel` 権限でパネルを開く。`declarativeNetRequestWithHostAccess` と `www.youtube-nocookie.com` のホスト権限で、拡張機能 ID を `initiatorDomains` に指定した動的ルールを登録する。`www.youtube-nocookie.com` と `www.youtube.com` の HTTPS `/embed/` への `sub_frame` にだけ、アプリの公開リポジトリ URL を `Referer` として設定する。 [YouTube の埋め込みプレーヤー要件](https://developers.google.com/youtube/terms/required-minimum-functionality)
 - 裏の YouTube タブは閲覧ページから独立して開き、サイドパネルの iframe も閲覧ページの子孫に置かれない。どちらも閲覧中サイトのオリジンを YouTube に伝えない。ミニプレーヤーからは拡張機能の Port と runtime メッセージで background に操作を送る。
-- 新しく作ったプレーヤータブでは、再生要求から 2.5 秒たっても `youtube.js` の再生報告がない場合に限り、最初の 1 回だけタブをアクティブにする。再生開始を確認したら、ミニプレーヤーの `sender.tab.id`、またはポップアップ操作時のアクティブタブに戻す。確認できない場合も元のタブへ戻し、`needsGesture` を表示する。
+- 新しく作ったプレーヤータブでは、再生要求から 2.5 秒たっても `youtube.js` の再生報告がない場合に限り、最初の 1 回だけタブをアクティブにする。再生開始を確認したら、ミニプレーヤーの `sender.tab.id`、またはポップアップ操作時のアクティブタブに戻す。確認できない場合も元のタブへ戻し、`needsGesture` を表示する。採用タブは初回の自動前面化を行わず、通常の 5 秒の再生確認期限までは `preparing` を表示し、開始できなければ `needsGesture` に切り替える。
 - ミニプレーヤーとポップアップの「プレーヤーのタブを開く」は所有する YouTube タブを前面にする。タブの作成・更新・削除には既存の API を使い、`tabs` 権限は要求しない。
 - サイドパネルで YouTube 側の埋め込み不可エラーが発生したら、YouTube 視聴タブで再生する。`youtubeId` がない曲は、埋め込みの前に `shared/youtube-search.ts` で検索する。解決できない場合は視聴タブ方式の検索ページを開き、`youtube.ts` の `yt-resolved` を待つ。検索ページで 10 秒以内に解決しなければ次の曲へ進む。
 - 視聴タブの `yt-ended`、埋め込みの終了、offscreen のローカル音声の終了を background で処理する。再生完了の記録後、スリープタイマーの停止を優先し、リピート設定に従って同じ曲・次の曲・キュー先頭への移動、または停止を選ぶ。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
@@ -422,7 +424,6 @@ background と offscreen は別々のメモリ上のリングバッファを持�
 | `recommendations` | `Recommendation[]` |
 | `settings` | `{ displayName, shareByDefault, autoImport, overlayEnabled, overlayHiddenSites, playbackTarget, aiTaggingEnabled, spotifyClientId, ai, aiLocal }`。`displayName` はフレンドで使う名前、`shareByDefault` と `autoImport` の既定は `false`、`aiTaggingEnabled` の既定は `true`。`playbackTarget` は `"tab"` または `"panel"` で、既定は `"tab"`。旧ページ内再生の保存値は読み込み時に破棄する。`overlayHiddenSites` は重複なしで最大 200 件、既定は空。`settings.ai` は `SharedLlmConfigV1`、`settings.aiLocal` は `LlmLocalSettings` |
 | `settingsUpdatedAt` | バックアップ対象の設定が変更された時刻 |
-| `overlayVisibilityTokens` | `all` と `site:<hostname>` ごとの現行非表示操作トークン。設定を別経路から変更したとき古い取り消し操作が新しい状態を上書きしないようにする |
 | `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained?, queueOrder? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>`。`queueOrder` はシャッフル前の各項目の位置 |
 | `overlayUiDefault` | `{ x, y, minimized }`。最後に確定した位置・最小化。状態のないタブの初期値に使う。旧 `overlayUi` から移行する |
 | `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない |

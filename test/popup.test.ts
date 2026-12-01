@@ -108,6 +108,100 @@ it("shows track metadata as text and routes all playback buttons", async () => {
   expect(popup.container.querySelector('[aria-label="いいね"]')?.getAttribute("aria-pressed")).toBe("true");
 });
 
+const pageTrack = {
+  pageTarget: "page-snapshot", trackId: "external:page-track", site: "YouTube", title: "ページの曲", artist: "投稿者",
+  thumbnail: "data:image/jpeg;base64,AA==", playing: true, liked: false, inLibrary: false,
+  media: { available: true as const, playing: true, position: 20, duration: 120, seekable: true, rate: 1, sampledAt: 1 },
+};
+
+it("shows the page song instead of a paused extension track and relays its own-tab and remote controls", async () => {
+  popup.data.state.current = { track: { id: "extension-track", title: "拡張の曲", artist: "歌手", tags: [] }, liked: false, likedBy: 0 };
+  popup.data.page = { ...pageTrack };
+  await popup.mount();
+  const section = () => popup.container.querySelector('[aria-label="再生中の曲"]')!;
+  expect(section().querySelector(".title")?.textContent).toBe("ページの曲");
+  expect(section().querySelector(".artist")?.textContent).toBe("投稿者");
+  expect(section().querySelector(".art img")?.getAttribute("src")).toBe(pageTrack.thumbnail);
+  expect(section().textContent).toContain("YouTube で再生中");
+  expect(section().querySelector('[aria-label="前へ"], [aria-label="次へ"]')).toBeNull();
+  const target = { target: "background", tabId: 5, pageTarget: pageTrack.pageTarget };
+  await popup.click("一時停止");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-page-command", cmd: "pause" });
+  await popup.click("＋ この曲を追加");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-add-page" });
+  await popup.click("いいね");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-add-page", liked: true });
+  popup.data.page = { ...pageTrack, remote: true, playing: false, liked: true, inLibrary: true,
+    media: { ...pageTrack.media, playing: false } };
+  await popup.notify();
+  expect(section().textContent).toContain("別のタブの YouTube で一時停止中");
+  expect(section().querySelector<HTMLButtonElement>(".page-actions button")?.disabled).toBe(true);
+  await popup.click("再生");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-page-command", cmd: "play" });
+  await popup.click("いいねを解除");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-add-page", liked: false });
+  await popup.click("再生元のタブを開く");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-page-command", cmd: "focus" });
+  // The previous extension track has its own explicit resume control.
+  expect(popup.container.querySelector(".extension-resume")?.textContent).toContain("拡張の曲");
+  await popup.click("▶ TC Jukebox で再生");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 });
+  popup.data.state.playing = true;
+  await popup.notify();
+  expect(section().querySelector(".title")?.textContent).toBe("拡張の曲");
+  expect(section().querySelector('[aria-label="次へ"]')).not.toBeNull();
+});
+
+it("keeps the recommendation start available, and updates the page card when the snapshot changes or disappears", async () => {
+  popup.data.page = { ...pageTrack, remote: true };
+  await popup.mount();
+  const title = () => popup.container.querySelector('[aria-label="再生中の曲"] .title')?.textContent;
+  expect(title()).toBe(pageTrack.title);
+  await popup.click("おすすめミックスを再生");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 });
+  popup.data.page = { ...pageTrack, title: "次の曲", pageTarget: "new-snapshot", thumbnail: "https://i.ytimg.com/vi/dummyVid001/default.jpg" };
+  await popup.notify();
+  expect(title()).toBe("次の曲");
+  expect(popup.container.querySelector(".art img")).toBeNull();
+  popup.data.state.preparing = true;
+  await popup.notify();
+  expect(title()).toBeUndefined();
+  expect(popup.container.textContent).toContain("YouTube を準備しています…");
+  popup.data.state.preparing = false;
+  await popup.notify();
+  expect(title()).toBe("次の曲");
+  popup.data.page = undefined;
+  await popup.notify();
+  expect(title()).toBeUndefined();
+  expect(popup.container.textContent).toContain("おすすめミックスを再生");
+  popup.data.page = pageTrack;
+  popup.data.settings.consent!.autoImport = false;
+  await popup.notify();
+  expect(title()).toBeUndefined();
+});
+
+it("uses the original page token and active tab for playlist picker requests", async () => {
+  popup.data.page = { ...pageTrack, remote: true };
+  await popup.mount();
+  popup.sendMessage.mockImplementationOnce(async () => ({ ok: true, playlists: [{ id: "playlist", name: "好きな曲", containsTrack: false }] }));
+  await popup.click("＋ プレイリストに追加");
+  const target = { target: "background", trackId: pageTrack.trackId, pageTarget: pageTrack.pageTarget, tabId: 5 };
+  expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "playlist-list", page: true });
+  const picker = document.querySelector<HTMLElement>(".playlist-picker")!;
+  try {
+    const checkbox = picker.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await popup.act(async () => { checkbox.click(); });
+    expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "playlist-add-page", id: "playlist" });
+    // A change in displayed song must not silently retarget an open picker.
+    popup.data.page = { ...pageTrack, pageTarget: "another-song", title: "別の曲" };
+    await popup.notify();
+    const name = picker.querySelector<HTMLInputElement>('input[type="text"]')!;
+    name.value = "新しいリスト";
+    await popup.act(async () => { picker.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true })); });
+    expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "playlist-create-page", name: "新しいリスト" });
+  } finally { picker.remove(); }
+});
+
 it("saves each scoped and global toggle immediately and reflects committed values", async () => {
   await popup.mount();
   for (const [label, scope] of [["このタブで表示", "tab"], ["このサイトで表示", "site"]]) {

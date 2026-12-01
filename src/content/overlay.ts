@@ -5,13 +5,15 @@ import brandCss from "../shared/brand.css?raw";
 import { createBrandLogo } from "../shared/brand";
 import { fixedRem } from "../shared/fixed-rem";
 import { sanitizeArtwork } from "../core/protocol";
-import type { OverlayInbound, OverlayOutbound, OverlayState, OverlayVisibilityRequest, OverlayVisibilityScope, PlayerView } from "../shared/messages";
+import type { OverlayInbound, OverlayOutbound, OverlayState, OverlayVisibilityRequest, PlayerView,
+  PageMediaCommand, PageMediaReply, PageMediaState } from "../shared/messages";
 import { parseSpotifyUrl } from "../shared/spotify-embed";
 import type { OverlayUi } from "../shared/storage";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import { openPlaylistPicker } from "../shared/playlist-picker";
 import { createSnackbar } from "../shared/snackbar";
-import { playlistPageTrackId } from "../shared/playlist-page";
+import { pagePlaybackVideoKey, playlistPageTrackId } from "../shared/playlist-page";
+import { localPageArtwork } from "../shared/page-artwork";
 import { AI_SONG_LABEL, playerTrackArtist } from "../shared/ai-songs";
 import { createArtworkLighting } from "../shared/artwork-lighting";
 import { createPlaybackModes } from "../shared/player-controls";
@@ -57,7 +59,7 @@ style.replaceSync(fixedRem(`
   ${overlayThemeCss(uiCss)}
   .theme-root { display: contents; }
   ${brandCss}
-  :where(.player, .close-menu, .snackbar, .playlist-picker) { direction: ltr; }
+  :where(.player, .snackbar, .playlist-picker) { direction: ltr; }
   * { box-sizing: border-box; }
   ${volumeControlStyles}
   .player { width: min(318px, calc(100vw - 32px)); max-height: calc(100vh - 24px); color: var(--glass-on-surface); --glass-surface: var(--color-surface-container-high); border: 1px solid var(--color-outline-variant); border-radius: var(--shape-large); font: var(--type-body-medium); overflow: auto; }
@@ -66,8 +68,8 @@ style.replaceSync(fixedRem(`
   button.filled { background: var(--color-primary); color: var(--color-on-primary); }
   button:focus-visible, .progress:focus-visible, .pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -3px; }
   button:is(.filled, .toggle):focus-visible, .pill > button:first-child:focus-visible { outline-color: var(--color-on-primary); }
-  :is(.player, .close-menu) button:disabled { color: var(--glass-on-surface-variant); cursor: default; }
-  :is(.player, .close-menu) button:not(.text):disabled { background: color-mix(in srgb, var(--color-on-surface) var(--state-disabled-container), transparent); }
+  .player button:disabled { color: var(--glass-on-surface-variant); cursor: default; }
+  .player button:not(.text):disabled { background: color-mix(in srgb, var(--color-on-surface) var(--state-disabled-container), transparent); }
   svg:not(.brand-logo) { width: 20px; height: 20px; flex-shrink: 0; }
   .header { display: flex; align-items: center; gap: var(--space-controls); padding: 12px 12px 10px; font: var(--type-title-medium); cursor: grab; touch-action: none; user-select: none; }
   .header h2 { flex: 1; min-inline-size: 0; margin: 0; font: inherit; }
@@ -88,6 +90,7 @@ style.replaceSync(fixedRem(`
   .page-row button { flex-shrink: 0; padding: 4px; color: var(--glass-on-action); }
   .progress { height: var(--target-size); width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
   .progress[aria-disabled="true"] { cursor: default; }
+  .progress-time { color: var(--glass-on-surface-variant); text-align: right; font: var(--type-body-small); }
   .rail { width: 100%; height: 4px; border-radius: var(--shape-full); background: var(--glass-progress-rail); overflow: hidden; }
   .theme-root:not([data-theme="neon"]) .rail { outline: 1px solid var(--glass-outline); }
   .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--glass-on-action); border-radius: inherit; transition: transform 1s linear; }
@@ -112,14 +115,11 @@ style.replaceSync(fixedRem(`
   .pill-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pill .pill-close { width: var(--target-size); height: var(--target-size); background: transparent; color: inherit; font-size: 1.125rem; opacity: 0; transition: opacity var(--duration-short-2) var(--ease-emphasized-decelerate); }
   .pill:hover .pill-close, .pill:focus-within .pill-close { opacity: 1; }
-  .close-menu { position: fixed; color: var(--glass-on-surface); --glass-surface: var(--color-surface-container-high); border: 1px solid var(--color-outline-variant); border-radius: var(--shape-medium); font: var(--type-body-medium); }
-  .close-menu { z-index: 2; width: min(250px, calc(100vw - 24px)); padding: 5px; }
-  .close-menu button { display: flex; justify-content: flex-start; width: 100%; padding: 10px; text-align: left; }
   .close-toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); padding: 8px 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
   .close-toast button { flex-shrink: 0; }
-  .close-toast .snackbar-message { min-width: 0; overflow-wrap: anywhere; }
+  .close-toast .snackbar-message { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .completion-snackbar .snackbar-message { white-space: normal; overflow-wrap: anywhere; }
-  :is(.close-menu, .close-toast):not([hidden]) ~ .completion-snackbar { inset-block: max(1rem, env(safe-area-inset-top)) auto; }
+  .close-toast:not([hidden]) ~ .completion-snackbar { inset-block: max(1rem, env(safe-area-inset-top)) auto; }
   @media (any-hover: none), (pointer: coarse) { .pill .pill-close { opacity: 1; } }
   .player.minimized { border-radius: var(--shape-full); }
   .minimized .header, .minimized .body, .minimized .footer { display: none; }
@@ -226,9 +226,7 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let suppressClickTimer: ReturnType<typeof setTimeout> | undefined;
 let navigationTimer: ReturnType<typeof setInterval> | undefined;
 let progressTimer: ReturnType<typeof setInterval> | undefined;
-let menuTrigger: HTMLButtonElement | undefined;
 let pendingVisibility: OverlayVisibilityRequest | undefined;
-let undoHide: { scope: OverlayVisibilityScope; host?: string; undoToken?: string } | undefined;
 
 function animateElement(node: HTMLElement | SVGElement, frames: Keyframe[], duration = motion.duration, delay = 0, easing = motion.easeOut): void {
   if (stopped) return;
@@ -282,6 +280,10 @@ function command(cmd: "toggle" | "next" | "prev" | "like" | "seek" | "repeat" | 
 function togglePlayback(): void {
   if (playbackRequested || state?.preparing) return;
   if (preview) {
+    if (page?.remote) {
+      if (page.media?.available) sendPageCommand(page.media.playing ? "pause" : "play");
+      return;
+    }
     const media = previewMedia();
     if (!media) { refreshPagePlayback(); return; }
     if (mediaPlaying(media)) media.pause();
@@ -295,6 +297,13 @@ function togglePlayback(): void {
   else requestPlayback();
 }
 
+function sendPageCommand(cmd: "play" | "pause" | "seek" | "focus", value?: number): void {
+  if (!preview || !page?.remote || !page.pageTarget || pageKey(page) !== pageKey(latestPage)) return;
+  if (!send({ type: "page-command", pageTarget: page.pageTarget, cmd, ...(value === undefined ? {} : { value }) })) {
+    showResult("再生元のタブを操作できませんでした。");
+  }
+}
+
 const player = element("section", "player glass");
 const updateLighting = createArtworkLighting(player, lifecycle.signal);
 player.hidden = true;
@@ -304,7 +313,7 @@ const heading = element("h2");
 heading.append(createBrandLogo("mark", themeRoot));
 header.append(heading, button("−", () => setMinimized(true)));
 header.lastElementChild?.setAttribute("aria-label", "最小化");
-const headerClose = button("閉じる", () => openCloseMenu(headerClose), undefined, "close");
+const headerClose = button("このタブで閉じる", hideOverlay, undefined, "close");
 headerClose.textContent = "×";
 header.append(headerClose);
 const body = element("div", "body");
@@ -338,13 +347,13 @@ const playlistPickerOptions = { notify: showResult, nameInAddResult: true, addTi
   [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]) };
 const playlistAdd = button("＋ この曲をプレイリストに追加", () => {
   if (preview && (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage))) return;
-  const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId }
+  const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId, ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}) }
     : state?.current ? [state.current.track] : undefined;
   if (target) void openPlaylistPicker(themeRoot, target, playlistPickerOptions);
 }, undefined, "playlist-add");
 const pagePlaylistAdd = button("＋ ページの曲をプレイリストに追加", () => {
   if (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage)) return;
-  if (page?.trackId) void openPlaylistPicker(themeRoot, { page: true, trackId: page.trackId }, playlistPickerOptions);
+  if (page?.trackId) void openPlaylistPicker(themeRoot, { page: true, trackId: page.trackId, ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}) }, playlistPickerOptions);
 }, undefined, "page-playlist-add");
 const urlPlaylistAdd = button("＋ この曲をプレイリストに追加", () => {
   const trackId = playlistPageTrackId(location.href);
@@ -357,6 +366,8 @@ progress.setAttribute("aria-label", "再生位置");
 progress.setAttribute("aria-valuemin", "0");
 const rail = element("div", "rail");
 const fill = element("div", "fill");
+const progressTime = element("div", "progress-time");
+progressTime.hidden = true;
 rail.append(fill);
 progress.append(rail);
 progress.addEventListener("click", event => {
@@ -407,6 +418,7 @@ const openPlayerTab = button("プレーヤーのタブを開く", () => {
     if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : "プレーヤーのタブを開けませんでした。");
   }).catch(() => showResult("プレーヤーのタブを開けませんでした。"));
 }, undefined, "open-tab");
+const openSourceTab = button("再生元のタブを開く", () => sendPageCommand("focus"), undefined, "open-tab source-tab");
 const empty = button("ダッシュボードで曲を追加", () => send({ type: "open-dashboard" }), undefined, "empty");
 const addFeedback = element("div", "notice add-result");
 const result = element("span");
@@ -418,14 +430,14 @@ addFeedback.hidden = true;
 const completion = createSnackbar();
 const add = button("＋ この曲を追加", () => {
   discardNavigatedPage();
-  if (usesPageAdd() && latestPage) { addPage(); return; }
+  if (usesPageAdd() && latestPage && !latestPage.remote) { addPage(); return; }
   requestAdd({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" }, urlAddKey(), false);
 }, undefined, "add");
 const consentNotice = element("p", "consent-notice", "ネットワーク機能を使う前に設定してください。");
 const welcome = button("はじめに", () => send({ type: "open-dashboard", welcome: true }));
 consentNotice.append(welcome);
 consentNotice.hidden = true;
-body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, controls, notice, openPlayerTab, empty, add, urlPlaylistAdd, addFeedback);
+body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, progressTime, controls, notice, openSourceTab, openPlayerTab, empty, add, urlPlaylistAdd, addFeedback);
 const footer = element("div", "footer");
 const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
@@ -441,7 +453,7 @@ pillToggle.addEventListener("click", event => event.stopPropagation(), { signal:
 const pillTitle = element("span", "pill-title");
 pillTitle.id = "minimized-track-title";
 pillToggle.setAttribute("aria-describedby", pillTitle.id);
-const pillClose = button("閉じる", () => openCloseMenu(pillClose), undefined, "pill-close");
+const pillClose = button("このタブで閉じる", hideOverlay, undefined, "pill-close");
 pillClose.textContent = "×";
 pillClose.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
 const pillVolume = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { iconOnly: true });
@@ -466,100 +478,27 @@ player.append(header, pill, body, footer);
 const dragShield = element("div", "drag-shield");
 dragShield.hidden = true;
 dragShield.setAttribute("aria-hidden", "true");
-const closeMenu = element("div", "close-menu glass");
-closeMenu.id = "close-menu";
-closeMenu.hidden = true;
-closeMenu.setAttribute("role", "menu");
-closeMenu.setAttribute("aria-label", "ミニプレーヤーを閉じる範囲");
-for (const [scope, label] of [["tab", "このタブで閉じる"], ["site", "このサイトでは表示しない"], ["all", "すべてのサイトで表示しない"]] as const) {
-  const choice = button(label, () => hideOverlay(scope));
-  choice.setAttribute("role", "menuitem");
-  closeMenu.append(choice);
-}
-for (const trigger of [headerClose, pillClose]) {
-  trigger.setAttribute("aria-haspopup", "menu");
-  trigger.setAttribute("aria-controls", closeMenu.id);
-  trigger.setAttribute("aria-expanded", "false");
-}
 const closeToast = element("div", "close-toast glass snackbar");
 closeToast.hidden = true;
 closeToast.setAttribute("role", "status");
 closeToast.setAttribute("aria-live", "polite");
-const toastText = element("span", "snackbar-message", "ミニプレーヤーを閉じました");
+const closeMessage = "ミニプレーヤーを閉じました。拡張機能のアイコンから再表示・サイト別設定ができます。";
+const toastText = element("span", "snackbar-message", closeMessage);
 const undoButton = button("元に戻す", undoOverlayHide);
 closeToast.append(toastText, undoButton);
-themeRoot.append(player, dragShield, closeMenu, closeToast, completion.element);
+themeRoot.append(player, dragShield, closeToast, completion.element);
 document.documentElement.append(host);
 
-function openCloseMenu(trigger: HTMLButtonElement): void {
+function hideOverlay(): void {
   if (pendingVisibility) return;
-  if (!closeMenu.hidden && menuTrigger === trigger) { closeCloseMenu(true); return; }
-  closeCloseMenu();
-  menuTrigger = trigger;
-  trigger.setAttribute("aria-expanded", "true");
-  closeMenu.hidden = false;
-  const bounds = trigger.getBoundingClientRect();
-  const menuWidth = closeMenu.offsetWidth;
-  const menuHeight = closeMenu.offsetHeight;
-  let left = bounds.right - menuWidth;
-  let top = bounds.bottom + 6;
-  closeMenu.style.left = `${Math.max(12, Math.min(innerWidth - menuWidth - 12, left))}px`;
-  closeMenu.style.top = `${Math.max(12, Math.min(innerHeight - menuHeight - 12, top))}px`;
-  closeMenu.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
-  animateElement(closeMenu, [{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "translateY(0)" }], motion.fast);
-}
-
-function closeCloseMenu(restoreFocus = false): void {
-  closeMenu.hidden = true;
-  menuTrigger?.setAttribute("aria-expanded", "false");
-  if (restoreFocus) menuTrigger?.focus({ preventScroll: true });
-  menuTrigger = undefined;
-}
-
-root.addEventListener("keydown", rawEvent => {
-  const event = rawEvent as KeyboardEvent;
-  if (closeMenu.hidden) return;
-  if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    closeCloseMenu(true);
-    return;
-  }
-  const items = [...closeMenu.querySelectorAll<HTMLButtonElement>("button")];
-  const index = items.indexOf(root.activeElement as HTMLButtonElement);
-  let next = index;
-  if (event.key === "ArrowDown") next = (index + 1) % items.length;
-  else if (event.key === "ArrowUp") next = (index + items.length - 1) % items.length;
-  else if (event.key === "Home") next = 0;
-  else if (event.key === "End") next = items.length - 1;
-  else return;
-  event.preventDefault();
-  event.stopPropagation();
-  items[next]?.focus();
-}, { signal: lifecycle.signal });
-root.addEventListener("pointerdown", event => {
-  const target = event.target as Node;
-  if (!closeMenu.contains(target) && !headerClose.contains(target) && !pillClose.contains(target)) closeCloseMenu();
-}, { signal: lifecycle.signal });
-closeMenu.addEventListener("focusout", event => {
-  if (!closeMenu.contains(event.relatedTarget as Node | null)) closeCloseMenu();
-}, { signal: lifecycle.signal });
-document.addEventListener("pointerdown", event => {
-  if (!event.composedPath().includes(host)) closeCloseMenu();
-}, { signal: lifecycle.signal });
-
-function hideOverlay(scope: OverlayVisibilityScope): void {
-  if (pendingVisibility) return;
-  closeCloseMenu();
   if (gesture) finishDrag();
-  requestVisibility({ type: "overlay-hide", scope });
+  requestVisibility({ type: "overlay-hide", scope: "tab" });
   render();
 }
 
-function showCloseToast(operation: NonNullable<typeof undoHide>): void {
+function showCloseToast(): void {
   if (toastTimer) clearTimeout(toastTimer);
-  undoHide = operation;
-  toastText.textContent = "ミニプレーヤーを閉じました";
+  toastText.textContent = closeMessage;
   undoButton.hidden = false;
   undoButton.disabled = false;
   closeToast.hidden = false;
@@ -572,14 +511,13 @@ function dismissCloseToast(): void {
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = undefined;
   closeToast.hidden = true;
-  undoHide = undefined;
   if (player.hidden) host.style.setProperty("display", "none", "important");
 }
 
 function undoOverlayHide(): void {
-  if (!undoHide || pendingVisibility) return;
+  if (closeToast.hidden || pendingVisibility) return;
   undoButton.disabled = true;
-  requestVisibility({ type: "overlay-unhide", scope: undoHide.scope, ...(undoHide.scope === "site" && undoHide.host ? { host: undoHide.host } : {}), ...(undoHide.undoToken ? { undoToken: undoHide.undoToken } : {}) });
+  requestVisibility({ type: "overlay-unhide", scope: "tab" });
 }
 
 function requestVisibility(message: OverlayVisibilityRequest): void {
@@ -617,7 +555,6 @@ function updateVisibility(visible: boolean): void {
     hasShown = false;
     return;
   }
-  closeCloseMenu();
   if (gesture) finishDrag();
   player.setAttribute("inert", "");
   animateElement(player, [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(.94)" }]);
@@ -642,8 +579,12 @@ function currentPosition(): number {
 function previewMedia(): HTMLMediaElement | undefined {
   // Resolve again on every action: SPA navigation, replacement media and ads
   // can change the target between a state update and a click.
-  if (!preview || !state || !playerVisible || isPlayerTab || pagePaused
+  if (!preview || !state || !playerVisible || isPlayerTab || pagePaused || page?.remote
     || !pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage)) return;
+  return pageMedia();
+}
+
+function pageMedia(): HTMLMediaElement | undefined {
   let media: HTMLMediaElement | undefined;
   if (location.hostname === "www.youtube.com" || location.hostname === "music.youtube.com") {
     const player = document.querySelector("#movie_player") ?? document.querySelector(".html5-video-player");
@@ -671,22 +612,38 @@ function mediaDuration(media: HTMLMediaElement | undefined): number {
     ? media.duration : 0;
 }
 
+function seekMedia(media: HTMLMediaElement, position: number): boolean {
+  const ranges = media.seekable;
+  let closest: number | undefined;
+  for (let i = 0; i < ranges.length; i++) {
+    const candidate = Math.max(ranges.start(i), Math.min(ranges.end(i), position));
+    if (closest === undefined || Math.abs(candidate - position) < Math.abs(closest - position)) closest = candidate;
+  }
+  if (closest === undefined) return false;
+  try { media.currentTime = closest; return true; } catch { return false; }
+}
+
+function remotePosition(): number {
+  const media = page?.media;
+  if (!media?.available) return 0;
+  const elapsed = media.playing ? Math.max(0, (Date.now() - media.sampledAt) / 1000) * media.rate : 0;
+  return Math.max(0, Math.min(media.duration, media.position + elapsed));
+}
+
 function progressTarget(): { position: number; duration: number; seek: (position: number) => void } | undefined {
   if (progress.hidden) return;
   if (preview) {
+    if (page?.remote) {
+      const media = page.media;
+      if (!media?.available || !media.duration || !media.seekable) return;
+      return { position: remotePosition(), duration: media.duration, seek: position => sendPageCommand("seek", position) };
+    }
     const media = previewMedia();
     const duration = mediaDuration(media);
     if (!media || !duration || !media.seekable.length) return;
     return { position: media.currentTime, duration, seek(position) {
       // A finite-duration stream may have a limited seekable window.
-      const ranges = media.seekable;
-      let closest: number | undefined;
-      for (let i = 0; i < ranges.length; i++) {
-        const candidate = Math.max(ranges.start(i), Math.min(ranges.end(i), position));
-        if (closest === undefined || Math.abs(candidate - position) < Math.abs(closest - position)) closest = candidate;
-      }
-      if (closest === undefined) return;
-      try { media.currentTime = closest; } catch { /* Some site players do not allow seeking. */ }
+      seekMedia(media, position);
       refreshPagePlayback();
     } };
   }
@@ -786,7 +743,7 @@ function isWatchPage(): boolean {
 
 function addPage(liked?: boolean): void {
   if (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage)) return;
-  requestAdd(liked === undefined ? { type: "add-page" } : { type: "add-page", liked }, pageKey(page), true);
+  requestAdd({ type: "add-page", ...(liked === undefined ? {} : { liked }), ...(page?.pageTarget ? { pageTarget: page.pageTarget } : {}) }, pageKey(page), true);
 }
 
 function urlAddKey(): string {
@@ -848,7 +805,7 @@ function render(): void {
   const current = state.current;
   const globalPreview = state.preview;
   const preparing = state.preparing === true || playbackRequested && state.playbackTarget === "tab" && !current?.track.localAudioId;
-  const visiblePage = isPlayerTab ? undefined : page;
+  const visiblePage = isPlayerTab || page?.remote && (state.playing || preparing || globalPreview) ? undefined : page;
   const wasPagePreview = preview;
   preview = !globalPreview && !!visiblePage && !state.playing && !preparing;
   if (wasPagePreview !== preview) seekUntil = 0;
@@ -879,13 +836,14 @@ function render(): void {
   mixSource.textContent = state.sourceName ?? "";
   mixSource.title = mixSource.textContent;
   mixSource.hidden = !!globalPreview || preview || !current || !state.sourceName;
-  const siteLabel = visiblePage ? `${visiblePage.site} で${visiblePage.playing ? "再生中" : "一時停止中"}` : "";
+  const siteLabel = visiblePage ? pagePlaybackLabel(visiblePage, visiblePage.playing) : "";
   pageLabel.textContent = siteLabel;
   pageLabel.hidden = !preview;
   pageRow.hidden = !visiblePage || preview;
   pageSummary.textContent = visiblePage ? `${siteLabel}: ${visiblePage.title} — ${visiblePage.artist}` : "";
   pageSummary.title = pageSummary.textContent;
   pageAdd.hidden = !preview;
+  openSourceTab.hidden = !(preview && visiblePage?.remote);
   playlistAdd.hidden = !!globalPreview || (preview ? !visiblePage?.trackId : !current);
   pagePlaylistAdd.hidden = !visiblePage?.trackId || preview;
   for (const addButton of [pageAdd, rowAdd]) {
@@ -909,7 +867,10 @@ function render(): void {
   heart.setAttribute("aria-pressed", String(!!liked));
   heart.setAttribute("aria-label", liked ? "いいねを解除" : "いいね");
   heart.firstElementChild?.setAttribute("fill", liked ? "currentColor" : "none");
-  const artwork = sanitizeArtwork(displayed && "artwork" in displayed ? displayed.artwork : undefined);
+  const artwork = preview && visiblePage?.remote ? localPageArtwork(visiblePage.thumbnail)
+    : preview && sourceArtwork && visiblePage?.pageTarget === sourceArtwork.target && sourceArtwork.status !== "failed"
+      ? sourceArtwork.data
+      : sanitizeArtwork(displayed && "artwork" in displayed ? displayed.artwork : undefined);
   image.hidden = !artwork || artwork === failedArtwork;
   if (!artwork) {
     image.removeAttribute("src");
@@ -950,25 +911,30 @@ function render(): void {
     toggle.disabled = globalPreview?.loading === true || preparing || playbackRequested;
     pillToggle.disabled = (!current && !globalPreview) || toggle.disabled;
     progress.hidden = !current && !globalPreview;
+    progressTime.hidden = true;
     progress.removeAttribute("aria-disabled");
     progress.tabIndex = 0;
     updateExtensionProgress();
   }
-  pillTitle.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? "音声を取得しています…" : "近くの人の AI 曲 (試聴)"}` : displayed && "localAudioId" in displayed && displayed.localAudioId
+  pillTitle.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? "音声を取得しています…" : "近くの人の AI 曲 (試聴)"}` : preview && visiblePage?.remote
+    ? `${visiblePage.title} · 別のタブの ${visiblePage.site}` : displayed && "localAudioId" in displayed && displayed.localAudioId
     ? `${displayed.title} · ${AI_SONG_LABEL}` : displayed?.title || "ダッシュボードで曲を追加";
   peerInfo.hidden = state.showDeveloperInfo !== true;
   peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";
   const spotify = parseSpotifyUrl(location.href);
   const urlTrackId = playlistPageTrackId(location.href);
   // The page song's own buttons (preview or row) already add this page; don't repeat them for the URL.
-  const pageButtonsShown = !!visiblePage && usesPageAdd();
-  urlPlaylistAdd.hidden = isPlayerTab || !urlTrackId || visiblePage?.trackId === urlTrackId || pageButtonsShown;
+  const pageButtonsShown = !!visiblePage && !visiblePage.remote && usesPageAdd();
+  urlPlaylistAdd.hidden = isPlayerTab || !urlTrackId || pageButtonsShown || !visiblePage?.remote && visiblePage?.trackId === urlTrackId;
+  urlPlaylistAdd.textContent = visiblePage?.remote ? "＋ このページの曲をプレイリストに追加" : "＋ この曲をプレイリストに追加";
+  urlPlaylistAdd.title = urlPlaylistAdd.textContent;
+  urlPlaylistAdd.setAttribute("aria-label", urlPlaylistAdd.textContent);
   add.hidden = isPlayerTab || (!isWatchPage() && !spotify) || pageButtonsShown;
-  const added = usesPageAdd() && visiblePage ? !!visiblePage.inLibrary || addedKey === pageKey(visiblePage)
+  const added = pageButtonsShown && visiblePage ? !!visiblePage.inLibrary || addedKey === pageKey(visiblePage)
     : addedKey === urlAddKey() || libraryUrlKey === urlAddKey() && urlInLibrary;
   add.disabled = !!pendingAdd || usesPageAdd() && !!latestPage && pageKey(page) !== pageKey(latestPage);
   const addLabel = added ? "✓ 追加済み" : spotify?.type === "album" ? "＋ このアルバムを追加"
-    : spotify?.type === "playlist" ? "＋ このプレイリストを追加" : "＋ この曲を追加";
+    : spotify?.type === "playlist" ? "＋ このプレイリストを追加" : visiblePage?.remote ? "＋ このページの曲を追加" : "＋ この曲を追加";
   add.textContent = addLabel;
   add.disabled ||= added;
   add.title = addLabel;
@@ -1158,11 +1124,11 @@ function validUi(value: unknown): value is OverlayUi {
 }
 
 function pageKey(value: OverlayState["page"]): string {
-  return value ? value.trackId || JSON.stringify([value.site, value.title, value.artist]) : "";
+  return value ? value.pageTarget || value.trackId || JSON.stringify([value.site, value.title, value.artist]) : "";
 }
 
 function pageForCurrentUrl(value: OverlayState["page"]): OverlayState["page"] {
-  if (value?.site === "YouTube" && value.youtubePageKey !== (playlistPageTrackId(location.href) ?? null)) return;
+  if (!value?.remote && (value?.site === "YouTube" || value?.site === "YouTube Music") && value.youtubePageKey !== pagePlaybackVideoKey(location.href)) return;
   return value;
 }
 
@@ -1187,7 +1153,9 @@ function acceptPage(value: OverlayState["page"]): void {
   const previousKey = pageKey(latestPage);
   latestPage = value;
   // Initialize the first snapshot directly, and keep status changes for the displayed song current.
-  if (!pageInitialized || pageKey(value) === pageKey(page)) {
+  // Remote selection/clearing is authoritative, and never debounced into the
+  // next track. Preserve the existing stabilization for local metadata only.
+  if (value?.remote || page?.remote || !pageInitialized || pageKey(value) === pageKey(page)) {
     cancelPageUpdate();
     pageInitialized = true;
     page = value;
@@ -1215,6 +1183,10 @@ window.addEventListener("pagehide", () => {
   cancelPageUpdate();
 }, { signal: lifecycle.signal });
 function receive(message: OverlayOutbound): void {
+  if (message.type === "page-command-result") {
+    if (!message.ok) showResult(message.error);
+    return;
+  }
   if (message.type === "overlay-ui-saved") {
     if (message.requestId === localUiPending?.requestId) localUiPending = undefined;
     return;
@@ -1227,12 +1199,8 @@ function receive(message: OverlayOutbound): void {
     }
     pendingVisibility = undefined;
     const hidden = message.request === "overlay-hide";
-    if (message.changed || hidden) {
-      if (message.scope === "tab") tabHidden = hidden;
-      else if (message.scope === "site") siteHidden = hidden;
-      else if (state) state = { ...state, overlayEnabled: !hidden };
-    }
-    if (hidden && message.changed) showCloseToast({ scope: message.scope, host: message.host, undoToken: message.undoToken });
+    if (message.changed || hidden) tabHidden = hidden;
+    if (hidden && message.changed) showCloseToast();
     else dismissCloseToast();
     render();
     return;
@@ -1265,13 +1233,15 @@ function receive(message: OverlayOutbound): void {
       animations.delete(outgoing);
       outgoing.remove();
     }
-  } else if (location.hostname !== "www.youtube.com" || message.urlTrackId === undefined
+  } else if (message.page?.remote || page?.remote || location.hostname !== "www.youtube.com" || message.urlTrackId === undefined
     || message.urlTrackId === (playlistPageTrackId(location.href) ?? null)) {
     acceptPage(message.page);
   }
   receivedAt = performance.now();
   acceptUi(message.overlayUi);
+  preparePageArtwork();
   render();
+  reportPageMedia();
 }
 
 function acceptUi(value: unknown): void {
@@ -1306,6 +1276,13 @@ function connect(): void {
       if (!runtimeAvailable()) { stop(); return; }
       void chrome.runtime.lastError;
       port = undefined;
+      if (page?.remote) {
+        page = latestPage = undefined;
+        cancelPageUpdate();
+        render();
+      }
+      lastMediaReport = undefined;
+      if (sourceArtwork) sourceArtwork.sent = false;
       detachPort?.();
       failVisibility();
       finishAdd(false);
@@ -1337,6 +1314,8 @@ function stop(): void {
   if (stopped) return;
   stopped = true;
   lifecycle.abort();
+  sourceArtwork = undefined;
+  try { chrome.runtime.onMessage.removeListener(onPageMediaCommand); } catch { /* Runtime invalidated. */ }
   cancelPageUpdate();
   clearTimeout(reconnectTimer);
   clearTimeout(hideTimer);
@@ -1388,10 +1367,28 @@ function updatePlaybackIndicator(playing: boolean): void {
 }
 
 function updatePagePlayback(): void {
+  if (page?.remote) {
+    const media = page.media;
+    const playing = media?.available ? media.playing : page.playing;
+    updatePlaybackIndicator(playing);
+    pageLabel.textContent = pagePlaybackLabel(page, playing);
+    toggle.disabled = pillToggle.disabled = !media?.available;
+    const duration = media?.available ? media.duration : 0;
+    progress.hidden = progressTime.hidden = !duration;
+    const seekable = !!duration && !!media?.available && media.seekable;
+    progress.setAttribute("aria-disabled", String(!seekable));
+    progress.tabIndex = seekable ? 0 : -1;
+    fill.classList.add("seeking");
+    const position = remotePosition();
+    updateProgress(position, duration);
+    progressTime.textContent = `${formatPageTime(position)} / ${formatPageTime(duration)}`;
+    return;
+  }
   const media = previewMedia();
   const playing = media ? mediaPlaying(media) : !!page?.playing;
   updatePlaybackIndicator(playing);
-  if (page) pageLabel.textContent = `${page.site} で${playing ? "再生中" : "一時停止中"}`;
+  if (page) pageLabel.textContent = pagePlaybackLabel(page, playing);
+  progressTime.hidden = true;
   toggle.disabled = pillToggle.disabled = !media;
   const duration = mediaDuration(media);
   progress.hidden = !duration;
@@ -1402,6 +1399,150 @@ function updatePagePlayback(): void {
   // lag behind the actual playback position with the one-second transition.
   fill.classList.add("seeking");
   updateProgress(duration && media ? Math.max(0, Math.min(duration, media.currentTime)) : 0, duration);
+}
+
+function formatPageTime(seconds: number): string {
+  const total = Math.floor(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function pagePlaybackLabel(value: NonNullable<OverlayState["page"]>, playing: boolean): string {
+  return `${value.remote ? "別のタブの " : ""}${value.site} で${playing ? "再生中" : "一時停止中"}`;
+}
+
+// Source-side operations are independent of whether the overlay is visible,
+// minimized, or currently showing the extension's own player.
+function sourcePage(target?: string): OverlayState["page"] {
+  const value = pageForCurrentUrl(latestPage);
+  if (!state || stopped || pagePaused || isPlayerTab || !value?.pageTarget || value.remote
+    || target !== undefined && value.pageTarget !== target) return;
+  return value;
+}
+
+function sourceMetadataMatches(value: NonNullable<OverlayState["page"]>): boolean {
+  const metadata = navigator.mediaSession?.metadata;
+  return !!metadata && metadata.title.trim().slice(0, 200).trim() === value.title
+    && metadata.artist.trim().slice(0, 120).trim() === value.artist
+    && (metadata.album?.trim().slice(0, 200).trim() || undefined) === value.album;
+}
+
+// Only the source document requests the existing, allowlisted provider image.
+// Re-encode it into a bounded JPEG before crossing the port so a different
+// site's document never observes the provider URL in its resource requests.
+interface SourceArtwork {
+  target: string;
+  url: string;
+  status: "loading" | "ready" | "failed";
+  data?: string;
+  sent: boolean;
+  loader?: HTMLImageElement;
+}
+let sourceArtwork: SourceArtwork | undefined;
+function preparePageArtwork(): void {
+  const source = sourcePage();
+  const url = sanitizeArtwork(source?.artwork);
+  if (!source?.pageTarget || !url) { sourceArtwork = undefined; return; }
+  if (sourceArtwork?.target === source.pageTarget && sourceArtwork.url === url) {
+    sendSourceArtwork();
+    return;
+  }
+  sourceArtwork = undefined;
+  if (state?.playing || state?.preparing || state?.preview || !sourceMetadataMatches(source)) return;
+  const pending: SourceArtwork = { target: source.pageTarget, url, status: "loading", sent: false };
+  sourceArtwork = pending;
+  const loader = new Image();
+  pending.loader = loader;
+  loader.crossOrigin = "anonymous";
+  loader.referrerPolicy = "no-referrer";
+  const complete = (data?: string) => {
+    if (stopped || sourceArtwork !== pending || sanitizeArtwork(sourcePage(pending.target)?.artwork) !== url) return;
+    pending.data = data;
+    pending.status = data ? "ready" : "failed";
+    pending.loader = undefined;
+    sendSourceArtwork();
+    render();
+  };
+  loader.onload = () => {
+    try {
+      const scale = Math.min(1, 192 / Math.max(loader.naturalWidth, loader.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(loader.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(loader.naturalHeight * scale));
+      const context = canvas.getContext("2d");
+      if (!context) { complete(); return; }
+      context.drawImage(loader, 0, 0, canvas.width, canvas.height);
+      complete(localPageArtwork(canvas.toDataURL("image/jpeg", 0.8)));
+    } catch { complete(); }
+  };
+  loader.onerror = () => complete();
+  loader.src = url;
+}
+
+function sendSourceArtwork(): void {
+  const source = sourceArtwork;
+  if (!source?.data || source.sent) return;
+  const value = sourcePage(source.target);
+  if (value && sourceMetadataMatches(value)) {
+    source.sent = send({ type: "page-artwork", pageTarget: source.target, thumbnail: source.data });
+  }
+}
+
+function mediaSnapshot(media: HTMLMediaElement | undefined): PageMediaState {
+  if (!media) return { available: false };
+  const duration = mediaDuration(media);
+  return { available: true, playing: mediaPlaying(media), duration,
+    position: duration ? Math.max(0, Math.min(duration, media.currentTime)) : 0,
+    seekable: !!duration && !!media.seekable.length,
+    rate: Number.isFinite(media.playbackRate) && media.playbackRate >= 0 ? media.playbackRate : 1 };
+}
+
+let lastMediaReport: { target: string; media: PageMediaState; at: number } | undefined;
+function reportPageMedia(force = false): void {
+  const source = sourcePage();
+  if (!source?.pageTarget) { lastMediaReport = undefined; return; }
+  const media = mediaSnapshot(sourceMetadataMatches(source) ? pageMedia() : undefined);
+  const now = performance.now();
+  const last = lastMediaReport?.target === source.pageTarget ? lastMediaReport : undefined;
+  if (last) {
+    const previous = last.media;
+    const changed = previous.available !== media.available || previous.available && media.available
+      && (previous.playing !== media.playing || previous.duration !== media.duration
+        || previous.seekable !== media.seekable || previous.rate !== media.rate);
+    const moved = previous.available && media.available && previous.position !== media.position;
+    // Even if a playing stream buffers at the same position, refresh its
+    // anchor periodically so the receiver's interpolation cannot run away.
+    const playing = media.available && media.playing;
+    if (!changed && !(moved && force) && !((moved || playing) && now - last.at >= 2000)) return;
+  }
+  if (send({ type: "page-media", pageTarget: source.pageTarget, media })) {
+    lastMediaReport = { target: source.pageTarget, media, at: now };
+  }
+}
+
+function onPageMediaCommand(message: PageMediaCommand, sender: chrome.runtime.MessageSender, reply: (result: PageMediaReply) => void): boolean | void {
+  if (message?.type !== "page-media-command" || sender.id !== chrome.runtime.id) return;
+  if (typeof message.pageTarget !== "string" || !message.pageTarget) { reply({ ok: false }); return; }
+  const source = sourcePage(message.pageTarget);
+  if (!source || !sourceMetadataMatches(source)) { reply({ ok: false }); return; }
+  const media = pageMedia();
+  if (message.cmd === "validate") { reply({ ok: true, media: mediaSnapshot(media) }); return; }
+  if (!media) { reply({ ok: false }); return; }
+  const perform = async () => {
+    switch (message.cmd) {
+      case "play": await media.play(); break;
+      case "pause": media.pause(); break;
+      case "seek":
+        if (!Number.isFinite(message.value) || !mediaDuration(media) || !seekMedia(media, message.value!)) return false;
+        break;
+      default: return false;
+    }
+    return !!sourcePage(message.pageTarget) && sourceMetadataMatches(source) && pageMedia() === media;
+  };
+  void perform().then(ok => {
+    if (ok) { reportPageMedia(true); reply({ ok: true, media: mediaSnapshot(media) }); }
+    else reply({ ok: false });
+  }, () => reply({ ok: false }));
+  return true;
 }
 
 function refreshPagePlayback(): void {
@@ -1417,6 +1558,7 @@ function updateExtensionProgress(): void {
 }
 
 function animate(): void {
+  reportPageMedia();
   if (playerVisible && state && !document.hidden) {
     if (preview) refreshPagePlayback();
     else updateExtensionProgress();
@@ -1425,11 +1567,14 @@ function animate(): void {
 // Native media events do not bubble; listen in the capture phase so replaced
 // elements (including SPA navigations) don't require an individual listener.
 for (const name of ["play", "playing", "pause", "ended", "timeupdate", "seeking", "seeked",
-  "durationchange", "loadedmetadata", "emptied", "progress", "error"]) {
+  "durationchange", "loadedmetadata", "emptied", "progress", "error", "ratechange"]) {
   document.addEventListener(name, event => {
-    if (preview && playerVisible && state && event.target instanceof HTMLMediaElement) refreshPagePlayback();
+    if (!(event.target instanceof HTMLMediaElement)) return;
+    if (preview && playerVisible && state && !page?.remote) refreshPagePlayback();
+    reportPageMedia(name === "seeked" || name === "pause" || name === "play" || name === "ended");
   }, { capture: true, signal: lifecycle.signal });
 }
+chrome.runtime.onMessage.addListener(onPageMediaCommand);
 connect();
 if (!stopped) progressTimer = setInterval(animate, 1000);
 animate();

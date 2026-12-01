@@ -2,7 +2,7 @@ import type { Track } from "../core/types";
 import { playlistTrackSnapshot } from "./playlist-track";
 
 interface PickerPlaylist { id: string; name: string; containsTrack: boolean }
-type PickerTarget = Track[] | { page: true; trackId: string };
+type PickerTarget = Track[] | { page: true; trackId: string; pageTarget?: string; tabId?: number };
 interface PickerOptions {
   notify?(message: string, completed: boolean): void;
   animate?(node: HTMLElement): void;
@@ -85,7 +85,9 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
     create.disabled = true;
     create.textContent = "作成しています…";
     status.textContent = "プレイリストを作成しています…";
-    void request(page ? { type: "playlist-create-page", name: name.value, trackId: page.trackId }
+    void request(page ? { type: "playlist-create-page", name: name.value, trackId: page.trackId,
+      ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}),
+      ...(page.tabId === undefined ? {} : { tabId: page.tabId }) }
       : { type: "playlist-create", name: name.value, tracks }).then(() => {
       report("プレイリストを作成しました。", true);
       finish();
@@ -111,7 +113,9 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
       checkbox.disabled = checkbox.checked;
       checkbox.addEventListener("change", () => {
         checkbox.disabled = true;
-        void add(page ? { type: "playlist-add-page", id: playlist.id, trackId: page.trackId }
+        void add(page ? { type: "playlist-add-page", id: playlist.id, trackId: page.trackId,
+          ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}),
+          ...(page.tabId === undefined ? {} : { tabId: page.tabId }) }
           : { type: "playlist-add", id: playlist.id, tracks }).then(() => {
           const message = options.nameInAddResult
             ? `✓ ${playlist.name || "無題のプレイリスト"} に追加しました` : "プレイリストに追加しました。";

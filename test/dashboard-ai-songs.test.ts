@@ -25,7 +25,7 @@ const song: AiSong = { id, title: "作った曲", prompt: "穏やかな曲", mod
 
 function data(enabled = true): LocalData {
   const ai = migrateAiSettings({ mode: enabled ? "http" : "none", baseUrl: "http://127.0.0.1:6478/v1", model: "dummy-music" });
-  return { settings: { ...defaultSettings, ai }, library: [], peers: {}, recommendations: [], overlayVisibilityTokens: {},
+  return { settings: { ...defaultSettings, ai }, library: [], peers: {}, recommendations: [],
     player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline", friendState: emptyFriendState(),
     mixes: [], mixTracks: {}, playlists: emptyPlaylists(), consent: { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false },
     aiConsent: { at: 1, target: aiTarget(ai) }, aiSongs: { items: { [id]: song }, deleted: {} } };

@@ -45,7 +45,7 @@ import "./discovery.css";
 
 const defaults: LocalData = {
   library: [], peers: {}, recommendations: [], friendState: emptyFriendState(), mixes: [], mixTracks: {}, playlists: emptyPlaylists(),
-  settings: defaultSettings, overlayVisibilityTokens: {}, player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline",
+  settings: defaultSettings, player: { queue: [], queueIndex: -1, source: "mix" }, onlinePeerIds: [], network: "offline",
 };
 const tabs = ["ホーム", "再生中", "ライブラリ", "おすすめ", "フレンド", "ミックス", "プレイリスト", "AI で作曲", "ピア", "好みマップ", "設定"] as const;
 type Tab = typeof tabs[number] | "はじめに";

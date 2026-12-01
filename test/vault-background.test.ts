@@ -15,7 +15,7 @@ function fixture() {
       source: "YouTube", metaCheckedAt: 15, aiNameLookup: { artist: "Example", title: "Dummy", failures: 1, retryAt: 25 },
       friendHidden: true, metadataPermission: "manual",
     }],
-    peers: {}, recommendations: [], settings: defaultSettings, overlayVisibilityTokens: {}, player: defaultPlayer,
+    peers: {}, recommendations: [], settings: defaultSettings, player: defaultPlayer,
     onlinePeerIds: [], network: "offline", friendState: emptyFriendState(), mixes: [], mixTracks: {}, playlists: emptyPlaylists(),
   };
   const save = vi.fn(async (patch: Partial<LocalData>) => { data = { ...data, ...patch }; });

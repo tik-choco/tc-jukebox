@@ -15,7 +15,7 @@ const shared = read("../src/shared/ui.css");
 const brand = read("../src/shared/brand.css");
 const mistai = read("../node_modules/@tik-choco/mistai/dist/preact/ui.css");
 const overlay = fixedRem(read("../src/content/overlay.ts").match(/style\.replaceSync\(fixedRem\(`([\s\S]*?)`\)\);/)[1]
-  .replace("${overlayThemeCss(uiCss)}",shared.replaceAll(":root, :host", ":where(.player, .close-menu, .snackbar, .playlist-picker)"))
+  .replace("${overlayThemeCss(uiCss)}",shared.replaceAll(":root, :host", ":where(.player, .snackbar, .playlist-picker)"))
   .replace("${brandCss}", brand)
   .replace("${volumeControlStyles}", volumeControlStyles));
 

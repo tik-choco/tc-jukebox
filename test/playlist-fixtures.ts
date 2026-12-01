@@ -13,7 +13,7 @@ export const song = (number = 1): Track => ({
 
 export function playlistHarness() {
   const data: LocalData = {
-    library: [], peers: {}, recommendations: [], settings: defaultSettings, overlayVisibilityTokens: {},
+    library: [], peers: {}, recommendations: [], settings: defaultSettings,
     player: defaultPlayer, onlinePeerIds: [], network: "offline", friendState: emptyFriendState(),
     mixes: [], mixTracks: {}, playlists: emptyPlaylists(),
   };

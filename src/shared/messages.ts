@@ -27,11 +27,9 @@ export type QueueRequest =
   | { type: "queue-clear"; revision?: string }
   | { type: "queue-state" };
 export type QueueResult = { ok: true; queue: Track[]; queueIndex: number; revision: string } | Extract<DashboardResult, { ok: false }>;
-export type OverlayVisibilityScope = "tab" | "site" | "all";
-
 export type OverlayVisibilityRequest =
-  | { type: "overlay-hide"; scope: OverlayVisibilityScope }
-  | { type: "overlay-unhide"; scope: OverlayVisibilityScope; host?: string; undoToken?: string };
+  | { type: "overlay-hide"; scope: "tab" }
+  | { type: "overlay-unhide"; scope: "tab" };
 
 export interface PlayerView {
   sleepTimer?: SleepTimerView;
@@ -88,12 +86,28 @@ export type OverlayInbound =
   | { type: "cmd"; cmd: PlayerCommand; value?: number }
   | { type: "open-dashboard"; welcome?: boolean }
   | { type: "add-current"; requestId?: number }
-  | { type: "add-page"; liked?: boolean; requestId?: number }
+  | { type: "add-page"; liked?: boolean; requestId?: number; pageTarget?: string }
+  | { type: "page-media"; pageTarget: string; media: PageMediaState }
+  | { type: "page-artwork"; pageTarget: string; thumbnail: string }
+  | { type: "page-command"; pageTarget: string; cmd: "play" | "pause" | "seek" | "focus"; value?: number }
   | { type: "add-page-url"; requestId?: number }
   | OverlayVisibilityRequest
   | { type: "overlay-ui"; overlayUi: OverlayUi; requestId: number };
 
+/** Local-only media samples; never part of np-state, np-listened or wire tracks. */
+export type PageMediaState = { available: false } | {
+  available: true; playing: boolean; position: number; duration: number; seekable: boolean; rate: number;
+};
+export type PageMediaSample = PageMediaState & { sampledAt: number };
+export type PageMediaCommand = { type: "page-media-command"; pageTarget: string;
+  cmd: "validate" | "play" | "pause" | "seek"; value?: number };
+export type PageMediaReply = { ok: true; media: PageMediaState } | { ok: false };
+
 export interface OverlayPage {
+  /** Opaque snapshot identity, bound to the source tab, document and song. */
+  pageTarget?: string;
+  remote?: true;
+  media?: PageMediaSample;
   trackId?: string;
   /** Browser-supplied watch-page context, not the imported track's identity. */
   youtubePageKey?: string | null;
@@ -101,10 +115,17 @@ export interface OverlayPage {
   title: string;
   artist: string;
   artwork?: string;
+  /** Re-encoded local JPEG for another tab; do not load the provider URL there. */
+  thumbnail?: string;
+  album?: string;
   playing: boolean;
   inLibrary: boolean;
   liked: boolean;
 }
+
+/** Popup page snapshots use only the source's local thumbnail, even for its own tab. */
+export type PopupPage = Pick<OverlayPage, "site" | "title" | "artist" | "remote" | "thumbnail" | "media" |
+  "playing" | "inLibrary" | "liked"> & { pageTarget: string; trackId: string };
 
 export interface OverlayState {
   type: "state";
@@ -122,13 +143,15 @@ export type DashboardResult = { ok: true } | { ok: false; error: string };
 export type AiSettingsUpdateResult = { ok: true; aiRevision: string; aiConsent?: AiConsent } | Extract<DashboardResult, { ok: false }>;
 export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "playbackTarget" |
   "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean; consent?: Consent; spotifyClientId?: string };
-export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean;
+export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean; page?: PopupPage;
   spotify?: { connected: boolean; displayName?: string; clientId: string; error?: string } } |
   Extract<DashboardResult, { ok: false }>;
 export type PopupRequest = { target: "background" } & (
   | SleepTimerRequest
   | PlaybackRequest
   | { type: "popup-state"; tabId?: number }
+  | { type: "popup-page-command"; tabId?: number; pageTarget: string; cmd: "play" | "pause" | "focus" }
+  | { type: "popup-add-page"; tabId?: number; pageTarget: string; liked?: boolean }
   | { type: "spotify-connect" | "spotify-disconnect" | "spotify-import" }
   | ({ type: "popup-overlay"; tabId: number; visible: boolean } & ({ scope: "tab" } | { scope: "site"; host: string }))
   | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured" | "consent">> }
@@ -141,10 +164,11 @@ export type AiModelsResult = { ok: true; models: string[] } | AiRpcFailure;
 export type OverlayVisibilityResult = {
   type: "overlay-visibility-result";
   request: OverlayVisibilityRequest["type"];
-  scope: OverlayVisibilityScope;
-} & ({ ok: true; changed: boolean; host?: string; undoToken?: string } | Extract<DashboardResult, { ok: false }>);
+  scope: "tab";
+} & ({ ok: true; changed: boolean } | Extract<DashboardResult, { ok: false }>);
 
 export type OverlayOutbound = OverlayState | OverlayVisibilityResult
+  | ({ type: "page-command-result" } & DashboardResult)
   | { type: "overlay-ui-saved"; requestId: number }
   | ({ type: "overlay-result"; requestId?: number } & ({ ok: true; alreadyAdded?: boolean } | Extract<DashboardResult, { ok: false }>));
 
@@ -290,9 +314,9 @@ export type PlaylistRequest =
 
 export type PlaylistPickerRequest =
   | { type: "playlist-list"; track?: Track; page?: false }
-  | { type: "playlist-list"; page: true; trackId: string }
-  | { type: "playlist-add-page"; id: string; trackId: string }
-  | { type: "playlist-create-page"; name: string; trackId: string }
+  | { type: "playlist-list"; page: true; trackId: string; pageTarget?: string; tabId?: number }
+  | { type: "playlist-add-page"; id: string; trackId: string; pageTarget?: string; tabId?: number }
+  | { type: "playlist-create-page"; name: string; trackId: string; pageTarget?: string; tabId?: number }
   | Extract<PlaylistRequest, { type: "playlist-create" | "playlist-add" }>;
 
 export type PlaylistMutationResult = { ok: true; id: string; deletedAt?: number; playlist?: Playlist };

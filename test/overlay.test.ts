@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OverlayOutbound, OverlayState, PlayerView } from "../src/shared/messages";
+import type { OverlayOutbound, OverlayState, PlayerView, PageMediaCommand, PageMediaReply } from "../src/shared/messages";
 
 const spotifyId = "DummySpotifyTrackId001";
 const baseState: PlayerView = {
@@ -20,6 +20,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   let root: ShadowRoot;
   let receive: (message: OverlayOutbound) => void;
   let disconnect: () => void;
+  let mediaCommand: (message: PageMediaCommand, sender: Partial<chrome.runtime.MessageSender>, reply: (result: PageMediaReply) => void) => boolean | void;
   const postMessage = vi.fn();
   const sendMessage = vi.fn();
   let windowListeners: [string, EventListenerOrEventListenerObject][];
@@ -80,7 +81,9 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     }));
     vi.stubGlobal("cancelAnimationFrame", vi.fn((id: number) => frames.delete(id)));
     vi.stubGlobal("chrome", {
-      runtime: { id: "dummy-extension", sendMessage, getURL: (path: string) => `chrome-extension://dummy-extension/${path}`, connect: vi.fn(() => ({
+      runtime: { id: "dummy-extension", sendMessage, getURL: (path: string) => `chrome-extension://dummy-extension/${path}`,
+        onMessage: { addListener: (listener: typeof mediaCommand) => { mediaCommand = listener; }, removeListener: vi.fn() },
+        connect: vi.fn(() => ({
         postMessage,
         disconnect: vi.fn(),
         onMessage: { addListener: (listener: typeof receive) => { receive = listener; }, removeListener: vi.fn() },
@@ -536,12 +539,6 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     return postMessage.mock.calls.map(([message]) => message).filter(message => message.type === "overlay-ui").at(-1)?.overlayUi;
   }
 
-  function menuChoice(label: string): HTMLButtonElement {
-    const choice = [...node('[role="menu"]').querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label);
-    expect(choice, label).toBeDefined();
-    return choice!;
-  }
-
   function finishAnimations(): void {
     for (const animation of animateElement.mock.results.map(call => call.value)) animation?.onfinish?.();
   }
@@ -552,54 +549,26 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     return undo!;
   }
 
-  it("ヘッダーの閉じるボタンで3択メニューを開く", async () => {
+  it.each([false, true])("×でメニューを出さず即座にこのタブだけ閉じる (minimized=%s)", async minimized => {
     await mount();
-    update();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    expect(node<HTMLElement>('[role="menu"]').hidden).toBe(false);
-    expect([...node('[role="menu"]').querySelectorAll("button")].map(button => button.textContent)).toEqual([
-      "このタブで閉じる", "このサイトでは表示しない", "すべてのサイトで表示しない",
-    ]);
-  });
-
-  it("Escでメニューを閉じ、閉じるボタンにフォーカスを戻す", async () => {
-    await mount();
-    update();
-    const close = node<HTMLButtonElement>('.header button[aria-label="閉じる"]');
+    update({ current, playing: true }, page, { overlayUi: { x: 100, y: 120, minimized } });
+    postMessage.mockClear();
+    const close = node<HTMLButtonElement>(`${minimized ? ".pill" : ".header"} button[aria-label="このタブで閉じる"]`);
+    expect(close.title).toBe("このタブで閉じる");
+    for (const attribute of ["aria-controls", "aria-expanded", "aria-haspopup"]) expect(close.hasAttribute(attribute)).toBe(false);
     close.click();
-    menuChoice("このタブで閉じる").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }));
-    expect(node<HTMLElement>('[role="menu"]').hidden).toBe(true);
-    expect(root.activeElement).toBe(close);
-  });
-
-  it("メニュー外のクリックでメニューを閉じる", async () => {
-    await mount();
-    update();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
-    expect(node<HTMLElement>('[role="menu"]').hidden).toBe(true);
-  });
-
-  it("矢印とHome・Endでメニュー項目のフォーカスを移動する", async () => {
-    await mount();
-    update();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    const first = menuChoice("このタブで閉じる");
-    const last = menuChoice("すべてのサイトで表示しない");
-    first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-    expect(root.activeElement).toBe(menuChoice("このサイトでは表示しない"));
-    root.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
-    expect(root.activeElement).toBe(last);
-    last.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
-    expect(root.activeElement).toBe(first);
+    expect(postMessage.mock.calls).toEqual([[{ type: "overlay-hide", scope: "tab" }]]);
+    expect(node(".player").hasAttribute("inert")).toBe(true);
+    expect(root.querySelector('.close-menu, [role="menu"]')).toBeNull();
+    finishAnimations();
+    expect(node<HTMLElement>(".player").hidden).toBe(true);
   });
 
   it("このタブだけ閉じる状態を保存し、状態更新後も非表示を保つ", async () => {
     await mount();
     update({ current, playing: true });
     postMessage.mockClear();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice("このタブで閉じる").click();
+    node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]').click();
     receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true });
     finishAnimations();
     expect(node<HTMLElement>(".player").hidden).toBe(true);
@@ -611,22 +580,21 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   it("このタブの非表示をトーストから取り消す", async () => {
     await mount();
     update();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice("このタブで閉じる").click();
+    node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]').click();
     receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true });
     finishAnimations();
-    expect(undoButton().parentElement?.textContent).toContain("ミニプレーヤーを閉じました");
+    expect(undoButton().parentElement?.textContent).toContain("ミニプレーヤーを閉じました。拡張機能のアイコンから再表示・サイト別設定ができます。");
     undoButton().click();
     expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-unhide", scope: "tab" });
     receive({ type: "overlay-visibility-result", request: "overlay-unhide", scope: "tab", ok: true, changed: true });
     expect(node<HTMLElement>(".player").hidden).toBe(false);
+    expect(node<HTMLElement>(".close-toast").hidden).toBe(true);
   });
 
   it("閉じたトーストは4秒後に消える", async () => {
     await mount();
     update();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice("このタブで閉じる").click();
+    node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]').click();
     receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true });
     const toast = undoButton().parentElement!;
     expect(toast.hidden).toBe(false);
@@ -636,37 +604,12 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(toast.hidden).toBe(true);
   });
 
-  it.each([
-    ["site", "このサイトでは表示しない"], ["all", "すべてのサイトで表示しない"],
-  ] as const)("%sの非表示を依頼し、保存成功後に取り消しを依頼する", async (scope, label) => {
-    await mount();
-    update({ current, playing: true });
-    postMessage.mockClear();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice(label).click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-hide", scope });
-    receive({ type: "overlay-visibility-result", request: "overlay-hide", scope, ok: true, host: "open.spotify.com", changed: true, undoToken: "dummy-undo-token" });
-    update({ current, playing: true, overlayEnabled: scope !== "all" }, page, { siteHidden: scope === "site" });
-    finishAnimations();
-    expect(node<HTMLElement>(".player").hidden).toBe(true);
-    undoButton().click();
-    // 取り消し要求には、非表示の成功応答で受け取った操作トークンをそのまま付ける (古いトーストが新しい非表示を解除しないため)
-    expect(postMessage).toHaveBeenLastCalledWith(scope === "site"
-      ? { type: "overlay-unhide", scope, host: "open.spotify.com", undoToken: "dummy-undo-token" }
-      : { type: "overlay-unhide", scope, undoToken: "dummy-undo-token" });
-    expect(postMessage.mock.calls.some(([message]) => message.type === "cmd")).toBe(false);
-    receive({ type: "overlay-visibility-result", request: "overlay-unhide", scope, ok: true, host: "open.spotify.com", changed: true });
-    update({ current, playing: true }, page, { siteHidden: false });
-    expect(node<HTMLElement>(".player").hidden).toBe(false);
-  });
-
   it("非表示の保存に失敗したときはプレーヤーを再表示する", async () => {
     await mount();
     update();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice("このサイトでは表示しない").click();
+    node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]').click();
     finishAnimations();
-    receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "site", ok: false, error: "ダミーの保存エラー" });
+    receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: false, error: "ダミーの保存エラー" });
     expect(node<HTMLElement>(".player").hidden).toBe(false);
     expect(root.textContent).toContain("ダミーの保存エラー");
   });
@@ -674,24 +617,21 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   it("非表示の応答前に切断されても再接続後にやり直せる", async () => {
     await mount();
     update();
-    const close = node<HTMLButtonElement>('.header button[aria-label="閉じる"]');
+    const close = node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]');
     close.click();
-    menuChoice("このサイトでは表示しない").click();
     expect(node(".player").hasAttribute("inert")).toBe(true);
     disconnect();
     expect(node(".player").hasAttribute("inert")).toBe(false);
     vi.advanceTimersByTime(500);
     postMessage.mockClear();
     close.click();
-    menuChoice("このサイトでは表示しない").click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-hide", scope: "site" });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-hide", scope: "tab" });
   });
 
   it("ブラウザーのキャッシュから復元したページでもタブの非表示状態を受け取る", async () => {
     await mount();
     update();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice("このタブで閉じる").click();
+    node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]').click();
     receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true });
     finishAnimations();
     expect(node<HTMLElement>(".player").hidden).toBe(true);
@@ -707,8 +647,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   it("このタブの非表示はSPA画面移動でも維持される", async () => {
     await mount("https://open.spotify.com/search");
     update();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice("このタブで閉じる").click();
+    node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]').click();
     receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true });
     finishAnimations();
     history.pushState({}, "", "/collection");
@@ -727,7 +666,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   it("ピルの閉じるボタンでは4px以上動かしてもドラッグや展開を始めない", async () => {
     await mount();
     update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
-    const close = node<HTMLButtonElement>('.pill button[aria-label="閉じる"]');
+    const close = node<HTMLButtonElement>('.pill button[aria-label="このタブで閉じる"]');
     const pill = node<HTMLElement>(".pill");
     pill.setPointerCapture = vi.fn();
     pointer(close, "pointerdown", 110, 130);
@@ -737,7 +676,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(pill.setPointerCapture).not.toHaveBeenCalled();
     expect(savedUi()).toBeUndefined();
     expect(node(".player").classList.contains("minimized")).toBe(true);
-    expect(node<HTMLElement>('[role="menu"]').hidden).toBe(false);
+    expect(root.querySelector('[role="menu"]')).toBeNull();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "overlay-hide", scope: "tab" });
   });
 
   it.each([false, true])("閉じるアニメーションがreduced-motion=%sに従う", async reduced => {
@@ -745,8 +685,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await mount();
     update();
     animateElement.mockClear();
-    node<HTMLButtonElement>('.header button[aria-label="閉じる"]').click();
-    menuChoice("このタブで閉じる").click();
+    node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]').click();
     receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true });
     const playerAnimations = animateElement.mock.calls.filter((_, index) => animateElement.mock.contexts[index] === node(".player"));
     expect(playerAnimations.length).toBeGreaterThan(0);
@@ -896,6 +835,154 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(progress.hidden).toBe(true);
     expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cmd" }));
     expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
+  });
+
+  it("別タブの動画を表示して経過時間を補間し、受信タブの media には触れずに操作を中継する", async () => {
+    await mount("https://example.com/");
+    const unrelated = mockMedia();
+    const remote = { ...youtubePage, trackId: "external:video", pageTarget: "remote-target", remote: true as const,
+      thumbnail: "data:image/jpeg;base64,AA==",
+      artwork: "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg",
+      media: { available: true as const, playing: true, position: 30, duration: 120, seekable: true, rate: 1, sampledAt: Date.now() } };
+    update({ current }, remote);
+    expect(node(".title").textContent).toBe(remote.title);
+    expect(node(".artist").textContent).toBe(remote.artist);
+    expect(node<HTMLImageElement>(".art img").src).toBe(remote.thumbnail);
+    expect(node(".page-label").textContent).toBe("別のタブの YouTube で再生中");
+    expect(node(".progress-time").textContent).toBe("0:30 / 2:00");
+    const toggle = node<HTMLButtonElement>(".toggle");
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute("aria-label")).toBe("一時停止");
+    expect(node<HTMLElement>(".controls .volume-control").hidden).toBe(true);
+    expect(node<HTMLElement>(".playback-modes").hidden).toBe(true);
+    expect(node<HTMLElement>(".source-tab").hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(node(".progress").getAttribute("aria-valuenow")).toBe("32");
+    toggle.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "page-command", pageTarget: "remote-target", cmd: "pause" });
+    update({ current }, { ...remote, playing: false, media: { ...remote.media, playing: false, position: 32, sampledAt: Date.now() } });
+    expect(node(".page-label").textContent).toBe("別のタブの YouTube で一時停止中");
+    expect(toggle.getAttribute("aria-label")).toBe("再生");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(node(".progress").getAttribute("aria-valuenow")).toBe("32");
+    toggle.click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "page-command", pageTarget: "remote-target", cmd: "play" });
+    const progress = node<HTMLElement>(".progress");
+    vi.spyOn(progress, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 200, 20));
+    progress.dispatchEvent(new MouseEvent("click", { clientX: 160 }));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "page-command", pageTarget: "remote-target", cmd: "seek", value: 90 });
+    progress.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", cancelable: true }));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "page-command", pageTarget: "remote-target", cmd: "seek", value: 37 });
+    node<HTMLButtonElement>(".source-tab").click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "page-command", pageTarget: "remote-target", cmd: "focus" });
+    expect(unrelated.pause).not.toHaveBeenCalled();
+    expect(unrelated.play).not.toHaveBeenCalled();
+    expect(unrelated.media.currentTime).toBe(30);
+    node<HTMLButtonElement>(".page-add").click();
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", pageTarget: "remote-target" }));
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
+    node<HTMLButtonElement>(".heart").click();
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: true, pageTarget: "remote-target" }));
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
+    sendMessage.mockResolvedValueOnce({ ok: true, playlists: [{ id: "list", name: "テスト", containsTrack: false }] });
+    node<HTMLButtonElement>(".playlist-add").click();
+    expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "playlist-list", page: true, trackId: remote.trackId, pageTarget: "remote-target" });
+    await vi.advanceTimersByTimeAsync(0);
+    node<HTMLInputElement>('.playlist-picker input[type="checkbox"]').click();
+    expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "playlist-add-page", id: "list", trackId: remote.trackId, pageTarget: "remote-target" });
+
+    update({ current, playing: true }, null);
+    expect(node(".title").textContent).toBe(current!.track.title);
+    expect(node<HTMLElement>(".page-label").hidden).toBe(true);
+    expect(node<HTMLElement>(".source-tab").hidden).toBe(true);
+    expect(node<HTMLElement>(".progress-time").hidden).toBe(true);
+    expect(node<HTMLElement>(".controls .volume-control").hidden).toBe(false);
+    update({ current }, remote);
+    update({ current }, { ...remote, thumbnail: undefined });
+    expect(node<HTMLImageElement>(".art img").hasAttribute("src")).toBe(false);
+    expect(node<HTMLImageElement>(".art img").hidden).toBe(true);
+    update({ current }, null);
+    expect(node(".title").textContent).toBe(current!.track.title);
+    expect(node<HTMLElement>(".page-label").hidden).toBe(true);
+  });
+
+  it("再生元は非表示でも進行状況を報告し、対象曲・動画・media を検証して中継操作を実行する", async () => {
+    await mount(youtubeUrl);
+    const { media, status, play, pause, container } = mockYoutubeMedia();
+    const localPage = { ...youtubePage, pageTarget: "source-target" };
+    const metadata = { title: localPage.title, artist: localPage.artist, album: "" };
+    const original = Object.getOwnPropertyDescriptor(navigator, "mediaSession");
+    Object.defineProperty(navigator, "mediaSession", { configurable: true, value: { metadata } });
+    try {
+      const call = (cmd: PageMediaCommand["cmd"], value?: number, pageTarget = "source-target", id = "dummy-extension") =>
+        new Promise<PageMediaReply>(resolve => mediaCommand({ type: "page-media-command", cmd, value, pageTarget }, { id }, resolve));
+      update({ overlayEnabled: false }, localPage);
+      expect(postMessage).toHaveBeenLastCalledWith({ type: "page-media", pageTarget: "source-target",
+        media: { available: true, playing: true, position: 30, duration: 120, seekable: true, rate: 1 } });
+      postMessage.mockClear();
+      media.currentTime = 31;
+      media.dispatchEvent(new Event("timeupdate"));
+      expect(postMessage).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "page-media", media: expect.objectContaining({ position: 31 }) }));
+      expect(await call("pause")).toMatchObject({ ok: true, media: { playing: false } });
+      expect(pause).toHaveBeenCalledOnce();
+      expect(await call("play")).toMatchObject({ ok: true, media: { playing: true } });
+      expect(play).toHaveBeenCalledOnce();
+      expect(await call("seek", 88)).toMatchObject({ ok: true, media: { position: 88 } });
+      expect(media.currentTime).toBe(88);
+      status.paused = true;
+      media.dispatchEvent(new Event("pause"));
+      expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "page-media", media: expect.objectContaining({ playing: false }) }));
+      expect(await call("validate")).toMatchObject({ ok: true });
+      expect(await call("pause", undefined, "wrong-target")).toEqual({ ok: false });
+      const foreign = vi.fn();
+      mediaCommand({ type: "page-media-command", cmd: "play", pageTarget: "source-target" }, { id: "other-extension" }, foreign);
+      expect(foreign).not.toHaveBeenCalled();
+      container.classList.add("ad-showing");
+      expect(await call("play")).toEqual({ ok: false });
+      container.classList.remove("ad-showing");
+      metadata.title = "Changed Media Session";
+      expect(await call("validate")).toEqual({ ok: false });
+      metadata.title = localPage.title;
+      history.pushState({}, "", "/watch?v=dummyVid002");
+      expect(await call("seek", 10)).toEqual({ ok: false });
+      expect(media.currentTime).toBe(88);
+      expect(play).toHaveBeenCalledOnce();
+      expect(pause).toHaveBeenCalledOnce();
+    } finally {
+      if (original) Object.defineProperty(navigator, "mediaSession", original);
+      else Reflect.deleteProperty(navigator, "mediaSession");
+    }
+  });
+
+  it("再生元の画像を小さい JPEG に変換し、外部 URL ではなく画像データを拡張内で送る", async () => {
+    await mount(youtubeUrl);
+    const localPage = { ...youtubePage, pageTarget: "art-target", artwork: "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg" };
+    const original = Object.getOwnPropertyDescriptor(navigator, "mediaSession");
+    Object.defineProperty(navigator, "mediaSession", { configurable: true, value: { metadata: { title: localPage.title, artist: localPage.artist, album: "" } } });
+    const loader = { crossOrigin: "", referrerPolicy: "", src: "", naturalWidth: 480, naturalHeight: 360, onload: undefined as (() => void) | undefined };
+    vi.stubGlobal("Image", function () { return loader; });
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    const thumbnail = "data:image/jpeg;base64,AA==";
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(thumbnail);
+    try {
+      update({ overlayEnabled: false }, localPage);
+      expect(loader.src).toBe(localPage.artwork);
+      expect(loader.crossOrigin).toBe("anonymous");
+      expect(loader.referrerPolicy).toBe("no-referrer");
+      loader.onload!();
+      expect(drawImage).toHaveBeenCalledWith(loader, 0, 0, 192, 144);
+      expect(postMessage).toHaveBeenCalledWith({ type: "page-artwork", pageTarget: "art-target", thumbnail });
+      expect(postMessage.mock.calls.filter(([message]) => message.type === "page-artwork")).toHaveLength(1);
+      update({}, localPage);
+      expect(node<HTMLImageElement>(".art img").src).toBe(thumbnail);
+      expect(postMessage.mock.calls.filter(([message]) => message.type === "page-artwork")).toHaveLength(1);
+    } finally {
+      if (original) Object.defineProperty(navigator, "mediaSession", original);
+      else Reflect.deleteProperty(navigator, "mediaSession");
+    }
   });
 
   it.each([false, true])("拡張再生・所有タブではページ media ではなく拡張の操作・進行表示へ戻る（isPlayerTab=%s）", async owned => {
