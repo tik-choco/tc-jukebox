@@ -11,6 +11,7 @@ import { LEGACY_GENRE_POSITIONS } from "./fixtures/legacy-genre-positions";
 const protocolFingerprints: Readonly<Partial<Record<number, string>>> = {
   3: "e6753ebc",
   4: "be9bf982",
+  5: "089c2689",
 };
 
 const fingerprintTags = [

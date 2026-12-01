@@ -92,18 +92,22 @@ CSS の `:root` と `:host` に対のセレクターを定義し、`data-theme`�
 2. **3 次元の好み座標**: X=エネルギー、Y=ムード、Z=サウンド(アコースティック↔エレクトロニック)。
    各タグと複合名の各部分について最も具体的な一致の座標を取り、座標がない項目は親をたどって最初の座標を継承する。曲内で座標を解決できた正規名を一度ずつ平均し、固定シードのランダム射影 (256→3) と 85 対 15 で混ぜる。座標のあるタグがなければ射影を 0.5 倍する。
    親は、そのタグの曲の大半が親ジャンルの音に聞こえる場合に設定する。版 4 では `children's music`、`holiday`、`orchestra`、`flamenco`、`afrobeat` の親を外し、固有座標または継承していた座標を保持した。`experimental`、`christian`、`religious` には旧親の座標を復元した。`doom metal`、`soft rock`、`chillstep`、`dungeon synth`、`trot`、`acid jazz`、`jazz fusion`、`reggaeton` には固有座標を設定した。電子系は `hardcore techno` と `edm trap` を `electronic` の下に置き、`hardcore punk` は `punk`、`trap` は `hip hop` の下に置く。曖昧な `hardcore` は親を持たない。
+
+   版 5 では `gospel`、`new age`、`ska` の親を外した。`gospel` と `new age` は継承していた座標を保持し、`ska` は `reggae` よりエネルギー（X）が高い `[0.6, 0.65, -0.4]` に設定した。`ska punk` の親は `punk`。
 3. **ユーザーの好み**: ライブラリの各曲を重み付け平均 (いいね +1、再生 +0.08/回、スキップ −0.15/回、嫌い −1)。
 4. **mistlib の位置 = 好み座標 × WORLD_SCALE**。mistlib の AOI (Area of Interest) に入ったピアが「好みが近い近くのピア」になる。
 5. **協調フィルタリング** (`core/recommender.ts`) のピア類似度は 0.6·cos(256次元) + 0.4·いいね曲の重なり (近くのピアは ×1.15)。
    `cf(t) = Σ_評価者 sim·rating / (Σ_評価者 sim + 1)` (値域固定の縮小推定)、`score = 0.65·cf + 0.35·内容類似`、同アーティスト連続を減衰。
-6. GLOBAL ピアは最後の確認から 7 日間、最大 100 件をキャッシュして推薦に使う。
+6. GLOBAL ピアは最後の確認から 7 日間、最大 50 件をキャッシュして推薦に使う。
 7. `shared/friend-recommendations.ts` の `recommendationsWithFriends` はフレンドの受信済みリストを `PeerState` に変換し、フレンドの類似度を 1.2 倍にして既存のスコア計算に渡す。フレンドがいいねした曲には表示名を使った推薦理由を付ける。最後に取得したリストはオフライン中も使い、フレンド解除時に取り除く。
 
 ## GLOBAL の P2P プロトコル (src/core/protocol.ts)
 
-JSON 文字列を `DELIVERY_RELIABLE` で送る。`PROTOCOL_VERSION = 4` とし、受信は `decodeWire()` で版と好みベクトルの長さを検査する。版の異なるメッセージは破棄する。`hello` のベクトルは送信直前に各要素を小数第 4 位に丸める。3 次元座標と手元で計算したプロファイルは元の精度を使う。
+JSON 文字列を `DELIVERY_RELIABLE` で送る。`PROTOCOL_VERSION = 5` とし、受信は `decodeWire()` で版と好みベクトルの長さを検査する。版の異なるメッセージは破棄する。`hello` のベクトルは送信直前に各要素を小数第 4 位に丸める。3 次元座標と手元で計算したプロファイルは元の精度を使う。
 
-保存済みの GLOBAL ピアは `chrome.storage.local` の `peersProtocol` でまとめて版を管理する。版印のない旧データや版の異なるデータを読み込むと、ピアと派生推薦・オンライン ID を除外する。background の初回起動で該当するキャッシュを空にして現行版の印を保存するため、同じ版での後続起動では受信済みピアが残る。保存時と起動時は `MAX_STORED_PEERS`（100 件）を適用し、`lastSeen` の新しい順、同時刻なら ID の昇順で保持する。件数超過で外れたピアは、期限切れの場合と同様にオンライン ID から外し、残ったピアとフレンドのデータから推薦を再計算する。新しいピアの保存時にも現行版の印を付ける。移行の書き込み先はこのキャッシュに限る。全データ消去後の通常の読み込みでは版印を書き込まない。フレンドは既存のワイヤで曲一覧を送受信し、ベクトルと座標を受信側で再計算する。
+保存済みの GLOBAL ピアは `chrome.storage.local` の `peersProtocol` でまとめて版を管理する。版印のない旧データや版の異なるデータを読み込むと、ピアと派生推薦・オンライン ID を除外する。background の初回起動で該当するキャッシュを空にして現行版の印を保存するため、同じ版での後続起動では受信済みピアが残る。保存時と起動時は `MAX_STORED_PEERS`（50 件）を適用し、`lastSeen` の新しい順、同時刻なら ID の昇順で保持する。件数超過で外れたピアは、期限切れの場合と同様にオンライン ID から外し、残ったピアとフレンドのデータから推薦を再計算する。新しいピアの保存時にも現行版の印を付ける。移行の書き込み先はこのキャッシュに限る。全データ消去後の通常の読み込みでは版印を書き込まない。フレンドは既存のワイヤで曲一覧を送受信し、ベクトルと座標を受信側で再計算する。
+
+`writeLocal` の保存が `QUOTA_BYTES` で失敗した場合は、ライブラリなどの保存を優先する。まず `lyricsCache` を削除して再試行し、まだ容量を超える場合は `peers`・`recommendations`・`onlinePeerIds` を空にして同じ保存に含める。最後の書き込みも容量を超えた場合は最初のエラーを返す。background は保存できた内容をメモリにも反映する。歌詞取得時のキャッシュ書き込みが容量を超えた場合は、取得済みの歌詞をそのまま表示する。
 
 | メッセージ | 送信 | 内容 |
 |---|---|---|
@@ -409,7 +413,7 @@ background と offscreen は別々のメモリ上のリングバッファを持�
 | `library` | `LibraryEntry[]`。`metaCheckedAt`、`aiCheckedAt`、`aiNameCheckedAt` は各補完の完了時刻、`aiTitleFallback` と `aiVideoSource` は動画取り込み時の曲名照合情報、`aiNameLookup` は未確認の候補と再試行情報、`source` は音楽サイトからの手動追加・自動取り込み元 |
 | `libraryDeleted` | 主曲キーから削除時刻への対応。ライブラリの `updatedAt` と比較して復元時に使う |
 | `libraryPrunedBefore` | ライブラリの墓標整理後に古い曲の復活を防ぐ境界。旧データの既定値は `0` |
-| `peers` | `Record<string, PeerState>` (最後の確認から 7 日で失効、最大 100 件) |
+| `peers` | `Record<string, PeerState>` (最後の確認から 7 日で失効、最大 50 件) |
 | `peersProtocol` | GLOBAL ピアキャッシュのワイヤ版番号 |
 | `friendState` | 表示用のフレンド・招待・申請・解除・受信ライブラリ。秘密値とペア鍵は offscreen のオリジン `localStorage` に保存する |
 | `mixStore` | ミックス ID ごとの `items`、`deleted`、`prunedBefore`。項目は更新日時と再生用の曲のスナップショットを含む。旧 `mixes` / `mixTracks` から移行し、既存処理向けに互換形式も保持する |

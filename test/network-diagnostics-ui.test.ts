@@ -85,7 +85,7 @@ it("copies the full JSON export with metadata and clears both sources through ba
   expect(container.textContent).toContain("トークン・API キー");
   await click("コピー");
   const exported = JSON.parse(writeText.mock.calls[0][0]);
-  expect(exported).toMatchObject({ extensionVersion: "0.1.0", protocolVersion: 4, network: "error" });
+  expect(exported).toMatchObject({ extensionVersion: "0.1.0", protocolVersion: 5, network: "error" });
   expect(exported.entries).toHaveLength(2);
   await click("消去");
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "network-diagnostics", action: "clear" });
@@ -103,5 +103,5 @@ it("saves a JSON Blob through a download link", async () => {
   expect(clickLink).toHaveBeenCalledOnce();
   const blob = createObjectURL.mock.calls[0][0] as Blob;
   expect(blob.type).toBe("application/json");
-  expect(JSON.parse(await blob.text())).toMatchObject({ protocolVersion: 4, extensionVersion: "0.1.0" });
+  expect(JSON.parse(await blob.text())).toMatchObject({ protocolVersion: 5, extensionVersion: "0.1.0" });
 });

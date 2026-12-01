@@ -18,7 +18,7 @@ const parents = {
   "gabber": "hardcore techno", "happy hardcore": "hardcore techno", "j-core": "hardcore techno",
   "breakcore": "electronic", "trip hop": "downtempo",
   "dark ambient": "ambient", "space ambient": "ambient", "drone": "ambient",
-  "psybient": "ambient", "new age": "ambient", "dungeon synth": "ambient",
+  "psybient": "ambient", "new age": undefined, "dungeon synth": "ambient",
   "death metal": "metal", "black metal": "metal", "doom metal": "metal",
   "power metal": "metal", "thrash metal": "metal", "progressive metal": "metal",
   "symphonic metal": "metal", "folk metal": "metal", "nu metal": "metal",
@@ -44,9 +44,9 @@ const parents = {
   "gangsta rap": "rap", "jazz rap": "rap", "cloud rap": "rap",
   "neo soul": "soul", "contemporary r&b": "r&b", "alternative r&b": "r&b",
   "dancehall": "reggae", "roots reggae": "reggae", "dub": "reggae",
-  "ska": "reggae", "reggaeton": "latin", "salsa": "latin", "samba": "latin",
+  "ska": undefined, "reggaeton": "latin", "salsa": "latin", "samba": "latin",
   "bachata": "latin", "merengue": "latin", "tango": "latin", "flamenco": undefined,
-  "afrobeat": undefined, "afropop": "world", "gospel": "soul",
+  "afrobeat": undefined, "afropop": "world", "gospel": undefined,
 };
 
 // X energy, Y mood, Z acoustic (-1) to electronic (+1).
@@ -61,6 +61,9 @@ const positions = {
   "reggaeton": [0.7, 0.55, 0.55],
   "flamenco": [0.05, 0.3, -0.65],
   "afrobeat": [0.05, 0.3, -0.65],
+  "gospel": [0.1, 0.45, -0.4],
+  "new age": [-0.9, 0, 0.55],
+  "ska": [0.6, 0.65, -0.4],
 };
 
 const endpoint = "https://musicbrainz.org/ws/2/genre/all?fmt=txt";

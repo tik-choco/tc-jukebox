@@ -189,6 +189,18 @@ function errorResult(error: unknown): Extract<DashboardResult, { ok: false }> {
 
 type NetworkChangeReason = OffscreenNetworkReason | "offscreen-start" | "offscreen-sync-failed" | "offscreen-reported" | "global-disabled";
 
+async function persistLocalPatch(patch: Partial<LocalData>): Promise<Partial<LocalData>> {
+  const saved = await writeLocal(patch);
+  // Only a real loss of cached peers triggers the rebuild, so repeated quota hits cannot loop.
+  const peersCleared = saved.peers !== patch.peers && saved.peers && !Object.keys(saved.peers).length
+    && Object.keys(patch.peers ?? local.peers).length > 0;
+  if (peersCleared) nearby.clear();
+  local = { ...local, ...saved };
+  // The quota fallback empties recommendations; rebuild the friend-derived ones.
+  if (peersCleared) scheduleRecommendations();
+  return saved;
+}
+
 async function save(patch: Partial<LocalData>, fromVault = false, networkReason?: NetworkChangeReason, networkError?: unknown): Promise<void> {
   let evictedPeerIds: string[] = [];
   if (patch.peers) {
@@ -228,14 +240,14 @@ async function save(patch: Partial<LocalData>, fromVault = false, networkReason?
     if (next !== current) patch = { ...patch, player: next };
   }
   if (queueBeforeReconcile.length && patch.player?.queue.length === 0) await player.stopEmptyQueue();
-  await writeLocal(patch);
-  if (networkDiagnostics.enabled && patch.network !== undefined && patch.network !== local.network) {
+  const previousNetwork = local.network;
+  patch = await persistLocalPatch(patch);
+  if (networkDiagnostics.enabled && patch.network !== undefined && patch.network !== previousNetwork) {
     networkDiagnostics.record("status", patch.network === "error" ? "error" : "info", () => ({
-      event: "transition", previousStatus: local.network, status: patch.network, reason: networkReason, error: networkError,
+      event: "transition", previousStatus: previousNetwork, status: patch.network, reason: networkReason, error: networkError,
     }));
   }
   for (const id of evictedPeerIds) nearby.delete(id);
-  local = { ...local, ...patch };
   if (patch.aiSongs && local.consent?.global === "share") await publishGlobalAiChanges();
   if (fromVault && patch.aiSongs) {
     for (const song of Object.values(previousSongs?.items ?? {})) {
@@ -694,10 +706,10 @@ async function initialize(): Promise<void> {
     networkDiagnostics.record("status", "info", () => ({ event: "state", status: local.network, reason: "worker-start" }));
   }
   await globalAiCatalog.initialize();
-  await writeLocal({ spotifyAuth: local.spotifyAuth });
+  await persistLocalPatch({ spotifyAuth: local.spotifyAuth });
   const spotifySession = await chrome.storage.session.get<{ spotifyError?: string }>(["spotifyError"]);
   spotifyError = typeof spotifySession.spotifyError === "string" ? spotifyLoginError(new Error(spotifySession.spotifyError)) : undefined;
-  await writeLocal({ mixStore: local.mixStore });
+  await persistLocalPatch({ mixStore: local.mixStore });
   await expireTombstones();
   await overlayTabs.load();
   const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string }>(["pagePlaybackByTab", "nodeId"]);
@@ -1277,8 +1289,7 @@ async function finishNowPlayingEvent(eventId: string, recent: string[]): Promise
     recent = [...recent, eventId].slice(-nowPlayingHistorySize);
     await chrome.storage.session.set({ nowPlayingEventIds: recent });
   }
-  await writeLocal({ pendingNowPlayingEventId: undefined });
-  local.pendingNowPlayingEventId = undefined;
+  await persistLocalPatch({ pendingNowPlayingEventId: undefined });
   return recent;
 }
 
@@ -1436,8 +1447,7 @@ async function overlayMessage(port: chrome.runtime.Port, message: Exclude<Overla
       if (id !== undefined && ui && Number.isFinite(ui.x) && Number.isFinite(ui.y) && typeof ui.minimized === "boolean") {
         const overlayUiDefault = { x: ui.x, y: ui.y, minimized: ui.minimized };
         await overlayTabs.setUi(id, overlayUiDefault);
-        await writeLocal({ overlayUiDefault });
-        local = { ...local, overlayUiDefault };
+        await persistLocalPatch({ overlayUiDefault });
         if (Number.isSafeInteger(message.requestId)) postOverlay(port, { type: "overlay-ui-saved", requestId: message.requestId });
         await sendOverlayState([...overlays].filter(overlay => overlay.sender?.tab?.id === id));
       }

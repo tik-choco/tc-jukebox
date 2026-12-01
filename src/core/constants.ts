@@ -2,7 +2,7 @@
 export const JUKEBOX_ROOM_ID = "tc-jukebox";
 
 /** ワイヤの互換性、ベクトル、または座標が変わるときに上げる。 */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** 高次元の好みベクトルの次元数 (タグの feature hashing 先)。 */
 export const FEATURE_DIM = 256;
@@ -30,7 +30,7 @@ export const AOI_RANGE = 45;
 export const MAX_SHARED_TRACKS = 150;
 
 /** GLOBAL ピアの保存件数の上限。古い lastSeen から削除する。 */
-export const MAX_STORED_PEERS = 100;
+export const MAX_STORED_PEERS = 50;
 
 /** ピア情報を保持する期間。 */
 export const PEER_TTL_MS = 7 * 24 * 60 * 60 * 1000;

@@ -190,7 +190,11 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "new age",
     "aliases": [],
-    "parent": "ambient"
+    "position": [
+      -0.9,
+      0,
+      0.55
+    ]
   },
   {
     "name": "dungeon synth",
@@ -575,7 +579,11 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "ska",
     "aliases": [],
-    "parent": "reggae"
+    "position": [
+      0.6,
+      0.65,
+      -0.4
+    ]
   },
   {
     "name": "reggaeton",
@@ -633,6 +641,10 @@ export const MUSICBRAINZ_GENRES = [
   {
     "name": "gospel",
     "aliases": [],
-    "parent": "soul"
+    "position": [
+      0.1,
+      0.45,
+      -0.4
+    ]
   }
 ] as const;

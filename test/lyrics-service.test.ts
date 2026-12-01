@@ -70,6 +70,23 @@ it("sends only four song metadata fields with the client header and uses local c
   expect(init).toMatchObject({ credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
 });
 
+it("returns fetched lyrics when the browser rejects the cache write for exceeding quota", async () => {
+  const f = fixture(); await f.enable();
+  f.storage.set.mockRejectedValueOnce(new Error("QUOTA_BYTES quota exceeded"));
+  expect(await f.service.get(view)).toMatchObject({ status: "ready", lyrics: { plainLyrics: response.plainLyrics } });
+  expect(f.data.lyricsCache).toBeUndefined();
+  expect(f.storage.remove).not.toHaveBeenCalled();
+  expect(await f.service.get(view)).toMatchObject({ status: "ready" });
+  expect(f.data.lyricsCache).toBeDefined();
+});
+
+it("propagates non-quota lyrics cache write errors", async () => {
+  const f = fixture(); await f.enable();
+  const error = new Error("storage unavailable");
+  f.storage.set.mockRejectedValueOnce(error);
+  await expect(f.service.get(view)).rejects.toBe(error);
+});
+
 it("blocks local AI, friend AI, GLOBAL preview and missing duration", async () => {
   const f = fixture(); await f.enable();
   for (const current of [{ ...track, localAudioId: "f:dummy" }, { ...track, id: `ai:${"a".repeat(64)}` },

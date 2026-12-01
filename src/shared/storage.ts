@@ -215,7 +215,7 @@ function readOverlayHiddenSites(value: unknown): string[] {
 }
 
 export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false, migratePeers = false, migrateAi = false } = {}): Promise<LocalData> {
-  const { overlayUi, ...stored } = await chrome.storage.local.get<Partial<LocalData>>();
+  const { overlayUi, lyricsCache: _lyricsCache, ...stored } = await chrome.storage.local.get<Partial<LocalData> & { lyricsCache?: unknown }>();
   const consent = currentConsent(stored.consent);
   const globalEnabled = consent !== undefined && consent.global !== "off";
   const overlayUiDefault = stored.overlayUiDefault ?? overlayUi;
@@ -307,7 +307,12 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   };
 }
 
-export async function writeLocal(patch: Partial<LocalData>): Promise<void> {
+export function isStorageQuotaError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\bQUOTA_BYTES\b/.test(message);
+}
+
+export async function writeLocal(patch: Partial<LocalData>): Promise<Partial<LocalData>> {
   if (patch.peers !== undefined) {
     const peers = limitStoredPeers(patch.peers);
     if (peers !== patch.peers) {
@@ -328,10 +333,30 @@ export async function writeLocal(patch: Partial<LocalData>): Promise<void> {
       } catch (error) { throw new Error(playlistReadError(key, error)); }
     }
   }
-  const entries = Object.entries(patch).filter(([key]) => key !== "playlistReadErrors");
-  const values = Object.fromEntries(entries.filter(([, value]) => value !== undefined));
-  if (patch.peers !== undefined) values.peersProtocol = PROTOCOL_VERSION;
-  const removed = entries.filter(([, value]) => value === undefined).map(([key]) => key);
-  if (Object.keys(values).length) await chrome.storage.local.set(values);
+  if (patch.peers !== undefined) patch = { ...patch, peersProtocol: PROTOCOL_VERSION };
+  const values = Object.fromEntries(Object.entries(patch).filter(([key, value]) => key !== "playlistReadErrors" && value !== undefined));
+  if (Object.keys(values).length) {
+    try {
+      await chrome.storage.local.set(values);
+    } catch (error) {
+      if (!isStorageQuotaError(error)) throw error;
+      await chrome.storage.local.remove(["lyricsCache"]);
+      try {
+        await chrome.storage.local.set(values);
+      } catch (retryError) {
+        if (!isStorageQuotaError(retryError)) throw retryError;
+        const clearedPeers = { peers: {}, peersProtocol: PROTOCOL_VERSION, recommendations: [], onlinePeerIds: [] };
+        try {
+          // Replace the cached GLOBAL state in the same write as the user's data.
+          await chrome.storage.local.set({ ...values, ...clearedPeers });
+        } catch (finalError) {
+          throw isStorageQuotaError(finalError) ? error : finalError;
+        }
+        patch = { ...patch, ...clearedPeers };
+      }
+    }
+  }
+  const removed = Object.entries(patch).filter(([key, value]) => key !== "playlistReadErrors" && value === undefined).map(([key]) => key);
   if (removed.length) await chrome.storage.local.remove(removed);
+  return patch;
 }

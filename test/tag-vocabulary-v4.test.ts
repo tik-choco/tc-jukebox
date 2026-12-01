@@ -27,8 +27,8 @@ describe("protocol 4 vocabulary", () => {
   });
 
   it.each([
-    ["idol", "pop"], ["kayokyoku", "pop"], ["gospel", "soul"], ["visual kei", "rock"],
-    ["ska", "reggae"], ["drone", "ambient"], ["new age", "ambient"], ["minimalism", "classical"],
+    ["idol", "pop"], ["kayokyoku", "pop"], ["visual kei", "rock"],
+    ["drone", "ambient"], ["minimalism", "classical"],
   ])("retains the reviewed %s parent %s", (name, parent) => {
     expect(TAG_VOCABULARY.find(entry => entry.name === name)?.parent).toBe(parent);
   });

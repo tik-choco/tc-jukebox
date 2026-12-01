@@ -15,11 +15,12 @@ function storage(peersProtocol?: number) {
     recommendations: [{ track: vaultLocal().library[0].track, score: 1, likedBy: 1, reasons: ["dummy"] }],
   };
   const set = vi.fn(async (patch: Record<string, unknown>) => { Object.assign(values, structuredClone(patch)); });
-  vi.stubGlobal("chrome", { storage: { local: { get: async () => structuredClone(values), set } } });
-  return { peer, values, set };
+  const remove = vi.fn(async (keys: string[]) => { for (const key of keys) delete values[key]; });
+  vi.stubGlobal("chrome", { storage: { local: { get: async () => structuredClone(values), set, remove } } });
+  return { peer, values, set, remove };
 }
 
-it.each([undefined, 1, 2, 3, 999])("discards peer profiles from protocol %s on every read and persists the startup migration", async version => {
+it.each([undefined, 1, 2, 3, 4, 999])("discards peer profiles from protocol %s on every read and persists the startup migration", async version => {
   const { values, set } = storage(version);
   if (version === 2) {
     const peers = values.peers as Record<string, { profile: { vector: number[] } }>;
@@ -83,31 +84,30 @@ it("leaves cleared storage empty and keeps the peer version out of vault snapsho
   expect(createVaultSnapshot(local)).not.toHaveProperty("peersProtocol");
 });
 
-it("evicts the oldest peer when writing the 101st peer and clears its derived state", async () => {
+it("evicts the oldest peer when writing the 51st peer and clears its derived state", async () => {
   const { peer, values } = storage(PROTOCOL_VERSION);
   const peers = Object.fromEntries(Array.from({ length: MAX_STORED_PEERS + 1 }, (_, index) => {
     const id = `dummy-peer-${index.toString().padStart(3, "0")}`;
     return [id, { ...peer, id, lastSeen: index + 1 }];
   }));
   await writeLocal({ peers, onlinePeerIds: Object.keys(peers) });
-  expect(Object.keys(values.peers as object)).toHaveLength(MAX_STORED_PEERS);
+  expect(Object.keys(values.peers as object)).toHaveLength(50);
   expect(values.peers).not.toHaveProperty("dummy-peer-000");
   expect(values.onlinePeerIds).not.toContain("dummy-peer-000");
   expect(values.recommendations).toEqual([]);
   expect(Object.keys(peers)).toHaveLength(MAX_STORED_PEERS + 1);
 });
 
-it("trims over-limit peers on read and persists the newest 100 at startup", async () => {
+it("trims 100 compatible peers on read and persists the newest 50 at startup", async () => {
   const { peer, values, set } = storage(PROTOCOL_VERSION);
-  values.peers = Object.fromEntries(Array.from({ length: MAX_STORED_PEERS + 5 }, (_, index) => {
+  values.peers = Object.fromEntries(Array.from({ length: 100 }, (_, index) => {
     const id = `dummy-peer-${index.toString().padStart(3, "0")}`;
     return [id, { ...peer, id, lastSeen: index + 1 }];
   }));
-  values.onlinePeerIds = ["dummy-peer-000", "dummy-peer-104"];
+  values.onlinePeerIds = ["dummy-peer-049", "dummy-peer-050", "dummy-peer-099"];
   const local = await readLocal();
-  expect(Object.keys(local.peers)).toHaveLength(MAX_STORED_PEERS);
-  expect(Object.keys(local.peers).sort()[0]).toBe("dummy-peer-005");
-  expect(local.onlinePeerIds).toEqual(["dummy-peer-104"]);
+  expect(Object.keys(local.peers).sort()).toEqual(Array.from({ length: 50 }, (_, index) => `dummy-peer-0${index + 50}`));
+  expect(local.onlinePeerIds).toEqual(["dummy-peer-050", "dummy-peer-099"]);
   expect(local.recommendations).toEqual([]);
   expect(set).not.toHaveBeenCalled();
   await readLocal({ migratePeers: true });
@@ -128,4 +128,50 @@ it("rejects invalid lastSeen before applying the peer limit on read", async () =
   expect(Object.keys(local.peers)).toHaveLength(MAX_STORED_PEERS);
   expect(local.peers).toHaveProperty("dummy-peer-000");
   expect(local.peers).not.toHaveProperty("dummy-invalid");
+});
+
+it("retries a library write after removing the lyrics cache and keeps peers if the retry fits", async () => {
+  const { peer, values, set, remove } = storage(PROTOCOL_VERSION);
+  values.lyricsCache = { dummy: {} };
+  set.mockRejectedValueOnce(new Error("QUOTA_BYTES quota exceeded"));
+  const library = vaultLocal().library.map(entry => ({ ...entry, liked: true }));
+  await expect(writeLocal({ library })).resolves.toEqual({ library });
+  expect(remove).toHaveBeenCalledExactlyOnceWith(["lyricsCache"]);
+  expect(remove.mock.invocationCallOrder[0]).toBeGreaterThan(set.mock.invocationCallOrder[0]);
+  expect(remove.mock.invocationCallOrder[0]).toBeLessThan(set.mock.invocationCallOrder[1]);
+  expect(set.mock.calls).toEqual([[{ library }], [{ library }]]);
+  expect(values).toMatchObject({ library, peers: { [peer.id]: peer } });
+  expect(values).not.toHaveProperty("lyricsCache");
+});
+
+it("can discard an incoming peer-only write without changing the library or friend data", async () => {
+  const { peer, values, set } = storage(PROTOCOL_VERSION);
+  const { library, friendState } = values;
+  const peers = { [peer.id]: { ...peer, lastSeen: 2 } };
+  const quota = new Error("QUOTA_BYTES quota exceeded");
+  set.mockRejectedValueOnce(quota).mockRejectedValueOnce(quota);
+  const cleared = { peers: {}, peersProtocol: PROTOCOL_VERSION, recommendations: [], onlinePeerIds: [] };
+  await expect(writeLocal({ peers })).resolves.toEqual(cleared);
+  expect(set.mock.calls).toEqual([[{ peers, peersProtocol: PROTOCOL_VERSION }], [{ peers, peersProtocol: PROTOCOL_VERSION }], [cleared]]);
+  expect(values).toMatchObject({ ...cleared, library, friendState });
+});
+
+it.each([0, 1, 2])("propagates non-quota errors after %i quota failures without further eviction", async quotaFailures => {
+  const { set, remove } = storage(PROTOCOL_VERSION);
+  const error = new Error("storage unavailable");
+  for (let i = 0; i < quotaFailures; i++) set.mockRejectedValueOnce(new Error("QUOTA_BYTES quota exceeded"));
+  set.mockRejectedValueOnce(error);
+  await expect(writeLocal({ library: [] })).rejects.toBe(error);
+  expect(set).toHaveBeenCalledTimes(quotaFailures + 1);
+  expect(remove).toHaveBeenCalledTimes(quotaFailures > 0 ? 1 : 0);
+});
+
+it("throws the original quota error if even the write with empty peers exceeds quota", async () => {
+  const { peer, values, set, remove } = storage(PROTOCOL_VERSION);
+  const error = new Error("QUOTA_BYTES quota exceeded");
+  set.mockRejectedValueOnce(error).mockRejectedValue(new Error("QUOTA_BYTES"));
+  await expect(writeLocal({ library: [] })).rejects.toBe(error);
+  expect(set).toHaveBeenCalledTimes(3);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(["lyricsCache"]);
+  expect(values).toMatchObject({ library: vaultLocal().library, peers: { [peer.id]: peer } });
 });

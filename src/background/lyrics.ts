@@ -3,6 +3,7 @@ import { normalizeTag } from "../core/features";
 import { isAiSongTrack } from "../shared/ai-songs";
 import { createLyricsFetcher } from "../shared/lyrics-fetch";
 import { pruneLyricsCache } from "../shared/lyrics-cache";
+import { isStorageQuotaError } from "../shared/storage";
 import { LYRICS_CONSENT_VERSION, LYRICS_ORIGIN, lyricsConsentNeedsReconfirmation, validLyricsConsent } from "../shared/lyrics-types";
 import type { LyricsRequest, LyricsResult, LyricsState } from "../shared/lyrics-types";
 
@@ -68,8 +69,12 @@ export function createLyricsService(options: { storage: Pick<chrome.storage.Stor
         if (generation !== requestedGeneration || signal.aborted || options.isCurrent && !options.isCurrent(track.id)) return;
         const fresh = await options.storage.get("lyricsCache");
         if (generation !== requestedGeneration || signal.aborted || options.isCurrent && !options.isCurrent(track.id)) return;
-        await options.storage.set({ lyricsCache: pruneLyricsCache({ ...pruneLyricsCache(fresh.lyricsCache, now()),
-          [key]: { at: now(), result } }, now()) });
+        try {
+          await options.storage.set({ lyricsCache: pruneLyricsCache({ ...pruneLyricsCache(fresh.lyricsCache, now()),
+            [key]: { at: now(), result } }, now()) });
+        } catch (error) {
+          if (!isStorageQuotaError(error)) throw error;
+        }
       });
       await cacheWrites;
       return result;

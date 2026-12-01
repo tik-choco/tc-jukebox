@@ -1391,7 +1391,7 @@ it("adds dashboard and overlay oEmbed results alongside writes made while fetchi
   ]);
 });
 
-it.each([undefined, 1, 2, 3, 999])("clears saved GLOBAL profiles from protocol %s at startup while preserving library and friends", async peersProtocol => {
+it.each([undefined, 1, 2, 3, 4, 999])("clears saved GLOBAL profiles from protocol %s at startup while preserving library and friends", async peersProtocol => {
   const friendState = emptyFriendState();
   const { data } = await startBackground({
     library: [libraryEntry], friendState, peersProtocol,
@@ -1462,7 +1462,7 @@ it("creates the peer expiry and metadata alarms when the worker starts without t
   ]);
 });
 
-it("evicts the oldest peer and its online ID and recommendations when a 101st peer arrives", async () => {
+it("evicts the oldest peer and its online ID and recommendations when a 51st peer arrives", async () => {
   const now = Date.now();
   const peers = Object.fromEntries(Array.from({ length: MAX_STORED_PEERS }, (_, index) => {
     const id = `dummy-peer-${index.toString().padStart(3, "0")}`;
@@ -1481,6 +1481,41 @@ it("evicts the oldest peer and its online ID and recommendations when a 101st pe
   expect(data.onlinePeerIds).not.toContain("dummy-peer-000");
   expect(data.onlinePeerIds).toContain("dummy-new-peer");
   expect(data.recommendations).toEqual([]);
+});
+
+it("prioritizes a library edit over both caches and evicts the GLOBAL state from memory", async () => {
+  const peer = { id: "dummy-peer", name: "Dummy Listener", nearby: true, lastSeen: Date.now(),
+    profile: tasteProfile([]), tracks: [{ track: youtubeTrack, rating: 1 }] };
+  const recommendations = [{ track: youtubeTrack, score: 1, likedBy: 1, reasons: [peer.name] }];
+  const { chrome, data, dashboard, popup } = await startBackground({
+    library: [libraryEntry], peersProtocol: PROTOCOL_VERSION, peers: { [peer.id]: peer },
+    onlinePeerIds: [peer.id], recommendations,
+  });
+  const stored = Object.assign(data, { lyricsCache: { dummy: {} } });
+  const attempts: boolean[] = [];
+  const set = chrome.storage.local.set;
+  const persist = set.getMockImplementation()!;
+  set.mockClear().mockImplementation(async patch => {
+    if (patch.library) {
+      attempts.push(Object.hasOwn(stored, "lyricsCache"));
+      if (Object.hasOwn(stored, "lyricsCache") || patch.peers === undefined) throw new Error("QUOTA_BYTES quota exceeded");
+    }
+    await persist(patch);
+  });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { onlinePeers: 1, nearbyPeers: 1 } });
+  expect(await dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { liked: true } })).toEqual({ ok: true });
+  expect(attempts).toEqual([true, false, false]);
+  const libraryWrites = set.mock.calls.map(([patch]) => patch).filter(patch => patch.library);
+  expect(libraryWrites[1]).toEqual(libraryWrites[0]);
+  expect(libraryWrites[2]).toEqual({ ...libraryWrites[0], peers: {}, peersProtocol: PROTOCOL_VERSION, recommendations: [], onlinePeerIds: [] });
+  expect(stored).toMatchObject({ library: [{ liked: true }], peers: {}, recommendations: [], onlinePeerIds: [] });
+  expect(stored).not.toHaveProperty("lyricsCache");
+  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { onlinePeers: 0, nearbyPeers: 0 } });
+  const sender = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
+  const reply = await new Promise(resolve => chrome.runtime.onMessage.emit({ target: "background", type: "peer-hello",
+    id: peer.id, profile: peer.profile, rev: 1, count: 1 }, sender, resolve));
+  expect(reply).toEqual({ needsList: true });
+  expect(stored.peers?.[peer.id]).toMatchObject({ nearby: false, tracks: [] });
 });
 
 it("reports a missing nonempty peer list and clears the request after receiving it", async () => {
