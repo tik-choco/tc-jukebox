@@ -90,6 +90,23 @@ it("uses the existing transport messages and reflects playing as a pressed prima
   for (const button of container.querySelectorAll(".player-bar-transport button")) expect(button.getAttribute("aria-label")).toBeTruthy();
 });
 
+it("shows the background's YouTube preparation state and prevents repeat transport actions", async () => {
+  data.state.playing = false;
+  data.state.preparing = true;
+  await mount();
+  expect(container.querySelector('[role="status"]')?.textContent).toBe("YouTube を準備しています…");
+  const controls = [...container.querySelectorAll<HTMLButtonElement>(".player-bar-transport button")];
+  expect(controls.every(button => button.disabled)).toBe(true);
+  sendMessage.mockClear();
+  await click("再生");
+  expect(sendMessage).not.toHaveBeenCalled();
+  data.state.preparing = false;
+  data.state.playing = true;
+  await update();
+  expect(container.textContent).not.toContain("YouTube を準備しています…");
+  expect(controls.every(button => !button.disabled)).toBe(true);
+});
+
 it("reuses volume keyboard and mute controls", async () => {
   await mount();
   const slider = container.querySelector<HTMLInputElement>('[aria-label="音量"]')!;

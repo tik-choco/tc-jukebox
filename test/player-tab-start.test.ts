@@ -20,14 +20,17 @@ function fixture() {
   let nextId = playerId;
   let focusResult: Promise<{ id: number; windowId: number }> | undefined;
   const existing = new Set([source.id]);
+  const urls = new Map<number, string>();
   const session: Record<string, unknown> = {};
-  const create = vi.fn(async (_properties: chrome.tabs.CreateProperties) => {
+  const create = vi.fn(async (properties: chrome.tabs.CreateProperties) => {
     const id = nextId++;
     existing.add(id);
+    if (properties.url) urls.set(id, properties.url);
     return { id };
   });
   const update = vi.fn(async (id: number, properties: chrome.tabs.UpdateProperties) => {
     if (!existing.has(id)) throw Error("missing");
+    if (properties.url) urls.set(id, properties.url);
     if (properties.active) activeId = id;
     if (properties.active && id === playerId && focusResult) return focusResult;
     return { id, windowId: source.windowId };
@@ -38,10 +41,10 @@ function fixture() {
       set: vi.fn(async (patch: object) => { Object.assign(session, structuredClone(patch)); }),
     } },
     tabs: {
-      create, update,
+      create, update, remove: vi.fn(), sendMessage: vi.fn().mockResolvedValue(undefined),
       get: vi.fn(async (id: number) => {
         if (!existing.has(id)) throw Error("missing");
-        return { id, active: activeId === id, windowId: source.windowId };
+        return { id, active: activeId === id, windowId: source.windowId, url: urls.get(id) };
       }),
     },
     windows: { update: vi.fn(async () => {}) },
@@ -63,7 +66,11 @@ function fixture() {
   let controller = createController();
   return {
     get controller() { return controller; },
-    create, update, session, view: () => controller.view(viewOptions),
+    create, update, session, data, urls, view: () => controller.view(viewOptions),
+    async navigateTab(url: string) {
+      urls.set(playerId, url);
+      await controller.tabUpdated(playerId, url);
+    },
     holdFocusUpdate() { focusResult = new Promise(() => {}); },
     async restart(elapsed = 0) {
       const restartedAt = Date.now() + elapsed;
@@ -75,6 +82,8 @@ function fixture() {
     async replace(removedId: number, addedId: number) {
       existing.delete(removedId);
       existing.add(addedId);
+      if (urls.has(removedId)) urls.set(addedId, urls.get(removedId)!);
+      urls.delete(removedId);
       if (activeId === removedId) activeId = addedId;
       await controller.tabReplaced(removedId, addedId);
     },
@@ -89,6 +98,147 @@ function fixture() {
 describe("背面 YouTube タブの再生開始", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("releases a browsed player tab, cancels preparation without returning focus, and creates a new tab on play", async () => {
+    const browser = fixture();
+    await browser.controller.start(source);
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect(browser.activations()).toEqual([playerId]);
+    const port = { sender: { tab: { id: playerId } }, postMessage: vi.fn(), disconnect: vi.fn(),
+      onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port;
+    await browser.controller.connectYoutube(port);
+    await browser.navigateTab("https://www.youtube.com/watch?v=okjnCrkO05A&list=RDokjnCrkO05A&start_radio=1");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(browser.controller.tabId).toBeUndefined();
+    expect(browser.session).toMatchObject({ playerTabId: null, playerTabStart: null, playerWantsPlay: false,
+      resolvingTrackId: null, playbackVideoId: null, playerResolveDeadline: 0 });
+    expect(await browser.view()).toMatchObject({ current: { track: { youtubeId: videoIds[0] } },
+      queueIndex: 0, queueLength: 2, playing: false, preparing: false, needsGesture: false, playerTabOpen: false });
+    expect(port.postMessage).toHaveBeenLastCalledWith({ type: "yt-observe", active: false });
+    expect(port.disconnect).toHaveBeenCalledOnce();
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+    expect(browser.activations()).toEqual([playerId]);
+    expect(browser.update.mock.calls.every(([, props]) => props.pinned === undefined)).toBe(true);
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(playerId, { type: "np-refresh" }, { frameId: 0 });
+    await browser.controller.handleYoutube(playerId, { type: "yt-ended", videoId: videoIds[0] }, port);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(browser.data.player.queueIndex).toBe(0);
+    expect(browser.data.library[0].plays).toBe(0);
+    await browser.restart();
+    expect(browser.controller.tabId).toBeUndefined();
+    await browser.controller.start(source);
+    expect(browser.create).toHaveBeenCalledTimes(2);
+    expect(browser.controller.tabId).not.toBe(playerId);
+  });
+
+  it("preserves ownership with same video parameters and next-track navigation, including a late old URL event", async () => {
+    const browser = fixture();
+    await browser.controller.start(source);
+    await browser.navigateTab(`https://www.youtube.com/watch?v=${videoIds[0]}&list=RD${videoIds[0]}&t=7`);
+    await browser.controller.handleYoutube(playerId, videoState(true));
+    await browser.controller.command("next");
+    await browser.controller.tabUpdated(playerId, `https://www.youtube.com/watch?v=${videoIds[0]}`);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(browser.controller.tabId).toBe(playerId);
+    expect(browser.update).toHaveBeenCalledWith(playerId, { url: `https://www.youtube.com/watch?v=${videoIds[1]}`, pinned: true });
+    expect(browser.create).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("keeps the tab through YouTube autoplay and queue advancement (URL first=%s)", async urlFirst => {
+    const browser = fixture();
+    await browser.controller.start(source);
+    await browser.controller.handleYoutube(playerId, videoState(true));
+    const autoplay = "https://www.youtube.com/watch?v=okjnCrkO05A&list=RDokjnCrkO05A";
+    if (urlFirst) await browser.navigateTab(autoplay);
+    await browser.controller.handleYoutube(playerId, { type: "yt-ended", videoId: videoIds[0] });
+    if (!urlFirst) await browser.controller.tabUpdated(playerId, autoplay);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(browser.controller.tabId).toBe(playerId);
+    expect(browser.data.player.queueIndex).toBe(1);
+    expect(browser.data.library[0].plays).toBe(1);
+    expect(browser.urls.get(playerId)).toBe(`https://www.youtube.com/watch?v=${videoIds[1]}`);
+  });
+
+  it("keeps an extension resolve search and its resolved watch navigation, but releases a user-selected video during resolution", async () => {
+    const browser = fixture();
+    delete browser.data.library[0].track.youtubeId;
+    await browser.controller.start(source);
+    const search = browser.urls.get(playerId)!;
+    expect(search).toContain("tcjb=resolve");
+    await browser.controller.tabUpdated(playerId, search);
+    await browser.controller.handleYoutube(playerId, { type: "yt-resolved", videoId: videoIds[0] });
+    await browser.controller.tabUpdated(playerId, search);
+    await browser.controller.tabUpdated(playerId, browser.urls.get(playerId)!);
+    expect(browser.controller.tabId).toBe(playerId);
+    delete browser.data.library[0].track.youtubeId;
+    await browser.controller.play("library");
+    await browser.navigateTab("https://www.youtube.com/watch?v=okjnCrkO05A");
+    expect(browser.controller.tabId).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(browser.data.player.queueIndex).toBe(0);
+    expect(await browser.view()).toMatchObject({ preparing: false });
+  });
+
+  it("does not restore ownership if the tab changed videos while the worker was asleep", async () => {
+    const browser = fixture();
+    await browser.controller.start(source);
+    browser.urls.set(playerId, "https://www.youtube.com/watch?v=okjnCrkO05A");
+    await browser.restart();
+    expect(browser.controller.tabId).toBeUndefined();
+    expect(browser.session.playerTabId).toBeNull();
+    expect(await browser.view()).toMatchObject({ preparing: false, playing: false, playerTabOpen: false });
+    expect(chrome.tabs.remove).not.toHaveBeenCalled();
+  });
+
+  it("再生開始を確認するまでは準備中を共有し、連続した開始・トグルを無視する", async () => {
+    const browser = fixture();
+    await browser.controller.start(source);
+    expect(await browser.view()).toMatchObject({ preparing: true, playing: false, needsGesture: false });
+    await browser.controller.start(source);
+    await browser.controller.command("toggle");
+    expect(browser.create).toHaveBeenCalledTimes(1);
+    expect(browser.update).not.toHaveBeenCalled();
+    await browser.restart(1_000);
+    expect(await browser.view()).toMatchObject({ preparing: true });
+    await browser.controller.handleYoutube(playerId, videoState(false));
+    expect(await browser.view()).toMatchObject({ preparing: true });
+    await browser.controller.handleYoutube(playerId, videoState(true));
+    expect(await browser.view()).toMatchObject({ preparing: false, playing: true });
+  });
+
+  it("確認期限で準備中を解除し、ユーザーが再試行できる", async () => {
+    const browser = fixture();
+    await browser.controller.start(source);
+    await vi.advanceTimersByTimeAsync(7_500);
+    expect(await browser.view()).toMatchObject({ preparing: false, needsGesture: true });
+    await browser.controller.start(source);
+    expect(await browser.view()).toMatchObject({ preparing: true, needsGesture: false });
+    await browser.controller.tabRemoved(playerId);
+    expect(await browser.view()).toMatchObject({ preparing: false, needsGesture: false });
+  });
+
+  it("タブの作成に失敗しても準備中を解除し、再試行できる", async () => {
+    const browser = fixture();
+    browser.create.mockRejectedValueOnce(new Error("create failed"));
+    await expect(browser.controller.start(source)).rejects.toThrow("create failed");
+    expect(await browser.view()).toMatchObject({ preparing: false, playing: false });
+    await browser.controller.start(source);
+    expect(browser.create).toHaveBeenCalledTimes(2);
+    expect(await browser.view()).toMatchObject({ preparing: true });
+  });
+
+  it("動画検索中も重複操作を無視し、検索期限で次の曲がなければ解除する", async () => {
+    const browser = fixture();
+    browser.data.library.splice(1);
+    delete browser.data.library[0].track.youtubeId;
+    await browser.controller.start(source);
+    expect(await browser.view()).toMatchObject({ preparing: true });
+    await browser.controller.command("toggle");
+    expect(browser.create).toHaveBeenCalledTimes(1);
+    expect(browser.update).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await browser.view()).toMatchObject({ preparing: false, playing: false });
+  });
 
   it("未開始なら 2.5 秒後に前面に出し、実際の再生開始で元のタブに戻す", async () => {
     const { controller, create, activations, view } = fixture();

@@ -53,6 +53,8 @@ export interface PlayerView {
   onlinePeers: number;
   network: NetworkStatus;
   needsGesture: boolean;
+  /** Waiting for YouTube tab search or playback confirmation. */
+  preparing?: boolean;
   output?: "embed" | "tab" | "local";
   playbackTarget?: Settings["playbackTarget"];
   playerTabOpen?: boolean;
@@ -93,6 +95,8 @@ export type OverlayInbound =
 
 export interface OverlayPage {
   trackId?: string;
+  /** Browser-supplied watch-page context, not the imported track's identity. */
+  youtubePageKey?: string | null;
   site: string;
   title: string;
   artist: string;
@@ -105,6 +109,7 @@ export interface OverlayPage {
 export interface OverlayState {
   type: "state";
   addedToLibrary?: boolean;
+  urlTrackId?: string | null;
   state: PlayerView;
   siteHidden: boolean;
   tabHidden?: boolean;

@@ -121,6 +121,7 @@ function App() {
   const onAiSettingsSaved = useCallback(() => setStatus({ text: "AI の設定を保存しました", duration: 2400 }), []);
   const onAiOriginCopied = useCallback(() => setStatus({ text: "コピーしました", duration: 2400 }), []);
   const [pending, setPending] = useState(0);
+  const [starting, setStarting] = useState(false);
   useEffect(() => {
     if (!status?.text) return;
     const timer = setTimeout(() => setStatus(undefined), status.duration ?? 8000);
@@ -269,7 +270,10 @@ function App() {
       {tab === "ピア" && data.settings.showDeveloperInfo && <PeerVersionCounts />}
     </aside>
     <main>
-      <header class="page-header"><h1 ref={heading} tabIndex={tab === "再生中" ? -1 : undefined}>{tab ?? "TC Jukebox"}</h1>{tab !== "再生中" && <><button class="tonal" disabled={pending > 0} onClick={() => void send({ type: "start-playback" }, "再生を開始しました。")}>再生</button><button class="text" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー</button></>}<span class="user-name">{data.settings.displayName}</span></header>
+      <header class="page-header"><h1 ref={heading} tabIndex={tab === "再生中" ? -1 : undefined}>{tab ?? "TC Jukebox"}</h1>{tab !== "再生中" && <><button class="tonal" disabled={pending > 0 || starting || playerState?.preparing} onClick={() => {
+        setStarting(data.settings.playbackTarget === "tab" && !playerState?.playing && !playerState?.preview && !playerState?.current?.track.localAudioId);
+        void send({ type: "start-playback" }, "再生をリクエストしました。").finally(() => setStarting(false));
+      }}>{starting || playerState?.preparing ? "YouTube を準備しています…" : "再生"}</button><button class="text" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー</button></>}<span class="user-name">{data.settings.displayName}</span></header>
       {consentPending && tab && tab !== "はじめに" && tab !== "設定" && <div class="notice panel"><p>共有・自動取り込み・AI を使う前に利用方法を選んでください。</p><button onClick={() => openPage("はじめに")}>利用方法を選ぶ</button></div>}
       {tab === "はじめに" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => { const saved = await send(request, success); if (saved) setTab("ホーム"); return saved; }} />}
       <div role="status" aria-live="polite" class={enriching || pending ? "status" : "status snackbar"}>{statusText && <span class="snackbar-message">{statusText}</span>}</div>

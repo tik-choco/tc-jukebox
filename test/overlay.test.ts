@@ -92,7 +92,11 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
 
   afterEach(() => {
     for (const [type, listener] of windowListeners) window.removeEventListener(type, listener);
-    for (const [type, listener] of documentListeners) document.removeEventListener(type, listener);
+    for (const [type, listener] of documentListeners) {
+      document.removeEventListener(type, listener);
+      document.removeEventListener(type, listener, true);
+    }
+    document.querySelectorAll("[data-test-page-media]").forEach(media => media.remove());
     for (const host of document.querySelectorAll("[data-tc-jukebox-player]")) host.remove();
     vi.clearAllTimers();
     vi.useRealTimers();
@@ -294,6 +298,44 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(animateElement).not.toHaveBeenCalled();
   });
 
+  it.each(["visible", "hidden", "pagehide"])("A→clear→B では最新曲を表示する（%s）", async visibility => {
+    await mount();
+    const trackA = { ...page, trackId: "spotify:track-a" };
+    const trackB = { ...page, trackId: "spotify:track-b", title: "Next" };
+    update({}, trackA);
+    update({}, null);
+    await vi.advanceTimersByTimeAsync(250);
+    if (visibility === "hidden") {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+    } else if (visibility === "pagehide") window.dispatchEvent(new Event("pagehide"));
+    update({}, trackB);
+    if (visibility !== "visible") {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(node(".title").textContent).toBe(trackA.title);
+      if (visibility === "hidden") {
+        vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+        document.dispatchEvent(new Event("visibilitychange"));
+      } else window.dispatchEvent(new Event("pageshow"));
+    }
+    await vi.advanceTimersByTimeAsync(500);
+    expect(node(".title").textContent).toBe(trackB.title);
+    expect(node<HTMLElement>(".page-label").hidden).toBe(false);
+    expect(node<HTMLButtonElement>(".page-add").disabled).toBe(false);
+  });
+
+  it("同じ trackId の曲情報変更は clear の待ち時間を取り消して即時反映する", async () => {
+    await mount();
+    const first = { ...page, trackId: "ext:a" };
+    update({}, first);
+    update({}, null);
+    await vi.advanceTimersByTimeAsync(250);
+    update({}, { ...first, title: "Updated title" });
+    expect(node(".title").textContent).toBe("Updated title");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(node(".title").textContent).toBe("Updated title");
+  });
+
   it("keeps expanded and minimized play buttons labelled and pressed with playback", async () => {
     await mount();
     update({ current, playing: true }, null);
@@ -317,6 +359,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(root.querySelector(".artwork-lighting img")?.getAttribute("src")).toBe(artwork);
     update({ current: undefined, playing: false }, { ...page, artwork });
     expect(root.querySelector(".artwork-lighting img")).toBeNull();
+    expect(root.querySelector(".art img")?.hasAttribute("src")).toBe(false);
+    await vi.advanceTimersByTimeAsync(500);
     expect(root.querySelector(".art img")?.getAttribute("src")).toBe(artwork);
   });
 
@@ -338,13 +382,13 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
 
   it("guides users to onboarding while keeping local playback controls available", async () => {
     await mount();
-    update({ consentPending: true, current });
+    update({ consentPending: true, current }, null);
     expect(node<HTMLElement>(".consent-notice").hidden).toBe(false);
     const welcome = [...root.querySelectorAll("button")].find(button => button.textContent === "はじめに")!;
     welcome.click();
     expect(postMessage).toHaveBeenCalledWith({ type: "open-dashboard", welcome: true });
     expect(node<HTMLButtonElement>(".toggle").disabled).toBe(false);
-    update({ consentPending: false });
+    update({ consentPending: false }, null);
     expect(node<HTMLElement>(".consent-notice").hidden).toBe(true);
   });
 
@@ -435,6 +479,45 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(found, selector).not.toBeNull();
     return found!;
   }
+
+  function mockMedia(tag: "video" | "audio" = "video", container: HTMLElement = document.body) {
+    const media = document.createElement(tag);
+    media.dataset.testPageMedia = "";
+    const status = { paused: false, ended: false, duration: 120, readyState: 1, seekable: true };
+    let position = 30;
+    Object.defineProperties(media, {
+      paused: { get: () => status.paused },
+      ended: { get: () => status.ended },
+      duration: { get: () => status.duration },
+      readyState: { get: () => status.readyState },
+      currentTime: { get: () => position, set: (value: number) => { position = value; } },
+      seekable: { get: () => ({ length: status.seekable ? 1 : 0, start: () => 0, end: () => status.duration }) },
+    });
+    const play = vi.spyOn(media, "play").mockImplementation(async () => {
+      status.paused = status.ended = false;
+      media.dispatchEvent(new Event("play"));
+    });
+    const pause = vi.spyOn(media, "pause").mockImplementation(() => {
+      status.paused = true;
+      media.dispatchEvent(new Event("pause"));
+    });
+    container.append(media);
+    return { media, status, play, pause };
+  }
+
+  function mockYoutubeMedia() {
+    const container = document.createElement("div");
+    container.id = "movie_player";
+    container.className = "html5-video-player";
+    container.dataset.testPageMedia = "";
+    document.body.append(container);
+    const mocked = mockMedia("video", container);
+    mocked.media.className = "html5-main-video";
+    return { ...mocked, container };
+  }
+
+  const youtubeUrl = "https://www.youtube.com/watch?v=dummyVid001";
+  const youtubePage = { ...page, site: "YouTube", youtubePageKey: "yt:dummyVid001" };
 
   function flushFrame(): void {
     const pending = [...frames.values()];
@@ -680,7 +763,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".title").textContent).toBe("ページの曲");
     expect(node(".page-label").textContent).toBe("Spotify で再生中");
     expect(node<HTMLElement>(".track").hidden).toBe(false);
-    expect(node<HTMLElement>(".controls").hidden).toBe(true);
+    expect(node<HTMLElement>(".controls").hidden).toBe(false);
+    expect(node<HTMLButtonElement>(".toggle").disabled).toBe(true);
     expect(node<HTMLElement>(".page-row").hidden).toBe(true);
     expect(node(".heart").textContent).toBe("♡ いいね");
     node<HTMLButtonElement>(".page-add").click();
@@ -708,11 +792,226 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".title").textContent).toBe("ページの曲");
     expect(node(".page-label").textContent).toBe("Spotify で一時停止中");
     expect(node<HTMLElement>(".controls").hidden).toBe(false);
+    expect(node<HTMLButtonElement>(".toggle").disabled).toBe(true);
     node<HTMLButtonElement>(".controls .toggle").click();
-    expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "start-playback", playbackTarget: undefined });
+    expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
     update({ current }, null);
     await vi.advanceTimersByTimeAsync(500);
     expect(node(".title").textContent).toBe("ライブラリの曲");
+  });
+
+  it("YouTubeプレビューはキューが空でもメイン動画のイベントで展開・最小化の再生表示を同期し、両方から操作できる", async () => {
+    await mount(youtubeUrl);
+    const unrelated = mockMedia();
+    const { media, status, play, pause } = mockYoutubeMedia();
+    update({}, { ...youtubePage, playing: false });
+    const main = node<HTMLButtonElement>(".toggle");
+    const pill = node<HTMLButtonElement>(".pill .playback-button--primary");
+    const assertPlaying = (playing: boolean) => {
+      for (const button of [main, pill]) {
+        expect(button.disabled).toBe(false);
+        expect(button.getAttribute("aria-label")).toBe(playing ? "一時停止" : "再生");
+        expect(button.getAttribute("aria-pressed")).toBe(String(playing));
+        expect(button.querySelector("path")?.getAttribute("d")).toBe(playing ? "M9 7v10m6-10v10" : "M9 6l9 6-9 6Z");
+      }
+      expect(node(".page-label").textContent).toBe(playing ? "YouTube で再生中" : "YouTube で一時停止中");
+    };
+    assertPlaying(true); // Actual media wins over a delayed background snapshot.
+    expect(node<HTMLElement>(".controls").hidden).toBe(false);
+    for (const label of ["前へ", "次へ"]) {
+      const button = node<HTMLButtonElement>(`.controls button[aria-label="${label}"]`);
+      expect(button.hidden).toBe(true);
+      expect(button.disabled).toBe(true);
+      button.click();
+    }
+    expect(node<HTMLElement>(".controls .volume-control").hidden).toBe(true);
+    expect(node<HTMLElement>(".pill .volume-control").hidden).toBe(true);
+    expect(node<HTMLElement>(".playback-modes").hidden).toBe(true);
+    main.click();
+    expect(pause).toHaveBeenCalledOnce();
+    assertPlaying(false);
+    main.click();
+    expect(play).toHaveBeenCalledOnce();
+    assertPlaying(true);
+    node<HTMLButtonElement>('.header button[aria-label="最小化"]').click();
+    pill.click();
+    expect(pause).toHaveBeenCalledTimes(2);
+    assertPlaying(false);
+    expect(node(".player").classList.contains("minimized")).toBe(true);
+    pill.click();
+    expect(play).toHaveBeenCalledTimes(2);
+    assertPlaying(true);
+    status.paused = true;
+    media.dispatchEvent(new Event("pause"));
+    assertPlaying(false);
+    status.paused = false;
+    media.dispatchEvent(new Event("playing"));
+    assertPlaying(true);
+    status.ended = true;
+    media.dispatchEvent(new Event("ended"));
+    assertPlaying(false);
+    expect(unrelated.pause).not.toHaveBeenCalled();
+    expect(unrelated.play).not.toHaveBeenCalled();
+    expect(postMessage.mock.calls.filter(([message]) => message.type === "cmd")).toEqual([]);
+    expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
+  });
+
+  it("ページの位置と長さを即時同期し、クリックとキーでページ media だけをシークする", async () => {
+    await mount(youtubeUrl);
+    const { media, status } = mockYoutubeMedia();
+    update({ current, position: 7, duration: 10 }, youtubePage);
+    const progress = node<HTMLElement>(".progress");
+    expect(progress.hidden).toBe(false);
+    expect(progress.getAttribute("aria-valuemax")).toBe("120");
+    expect(progress.getAttribute("aria-valuenow")).toBe("30");
+    expect(node<HTMLElement>(".fill").style.transform).toBe("scaleX(0.25)");
+    media.currentTime = 42;
+    media.dispatchEvent(new Event("timeupdate"));
+    expect(progress.getAttribute("aria-valuenow")).toBe("42");
+    media.currentTime = 60;
+    media.dispatchEvent(new Event("seeking"));
+    expect(progress.getAttribute("aria-valuenow")).toBe("60");
+    expect(node<HTMLElement>(".fill").style.transform).toBe("scaleX(0.5)");
+    vi.spyOn(progress, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 200, 20));
+    progress.dispatchEvent(new MouseEvent("click", { clientX: 160 }));
+    expect(media.currentTime).toBe(90);
+    expect(progress.getAttribute("aria-valuenow")).toBe("90");
+    for (const [key, position] of [["ArrowLeft", 85], ["ArrowRight", 90], ["Home", 0], ["End", 120]] as const) {
+      progress.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
+      expect(media.currentTime).toBe(position);
+      expect(progress.getAttribute("aria-valuenow")).toBe(String(position));
+    }
+    status.duration = 240;
+    media.dispatchEvent(new Event("durationchange"));
+    expect(progress.getAttribute("aria-valuemax")).toBe("240");
+    status.seekable = false;
+    media.dispatchEvent(new Event("progress"));
+    expect(progress.hidden).toBe(false);
+    expect(progress.getAttribute("aria-disabled")).toBe("true");
+    expect(progress.tabIndex).toBe(-1);
+    progress.dispatchEvent(new KeyboardEvent("keydown", { key: "Home" }));
+    expect(media.currentTime).toBe(120);
+    status.duration = Infinity;
+    media.dispatchEvent(new Event("durationchange"));
+    expect(progress.hidden).toBe(true);
+    expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cmd" }));
+    expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
+  });
+
+  it.each([false, true])("拡張再生・所有タブではページ media ではなく拡張の操作・進行表示へ戻る（isPlayerTab=%s）", async owned => {
+    await mount(youtubeUrl);
+    const { media, status, pause, play } = mockYoutubeMedia();
+    update({ current }, youtubePage);
+    expect(node(".toggle").getAttribute("aria-pressed")).toBe("true");
+    update({ current, playing: !owned, duration: 200, position: 25 }, youtubePage, { isPlayerTab: owned });
+    const progress = node<HTMLElement>(".progress");
+    expect(node(".toggle").getAttribute("aria-pressed")).toBe(String(!owned));
+    expect(node(".pill .playback-button--primary").getAttribute("aria-pressed")).toBe(String(!owned));
+    expect(node<HTMLElement>(".controls .volume-control").hidden).toBe(false);
+    expect(node<HTMLButtonElement>('.controls button[aria-label="前へ"]').hidden).toBe(false);
+    expect(progress.hidden).toBe(false);
+    expect(progress.getAttribute("aria-disabled")).toBeNull();
+    expect(progress.getAttribute("aria-valuemax")).toBe("200");
+    expect(progress.getAttribute("aria-valuenow")).toBe("25");
+    status.paused = !owned;
+    media.currentTime = 100;
+    media.dispatchEvent(new Event("timeupdate"));
+    media.dispatchEvent(new Event(owned ? "play" : "pause"));
+    expect(node(".toggle").getAttribute("aria-pressed")).toBe(String(!owned));
+    expect(progress.getAttribute("aria-valuenow")).toBe("25");
+    progress.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "seek", value: 200 });
+    node<HTMLButtonElement>('.controls button[aria-label="次へ"]').click();
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "next", value: undefined });
+    node<HTMLButtonElement>(".toggle").click();
+    if (owned) expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
+    else expect(postMessage).toHaveBeenLastCalledWith({ type: "cmd", cmd: "toggle", value: undefined });
+    expect(media.currentTime).toBe(100);
+    expect(play).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+  });
+
+  it("操作できない Spotify プレビューは page.playing に同期するが両ボタンとシークを無効にする", async () => {
+    await mount();
+    const progress = node<HTMLElement>(".progress");
+    for (const playing of [true, false]) {
+      update({ current, duration: 180, position: 50 }, { ...page, playing });
+      for (const selector of [".toggle", ".pill .playback-button--primary"]) {
+        const button = node<HTMLButtonElement>(selector);
+        expect(button.getAttribute("aria-label")).toBe(playing ? "一時停止" : "再生");
+        expect(button.getAttribute("aria-pressed")).toBe(String(playing));
+        expect(button.disabled).toBe(true);
+        button.click();
+      }
+      expect(progress.hidden).toBe(true);
+      progress.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+    }
+    expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cmd" }));
+    expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
+  });
+
+  it("YouTube の広告中・SPA遷移中は操作せず、動画要素の差し替え後はイベントで再同期する", async () => {
+    await mount(youtubeUrl);
+    const first = mockYoutubeMedia();
+    update({ current }, youtubePage);
+    const toggle = node<HTMLButtonElement>(".toggle");
+    const progress = node<HTMLElement>(".progress");
+    first.container.classList.add("ad-showing");
+    // An ad could begin between the last render and a click.
+    toggle.click();
+    expect(first.pause).not.toHaveBeenCalled();
+    first.media.dispatchEvent(new Event("timeupdate"));
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(progress.hidden).toBe(true);
+    first.container.classList.remove("ad-showing");
+    first.media.remove();
+    const replacement = mockMedia("video", first.container);
+    replacement.media.className = "html5-main-video";
+    replacement.status.paused = true;
+    replacement.media.dispatchEvent(new Event("loadedmetadata"));
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(progress.hidden).toBe(false);
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    toggle.click();
+    progress.dispatchEvent(new KeyboardEvent("keydown", { key: "End" }));
+    expect(replacement.play).not.toHaveBeenCalled();
+    expect(replacement.media.currentTime).toBe(30);
+    expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "cmd" }));
+    expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
+  });
+
+  it("同じ document の一意な audio にも同期し、候補が複数なら操作しない", async () => {
+    await mount();
+    const audio = mockMedia("audio");
+    update({}, page);
+    const toggle = node<HTMLButtonElement>(".toggle");
+    toggle.click();
+    expect(audio.pause).toHaveBeenCalledOnce();
+    const other = mockMedia("audio");
+    other.media.dispatchEvent(new Event("play"));
+    expect(toggle.disabled).toBe(true);
+    expect(node<HTMLElement>(".progress").hidden).toBe(true);
+    toggle.click();
+    expect(audio.play).not.toHaveBeenCalled();
+    expect(other.pause).not.toHaveBeenCalled();
+  });
+
+  it("YouTube タブの準備中は展開時も最小化時も待機を表示し、再生を重ねない", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    update({ current, playbackTarget: "tab", preparing: true }, null);
+    expect(node<HTMLElement>(".notice").hidden).toBe(false);
+    expect(node(".notice").textContent).toBe("YouTube を準備しています…");
+    expect(node(".pill-title").textContent).toBe("YouTube を準備しています…");
+    const toggle = node<HTMLButtonElement>(".controls .toggle");
+    expect(toggle.disabled).toBe(true);
+    toggle.click();
+    expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
+    expect(node<HTMLButtonElement>(".pill .playback-button--primary").disabled).toBe(true);
+    update({ current, playbackTarget: "tab", preparing: false, needsGesture: true }, null);
+    expect(node(".notice").textContent).toContain("プレーヤーのタブを開いて");
+    expect(toggle.disabled).toBe(false);
   });
 
   it("追加済みといいねの状態を反映し、解除も送信する", async () => {
@@ -808,7 +1107,9 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     history.pushState({}, "", "/watch?v=dummyVid002");
     document.dispatchEvent(new Event("yt-navigate-finish"));
     expect(add.textContent).toBe("＋ この曲を追加");
-    update({ current }, null, { addedToLibrary: true });
+    update({ current }, null, { addedToLibrary: true, urlTrackId: "yt:dummyVid002" });
+    expect(add.textContent).toBe("✓ 追加済み");
+    update({ current }, null, { addedToLibrary: false, urlTrackId: "yt:dummyVid001" });
     expect(add.textContent).toBe("✓ 追加済み");
   });
 
@@ -834,7 +1135,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
 
   it("YouTubeの曲情報のキーが応答前に変わっても結果を表示し、次の曲のボタンは更新しない", async () => {
     await mount("https://www.youtube.com/watch?v=dummyVid001");
-    const youtubePage = { ...page, site: "YouTube" };
+    const youtubePage = { ...page, site: "YouTube", youtubePageKey: "yt:dummyVid001" };
     update({}, youtubePage);
     node<HTMLButtonElement>(".page-add").click();
     const requestId = postMessage.mock.lastCall![0].requestId;
@@ -905,7 +1206,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
 
   it("検出したページ曲の追加結果を保ち、同じURLのミックス曲変更でリセットする", async () => {
     await mount("https://www.youtube.com/watch?v=dummyVid001");
-    update({ current, playing: true }, { ...page, trackId: "yt:dummyVid001" });
+    update({ current, playing: true }, { ...page, site: "YouTube", trackId: "yt:dummyVid001", youtubePageKey: "yt:dummyVid001" });
     const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
     add.click();
     expect(postMessage.mock.lastCall![0]).toMatchObject({ type: "add-page" });
@@ -914,8 +1215,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".page-row button").textContent).toBe("✓ 追加済み");
     history.pushState({}, "", "/watch?v=dummyVid002");
     document.dispatchEvent(new Event("yt-navigate-finish"));
-    expect(add.textContent).toBe("✓ 追加済み");
-    update({ current, playing: true }, { ...page, trackId: "yt:dummyVid002", inLibrary: false }, { addedToLibrary: true });
+    expect(add.textContent).toBe("＋ この曲を追加");
+    update({ current, playing: true }, { ...page, site: "YouTube", trackId: "yt:dummyVid002", youtubePageKey: "yt:dummyVid002", inLibrary: false }, { addedToLibrary: true, urlTrackId: "yt:dummyVid002" });
     expect(add.disabled).toBe(true);
     await vi.advanceTimersByTimeAsync(500);
     expect(add.textContent).toBe("＋ この曲を追加");
@@ -923,10 +1224,116 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     node<HTMLButtonElement>(".page-row button").click();
     receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: false, error: "失敗" });
     expect(node(".page-row").nextElementSibling?.querySelector("span")?.textContent).toBe("追加できませんでした");
-    update({ current, playing: true }, { ...page, trackId: "yt:dummyVid003", inLibrary: true });
+    update({ current, playing: true }, { ...page, site: "YouTube", trackId: "yt:dummyVid003", youtubePageKey: "yt:dummyVid002", inLibrary: true });
     await vi.advanceTimersByTimeAsync(500);
     expect(add.textContent).toBe("✓ 追加済み");
     expect(node<HTMLElement>(".add-result").hidden).toBe(true);
+  });
+
+  it.each([false, true])("非音楽のYouTube動画もタイトル・投稿者を表示して手動操作できる（TC再生中=%s）", async playing => {
+    await mount("https://www.youtube.com/watch?v=dummyVid002");
+    const video = { ...page, site: "YouTube", title: "ファン投稿のBGM", artist: "投稿者名",
+      trackId: "ext:fan-bgm", youtubePageKey: "yt:dummyVid002" };
+    update({ current, playing }, video, { urlTrackId: video.youtubePageKey });
+    if (playing) {
+      expect(node(".title").textContent).toBe(current!.track.title);
+      expect(node<HTMLElement>(".page-row").hidden).toBe(false);
+      expect(node(".page-row span").textContent).toBe("YouTube で再生中: ファン投稿のBGM — 投稿者名");
+    } else {
+      expect(node(".title").textContent).toBe(video.title);
+      expect(node(".artist").textContent).toBe(video.artist);
+      expect(node(".page-label").textContent).toBe("YouTube で再生中");
+      expect(node<HTMLElement>(".page-label").hidden).toBe(false);
+    }
+    const add = node<HTMLButtonElement>(playing ? ".page-row button" : ".page-add");
+    expect(add.disabled).toBe(false);
+    expect(add.hidden).toBe(false);
+    if (!playing) expect(add.textContent).toBe("＋ この曲を追加");
+    // The page song's buttons replace the URL-based ones; the same actions are not shown twice.
+    expect(node<HTMLElement>(".body > .add:not(.page-add)").hidden).toBe(true);
+    expect(node<HTMLElement>(".url-playlist-add").hidden).toBe(true);
+    add.click();
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page" }));
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
+    node<HTMLButtonElement>(playing ? ".page-row button:last-child" : ".heart").click();
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: true }));
+    receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
+    const playlist = node<HTMLButtonElement>(playing ? ".page-playlist-add" : ".playlist-add");
+    expect(playlist.hidden).toBe(false);
+    sendMessage.mockResolvedValueOnce({ ok: true, playlists: [] });
+    playlist.click();
+    expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-list", page: true, trackId: video.trackId });
+  });
+
+  it("shows and enables manual addition of the new page video after ownership is released", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    update({ current, playing: true }, null, { isPlayerTab: true, urlTrackId: "yt:dummyVid001" });
+    expect(node(".title").textContent).toBe(current!.track.title);
+    expect(node<HTMLButtonElement>(".add").hidden).toBe(true);
+    history.pushState({}, "", "/watch?v=okjnCrkO05A&list=RDokjnCrkO05A&start_radio=1");
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    const video = { ...page, site: "YouTube", title: "Related video", artist: "Uploader",
+      trackId: "ext:related", youtubePageKey: "yt:okjnCrkO05A" };
+    update({ current, playing: false, preparing: false, needsGesture: false, playerTabOpen: false }, video,
+      { isPlayerTab: false, urlTrackId: video.youtubePageKey });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(node(".title").textContent).toBe(video.title);
+    expect(node(".artist").textContent).toBe(video.artist);
+    expect(node(".page-label").textContent).toBe("YouTube で再生中");
+    const add = node<HTMLButtonElement>(".page-add");
+    expect(add.hidden).toBe(false);
+    expect(add.disabled).toBe(false);
+    add.click();
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page" }));
+  });
+
+  it("YouTube SPA: 旧URLの遅延状態を新URLに適用せず、非音楽動画のプレビュー・追加状態・画像を更新する", async () => {
+    await mount("https://www.youtube.com/watch?v=dummyVid001");
+    const first = { ...page, site: "YouTube", trackId: "ext:a", youtubePageKey: "yt:dummyVid001",
+      artwork: "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg", inLibrary: true };
+    const next = { ...first, trackId: "ext:b", title: "Next video", artist: "Channel", youtubePageKey: "yt:dummyVid002",
+      artwork: "https://i.ytimg.com/vi/dummyVid002/hqdefault.jpg", inLibrary: false };
+    const firstStatus = { addedToLibrary: true, urlTrackId: first.youtubePageKey };
+    update({}, first, firstStatus);
+    const image = node<HTMLImageElement>(".art img");
+    const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
+    expect(node(".title").textContent).toBe(first.title);
+    expect(image.getAttribute("src")).toBe(first.artwork);
+    expect(add.textContent).toBe("✓ 追加済み");
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(node<HTMLElement>(".page-add").hidden).toBe(true);
+    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(image.hasAttribute("src")).toBe(false);
+    // A port message computed for A can arrive after pushState.
+    update({}, first, firstStatus);
+    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(node<HTMLElement>(".page-add").hidden).toBe(true);
+    update({}, next, { addedToLibrary: false, urlTrackId: next.youtubePageKey });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(node(".title").textContent).toBe(next.title);
+    expect(node(".artist").textContent).toBe(next.artist);
+    expect(image.getAttribute("src")).toBe(next.artwork);
+    expect(image.hidden).toBe(false);
+    expect(node(".page-add").textContent).toBe("＋ この曲を追加");
+    expect(node<HTMLButtonElement>(".page-add").disabled).toBe(false);
+    // Even a late clear for the old URL must not erase B.
+    update({}, null, firstStatus);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(node(".title").textContent).toBe(next.title);
+    node<HTMLButtonElement>(".page-add").click();
+    expect(postMessage.mock.lastCall![0]).toMatchObject({ type: "add-page" });
+  });
+
+  it("画像のない次の曲では前の画像の src を残さない", async () => {
+    await mount();
+    update({}, { ...page, trackId: "ext:a", artwork: "https://i.scdn.co/image/dummy" });
+    const image = node<HTMLImageElement>(".art img");
+    update({}, { ...page, trackId: "ext:b", title: "Next" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(node(".title").textContent).toBe("Next");
+    expect(image.hidden).toBe(true);
+    expect(image.hasAttribute("src")).toBe(false);
   });
 
   it("YouTube視聴ページの追加と最小化を維持し、再生タブではページ操作を隠す", async () => {

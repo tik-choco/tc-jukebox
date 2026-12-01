@@ -23,6 +23,7 @@ function App() {
   const [status, setStatus] = useState("");
   const [completion, setCompletion] = useState<{ message: string }>();
   const [pending, setPending] = useState(false);
+  const [starting, setStarting] = useState(false);
   const refresh = useRef<() => Promise<void>>(async () => undefined);
   const restoreFocus = useRef<HTMLElement>();
   const nowPlaying = useRef<HTMLElement>(null);
@@ -73,8 +74,11 @@ function App() {
   }, []);
 
   const send = async (request: PopupRequest, success = ""): Promise<boolean> => {
+    if (request.type === "start-playback" && (starting || data?.state.preparing)) return false;
     if (document.activeElement instanceof HTMLElement) restoreFocus.current = document.activeElement;
     setPending(true);
+    const startsTab = request.type === "start-playback" && data?.settings.playbackTarget === "tab" && !data.state.current?.track.localAudioId;
+    if (startsTab) setStarting(true);
     setStatus("");
     setCompletion(undefined);
     try {
@@ -86,15 +90,17 @@ function App() {
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "操作に失敗しました。");
       return false;
-    } finally { setPending(false); }
+    } finally { if (startsTab) setStarting(false); setPending(false); }
   };
   const command = (cmd: "toggle" | "next" | "prev" | "like") => {
+    if (cmd !== "like" && (starting || data?.state.preparing)) return;
     void send(cmd === "toggle" && !data?.state.playing && !data?.state.preview
       ? { target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }
       : { target: "background", type: "player-command", cmd });
   };
   const current = data?.state.current;
   const preview = data?.state.preview;
+  const preparing = starting || data?.state.preparing === true;
   const artwork = sanitizeArtwork(current?.track.artwork);
   useLayoutEffect(() => {
     const host = nowPlaying.current;
@@ -119,16 +125,17 @@ function App() {
         </div>
         {data.state.playlistSource && data.state.sourceName && <p class="playlist-source">{data.state.sourceName}</p>}
         <div class="controls">
-          <button class="tonal playback-button" disabled={pending} aria-label="前へ" onClick={() => command("prev")}>⏮</button>
-          <button class="filled playback-button playback-button--primary" disabled={pending} aria-label={data.state.playing ? "一時停止" : "再生"} aria-pressed={data.state.playing} title={data.state.playing ? "一時停止" : "再生"} onClick={() => command("toggle")}>{data.state.playing ? "Ⅱ" : "▶"}</button>
-          <button class="tonal playback-button" disabled={pending} aria-label="次へ" onClick={() => command("next")}>⏭</button>
+          <button class="tonal playback-button" disabled={pending || preparing} aria-label="前へ" onClick={() => command("prev")}>⏮</button>
+          <button class="filled playback-button playback-button--primary" disabled={pending || preparing} aria-describedby={preparing ? "youtube-preparing" : undefined} aria-label={data.state.playing ? "一時停止" : "再生"} aria-pressed={data.state.playing} title={data.state.playing ? "一時停止" : "再生"} onClick={() => command("toggle")}>{data.state.playing ? "Ⅱ" : "▶"}</button>
+          <button class="tonal playback-button" disabled={pending || preparing} aria-label="次へ" onClick={() => command("next")}>⏭</button>
           <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
         </div>
         <button class="wide tonal" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: (message, completed) => {
           if (completed) setCompletion({ message });
           else setStatus(message);
         } }); }}>＋ プレイリストに追加</button>
-      </section> : <><button class="wide filled" aria-describedby={playbackUnavailable ? "playback-unavailable" : undefined} disabled={pending || data.state.consentPending || data.state.recommendationsEnabled === false} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>{playbackUnavailable && <p class="hint" id="playback-unavailable">{playbackUnavailable}</p>}</>}
+      </section> : <><button class="wide filled" aria-describedby={preparing ? "youtube-preparing" : playbackUnavailable ? "playback-unavailable" : undefined} disabled={pending || preparing || data.state.consentPending || data.state.recommendationsEnabled === false} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>{playbackUnavailable && <p class="hint" id="playback-unavailable">{playbackUnavailable}</p>}</>}
+      {preparing && <p id="youtube-preparing" role="status" class="hint">YouTube を準備しています…</p>}
       <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
         try {
           const reply = await chrome.runtime.sendMessage({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
@@ -137,7 +144,7 @@ function App() {
         } catch (error) { setStatus(error instanceof Error ? error.message : "音量の変更に失敗しました。"); }
       }} />
       <PlayerExtras state={data.state} command={(cmd, value) => { void send({ target: "background", type: "player-command", cmd: cmd as Exclude<typeof cmd, "seek" | "select">, value }); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
-      {data.state.needsGesture && <p class="hint">{data.state.output === "local" ? "▶ 再生を押してください。" : data.state.output === "embed" ? "サイドパネルの ▶ 再生を押してください。" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
+      {!preparing && data.state.needsGesture && <p class="hint">{data.state.output === "local" ? "▶ 再生を押してください。" : data.state.output === "embed" ? "サイドパネルの ▶ 再生を押してください。" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
       <div class="destinations">
         {data.state.playerTabOpen && <button class="player-tab text" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>プレーヤーのタブを開く</button>}
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>

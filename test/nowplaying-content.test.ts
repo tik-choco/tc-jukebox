@@ -9,16 +9,24 @@ describe("再生中サイトからの通知", () => {
   let session: { metadata: { title: string; artist: string; album: string; artwork: { src: string }[] }; playbackState: string };
   let consent: unknown;
   let storageChanged: (changes: Record<string, { newValue?: unknown }>, area: string) => void;
+  let runtimeMessage: (message: { type: string }, sender: { id?: string }) => void;
+  let navigationListeners: [string, EventListenerOrEventListenerObject][];
 
   beforeEach(() => {
     vi.useFakeTimers();
+    navigationListeners = [];
+    const addEventListener = document.addEventListener.bind(document);
+    vi.spyOn(document, "addEventListener").mockImplementation((type, listener, options) => {
+      if (type === "yt-navigate-start" || type === "yt-navigate-finish") navigationListeners.push([type, listener]);
+      addEventListener(type, listener, options);
+    });
     now = 0;
     sendListened.mockReset().mockResolvedValue({ accepted: true });
     sendMessage.mockClear();
     vi.spyOn(performance, "now").mockImplementation(() => now);
     consent = { version: 1, decidedAt: 1, global: "off", autoImport: true, allSites: false };
     vi.stubGlobal("chrome", {
-      runtime: { sendMessage },
+      runtime: { id: "test", sendMessage, onMessage: { addListener: vi.fn(listener => { runtimeMessage = listener; }) } },
       storage: {
         local: { get: vi.fn(async () => ({ consent })) },
         onChanged: { addListener: vi.fn(listener => { storageChanged = listener; }) },
@@ -31,6 +39,7 @@ describe("再生中サイトからの通知", () => {
   });
 
   afterEach(() => {
+    for (const [type, listener] of navigationListeners) document.removeEventListener(type, listener);
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -74,18 +83,272 @@ describe("再生中サイトからの通知", () => {
     expect(sendListened).toHaveBeenCalledTimes(1);
   });
 
-  it("通常の YouTube は Media Session に音楽の手がかりがある場合だけ累計30秒で通知する", async () => {
+  it("非音楽のYouTube動画も自動取り込み同意がある間だけ表示通知する", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    session.metadata.album = "";
+    consent = { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false };
+    await import("../src/content/nowplaying");
+    await seconds(45);
+    expect(sendMessage).not.toHaveBeenCalled();
+    storageChanged({ consent: { newValue: { ...consent as object, autoImport: true } } }, "local");
+    expect(states().at(-1)).toMatchObject({ title: "曲", artist: "アーティスト", playing: true });
+    await seconds(45);
+    expect(sendListened).not.toHaveBeenCalled();
+    storageChanged({ consent: { newValue: consent } }, "local");
+    session.metadata.title = "別の動画";
+    sendMessage.mockClear();
+    await seconds(45);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("re-publishes a rejected YouTube snapshot on player release without waiting 30 seconds", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    session.metadata.album = "";
+    sendMessage.mockResolvedValueOnce({ accepted: false });
+    await import("../src/content/nowplaying");
+    await seconds(1);
+    expect(states()).toHaveLength(1);
+    runtimeMessage({ type: "np-refresh" }, { id: "other" });
+    expect(states()).toHaveLength(1);
+    runtimeMessage({ type: "np-refresh" }, { id: "test" });
+    expect(states()).toHaveLength(2);
+    expect(states().at(-1)).toMatchObject({ title: "曲", artist: "アーティスト", playing: true });
+    expect(sendListened).not.toHaveBeenCalled();
+  });
+
+  it("通常の YouTube は非音楽動画も表示するが、音楽の手がかりがある場合だけ累計30秒で自動取り込みする", async () => {
     location.href = "https://www.youtube.com/watch?v=dummyVid001";
     session.metadata.album = "";
     await import("../src/content/nowplaying");
     await seconds(45);
-    expect(sendMessage).not.toHaveBeenCalled();
+    expect(states()).toEqual([{ type: "np-state", title: "曲", artist: "アーティスト", album: undefined, playing: true }]);
+    expect(sendListened).not.toHaveBeenCalled();
     session.metadata.artist = "Fixture Artist - Topic";
     await seconds(30);
     expect(sendListened).not.toHaveBeenCalled();
     await seconds(1);
     expect(sendListened).toHaveBeenCalledExactlyOnceWith({ type: "np-listened", eventId: expect.any(String),
       title: "曲", artist: "Fixture Artist - Topic", album: undefined });
+  });
+
+  it("YouTube の SPA 遷移で古い Media Session の曲を消し、更新された曲だけを再送する", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    await import("../src/content/nowplaying");
+    await seconds(20);
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+    // Metadata still belongs to the previous video, including after a playback-state change.
+    session.playbackState = "paused";
+    await seconds(1);
+    session.playbackState = "playing";
+    await seconds(40);
+    expect(states()).toHaveLength(2);
+    expect(sendListened).not.toHaveBeenCalled();
+    session.metadata.title = "次の曲";
+    await seconds(1);
+    expect(states().at(-1)).toMatchObject({ title: "次の曲", playing: true });
+    await seconds(30);
+    expect(sendListened).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "次の曲" }));
+  });
+
+  it("同じメタデータの別動画でも新しい MediaMetadata を再送し、非音楽動画も表示する", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    await import("../src/content/nowplaying");
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    session.metadata = { ...session.metadata };
+    // URL polling also works when yt-navigate-finish is not dispatched.
+    await seconds(1);
+    expect(states()).toEqual([states()[0], states()[0]]);
+    // The background may discard the snapshot on the loading event after that poll.
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(states()).toEqual([states()[0], states()[0], states()[0]]);
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(states()).toHaveLength(3);
+    history.pushState({}, "", "/watch?v=dummyVid003");
+    session.metadata = { ...session.metadata, title: "音楽ではない動画", album: "" };
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(states().at(-1)).toEqual({ type: "np-state", title: "音楽ではない動画", artist: "アーティスト", album: undefined, playing: true });
+    await seconds(5);
+    expect(states()).toHaveLength(4);
+  });
+
+  it("実測した YouTube のアルバム内遷移で、広告を経て次の Topic 曲を通知する", async () => {
+    const epoch = Date.now();
+    vi.mocked(performance.now).mockImplementation(() => Date.now() - epoch);
+    const metadata = (title: string, artist: string, video: string) => ({
+      title, artist, album: "", artwork: [{ src: `https://i.ytimg.com/vi/${video}/hqdefault.jpg` }],
+    });
+    const artist = "Daft Punk - Topic";
+    location.href = "https://www.youtube.com/watch?v=zKSsP2084nU";
+    session.metadata = metadata("Give Life Back to Music", artist, "zKSsP2084nU");
+    await import("../src/content/nowplaying");
+    await vi.advanceTimersByTimeAsync(15_000);
+    const click = Date.now();
+    const at = (ms: number) => vi.advanceTimersByTimeAsync(click + ms - Date.now());
+    // Chrome 158 trace, milliseconds from the playlist link click. playbackState
+    // stayed "playing" through the ad. YouTube also replaced objects with equal fields.
+    await at(31);
+    document.dispatchEvent(new Event("yt-navigate-start"));
+    await at(44);
+    history.pushState({}, "", "/watch?v=_vOcbrUsmjM");
+    await at(551);
+    session.metadata = metadata("Video ad", "Video ad upload channel", "lrPNA4ekdf4");
+    await at(931);
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    await at(937);
+    session.metadata = { ...session.metadata };
+    await at(6976);
+    // Even transient non-music metadata can be previewed, but never counted as a listen.
+    expect(states().at(-1)).toEqual({ type: "np-state", title: "Video ad", artist: "Video ad upload channel", album: undefined, playing: true });
+    session.metadata = metadata("The Game of Love", artist, "_vOcbrUsmjM");
+    await at(7738);
+    session.metadata = { ...session.metadata };
+    await at(15_000);
+    expect(states()).toEqual([
+      { type: "np-state", title: "Give Life Back to Music", artist, album: undefined, playing: true },
+      { type: "np-state", title: "Video ad", artist: "Video ad upload channel", album: undefined, playing: true },
+      { type: "np-state", title: "The Game of Love", artist, album: undefined, playing: true },
+    ]);
+    expect(sendListened).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("YouTube: metadata が URL より先に1回以上 poll されても新曲を再送する（同一オブジェクト=%s）", async reuse => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    await import("../src/content/nowplaying");
+    await seconds(10);
+    if (reuse) session.metadata.title = "Next";
+    else session.metadata = { ...session.metadata, title: "Next" };
+    await seconds(2);
+    expect(states().at(-1)).toMatchObject({ title: "Next" });
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(states().at(-1)).toMatchObject({ title: "Next" });
+    await seconds(30);
+    expect(sendListened).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "Next" }));
+  });
+
+  it("YouTube: navigate-start 以降に先行した metadata を長い遷移でも失わない", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    await import("../src/content/nowplaying");
+    await seconds(10);
+    document.dispatchEvent(new Event("yt-navigate-start"));
+    session.metadata.title = "Next";
+    await seconds(10);
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    await seconds(1);
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    expect(states().at(-1)).toMatchObject({ title: "Next" });
+  });
+
+  it("YouTube: URL が先に変わった場合は新しい metadata が来るまで旧曲を送らない", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    await import("../src/content/nowplaying");
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    await seconds(1);
+    expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+    await seconds(10);
+    session.metadata = { ...session.metadata, title: "Next" };
+    await seconds(1);
+    expect(states().at(-1)).toMatchObject({ title: "Next" });
+    // A change already consumed for video 2 must not be reused for video 3.
+    history.pushState({}, "", "/watch?v=dummyVid003");
+    await seconds(1);
+    expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+    await seconds(40);
+    expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+    expect(sendListened).not.toHaveBeenCalled();
+  });
+
+  it("YouTube: Media Session のサムネイルの ID が URL と一致するまで古い曲を表示しない", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    session.metadata.artwork = [{ src: "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg" }];
+    await import("../src/content/nowplaying");
+    session.metadata.title = "Corrected old title";
+    await seconds(1);
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    await seconds(1);
+    expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+    // Even a replacement object with old artwork is not evidence of a new video.
+    session.metadata = { ...session.metadata };
+    await seconds(20);
+    expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+    session.metadata.title = "Next";
+    session.metadata.artwork = [{ src: "https://i.ytimg.com/vi_webp/dummyVid002/hqdefault.webp" }];
+    await seconds(1);
+    expect(states().at(-1)).toEqual({ type: "np-state", title: "Next", artist: "アーティスト", album: "アルバム", playing: true });
+  });
+
+  it("YouTube: URL より十分前に新動画の artwork が来ても、対応する URL では確実に再送する", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    session.metadata.artwork = [{ src: "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg" }];
+    await import("../src/content/nowplaying");
+    session.metadata = { ...session.metadata, title: "Next", artwork: [{ src: "https://i.ytimg.com/vi/dummyVid002/hqdefault.jpg" }] };
+    await seconds(10);
+    expect(states().at(-1)).toMatchObject({ title: "Next" });
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    await seconds(1);
+    expect(states().at(-1)).toMatchObject({ title: "Next" });
+    expect(states()).toHaveLength(3);
+  });
+
+  it("YouTube: artwork が古いままでも曲名が遷移後に変わったら新しい曲を表示する", async () => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    session.metadata.artwork = [{ src: "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg" }];
+    await import("../src/content/nowplaying");
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    await seconds(1);
+    expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+    session.metadata.title = "Next";
+    await seconds(5);
+    expect(states().at(-1)).toMatchObject({ title: "Next" });
+    // Do not clear valid metadata just because artwork lags or uses another cover.
+    await seconds(30);
+    expect(sendListened).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "Next" }));
+  });
+
+  it.each([
+    [true, false, false], [true, false, true],
+    [false, true, false], [false, true, true],
+    [false, false, false], [false, false, true],
+  ])("YouTube SPA: 音楽=%s → 音楽=%s で新しい表示に切り替える（metadata先=%s）", async (firstMusic, nextMusic, metadataFirst) => {
+    location.href = "https://www.youtube.com/watch?v=dummyVid001";
+    session.metadata = { title: "First", artist: firstMusic ? "First - Topic" : "First uploader", album: "", artwork: [] };
+    await import("../src/content/nowplaying");
+    expect(states().at(-1)).toMatchObject({ title: "First", artist: session.metadata.artist, playing: true });
+    await seconds(10);
+    const artist = nextMusic ? "Next - Topic" : "Next uploader";
+    const nextState = { type: "np-state", title: "Next", artist, album: undefined, playing: true };
+    const changeMetadata = () => { session.metadata = { ...session.metadata, title: "Next", artist }; };
+    if (metadataFirst) {
+      changeMetadata();
+      await seconds(2);
+      expect(states().at(-1)).toEqual(nextState);
+    }
+    history.pushState({}, "", "/watch?v=dummyVid002");
+    document.dispatchEvent(new Event("yt-navigate-finish"));
+    if (metadataFirst) {
+      expect(states().at(-1)).toEqual(nextState);
+    } else {
+      expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+      await seconds(10);
+      expect(states().at(-1)).toEqual({ type: "np-state", cleared: true });
+      changeMetadata();
+      await seconds(1);
+    }
+    expect(states().at(-1)).toEqual(nextState);
+    await seconds(29);
+    expect(sendListened).not.toHaveBeenCalled();
+    await seconds(1);
+    if (nextMusic) {
+      expect(sendListened).toHaveBeenCalledExactlyOnceWith({
+        type: "np-listened", eventId: expect.any(String), title: "Next", artist, album: undefined,
+      });
+    } else {
+      await seconds(40);
+      expect(states().at(-1)).toEqual(nextState);
+      expect(sendListened).not.toHaveBeenCalled();
+    }
   });
 
   it("現在の曲をすぐに表示通知し、変更がない間は再送しない", async () => {

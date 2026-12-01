@@ -218,7 +218,8 @@ function receive(message: PanelOutbound) {
     like.setAttribute("aria-pressed", String(Boolean(state.current?.liked)));
     for (const control of [previous, toggle, next, like]) control.disabled = false;
     for (const control of [previous, next, like]) control.disabled = !!preview;
-    toggle.disabled = preview?.loading === true;
+    for (const control of [previous, next]) control.disabled ||= state.preparing === true;
+    toggle.disabled = preview?.loading === true || state.preparing === true;
     unavailable.textContent = preview?.loading ? "試聴の音声を取得しています。取得後に再生できます。" : preview
       ? "試聴中はキューの操作とプレイリストへの追加はできません。" : !state.current
         ? noTrackHelp : state.duration <= 0
@@ -226,9 +227,9 @@ function receive(message: PanelOutbound) {
     unavailable.hidden = !unavailable.textContent;
     seek.max = String(state.duration);
     if (!seeking) seek.value = String(state.position);
-    seek.disabled = (!state.current && !preview) || preview?.loading === true || state.duration <= 0;
+    seek.disabled = state.preparing === true || (!state.current && !preview) || preview?.loading === true || state.duration <= 0;
     time.textContent = `${clock(state.position)} / ${clock(state.duration)}`;
-    status.textContent = preview?.loading ? "試聴の音声を取得しています…" : state.needsGesture
+    status.textContent = state.preparing ? "YouTube を準備しています…" : preview?.loading ? "試聴の音声を取得しています…" : state.needsGesture
       ? state.output === "tab" ? "YouTube タブの動画をクリックしてください。" : "▶ 再生を押してください。"
       : state.output === "tab" && state.current ? "再生先は YouTube タブです。" : "";
     queue.hidden = !!preview;
