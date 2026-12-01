@@ -1,5 +1,7 @@
 import { Music, Pause, Play, SkipBack, SkipForward } from "lucide";
 import { Icon } from "../shared/icons";
+import { MotionIcon } from "../shared/motion-icon";
+import { bindSliderMotion } from "../shared/motion";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LibraryEntry, Recommendation, Track } from "../core/types";
 import { sanitizeArtwork } from "../core/protocol";
@@ -30,10 +32,14 @@ export function NowPlaying({ state, library, recommendations, send }: {
   const [seeking, setSeeking] = useState<number>();
   const [showVisualizer, setShowVisualizer] = useState(false);
   const artworkHost = useRef<HTMLElement>(null);
+  const seekSlider = useRef<HTMLInputElement>(null);
   const lighting = useRef<ReturnType<typeof createArtworkLighting>>();
   const track = state?.current?.track;
   const preview = state?.preview;
   const preparing = starting || state?.preparing === true;
+  useEffect(() => {
+    if (seekSlider.current) return bindSliderMotion(seekSlider.current);
+  }, [!!track, !!preview]);
   const artwork = !preview && sanitizeArtwork(track?.artwork);
   const similar = useMemo(() => track && !preview ? similarTracks(track, library, recommendations).slice(0, 6) : [], [track, preview, library, recommendations]);
   useEffect(() => {
@@ -82,14 +88,14 @@ export function NowPlaying({ state, library, recommendations, send }: {
     <section class="panel now-playing-main" ref={artworkHost} aria-label="再生中の曲">
       <div class="now-playing-art" aria-hidden="true">{artwork ? <img src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : <Icon icon={Music} className="artwork-icon" />}</div>
       <div class="now-playing-details"><h2>{title}</h2><p class="artist">{artist}</p><p class="description">{source}</p></div>
-      <label class="now-playing-seek">再生位置<input type="range" min="0" max={duration || 0} step="0.1" value={seeking ?? position} aria-label="再生位置" disabled={preparing || !!preview || !duration} onInput={event => setSeeking(Number(event.currentTarget.value))} onChange={event => { void command("seek", Number(event.currentTarget.value)); setSeeking(undefined); }} /></label>
+      <label class="now-playing-seek">再生位置<input ref={seekSlider} class="motion-slider" type="range" min="0" max={duration || 0} step="0.1" value={seeking ?? position} aria-label="再生位置" disabled={preparing || !!preview || !duration} onInput={event => setSeeking(Number(event.currentTarget.value))} onChange={event => { void command("seek", Number(event.currentTarget.value)); setSeeking(undefined); }} /></label>
       <div class="now-playing-time"><span>{time(seeking ?? position)}</span><span>{time(duration)}</span></div>
       <div class="now-playing-transport" role="group" aria-label="再生操作">
         <button type="button" class="tonal playback-button" aria-label="前へ" disabled={pending || preparing || !!preview} onClick={() => void command("prev")}><Icon icon={SkipBack} /></button>
-        <button type="button" class="filled playback-button playback-button--primary" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preparing ? "now-playing-preparing" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}><Icon icon={playing ? Pause : Play} /></button>
+        <button type="button" class="filled playback-button playback-button--primary" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preparing ? "now-playing-preparing" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}><MotionIcon icon={playing ? Pause : Play} /></button>
         <button type="button" class="tonal playback-button" aria-label="次へ" disabled={pending || preparing || !!preview} onClick={() => void command("next")}><Icon icon={SkipForward} /></button>
       </div>
-      {preparing && <p id="now-playing-preparing" role="status">YouTube を準備しています…</p>}
+      {preparing && <p id="now-playing-preparing" class="motion-tide" role="status">YouTube を準備しています…</p>}
       <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void request({ type: "sleep-timer", value }); }} />
       <Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} />
       {error && <p role="alert">{error}</p>}

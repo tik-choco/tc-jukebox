@@ -688,11 +688,15 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     node<HTMLButtonElement>('.header button[aria-label="このタブで閉じる"]').click();
     receive({ type: "overlay-visibility-result", request: "overlay-hide", scope: "tab", ok: true, changed: true });
     const playerAnimations = animateElement.mock.calls.filter((_, index) => animateElement.mock.contexts[index] === node(".player"));
-    expect(playerAnimations.length).toBeGreaterThan(0);
-    const frames = playerAnimations.at(-1)![0] as Keyframe[];
-    expect(frames.at(-1)?.opacity).toBe(0);
-    if (reduced) expect(frames.every(frame => frame.transform === undefined)).toBe(true);
-    else expect(frames.at(-1)?.transform).toContain("scale(");
+    if (reduced) {
+      expect(playerAnimations).toHaveLength(0);
+      expect(node<HTMLElement>(".player").hidden).toBe(true);
+    } else {
+      expect(playerAnimations.length).toBeGreaterThan(0);
+      const frames = playerAnimations.at(-1)![0] as Keyframe[];
+      expect(frames.at(-1)?.opacity).toBe(0);
+      expect(frames.at(-1)?.transform).toContain("scale(");
+    }
   });
 
   it("閉じたShadow DOMにページ曲をプレビューし、追加といいねを送信する", async () => {
@@ -1518,13 +1522,26 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
 
     pointer(pill, "pointermove", innerWidth + 120, innerHeight + 120);
     flushFrame();
-    expect(host.style.left).toBe(reduced ? `${innerWidth + 110}px` : "100px");
-    expect(host.style.transform).toBe(reduced ? "" : `translate3d(${innerWidth + 10}px, ${innerHeight - 10}px, 0)`);
+    const maxX = innerWidth - 318 - 12;
+    const maxY = innerHeight - 52 - 12;
+    expect(host.style.left).toBe(reduced ? `${maxX}px` : "100px");
+    if (reduced) expect(host.style.transform).toBe("");
+    else {
+      const [dx, dy] = host.style.transform.match(/-?[\d.]+(?=px)/g)!.map(Number);
+      expect(100 + dx).toBeGreaterThan(maxX);
+      expect(100 + dx).toBeLessThan(maxX + 24);
+      expect(120 + dy).toBeGreaterThan(maxY);
+      expect(120 + dy).toBeLessThan(maxY + 24);
+    }
     pointer(pill, "pointerup", innerWidth + 120, innerHeight + 120);
     expect(node(".completion-snackbar").textContent).toBe("ダミーの追加エラー");
     expect(savedUi()).toEqual({ x: innerWidth - 318 - 12, y: innerHeight - 52 - 12, minimized: true });
+    if (!reduced) {
+      await vi.advanceTimersByTimeAsync(500);
+      flushFrame();
+    }
     expect(host.style.transform).toBe("");
-    expect(animateElement.mock.contexts.filter(target => target === host)).toHaveLength(1);
+    expect(animateElement.mock.contexts.filter(target => target === host)).toHaveLength(0);
     expect(animateElement.mock.contexts.filter(target => target === player)).toHaveLength(0);
     expect(postMessage.mock.calls.filter(([message]) => message.type === "overlay-ui")).toHaveLength(1);
   });
@@ -1705,6 +1722,17 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
 
     update({}, page, { overlayUi: expanded });
     expect(node(".player").classList.contains("minimized")).toBe(false);
+  });
+
+  it("件数の回転中も読み上げとスライダー値を即座に最終値へ更新する", async () => {
+    await mount();
+    update({ current, playing: true, position: 30, duration: 120, network: "online", nearbyPeers: 2 }, null);
+    update({ current: { ...current!, likedBy: 9 }, playing: false, position: 48, duration: 120, network: "online", nearbyPeers: 12 }, null);
+    expect(node(".likes .motion-count-value").textContent).toBe("9人のピアがいいね");
+    expect(node(".peer-info .motion-count-value").textContent).toBe("近くのピア：12人");
+    expect(node(".progress").getAttribute("aria-valuenow")).toBe("48");
+    expect(node(".progress").getAttribute("aria-valuemax")).toBe("120");
+    expect(node(".likes .motion-count-display").getAttribute("aria-hidden")).toBe("true");
   });
 
   it("再接続時は応答待ちの最新の位置と通番を再送する", async () => {

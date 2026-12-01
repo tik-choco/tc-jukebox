@@ -1,3 +1,4 @@
+import { Odometer } from "../shared/odometer";
 import { Check } from "lucide";
 import { Icon } from "../shared/icons";
 import type { ComponentChildren } from "preact";
@@ -89,7 +90,7 @@ export function LibraryBrowser({ library, renderRow, mixAction, help }: {
         </div>
       </details>}
     </section>
-    <div class="section-toolbar"><span role="status" aria-live="polite">{results.length} 曲{results.length !== library.length && ` / 全 ${library.length} 曲`}</span>{mixAction}</div>
+    <div class="section-toolbar"><span role="status" aria-live="polite"><Odometer value={results.length} suffix=" 曲" />{results.length !== library.length && <> / 全 <Odometer value={library.length} suffix=" 曲" /></>}</span>{mixAction}</div>
     {help}
     <div class="track-list">{results.slice(0, limit).map(renderRow)}</div>
     {results.length > limit && <button class="tonal library-more" type="button" onClick={() => setLimit(value => value + PAGE_SIZE)}>さらに表示（残り {results.length - limit} 曲）</button>}

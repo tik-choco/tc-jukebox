@@ -1,5 +1,7 @@
 import { Heart } from "lucide";
 import { Icon } from "../shared/icons";
+import { MotionIcon, useCopyFeedback } from "../shared/motion-icon";
+import { Odometer } from "../shared/odometer";
 import { confirmDialog } from "../shared/confirm-dialog";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Track } from "../core/types";
@@ -71,7 +73,7 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
       {copyStatus && !createdInvite && <p class="description" role="status">{copyStatus}</p>}
       {createdInvite && <div class="friend-created-link">
         <label>作成した招待リンク<input readOnly value={createdInvite.link} onFocus={event => event.currentTarget.select()} /></label>
-        <button onClick={() => void navigator.clipboard.writeText(createdInvite.link).then(() => setCopyStatus("コピーしました。"), () => setCopyStatus("リンクを選択してコピーしてください。"))}>リンクをコピー</button>
+        <CopyInviteButton link={createdInvite.link} onStatus={setCopyStatus} />
         <p class="description" role="status">{copyStatus}</p>
       </div>}
       {state.invites.length > 0 && <ul class="friend-records">{state.invites.map(invite => <li key={invite.id}>
@@ -119,24 +121,35 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
     </section>}
 
     <section aria-labelledby="friends-heading">
-      <div class="section-toolbar"><h2 id="friends-heading">フレンド {state.friends.length} / 50 人</h2></div>
+      <div class="section-toolbar"><h2 id="friends-heading">フレンド <Odometer value={state.friends.length} /> / 50 人</h2></div>
       <p class="description">低評価の曲と「フレンドにも見せない」にした曲は共有されません。共有されるのは曲情報・いいね・再生回数です。フレンドは共通の接続 ID から GLOBAL の匿名プロフィールを照合できます。</p>
       <div class="friend-list">{state.friends.map(item => <article class={`panel friend-row${selected === item.did ? " selected" : ""}`} key={item.did}>
-        <button class="friend-select" aria-pressed={selected === item.did} onClick={() => setSelected(item.did)}><strong>{item.name}</strong><span>{item.online ? "オンライン" : "オフライン"} ・ {state.libraries[item.did]?.tracks.length ?? 0} 曲</span><span>{shortDid(item.did)}</span></button>
+        <button class="friend-select" aria-pressed={selected === item.did} onClick={() => setSelected(item.did)}><strong>{item.name}</strong><span>{item.online ? "オンライン" : "オフライン"} ・ <Odometer value={state.libraries[item.did]?.tracks.length ?? 0} suffix=" 曲" /></span><span>{shortDid(item.did)}</span></button>
         <button class="danger text" disabled={pending} onClick={async () => { if (await confirmDialog({ title: `「${item.name}」さんをフレンドから削除しますか`, confirmLabel: "削除する", danger: true })) void send({ type: "friend-remove", did: item.did }); }}>削除</button>
       </article>)}</div>
       {!state.friends.length && <p class="empty panel">招待リンクを渡すか、受け取ったリンクを貼り付けてフレンドを登録できます。</p>}
     </section>
 
     {friend && <section aria-labelledby="friend-library-heading">
-      <div class="section-toolbar"><h2 id="friend-library-heading">{friend.name} さんのプレイリスト</h2><span>{tracks.length} 曲 ・ いいね順</span></div>
+      <div class="section-toolbar"><h2 id="friend-library-heading">{friend.name} さんのプレイリスト</h2><span><Odometer value={tracks.length} suffix=" 曲" /> ・ いいね順</span></div>
       {library && <p class="description">最終取得 {new Date(library.receivedAt).toLocaleString("ja-JP")}{friend.online ? "" : " ・ オフライン中は最後に取得した内容を表示しています。"}</p>}
       <div class="track-list friend-library">{tracks.map(item => <div key={item.track.id}>{renderTrack(item.track, <>
-        <p class="description">{item.liked && <><Icon icon={Heart} filled />{" いいね ・ "}</>}再生 {item.plays} 回</p>
+        <p class="description">{item.liked && <><Icon icon={Heart} filled />{" いいね ・ "}</>}再生 <Odometer value={item.plays} suffix=" 回" /></p>
         <div class="actions"><button disabled={pending} onClick={() => addTrack(item.track)}>ライブラリに追加</button><button disabled={pending} onClick={() => void send({ type: "friend-play", did: friend.did, trackId: item.track.id })}>再生</button></div>
       </>)}</div>)}</div>
       {!tracks.length && <p class="empty panel">{library ? "共有されている曲はありません。" : "プレイリストは接続・認証後に取得します。"}</p>}
     </section>}
     {state.removed.length > 0 && <section class="panel friend-invitation"><h2>解除のお知らせ</h2><ul class="friend-records">{state.removed.map(item => <li key={item.did}><div><strong>{item.name} さんからフレンドを解除されました。</strong><p>{new Date(item.at).toLocaleString("ja-JP")}</p></div></li>)}</ul></section>}
   </div>;
+}
+
+function CopyInviteButton({ link, onStatus }: { link: string; onStatus: (text: string) => void }) {
+  const feedback = useCopyFeedback();
+  return <button class="icon-label motion-press" onClick={() => void navigator.clipboard.writeText(link).then(() => {
+    feedback.show();
+    onStatus("コピーしました。");
+  }, () => {
+    feedback.reset();
+    onStatus("リンクを選択してコピーしてください。");
+  })}><MotionIcon icon={feedback.icon} />リンクをコピー</button>;
 }

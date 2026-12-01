@@ -20,6 +20,7 @@ import { AI_SONG_LABEL, playerTrackArtist } from "../shared/ai-songs";
 import { createArtworkLighting } from "../shared/artwork-lighting";
 import { createPlaybackModes } from "../shared/player-controls";
 import { isYoutubeAd } from "./playback";
+import { animateIcon, animateLike, bindSliderMotion, rubberBand, setOdometer, springValue } from "../shared/motion";
 
 const motion = {
   easeOut: "cubic-bezier(0.05, 0.7, 0.1, 1)",
@@ -29,7 +30,6 @@ const motion = {
   duration: 200,
   slow: 300,
   stagger: 50,
-  reduced: 50,
 };
 
 // カスタム要素名にすると、ページ側が先に同名の要素を登録して ElementInternals.shadowRoot から閉じた Shadow DOM に触れられるため、ふつうの div を使う。
@@ -64,6 +64,12 @@ style.replaceSync(fixedRem(`
   :where(.player, .snackbar, .playlist-picker) { direction: ltr; }
   * { box-sizing: border-box; }
   ${volumeControlStyles}
+  .progress { position: relative; }
+  .seek-thumb-layer { position: absolute; inset: 0 -12px; padding-inline: 12px; display: flex; align-items: center; overflow: clip; pointer-events: none; }
+  .seek-thumb-track { width: 100%; transition: transform 1s linear; }
+  .progress:has(.fill.seeking) .seek-thumb-track { transition: none; }
+  .seek-thumb { display: block; width: 10px; height: 10px; margin-left: -5px; border-radius: var(--shape-full); background: var(--glass-on-action); transform: translateX(var(--motion-thumb-offset, 0px)) scale(var(--motion-thumb-scale, 1)); }
+  @media (prefers-reduced-motion: reduce) { .seek-thumb { transform: none; } }
   .player { width: min(318px, calc(100vw - 32px)); max-height: calc(100vh - 24px); color: var(--glass-on-surface); --glass-surface: var(--color-surface-container-high); border: 1px solid var(--color-outline-variant); border-radius: var(--shape-large); font: var(--type-body-medium); overflow: auto; }
   button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: var(--shape-full); }
   button { position: relative; min-width: var(--target-size); min-height: var(--target-size); font: var(--type-label-large); }
@@ -87,7 +93,7 @@ style.replaceSync(fixedRem(`
   .page-label { color: var(--glass-on-action); font: var(--type-body-small); margin-bottom: 3px; }
   .mix-source { color: var(--glass-on-action); font: var(--type-body-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .page-row { display: flex; align-items: center; gap: .75rem; margin-bottom: 10px; font: var(--type-body-small); }
-  .page-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-row > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .page-row button { flex-shrink: 0; padding: 4px; color: var(--glass-on-action); }
   .progress { height: var(--target-size); width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
   .progress[aria-disabled="true"] { cursor: default; }
@@ -128,7 +134,6 @@ style.replaceSync(fixedRem(`
   .dragging .header, .dragging .pill { cursor: grabbing; }
   .player.dragging { --glass-blur: 12px; }
   .crossfade-old { position: absolute; inset: 0; pointer-events: none; }
-  .icon-old { position: absolute; }
   .drag-shield { position: absolute; width: 100vw; height: 100vh; z-index: 1; background: transparent; cursor: grabbing; touch-action: none; }
   @media (prefers-reduced-motion: reduce) {
     .player button { transition: none; }
@@ -148,7 +153,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", 
 }
 
 function button(label: string, action: () => void, icon?: IconNode, className = "text"): HTMLButtonElement {
-  const node = element("button", `state-layer ${className}`);
+  const node = element("button", `state-layer motion-press ${className}`);
   node.type = "button";
   node.title = label;
   node.setAttribute("aria-label", label);
@@ -195,6 +200,9 @@ let deferredLayout: DOMRect | undefined;
 let deferredResult: string | undefined;
 const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
 const animations = new Map<Element, Animation>();
+const hostSpring = springValue([0, 0], ([x, y]) => {
+  host.style.transform = x || y ? `translate3d(${x}px, ${y}px, 0)` : "";
+}, { element: host });
 let uiRequestId = 0;
 let localUiPending: Extract<OverlayInbound, { type: "overlay-ui" }> | undefined;
 let hasShown = false;
@@ -216,24 +224,28 @@ function animateElement(node: HTMLElement | SVGElement, frames: Keyframe[], dura
   animations.get(node)?.cancel();
   animations.delete(node);
   if (typeof node.animate !== "function") return;
-  const reduced = motionPreference.matches;
-  const animation = node.animate(reduced ? frames.map(frame => ({ opacity: frame.opacity ?? 1 })) : frames,
-    { duration: reduced ? Math.min(motion.reduced, duration) : duration, delay: reduced ? 0 : delay, easing, fill: "backwards" });
+  if (motionPreference.matches) return;
+  const animation = node.animate(frames,
+    { duration, delay, easing, fill: "backwards" });
   animations.set(node, animation);
+  void animation.finished?.catch(() => {});
   animation.onfinish = () => { if (animations.get(node) === animation) animations.delete(node); };
 }
 
 function cancelMotion(): void {
   for (const animation of animations.values()) animation.cancel();
   animations.clear();
-  host.style.transform = "";
+  hostSpring.set([0, 0]);
   player.style.transform = "";
-  for (const node of root.querySelectorAll(".crossfade-old, .icon-old, .row-old")) node.remove();
+  for (const node of root.querySelectorAll(".crossfade-old, .row-old")) node.remove();
 }
 
 motionPreference.addEventListener("change", () => {
   cancelMotion();
-  if (dragging) paintDrag();
+  if (dragging) {
+    if (dragFrame) cancelAnimationFrame(dragFrame);
+    paintDrag();
+  }
 }, { signal: lifecycle.signal });
 
 function send(message: OverlayInbound): boolean {
@@ -313,7 +325,6 @@ const mixSource = element("div", "mix-source");
 const likes = element("div", "likes");
 details.append(pageLabel, title, artist, mixSource, likes);
 const heart = button("いいね", () => {
-  animateHeart(heart);
   if (preview) addPage(!page?.liked);
   else command("like");
 }, Heart, "heart");
@@ -321,7 +332,7 @@ track.append(art, details, heart);
 const pageRow = element("div", "page-row");
 const pageSummary = element("span");
 const rowAdd = button("追加", () => addPage(), Plus);
-const rowHeart = button("いいね", () => { animateHeart(rowHeart); addPage(!page?.liked); }, Heart, "text icon-label");
+const rowHeart = button("いいね", () => addPage(!page?.liked), Heart, "text icon-label");
 rowHeart.append("いいね");
 pageRow.append(pageSummary, rowAdd, rowHeart);
 const pageAdd = button("この曲を追加", () => addPage(), Plus, "add page-add");
@@ -353,7 +364,13 @@ const fill = element("div", "fill");
 const progressTime = element("div", "progress-time");
 progressTime.hidden = true;
 rail.append(fill);
-progress.append(rail);
+const seekThumbLayer = element("span", "seek-thumb-layer");
+seekThumbLayer.setAttribute("aria-hidden", "true");
+const seekThumbTrack = element("span", "seek-thumb-track");
+seekThumbTrack.append(element("span", "seek-thumb"));
+seekThumbLayer.append(seekThumbTrack);
+progress.append(rail, seekThumbLayer);
+const destroySeekMotion = bindSliderMotion(progress);
 progress.addEventListener("click", event => {
   const target = progressTarget();
   if (!target) return;
@@ -546,7 +563,8 @@ function updateVisibility(visible: boolean): void {
   };
   const animation = animations.get(player);
   if (animation) animation.onfinish = () => { animations.delete(player); finish(); };
-  hideTimer = setTimeout(finish, motionPreference.matches ? motion.reduced : motion.duration);
+  if (motionPreference.matches) finish();
+  else hideTimer = setTimeout(finish, motion.duration);
 }
 
 function currentPosition(): number {
@@ -636,9 +654,9 @@ function saveUi(): void {
   }
 }
 
-function positionHost(save = false, smooth = false, correctionOrigin?: { x: number; y: number }): void {
+function positionHost(save = false, smooth = false, correctionOrigin?: { x: number; y: number }, velocity: number[] = []): void {
   if (!ui) return;
-  const visual = animations.has(host) ? host.getBoundingClientRect() : undefined;
+  const visual = animations.has(host) || hostSpring.value.some(value => value !== 0) ? host.getBoundingClientRect() : undefined;
   const oldX = correctionOrigin?.x ?? visual?.left ?? (Number.parseFloat(host.style.left) || 0);
   const oldY = correctionOrigin?.y ?? visual?.top ?? (Number.parseFloat(host.style.top) || 0);
   const bounds = player.getBoundingClientRect();
@@ -649,11 +667,13 @@ function positionHost(save = false, smooth = false, correctionOrigin?: { x: numb
   const changed = x !== ui.x || y !== ui.y;
   animations.get(host)?.cancel();
   animations.delete(host);
+  hostSpring.set([0, 0]);
   ui = { ...ui, x, y };
   host.style.setProperty("left", `${x}px`, "important");
   host.style.setProperty("top", `${y}px`, "important");
-  if (smooth && (oldX !== x || oldY !== y)) {
-    animateElement(host, [{ transform: `translate3d(${oldX - x}px, ${oldY - y}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], motion.slow);
+  if (smooth && (oldX !== x || oldY !== y || velocity.some(value => value !== 0))) {
+    hostSpring.set([oldX - x, oldY - y]);
+    hostSpring.to([0, 0], velocity);
   }
   if (save && changed) saveUi();
 }
@@ -689,10 +709,6 @@ function flipPlayer(first: DOMRect, right = false, bottom = false): void {
   const scaleX = last.width ? first.width / last.width : 1;
   const scaleY = last.height ? first.height / last.height : 1;
   animateElement(player, [{ transform: `scale(${scaleX * .92}, ${scaleY * .92})`, opacity: .7 }, { transform: "scale(1, 1)", opacity: 1 }], motion.duration, 0, motion.easeInOut);
-}
-
-function animateHeart(node: HTMLElement): void {
-  animateElement(node, [{ transform: "scale(1)" }, { transform: "scale(1.08)", offset: .45 }, { transform: "scale(1)" }], motion.fade);
 }
 
 function paintResult(text: string): void {
@@ -762,6 +778,16 @@ function finishAdd(ok: boolean, alreadyAdded = false): void {
   showResult(ok ? alreadyAdded ? "✓ 追加済みです" : "✓ 追加しました" : "追加できませんでした");
 }
 
+const likeTargets = new WeakMap<HTMLButtonElement, string | undefined>();
+function paintLike(control: HTMLButtonElement, liked: boolean, target: string | undefined, visible: boolean): void {
+  const changed = target && likeTargets.get(control) === target && control.getAttribute("aria-pressed") === String(!liked);
+  likeTargets.set(control, target);
+  control.setAttribute("aria-pressed", String(liked));
+  control.setAttribute("aria-label", liked ? "いいねを解除" : "いいね");
+  control.firstElementChild?.setAttribute("fill", liked ? "currentColor" : "none");
+  if (changed && visible && !player.hidden && !ui?.minimized) animateLike(control, liked);
+}
+
 function render(): void {
   if (stopped) return;
   discardNavigatedPage();
@@ -794,6 +820,7 @@ function render(): void {
   previous.hidden = next.hidden = preview;
   volumeControl.element.hidden = pillVolume.element.hidden = playbackModes.element.hidden = preview;
   empty.hidden = !!current || preview || !!globalPreview;
+  notice.classList.toggle("motion-tide", preparing || globalPreview?.loading === true);
   notice.hidden = !preparing && (!state.needsGesture || preview) && !globalPreview;
   openPlayerTab.hidden = !state.playerTabOpen;
   notice.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? globalPreview.loading ? "試聴の音声を取得しています…" : "試聴中は前後の曲へ移動できません。" : state.output === "local" ? "▶ 再生を押してください" : state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
@@ -830,11 +857,9 @@ function render(): void {
     setButtonLabel(addButton, added ? "追加済み" : addButton === pageAdd ? "この曲を追加" : "追加", added ? Check : Plus);
     addButton.disabled = added || !!pendingAdd;
   }
-  rowHeart.firstElementChild?.setAttribute("fill", visiblePage?.liked ? "currentColor" : "none");
-  rowHeart.setAttribute("aria-pressed", String(!!visiblePage?.liked));
-  rowHeart.setAttribute("aria-label", visiblePage?.liked ? "いいねを解除" : "いいね");
+  paintLike(rowHeart, !!visiblePage?.liked, visiblePage?.pageTarget, !pageRow.hidden);
   rowHeart.disabled = !!pendingAdd;
-  likes.textContent = `${current?.likedBy || 0}人のピアがいいね`;
+  setOdometer(likes, current?.likedBy || 0, value => `${value}人のピアがいいね`);
   likes.hidden = preview || !current?.likedBy;
   const liked = preview ? visiblePage?.liked : current?.liked;
   heart.hidden = !!globalPreview;
@@ -842,9 +867,7 @@ function render(): void {
   previous.disabled = next.disabled = preview || !!globalPreview || preparing || playbackRequested;
   if (Boolean(heart.textContent) !== preview) heart.replaceChildren(createIcon(Heart), ...(preview ? ["いいね"] : []));
   heart.classList.toggle("icon-label", preview);
-  heart.setAttribute("aria-pressed", String(!!liked));
-  heart.setAttribute("aria-label", liked ? "いいねを解除" : "いいね");
-  heart.firstElementChild?.setAttribute("fill", liked ? "currentColor" : "none");
+  paintLike(heart, !!liked, preview ? visiblePage?.pageTarget : current?.track.id, !heart.hidden);
   const artwork = preview && visiblePage?.remote ? localPageArtwork(visiblePage.thumbnail)
     : preview && sourceArtwork && visiblePage?.pageTarget === sourceArtwork.target && sourceArtwork.status !== "failed"
       ? sourceArtwork.data
@@ -898,7 +921,8 @@ function render(): void {
     ? `${visiblePage.title} · 別のタブの ${visiblePage.site}` : displayed && "localAudioId" in displayed && displayed.localAudioId
     ? `${displayed.title} · ${AI_SONG_LABEL}` : displayed?.title || "ダッシュボードで曲を追加";
   peerInfo.hidden = state.showDeveloperInfo !== true;
-  peers.textContent = state.network === "online" ? `近くのピア：${state.nearbyPeers}人` : state.network === "connecting" ? "接続中…" : "オフライン";
+  if (state.network === "online") setOdometer(peers, state.nearbyPeers, value => `近くのピア：${value}人`);
+  else peers.textContent = state.network === "connecting" ? "接続中…" : "オフライン";
   const spotify = parseSpotifyUrl(location.href);
   const urlTrackId = playlistPageTrackId(location.href);
   // The page song's own buttons (preview or row) already add this page; don't repeat them for the URL.
@@ -956,31 +980,44 @@ function render(): void {
   }
 }
 
-let gesture: { target: HTMLElement; pointerId: number; startX: number; startY: number; originX: number; originY: number; x: number; y: number } | undefined;
+let gesture: { target: HTMLElement; pointerId: number; startX: number; startY: number; originX: number; originY: number; x: number; y: number; samples: { x: number; y: number; at: number }[] } | undefined;
 let dragFrame = 0;
 let suppressClick = false;
+
+function dragVisualPosition(): { x: number; y: number } {
+  if (!ui) return { x: 12, y: 12 };
+  const bounds = player.getBoundingClientRect();
+  const maxX = Math.max(12, innerWidth - (player.offsetWidth || bounds.width) - 12);
+  const maxY = Math.max(12, innerHeight - (player.offsetHeight || bounds.height) - 12);
+  return !motionPreference.matches
+    ? { x: rubberBand(ui.x, 12, maxX, 24), y: rubberBand(ui.y, 12, maxY, 24) }
+    : { x: Math.max(12, Math.min(maxX, ui.x)), y: Math.max(12, Math.min(maxY, ui.y)) };
+}
 
 function paintDrag(): void {
   dragFrame = 0;
   if (!gesture || !ui || !dragging) return;
+  const visual = dragVisualPosition();
   if (motionPreference.matches) {
-    host.style.setProperty("left", `${ui.x}px`, "important");
-    host.style.setProperty("top", `${ui.y}px`, "important");
+    host.style.setProperty("left", `${visual.x}px`, "important");
+    host.style.setProperty("top", `${visual.y}px`, "important");
     host.style.transform = "";
   } else {
     host.style.setProperty("left", `${gesture.originX}px`, "important");
     host.style.setProperty("top", `${gesture.originY}px`, "important");
-    host.style.transform = `translate3d(${gesture.x - gesture.startX}px, ${gesture.y - gesture.startY}px, 0)`;
+    host.style.transform = `translate3d(${visual.x - gesture.originX}px, ${visual.y - gesture.originY}px, 0)`;
   }
   host.style.willChange = motionPreference.matches ? "" : "transform";
-  dragShield.style.left = `${-ui.x}px`;
-  dragShield.style.top = `${-ui.y}px`;
+  dragShield.style.left = `${-visual.x}px`;
+  dragShield.style.top = `${-visual.y}px`;
 }
 
 function moveDrag(event: PointerEvent): void {
   if (!gesture || event.pointerId !== gesture.pointerId || !ui) return;
   gesture.x = event.clientX;
   gesture.y = event.clientY;
+  gesture.samples.push({ x: event.clientX, y: event.clientY, at: event.timeStamp });
+  while (gesture.samples.length > 2 && event.timeStamp - gesture.samples[1].at > 100) gesture.samples.shift();
   const x = event.clientX - gesture.startX;
   const y = event.clientY - gesture.startY;
   if (!dragging && Math.hypot(x, y) < 4) return;
@@ -1002,10 +1039,17 @@ function moveDrag(event: PointerEvent): void {
 function finishDrag(event?: PointerEvent): void {
   if (!gesture || (event && event.pointerId !== gesture.pointerId)) return;
   if (event?.type === "pointerup") moveDrag(event);
-  const ended = gesture;
-  gesture = undefined;
   if (dragFrame) cancelAnimationFrame(dragFrame);
   dragFrame = 0;
+  if (dragging) paintDrag();
+  const releasePosition = dragVisualPosition();
+  const ended = gesture;
+  const last = ended.samples.at(-1)!;
+  const first = ended.samples[0];
+  const seconds = Math.max(.008, (last.at - first.at) / 1000);
+  const weight = event?.type === "pointerup" ? Math.max(0, 1 - (event.timeStamp - last.at) / 100) : 0;
+  const velocity = [(last.x - first.x) * weight / seconds, (last.y - first.y) * weight / seconds];
+  gesture = undefined;
   const moved = dragging;
   const pendingLayout = deferredLayout;
   deferredLayout = undefined;
@@ -1021,7 +1065,7 @@ function finishDrag(event?: PointerEvent): void {
   if ((moved || pendingLayout) && ui) {
     host.style.setProperty("left", `${ui.x}px`, "important");
     host.style.setProperty("top", `${ui.y}px`, "important");
-    positionHost(!moved, true);
+    positionHost(!moved, true, moved ? releasePosition : undefined, velocity);
     if (pendingLayout) flipPlayer(pendingLayout);
     if (moved) saveUi();
   }
@@ -1032,16 +1076,17 @@ function finishDrag(event?: PointerEvent): void {
 for (const handle of [header, pill]) {
   handle.addEventListener("pointerdown", event => {
     if (event.button !== 0 || gesture || !ui || (event.target as Element).closest(".volume-control, input") || pillClose.contains(event.target as Node) || (handle === header && (event.target as Element).closest("button"))) return;
-    if (animations.has(host)) {
+    if (animations.has(host) || hostSpring.value.some(value => value !== 0)) {
       const visual = host.getBoundingClientRect();
       animations.get(host)?.cancel();
       animations.delete(host);
+      hostSpring.set([0, 0]);
       ui = { ...ui, x: visual.left, y: visual.top };
       host.style.setProperty("left", `${ui.x}px`, "important");
       host.style.setProperty("top", `${ui.y}px`, "important");
     }
     const captureTarget = handle === pill ? (event.target as Element).closest("button") ?? handle : handle;
-    gesture = { target: captureTarget, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: ui.x, originY: ui.y, x: event.clientX, y: event.clientY };
+    gesture = { target: captureTarget, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: ui.x, originY: ui.y, x: event.clientX, y: event.clientY, samples: [{ x: event.clientX, y: event.clientY, at: event.timeStamp }] };
     suppressClick = false;
     captureTarget.setPointerCapture(event.pointerId);
   }, { signal: lifecycle.signal });
@@ -1305,6 +1350,8 @@ function stop(): void {
   gesture = undefined;
   cancelMotion();
   updateLighting(undefined);
+  hostSpring.destroy();
+  destroySeekMotion();
   volumeControl.destroy();
   pillVolume.destroy();
   completion.dismiss();
@@ -1314,7 +1361,9 @@ function stop(): void {
 }
 
 function updateProgress(position: number, duration = state?.duration || 0): void {
-  fill.style.transform = `scaleX(${duration > 0 ? position / duration : 0})`;
+  const ratio = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
+  fill.style.transform = `scaleX(${ratio})`;
+  seekThumbTrack.style.transform = `translateX(${ratio * 100}%)`;
   progress.setAttribute("aria-valuemax", String(duration));
   progress.setAttribute("aria-valuenow", String(Math.floor(position)));
 }
@@ -1326,12 +1375,7 @@ function updatePlaybackIndicator(playing: boolean): void {
       const previous = control.firstElementChild as SVGSVGElement | null;
       const next = createIcon(playing ? Pause : Play);
       control.replaceChildren(next);
-      if (displayedPlaying !== undefined && previous) {
-        previous.classList.add("icon-old");
-        control.append(previous);
-        fadeOld(previous);
-        animateElement(next, [{ opacity: 0 }, { opacity: 1 }], motion.fast);
-      }
+      if (displayedPlaying !== undefined && previous) animateIcon(next, previous);
     }
     control.title = label;
     control.setAttribute("aria-label", label);

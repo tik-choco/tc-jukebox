@@ -250,3 +250,16 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
 .about-list { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0 0 var(--space-controls); }
 .about-list dt { color: var(--color-on-surface-variant); }
 .about-list dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Selection decorations move independently of labels and focus outlines. */
+.motion-nav, .settings-tabs { position: relative; }
+.sliding-selection { position: absolute; left: 0; top: 0; width: 1px; height: 3px; background: var(--color-primary); opacity: 0; transform-origin: left center; pointer-events: none; }
+.settings-tabs[data-motion-selection] > [aria-selected="true"] { border-bottom-color: transparent; }
+.sliding-selection.pill { height: auto; border-radius: var(--shape-full); background: var(--color-secondary-container); transform-origin: left top; }
+.motion-nav > .nav-item { position: relative; z-index: 1; }
+@media not (forced-colors: active) { .motion-nav[data-motion-selection] > .nav-item.active { background: transparent; } }
+@media (prefers-contrast: more) { .sliding-selection { height: 4px; } }
+@media (forced-colors: active) {
+  .sliding-selection { background: Highlight; forced-color-adjust: none; }
+  .sliding-selection.pill { display: none; }
+}

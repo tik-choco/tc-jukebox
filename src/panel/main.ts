@@ -1,5 +1,6 @@
 import { Heart, Music, Pause, Play, Plus, SkipBack, SkipForward, type IconNode } from "lucide";
 import { createIcon } from "../shared/icons";
+import { animateIcon, animateLike, bindSliderMotion } from "../shared/motion";
 import type { PanelInbound, PanelOutbound, PlayerCommand, PlayerView } from "../shared/messages";
 import { installTheme } from "../shared/theme-runtime";
 import { createPanelEmbed } from "./embed";
@@ -65,6 +66,8 @@ const controls = element("div");
 controls.className = "controls";
 const seek = element("input");
 seek.type = "range";
+seek.className = "motion-slider";
+const stopSeekMotion = bindSliderMotion(seek);
 seek.min = "0";
 seek.step = "1";
 seek.max = "0";
@@ -170,7 +173,7 @@ const sleep = createSleepControl(value => {
 });
 nowPlaying.append(modes.element, sleep.element);
 const removeKeyboard = installPlayerKeyboard({ getState: () => state, command });
-window.addEventListener("pagehide", () => { removeKeyboard(); sleep.destroy(); lyrics?.destroy(); }, { once: true });
+window.addEventListener("pagehide", () => { removeKeyboard(); stopSeekMotion(); sleep.destroy(); lyrics?.destroy(); }, { once: true });
 const dashboard = element("button", "ライブラリを開く");
 dashboard.type = "button";
 dashboard.className = "text";
@@ -206,6 +209,7 @@ function receive(message: PanelOutbound) {
   } else if (message.type === "panel-result") {
     if (!message.ok) status.textContent = message.error;
   } else if (message.type === "state") {
+    const priorState = state;
     state = message.state;
     if (lyricsSection.open) lyrics?.update(state);
     modes.update(state);
@@ -223,7 +227,12 @@ function receive(message: PanelOutbound) {
     source.textContent = playlistName ?? "";
     source.hidden = !playlistName;
     playlistAdd.disabled = !!preview || !state.current;
-    if (toggle.getAttribute("aria-pressed") !== String(state.playing)) toggle.replaceChildren(createIcon(state.playing ? Pause : Play));
+    if (toggle.getAttribute("aria-pressed") !== String(state.playing)) {
+      const previous = toggle.firstElementChild ?? undefined;
+      const icon = createIcon(state.playing ? Pause : Play);
+      toggle.replaceChildren(icon);
+      if (priorState) animateIcon(icon, previous);
+    }
     toggle.title = state.playing ? "一時停止" : "再生";
     toggle.setAttribute("aria-label", toggle.title);
     toggle.setAttribute("aria-pressed", String(state.playing));
@@ -231,6 +240,7 @@ function receive(message: PanelOutbound) {
     const likeLabel = liked ? "いいね済み" : "いいね";
     if (like.getAttribute("aria-pressed") !== String(liked)) {
       like.replaceChildren(createIcon(Heart, { filled: liked }), likeLabel);
+      if (priorState?.current?.track.id === state.current?.track.id && priorState?.current?.liked !== liked) animateLike(like, liked);
       like.title = likeLabel;
       like.setAttribute("aria-label", likeLabel);
       like.setAttribute("aria-pressed", String(liked));
@@ -247,6 +257,7 @@ function receive(message: PanelOutbound) {
     seek.max = String(state.duration);
     if (!seeking) seek.value = String(state.position);
     seek.disabled = state.preparing === true || (!state.current && !preview) || preview?.loading === true || state.duration <= 0;
+    status.classList.toggle("motion-tide", state.preparing === true || preview?.loading === true);
     time.textContent = `${clock(state.position)} / ${clock(state.duration)}`;
     status.textContent = state.preparing ? "YouTube を準備しています…" : preview?.loading ? "試聴の音声を取得しています…" : state.needsGesture
       ? state.output === "tab" ? "YouTube タブの動画をクリックしてください。" : "▶ 再生を押してください。"

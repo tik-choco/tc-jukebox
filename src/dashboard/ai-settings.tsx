@@ -1,3 +1,4 @@
+import { MotionIcon, useCopyFeedback } from "../shared/motion-icon";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { LlmEnvironmentProvider, LlmSettings, Switch } from "@tik-choco/mistai/preact";
 import type { LlmLocalSettings } from "@tik-choco/mistai/preact";
@@ -63,6 +64,8 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
   const [originFailure, setOriginFailure] = useState(false);
   const modelOriginFailure = useRef(false);
   const [helpRequest, setHelpRequest] = useState(0);
+  const originCopy = useCopyFeedback();
+  const commandCopy = useCopyFeedback();
   const origin = extensionOrigin();
   // Mirrors mistl docs/ai-config.md: `set` replaces the whole array, so the example keeps mistl's two built-in web origins.
   const originCommand = `mistl config set ai.api_allowed_origins '${JSON.stringify([...MISTL_DEFAULT_ALLOWED_ORIGINS, origin])}'`;
@@ -82,8 +85,8 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     setNotice(error instanceof MistlOriginNotAllowedError ? formatAiError(error)
       : formatMistaiError(error, MESSAGES_JA, "AI の設定を確認してください。"));
   };
-  const copy = async (text: string) => {
-    try { await navigator.clipboard.writeText(text); onCopied?.(); }
+  const copy = async (text: string, showCopied: () => void) => {
+    try { await navigator.clipboard.writeText(text); showCopied(); onCopied?.(); }
     catch { setOriginFailure(false); setNotice("コピーできませんでした。文字列を選択してコピーしてください。"); }
   };
   const allowOrigin = async (baseUrl: string) => {
@@ -239,8 +242,8 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
               <section id="mistl-origin" tabIndex={-1} aria-label="mistl のオリジン許可">
                 <h3>mistl のオリジン許可</h3>
                 <p class="hint">mistl v0.3.0-beta.17 以降で、この拡張機能のオリジンを許可してください。</p>
-                <p class="description"><code>{origin}</code> <button type="button" onClick={() => void copy(origin)}>オリジンをコピー</button></p>
-                <p class="description"><code>{originCommand}</code> <button type="button" onClick={() => void copy(originCommand)}>コマンドをコピー</button></p>
+                <p class="description"><code>{origin}</code> <button class="icon-label motion-press" type="button" onClick={() => void copy(origin, originCopy.show)}><MotionIcon icon={originCopy.icon} />オリジンをコピー</button></p>
+                <p class="description"><code>{originCommand}</code> <button class="icon-label motion-press" type="button" onClick={() => void copy(originCommand, commandCopy.show)}><MotionIcon icon={commandCopy.icon} />コマンドをコピー</button></p>
                 <p class="hint">先に <code>mistl config get ai.api_allowed_origins</code> で今の値を確かめ、残したい値と合わせて設定してください（set は全体を置き換えます）。</p>
               </section>
               {view.ai.providers.filter(provider => provider.enabled !== false).map(provider => {

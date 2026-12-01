@@ -1,3 +1,4 @@
+import { MotionIcon, useCopyFeedback } from "../shared/motion-icon";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { diagnosticBrowserVersion, exportNetworkDiagnostics, NETWORK_DIAGNOSTICS_KEY } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticEntry, NetworkDiagnosticsResult } from "../shared/network-diagnostics";
@@ -9,6 +10,7 @@ export function NetworkDiagnosticsPanel({ showDeveloperInfo }: { showDeveloperIn
 }
 
 function NetworkDiagnosticsControls() {
+  const copyFeedback = useCopyFeedback();
   const [snapshot, setSnapshot] = useState<NetworkDiagnosticsResult>({ enabled: false, entries: [], network: "offline" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -81,7 +83,7 @@ function NetworkDiagnosticsControls() {
       <p class="description" id="network-diagnostics-export-help">コピー・保存するログでは、トークン・API キー・曲名・DID・生のピア ID・クエリ・IP アドレスなどを伏せています。外部への自動送信はありません。</p>
       <div class="actions" aria-describedby="network-diagnostics-export-help">
         <button type="button" disabled={busy} onClick={() => void run(async () => { await request("snapshot"); })}>更新</button>
-        <button type="button" disabled={busy} onClick={() => void run(async () => { await navigator.clipboard.writeText(await exportText()); setNotice("ネットワークログをコピーしました。"); })}>コピー</button>
+        <button class="icon-label motion-press" type="button" disabled={busy} onClick={() => void run(async () => { await navigator.clipboard.writeText(await exportText()); copyFeedback.show(); setNotice("ネットワークログをコピーしました。"); })}><MotionIcon icon={copyFeedback.icon} />コピー</button>
         <button type="button" disabled={busy} onClick={() => void run(async () => {
           const url = URL.createObjectURL(new Blob([await exportText()], { type: "application/json" }));
           const link = document.createElement("a");

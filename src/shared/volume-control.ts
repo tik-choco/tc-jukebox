@@ -1,5 +1,6 @@
 import type { PlayerCommand } from "./messages";
 import { Volume1, Volume2, VolumeX } from "lucide";
+import { bindSliderMotion } from "./motion";
 import { createIcon } from "./icons";
 import { DEFAULT_VOLUME, VOLUME_STEP } from "./volume";
 
@@ -76,7 +77,8 @@ export function createVolumeControl(
   mute.className = "volume-mute text";
   const slider = document.createElement("input");
   slider.type = "range";
-  slider.className = "volume-slider";
+  slider.className = "volume-slider motion-slider";
+  const stopThumbMotion = options.iconOnly ? undefined : bindSliderMotion(slider, { inset: 2 });
   slider.min = "0";
   slider.max = "100";
   slider.step = "1";
@@ -188,6 +190,7 @@ export function createVolumeControl(
       paint();
     },
     destroy() {
+      stopThumbMotion?.();
       flush();
       if (localTimer !== undefined) clearTimeout(localTimer);
       localTimer = undefined;

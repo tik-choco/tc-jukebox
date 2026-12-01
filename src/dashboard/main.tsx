@@ -1,5 +1,8 @@
 import { Heart, Music } from "lucide";
 import { Icon } from "../shared/icons";
+import { Odometer } from "../shared/odometer";
+import { SlidingSelection } from "./sliding-selection";
+import { MotionIcon } from "../shared/motion-icon";
 import { confirmDialog } from "../shared/confirm-dialog";
 import { installTheme } from "../shared/theme-runtime";
 import { BrandLogo } from "../shared/brand";
@@ -267,8 +270,8 @@ function App() {
         <BrandLogo variant="wordmark" />
         <BrandLogo variant="mark" />
       </a>
-      <nav aria-label="メインメニュー">{["はじめに" as const, ...tabs].map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => openPage(name)}>{name}</button>)}</nav>
-      <div class="sidebar-summary" aria-live="polite"><span class={`connection-dot ${data.network}`} aria-hidden="true" />{data.network === "online" ? (data.settings.showDeveloperInfo ? `近くのピア ${peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} 人` : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
+      <nav class="motion-nav" aria-label="メインメニュー"><SlidingSelection selected={tab} selector='[aria-current="page"]' variant="pill" />{["はじめに" as const, ...tabs].map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => openPage(name)}>{name}</button>)}</nav>
+      <div class="sidebar-summary" aria-live="polite"><span class={`connection-dot ${data.network}`} aria-hidden="true" />{data.network === "online" ? (data.settings.showDeveloperInfo ? <Odometer value={peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} prefix="近くのピア " suffix=" 人" /> : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
       {tab === "ピア" && data.settings.showDeveloperInfo && <PeerVersionCounts />}
     </aside>
     <main>
@@ -298,33 +301,33 @@ function App() {
           <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">曲を追加</button>
           <p id="library-add-metadata" class="description">手動で追加すると、曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送って曲情報を補完します。</p>
         </form>
-        <LibraryBrowser library={visibleLibrary} mixAction={<button disabled={!mixAvailable} aria-describedby={mixAvailable ? undefined : "library-mix-help"} onClick={() => play("mix")}>ミックスを再生</button>} help={<>
+        <LibraryBrowser library={visibleLibrary} mixAction={<button class="motion-press" disabled={!mixAvailable} aria-describedby={mixAvailable ? undefined : "library-mix-help"} onClick={() => play("mix")}>ミックスを再生</button>} help={<>
           {!mixAvailable && <p id="library-mix-help" class="description">曲にいいねを付けると、ミックスを再生できます。</p>}
           {visibleLibrary.length > 0 && <p id="metadata-destinations" class="description">「情報を補完」を押すと、その曲の曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送ります。</p>}
           {consentPending && visibleLibrary.some(entry => !entry.track.localAudioId && entry.metadataPermission !== "manual") && <p id="metadata-help" class="description">手動で追加した曲以外を補完するには<a href="#welcome">はじめに</a>で利用方法を選んでください。</p>}
         </>} renderRow={entry => <TrackRow key={entry.track.id} track={entry.track} source={entry.source}>
           {playlistAction(entry.track)}
           <button class="text" type="button" onClick={() => setSimilar(entry.track)}>似た曲</button>
-          <div class="actions"><button class="tonal" onClick={() => play("library", entry.track.id)}>再生</button><button class={entry.liked ? "selected icon-label" : "icon-label"} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}><Icon icon={Heart} filled={entry.liked} />いいね</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>好みでない</button>{!entry.track.localAudioId && <button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? "匿名で共有中" : "匿名で共有"}</button>}{!entry.track.localAudioId && <button aria-describedby={consentPending && entry.metadataPermission !== "manual" ? "metadata-destinations metadata-help" : "metadata-destinations"} disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void enrich(entry.track.id)}>{enriching === entry.track.id ? "補完中…" : "情報を補完"}</button>}<button class="danger text" onClick={() => deletion.remove(`library:${entry.track.id}`, entry.track.title, () => send({ type: "library-remove", trackId: entry.track.id }, "曲を削除しました。"))}>削除</button></div>
+          <div class="actions"><button class="tonal" onClick={() => play("library", entry.track.id)}>再生</button><button class={entry.liked ? "selected icon-label motion-press" : "icon-label motion-press"} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}><MotionIcon icon={Heart} filled={entry.liked} like identity={entry.track.id} />いいね</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>好みでない</button>{!entry.track.localAudioId && <button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? "匿名で共有中" : "匿名で共有"}</button>}{!entry.track.localAudioId && <button aria-describedby={consentPending && entry.metadataPermission !== "manual" ? "metadata-destinations metadata-help" : "metadata-destinations"} disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void enrich(entry.track.id)}>{enriching === entry.track.id ? "補完中…" : "情報を補完"}</button>}<button class="danger text" onClick={() => deletion.remove(`library:${entry.track.id}`, entry.track.title, () => send({ type: "library-remove", trackId: entry.track.id }, "曲を削除しました。"))}>削除</button></div>
           {!entry.track.localAudioId && <label class="friend-visibility toggle-row"><input type="checkbox" role="switch" checked={entry.friendHidden === true} onChange={event => update(entry.track.id, { friendHidden: event.currentTarget.checked })} />フレンドにも見せない</label>}
           <label class="tag-editor"><span>タグ</span><input key={entry.track.tags.join(",")} defaultValue={entry.track.tags.join(", ")} aria-label={`${entry.track.title} のタグ`} onBlur={event => { const next = parseTags(event.currentTarget.value); if (next.join(",") !== entry.track.tags.join(",")) update(entry.track.id, { tags: next }); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
         </TrackRow>} />
       </>}
 
       {tab === "おすすめ" && <>
-        <div class="section-toolbar"><span>{data.recommendations.length} 曲</span><button class="filled" disabled={Boolean(recommendationHelp)} aria-describedby={recommendationHelp ? "recommendation-help" : undefined} onClick={() => play("mix")}>おすすめミックスを再生</button></div>
+        <div class="section-toolbar"><span><Odometer value={data.recommendations.length} suffix=" 曲" /></span><button class="filled motion-press" disabled={Boolean(recommendationHelp)} aria-describedby={recommendationHelp ? "recommendation-help" : undefined} onClick={() => play("mix")}>おすすめミックスを再生</button></div>
         {recommendationHelp && <p id="recommendation-help" class="description">{recommendationHelp}</p>}
         <div class="track-list">{(globalEnabled ? data.recommendations : []).map(item => <TrackRow key={item.track.id} track={item.track}>
           {playlistAction(item.track)}
           <p class="reasons">{item.reasons.length ? item.reasons.join(" ・ ") : "好みの近いピアから届いた曲"}<span class="score">スコア {Math.round(item.score * 100)}%</span></p>
-          <div class="actions"><button onClick={() => play("recommendations", item.track.id)}>再生</button><button class="icon-label" onClick={() => addTrack(item.track, true)}><Icon icon={Heart} />いいね</button><button onClick={() => addTrack(item.track)}>ライブラリへ追加</button></div>
+          <div class="actions"><button onClick={() => play("recommendations", item.track.id)}>再生</button><button class="icon-label" onClick={() => addTrack(item.track, true)}><MotionIcon icon={Heart} filled={data.library.some(entry => entry.track.id === item.track.id && entry.liked)} like identity={item.track.id} />いいね</button><button onClick={() => addTrack(item.track)}>ライブラリへ追加</button></div>
         </TrackRow>)}</div>
         {!data.recommendations.length && <Empty>ライブラリにいいねを付けると、ピアの共有曲からおすすめが届きます。</Empty>}
       </>}
 
       {tab === "ピア" && <>
         <p class="description">好みが近いピアと、共有された曲を表示します。</p>
-        <div class="peer-list">{peerSimilarities(data.library, peers).sort((a, b) => b.sim - a.sim).map(({ peer, sim }) => <article class="panel peer-row" key={peer.id}><div class="peer-avatar" aria-hidden="true"><Icon icon={Music} /></div><div class="peer-details"><h2>{anonymousPeerName(peer.id)}</h2><p>{data.onlinePeerIds.includes(peer.id) ? peer.nearby ? "近く・オンライン" : "オンライン" : "オフライン"} ・ 共有 {peer.tracks.length} 曲</p><p>最終確認 {new Date(peer.lastSeen).toLocaleString("ja-JP")}</p></div><div class="similarity"><strong>{Math.round(Math.min(1, sim) * 100)}%</strong><span>類似度</span></div></article>)}</div>
+        <div class="peer-list">{peerSimilarities(data.library, peers).sort((a, b) => b.sim - a.sim).map(({ peer, sim }) => <article class="panel peer-row" key={peer.id}><div class="peer-avatar" aria-hidden="true"><Icon icon={Music} /></div><div class="peer-details"><h2>{anonymousPeerName(peer.id)}</h2><p>{data.onlinePeerIds.includes(peer.id) ? peer.nearby ? "近く・オンライン" : "オンライン" : "オフライン"} ・ 共有 <Odometer value={peer.tracks.length} suffix=" 曲" /></p><p>最終確認 {new Date(peer.lastSeen).toLocaleString("ja-JP")}</p></div><div class="similarity"><strong>{Math.round(Math.min(1, sim) * 100)}%</strong><span>類似度</span></div></article>)}</div>
         {!peers.length && <Empty>ピアを探しています。接続すると共有リストがここに表示されます。</Empty>}
       </>}
 
@@ -391,7 +394,7 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
   };
   return <div class="settings-layout">
     {!consent && <div id="settings-consent" tabIndex={-1}><ConsentPanel pending={pending} send={send} /></div>}
-    <div class="settings-tabs" role="tablist" aria-label="設定">{settingsTabs.map((item, index) => <button type="button" key={item.id} id={`settings-tab-${item.id}`} role="tab" aria-selected={selected === item.id} aria-controls={`settings-panel-${item.id}`} tabIndex={selected === item.id ? 0 : -1} onClick={() => onSelect(item.id)} onKeyDown={event => {
+    <div class="settings-tabs" role="tablist" aria-label="設定"><SlidingSelection selected={selected} selector='[aria-selected="true"]' />{settingsTabs.map((item, index) => <button type="button" key={item.id} id={`settings-tab-${item.id}`} role="tab" aria-selected={selected === item.id} aria-controls={`settings-panel-${item.id}`} tabIndex={selected === item.id ? 0 : -1} onClick={() => onSelect(item.id)} onKeyDown={event => {
       let next: number;
       switch (event.key) {
         case "ArrowRight": next = (index + 1) % settingsTabs.length; break;
