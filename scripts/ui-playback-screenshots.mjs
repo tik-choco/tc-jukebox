@@ -81,7 +81,8 @@ function fixtureScript(popupData, overlay, fixtureUrl) {
         if (this.hasAttribute('data-tc-jukebox-player')) globalThis.fixtureRoot = root;
         return root;
       };
-      chrome.runtime = { id: 'local-playback-fixture', getURL: path => path, sendMessage: send, connect };
+      chrome.runtime = { id: 'local-playback-fixture', getURL: path => path, sendMessage: send, connect,
+        onMessage: { addListener() {}, removeListener() {} } };
       chrome.storage = { local: { get: async () => ({settings: {theme: "neon"}}) },
         onChanged: { addListener() {}, removeListener() {} } };
     } else {

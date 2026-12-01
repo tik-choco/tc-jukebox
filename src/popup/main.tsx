@@ -1,3 +1,5 @@
+import { Check, Heart, Pause, Play, Plus, SkipBack, SkipForward } from "lucide";
+import { Icon } from "../shared/icons";
 import { render } from "preact";
 import { installTheme } from "../shared/theme-runtime";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -120,7 +122,7 @@ function App() {
       {data.state.consentPending && <div class="setup-notice"><p class="hint">ネットワーク機能を使う前に利用方法を選んでください。</p><button disabled={pending} onClick={() => void send({ target: "background", type: "open-dashboard", welcome: true })}>はじめに</button></div>}
       {preview ? <section key="preview" aria-label="近くの人の AI 曲の試聴">
         <p class="title">{preview.title}</p><p class="hint">近くの人の AI 曲 (試聴)</p>
-        <button class="filled playback-button playback-button--primary" aria-label={preview.playing ? "一時停止" : "再生"} aria-pressed={preview.playing} title={preview.playing ? "一時停止" : "再生"} aria-describedby={preview.loading ? "preview-loading" : undefined} disabled={pending || preview.loading} onClick={() => command("toggle")}>{preview.playing ? "Ⅱ" : "▶"}</button>
+        <button class="filled playback-button playback-button--primary" aria-label={preview.playing ? "一時停止" : "再生"} aria-pressed={preview.playing} title={preview.playing ? "一時停止" : "再生"} aria-describedby={preview.loading ? "preview-loading" : undefined} disabled={pending || preview.loading} onClick={() => command("toggle")}><Icon icon={preview.playing ? Pause : Play} /></button>
         {preview.loading && <p id="preview-loading" role="status" class="hint">試聴の音声を取得しています…</p>}
       </section> : page ? <section key="page" class="now-playing glass" aria-label="再生中の曲">
         <div class="track">
@@ -129,15 +131,15 @@ function App() {
         </div>
         <p class="hint page-source">{page.remote ? "別のタブの " : ""}{page.site} で{pagePlaying ? "再生中" : "一時停止中"}</p>
         <div class="controls">
-          <button class="filled playback-button playback-button--primary" disabled={pending || !page.media?.available} aria-label={pagePlaying ? "一時停止" : "再生"} aria-pressed={!!pagePlaying} title={pagePlaying ? "一時停止" : "再生"} onClick={() => void send({ target: "background", type: "popup-page-command", tabId: tab?.id, pageTarget: page.pageTarget, cmd: pagePlaying ? "pause" : "play" })}>{pagePlaying ? "Ⅱ" : "▶"}</button>
-          <button disabled={pending} aria-pressed={page.liked} aria-label={page.liked ? "いいねを解除" : "いいね"} onClick={() => void send({ target: "background", type: "popup-add-page", tabId: tab?.id, pageTarget: page.pageTarget, liked: !page.liked })}>{page.liked ? "♥" : "♡"}</button>
+          <button class="filled playback-button playback-button--primary" disabled={pending || !page.media?.available} aria-label={pagePlaying ? "一時停止" : "再生"} aria-pressed={!!pagePlaying} title={pagePlaying ? "一時停止" : "再生"} onClick={() => void send({ target: "background", type: "popup-page-command", tabId: tab?.id, pageTarget: page.pageTarget, cmd: pagePlaying ? "pause" : "play" })}><Icon icon={pagePlaying ? Pause : Play} /></button>
+          <button disabled={pending} aria-pressed={page.liked} aria-label={page.liked ? "いいねを解除" : "いいね"} onClick={() => void send({ target: "background", type: "popup-add-page", tabId: tab?.id, pageTarget: page.pageTarget, liked: !page.liked })}><Icon icon={Heart} filled={page.liked} /></button>
         </div>
         <div class="page-actions">
-          <button class="wide tonal" disabled={pending || page.inLibrary} onClick={() => void send({ target: "background", type: "popup-add-page", tabId: tab?.id, pageTarget: page.pageTarget }, "ライブラリに追加しました。")}>{page.inLibrary ? "✓ 追加済み" : "＋ この曲を追加"}</button>
-          <button class="wide tonal" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, { page: true, trackId: page.trackId, pageTarget: page.pageTarget, tabId: tab?.id }, { notify: (message, completed) => {
+          <button class="wide tonal icon-label" disabled={pending || page.inLibrary} onClick={() => void send({ target: "background", type: "popup-add-page", tabId: tab?.id, pageTarget: page.pageTarget }, "ライブラリに追加しました。")}><Icon icon={page.inLibrary ? Check : Plus} />{page.inLibrary ? "追加済み" : "この曲を追加"}</button>
+          <button class="wide tonal icon-label" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, { page: true, trackId: page.trackId, pageTarget: page.pageTarget, tabId: tab?.id }, { notify: (message, completed) => {
             if (completed) setCompletion({ message });
             else setStatus(message);
-          } }); }}>＋ プレイリストに追加</button>
+          } }); }}><Icon icon={Plus} />プレイリストに追加</button>
           <button class="wide text" disabled={pending} onClick={() => void send({ target: "background", type: "popup-page-command", tabId: tab?.id, pageTarget: page.pageTarget, cmd: "focus" })}>再生元のタブを開く</button>
         </div>
       </section> : current ? <section key="current" ref={nowPlaying} class="now-playing glass" aria-label="再生中の曲">
@@ -147,20 +149,20 @@ function App() {
         </div>
         {data.state.playlistSource && data.state.sourceName && <p class="playlist-source">{data.state.sourceName}</p>}
         <div class="controls">
-          <button class="tonal playback-button" disabled={pending || preparing} aria-label="前へ" onClick={() => command("prev")}>⏮</button>
-          <button class="filled playback-button playback-button--primary" disabled={pending || preparing} aria-describedby={preparing ? "youtube-preparing" : undefined} aria-label={data.state.playing ? "一時停止" : "再生"} aria-pressed={data.state.playing} title={data.state.playing ? "一時停止" : "再生"} onClick={() => command("toggle")}>{data.state.playing ? "Ⅱ" : "▶"}</button>
-          <button class="tonal playback-button" disabled={pending || preparing} aria-label="次へ" onClick={() => command("next")}>⏭</button>
-          <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}>{current.liked ? "♥" : "♡"}</button>
+          <button class="tonal playback-button" disabled={pending || preparing} aria-label="前へ" onClick={() => command("prev")}><Icon icon={SkipBack} /></button>
+          <button class="filled playback-button playback-button--primary" disabled={pending || preparing} aria-describedby={preparing ? "youtube-preparing" : undefined} aria-label={data.state.playing ? "一時停止" : "再生"} aria-pressed={data.state.playing} title={data.state.playing ? "一時停止" : "再生"} onClick={() => command("toggle")}><Icon icon={data.state.playing ? Pause : Play} /></button>
+          <button class="tonal playback-button" disabled={pending || preparing} aria-label="次へ" onClick={() => command("next")}><Icon icon={SkipForward} /></button>
+          <button disabled={pending} aria-pressed={current.liked} aria-label="いいね" onClick={() => command("like")}><Icon icon={Heart} filled={current.liked} /></button>
         </div>
-        <button class="wide tonal" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: (message, completed) => {
+        <button class="wide tonal icon-label" disabled={pending} onClick={() => { void openPlaylistPicker(document.body, [current.track], { notify: (message, completed) => {
           if (completed) setCompletion({ message });
           else setStatus(message);
-        } }); }}>＋ プレイリストに追加</button>
+        } }); }}><Icon icon={Plus} />プレイリストに追加</button>
       </section> : <><button class="wide filled" aria-describedby={preparing ? "youtube-preparing" : playbackUnavailable ? "playback-unavailable" : undefined} disabled={pending || preparing || data.state.consentPending || data.state.recommendationsEnabled === false} onClick={() => { void send({ target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }); }}>おすすめミックスを再生</button>{playbackUnavailable && <p class="hint" id="playback-unavailable">{playbackUnavailable}</p>}</>}
       {page && <section class="extension-resume" aria-label="TC Jukebox の操作">
         <p class="hint">TC Jukebox のプレーヤー</p>
         {current && <p class="title">{current.track.title}</p>}
-        <button class="wide filled" disabled={pending || (!current && (data.state.consentPending || data.state.recommendationsEnabled === false))} aria-describedby={!current && playbackUnavailable ? "playback-unavailable" : undefined} onClick={() => command("toggle")}>{current ? "▶ TC Jukebox で再生" : "おすすめミックスを再生"}</button>
+        <button class="wide filled icon-label" disabled={pending || (!current && (data.state.consentPending || data.state.recommendationsEnabled === false))} aria-describedby={!current && playbackUnavailable ? "playback-unavailable" : undefined} onClick={() => command("toggle")}>{current ? <><Icon icon={Play} />TC Jukebox で再生</> : "おすすめミックスを再生"}</button>
         {!current && playbackUnavailable && <p class="hint" id="playback-unavailable">{playbackUnavailable}</p>}
       </section>}
       {preparing && <p id="youtube-preparing" role="status" class="hint">YouTube を準備しています…</p>}

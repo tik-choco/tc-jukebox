@@ -705,7 +705,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node<HTMLElement>(".controls").hidden).toBe(false);
     expect(node<HTMLButtonElement>(".toggle").disabled).toBe(true);
     expect(node<HTMLElement>(".page-row").hidden).toBe(true);
-    expect(node(".heart").textContent).toBe("♡ いいね");
+    expect(node(".heart").getAttribute("aria-pressed")).toBe("false");
+    expect(node(".heart svg").getAttribute("fill")).toBe("none");
     node<HTMLButtonElement>(".page-add").click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page" }));
     receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
@@ -751,7 +752,10 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
         expect(button.disabled).toBe(false);
         expect(button.getAttribute("aria-label")).toBe(playing ? "一時停止" : "再生");
         expect(button.getAttribute("aria-pressed")).toBe(String(playing));
-        expect(button.querySelector("path")?.getAttribute("d")).toBe(playing ? "M9 7v10m6-10v10" : "M9 6l9 6-9 6Z");
+        const icon = button.querySelector("svg");
+        expect(icon?.getAttribute("stroke")).toBe("currentColor");
+        expect(icon?.getAttribute("aria-hidden")).toBe("true");
+        expect(icon?.getAttribute("focusable")).toBe("false");
       }
       expect(node(".page-label").textContent).toBe(playing ? "YouTube で再生中" : "YouTube で一時停止中");
     };
@@ -1105,7 +1109,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await mount();
     update({}, { ...page, inLibrary: true, liked: true });
     expect(node<HTMLButtonElement>(".page-add").disabled).toBe(true);
-    expect(node(".page-add").textContent).toBe("✓ 追加済み");
+    expect(node(".page-add").getAttribute("aria-label")).toBe("追加済み");
     expect(node(".heart").getAttribute("aria-pressed")).toBe("true");
     node<HTMLButtonElement>(".heart").click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page", liked: false }));
@@ -1145,7 +1149,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     update({}, null);
     const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
     expect(add.hidden).toBe(false);
-    expect(add.textContent).toBe(`＋ ${label}を追加`);
+    expect(add.getAttribute("aria-label")).toBe(`${label}を追加`);
     add.click();
     expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "add-page-url" }));
     receive({ type: "overlay-result", ok: false, error: "取得失敗" });
@@ -1158,10 +1162,10 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
     history.pushState({}, "", `/playlist/${spotifyId}`);
     await vi.advanceTimersByTimeAsync(500);
-    expect(add.textContent).toBe("＋ このプレイリストを追加");
+    expect(add.getAttribute("aria-label")).toBe("このプレイリストを追加");
     history.replaceState({}, "", `/album/${spotifyId}`);
     await vi.advanceTimersByTimeAsync(500);
-    expect(add.textContent).toBe("＋ このアルバムを追加");
+    expect(add.getAttribute("aria-label")).toBe("このアルバムを追加");
     history.pushState({}, "", "/search");
     await vi.advanceTimersByTimeAsync(500);
     expect(add.hidden).toBe(true);
@@ -1186,18 +1190,18 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     add.click();
     const requestId = postMessage.mock.lastCall![0].requestId;
     receive({ type: "overlay-result", requestId, ok: true });
-    expect(add.textContent).toBe("✓ 追加済み");
+    expect(add.getAttribute("aria-label")).toBe("追加済み");
     expect(add.disabled).toBe(true);
     update({ current, position: 10 }, null);
     await vi.advanceTimersByTimeAsync(9000);
-    expect(add.textContent).toBe("✓ 追加済み");
+    expect(add.getAttribute("aria-label")).toBe("追加済み");
     history.pushState({}, "", "/watch?v=dummyVid002");
     document.dispatchEvent(new Event("yt-navigate-finish"));
-    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(add.getAttribute("aria-label")).toBe("この曲を追加");
     update({ current }, null, { addedToLibrary: true, urlTrackId: "yt:dummyVid002" });
-    expect(add.textContent).toBe("✓ 追加済み");
+    expect(add.getAttribute("aria-label")).toBe("追加済み");
     update({ current }, null, { addedToLibrary: false, urlTrackId: "yt:dummyVid001" });
-    expect(add.textContent).toBe("✓ 追加済み");
+    expect(add.getAttribute("aria-label")).toBe("追加済み");
   });
 
   it("追加失敗をボタンの隣に表示して再試行でき、古い応答を次の曲に適用しない", async () => {
@@ -1215,7 +1219,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     history.pushState({}, "", "/watch?v=dummyVid002");
     document.dispatchEvent(new Event("yt-navigate-finish"));
     receive({ type: "overlay-result", requestId: retryId, ok: true });
-    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(add.getAttribute("aria-label")).toBe("この曲を追加");
     expect(node<HTMLElement>(".add-result").hidden).toBe(true);
     expect(node(".completion-snackbar").textContent).toBe("✓ 追加しました");
   });
@@ -1298,22 +1302,22 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     add.click();
     expect(postMessage.mock.lastCall![0]).toMatchObject({ type: "add-page" });
     receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: true });
-    expect(add.textContent).toBe("✓ 追加済み");
-    expect(node(".page-row button").textContent).toBe("✓ 追加済み");
+    expect(add.getAttribute("aria-label")).toBe("追加済み");
+    expect(node(".page-row button").getAttribute("aria-label")).toBe("追加済み");
     history.pushState({}, "", "/watch?v=dummyVid002");
     document.dispatchEvent(new Event("yt-navigate-finish"));
-    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(add.getAttribute("aria-label")).toBe("この曲を追加");
     update({ current, playing: true }, { ...page, site: "YouTube", trackId: "yt:dummyVid002", youtubePageKey: "yt:dummyVid002", inLibrary: false }, { addedToLibrary: true, urlTrackId: "yt:dummyVid002" });
     expect(add.disabled).toBe(true);
     await vi.advanceTimersByTimeAsync(500);
-    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(add.getAttribute("aria-label")).toBe("この曲を追加");
     expect(add.disabled).toBe(false);
     node<HTMLButtonElement>(".page-row button").click();
     receive({ type: "overlay-result", requestId: postMessage.mock.lastCall![0].requestId, ok: false, error: "失敗" });
     expect(node(".page-row").nextElementSibling?.querySelector("span")?.textContent).toBe("追加できませんでした");
     update({ current, playing: true }, { ...page, site: "YouTube", trackId: "yt:dummyVid003", youtubePageKey: "yt:dummyVid002", inLibrary: true });
     await vi.advanceTimersByTimeAsync(500);
-    expect(add.textContent).toBe("✓ 追加済み");
+    expect(add.getAttribute("aria-label")).toBe("追加済み");
     expect(node<HTMLElement>(".add-result").hidden).toBe(true);
   });
 
@@ -1335,7 +1339,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     const add = node<HTMLButtonElement>(playing ? ".page-row button" : ".page-add");
     expect(add.disabled).toBe(false);
     expect(add.hidden).toBe(false);
-    if (!playing) expect(add.textContent).toBe("＋ この曲を追加");
+    if (!playing) expect(add.getAttribute("aria-label")).toBe("この曲を追加");
     // The page song's buttons replace the URL-based ones; the same actions are not shown twice.
     expect(node<HTMLElement>(".body > .add:not(.page-add)").hidden).toBe(true);
     expect(node<HTMLElement>(".url-playlist-add").hidden).toBe(true);
@@ -1386,15 +1390,15 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     const add = node<HTMLButtonElement>(".body > .add:not(.page-add)");
     expect(node(".title").textContent).toBe(first.title);
     expect(image.getAttribute("src")).toBe(first.artwork);
-    expect(add.textContent).toBe("✓ 追加済み");
+    expect(add.getAttribute("aria-label")).toBe("追加済み");
     history.pushState({}, "", "/watch?v=dummyVid002");
     document.dispatchEvent(new Event("yt-navigate-finish"));
     expect(node<HTMLElement>(".page-add").hidden).toBe(true);
-    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(add.getAttribute("aria-label")).toBe("この曲を追加");
     expect(image.hasAttribute("src")).toBe(false);
     // A port message computed for A can arrive after pushState.
     update({}, first, firstStatus);
-    expect(add.textContent).toBe("＋ この曲を追加");
+    expect(add.getAttribute("aria-label")).toBe("この曲を追加");
     expect(node<HTMLElement>(".page-add").hidden).toBe(true);
     update({}, next, { addedToLibrary: false, urlTrackId: next.youtubePageKey });
     await vi.advanceTimersByTimeAsync(500);
@@ -1402,7 +1406,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(node(".artist").textContent).toBe(next.artist);
     expect(image.getAttribute("src")).toBe(next.artwork);
     expect(image.hidden).toBe(false);
-    expect(node(".page-add").textContent).toBe("＋ この曲を追加");
+    expect(node(".page-add").getAttribute("aria-label")).toBe("この曲を追加");
     expect(node<HTMLButtonElement>(".page-add").disabled).toBe(false);
     // Even a late clear for the old URL must not erase B.
     update({}, null, firstStatus);
@@ -1574,15 +1578,18 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await mount();
     update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
-    node(".pill").dispatchEvent(event);
+    node(".pill-title").dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     expect(savedUi()).toEqual({ x, y, minimized: true });
   });
 
-  it.each(["Enter", " "])("最小化表示で%sを押すと展開する", async key => {
+  it("最小化表示では曲名のボタンで展開でき、各操作ボタンを独立して公開する", async () => {
     await mount();
     update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
-    node(".pill").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const expand = node<HTMLButtonElement>('button[aria-label="ミニプレーヤーを展開"]');
+    expect(node(".pill").hasAttribute("role")).toBe(false);
+    expect(expand.querySelector("button")).toBeNull();
+    expand.click();
     expect(node(".player").classList.contains("minimized")).toBe(false);
     expect(savedUi()?.minimized).toBe(false);
   });
@@ -1610,7 +1617,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   it("最小化中に移動した位置を展開後も共有する", async () => {
     await mount();
     update({}, page, { overlayUi: { x: 100, y: 120, minimized: true } });
-    node(".pill").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    node(".pill-title").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     node<HTMLElement>(".pill").click();
     expect(savedUi()).toEqual({ x: 116, y: 120, minimized: false });
   });
@@ -1663,7 +1670,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     for (const animation of animateElement.mock.results.map(call => call.value)) animation.onfinish?.();
     expect(node(".player").classList.contains("minimized")).toBe(true);
     expect(savedUi()?.minimized).toBe(true);
-    expect(node<HTMLElement>(".pill").getAttribute("role")).toBe("button");
+    expect(node(".pill-title").tagName).toBe("BUTTON");
   });
 
   it("保存の応答を待つ間に古い状態が届いても最後の開閉操作を保つ", async () => {
@@ -1703,8 +1710,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
   it("再接続時は応答待ちの最新の位置と通番を再送する", async () => {
     await mount();
     update({}, page, { overlayUi: { x: 50, y: 50, minimized: true } });
-    const pill = node(".pill");
-    const move = () => pill.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    const expand = node(".pill-title");
+    const move = () => expand.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     move();
     disconnect();
     move();

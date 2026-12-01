@@ -18,12 +18,12 @@ nav { display: grid; gap: 7px; margin-top: 40px; }
 .nav-item { text-align: left; padding: .75rem 1rem; border: 0; border-radius: var(--shape-full); color: var(--glass-on-surface-variant); }
 .nav-item:not(.active), .friend-select, .playlist-select { background: transparent; border-color: transparent; }
 .nav-item.active { background: var(--color-secondary-container); color: var(--color-on-secondary-container); font-weight: var(--weight-bold); }
-.sidebar-summary { margin-top: auto; padding: 20px 10px 0; color: var(--color-on-surface-variant); font: var(--type-body-small); }
+.sidebar-summary { margin-top: auto; padding: 20px 10px 0; color: var(--color-on-surface-variant); font: var(--type-body-small); font-variant-numeric: tabular-nums; }
 .connection-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--color-success); margin-right: 8px; }
 .connection-dot.offline { background: var(--color-on-surface-variant); }
 .connection-dot.connecting { background: var(--color-primary-text); }
 .connection-dot.error { background: var(--color-error); }
-main { width: 100%; max-width: 1340px; padding: 2.5rem 3rem 5rem; }
+main { width: 100%; min-width: 0; max-width: 1340px; padding: 2.5rem 3rem 5rem; }
 .page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-controls); margin-bottom: .875rem; }
 .user-name { margin-inline-start: auto; color: var(--color-on-surface-variant); font: var(--type-body-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 35%; }
 .status:not(.snackbar) { color: var(--color-action); font: var(--type-body-medium); margin-block: .375rem var(--space-controls); }
@@ -33,7 +33,7 @@ main { width: 100%; max-width: 1340px; padding: 2.5rem 3rem 5rem; }
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-controls); padding: var(--space-controls); }
 .add-form { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(120px, 1fr) auto; gap: 16px; padding: var(--space-card); align-items: end; }
 .add-form .description { grid-column: 1 / -1; }
-.section-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 24px 0 15px; color: var(--color-on-surface-variant); font: var(--type-body-medium); }
+.section-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 24px 0 15px; color: var(--color-on-surface-variant); font: var(--type-body-medium); font-variant-numeric: tabular-nums; }
 .actions { display: flex; gap: var(--space-controls); flex-wrap: wrap; align-items: center; }
 .actions button { font: var(--type-label-large); padding: 7px 14px; }
 .track-list { display: grid; gap: 12px; }
@@ -41,6 +41,7 @@ main { width: 100%; max-width: 1340px; padding: 2.5rem 3rem 5rem; }
 .track-row { display: flex; gap: var(--space-controls); padding: var(--space-card); }
 .track-row:has(.playlist-menu) { z-index: 1; }
 .artwork { flex: 0 0 72px; width: 72px; height: 72px; border-radius: 12px; overflow: hidden; background: linear-gradient(140deg, var(--color-secondary-container), var(--color-surface-container) 55%, var(--color-surface-container-highest)); display: grid; place-items: center; color: var(--color-primary-text); font: var(--type-headline-small); }
+.artwork-icon { --icon-size: 1.5rem; }
 .artwork img { width: 100%; height: 100%; object-fit: cover; }
 .track-content { min-width: 0; flex: 1; }
 .track-content h2 { overflow-wrap: anywhere; }
@@ -59,7 +60,7 @@ main { width: 100%; max-width: 1340px; padding: 2.5rem 3rem 5rem; }
 .peer-details { flex: 1; min-width: 0; }
 .peer-details h2 { overflow-wrap: anywhere; }
 .peer-details p { color: var(--color-on-surface-variant); font: var(--type-body-small); margin-top: 7px; }
-.similarity { text-align: right; display: grid; gap: 4px; }
+.similarity { font-variant-numeric: tabular-nums; text-align: right; display: grid; gap: 4px; }
 .similarity strong { color: var(--color-primary-text); font: var(--type-headline-small); }
 .similarity span { color: var(--color-on-surface-variant); font-size: var(--font-caption); }
 .settings-layout { display: grid; gap: 20px; max-width: 760px; }
@@ -222,6 +223,8 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
 .dashboard-queue .queue li > button[aria-current="true"] { color: var(--color-on-secondary-container); font-weight: 700; }
 .app-shell:has(.dashboard-player-bar) .snackbar { inset-block-end: var(--player-bar-clearance); }
 @media (max-width: 960px) { .dashboard-player-bar { inset-inline-start: 12rem; } }
+.player-bar-queue, .peer-details { font-variant-numeric: tabular-nums; }
+.player-bar-compact-icon { display: none; }
 @media (max-width: 640px) {
   .dashboard-player-bar { inset-inline: .75rem; gap: .75rem; padding: .625rem .75rem; flex-wrap: nowrap; }
   .player-bar-art { width: 2.5rem; height: 2.5rem; flex-basis: 2.5rem; }
@@ -232,12 +235,13 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
   .dashboard-player-bar .playback-modes, .dashboard-player-bar .sleep-control { margin: 0; gap: .25rem; }
   .dashboard-player-bar .sleep-control { flex: 1; min-width: 0; }
   .dashboard-player-bar .sleep-control label { width: 100%; }
-  .dashboard-player-bar .sleep-control label::before { content: "☾"; font: var(--type-title-medium); }
+  .dashboard-player-bar .sleep-control-icon { display: inline-block; }
   .dashboard-player-bar .sleep-control-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .dashboard-player-bar .sleep-control select { flex: 1; width: 0; padding: .375rem .5rem; font: var(--type-body-small); }
   .player-bar-metadata { flex-basis: 5rem; }
-  .player-bar-queue { font-size: 0; padding: .375rem; }
-  .player-bar-queue::after { content: "☷"; font: var(--type-title-medium); }
+  .player-bar-queue, .player-bar-similar { padding: .375rem; }
+  .player-bar-button-label { display: none; }
+  .player-bar-compact-icon { display: inline-block; }
   .player-bar-status { position: absolute; inset-inline: .75rem; bottom: 100%; padding: .5rem; background: var(--glass-surface, var(--color-surface-container-high)); border-radius: var(--shape-small); }
   .app-shell:has(.dashboard-player-bar) { --player-bar-clearance: calc(var(--player-bar-height, 5rem) + max(1rem, env(safe-area-inset-bottom)) + .75rem); }
 }

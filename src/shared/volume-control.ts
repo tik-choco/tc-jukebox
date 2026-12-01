@@ -1,4 +1,6 @@
 import type { PlayerCommand } from "./messages";
+import { Volume1, Volume2, VolumeX } from "lucide";
+import { createIcon } from "./icons";
 import { DEFAULT_VOLUME, VOLUME_STEP } from "./volume";
 
 export const volumeControlStyles = `
@@ -72,17 +74,6 @@ export function createVolumeControl(
   const mute = document.createElement("button");
   mute.type = "button";
   mute.className = "volume-mute text";
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.6");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  svg.append(path);
-  mute.append(svg);
   const slider = document.createElement("input");
   slider.type = "range";
   slider.className = "volume-slider";
@@ -94,12 +85,7 @@ export function createVolumeControl(
   if (!options.iconOnly) {
     const range = document.createElement("span");
     range.className = "volume-range";
-    const ends = ["M11 5 6 9H3v6h3l5 4Z M15 9a4 4 0 0 1 0 6", "M11 5 6 9H3v6h3l5 4Z M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"].map(d => {
-      const end = svg.cloneNode(true) as SVGSVGElement;
-      end.classList.add("volume-end");
-      end.querySelector("path")!.setAttribute("d", d);
-      return end;
-    });
+    const ends = [Volume1, Volume2].map(icon => createIcon(icon, { className: "volume-end" }));
     range.append(ends[0], slider, ends[1]);
     element.append(range);
     if (options.collapsible) {
@@ -134,7 +120,11 @@ export function createVolumeControl(
     mute.title = muted ? "ミュートを解除" : "ミュート";
     mute.setAttribute("aria-label", mute.title);
     mute.setAttribute("aria-pressed", String(muted));
-    path.setAttribute("d", `M11 5 6 9H3v6h3l5 4Z ${muted || volume === 0 ? "m5 4 5 6m0-6-5 6" : "M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"}`);
+    const iconState = muted || volume === 0 ? "muted" : "audible";
+    if (mute.dataset.state !== iconState) {
+      mute.replaceChildren(createIcon(iconState === "muted" ? VolumeX : Volume2));
+      mute.dataset.state = iconState;
+    }
   }
   function flush() {
     if (timer !== undefined) clearTimeout(timer);

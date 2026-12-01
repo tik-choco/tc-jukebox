@@ -127,7 +127,7 @@ it("shows the page song instead of a paused extension track and relays its own-t
   const target = { target: "background", tabId: 5, pageTarget: pageTrack.pageTarget };
   await popup.click("一時停止");
   expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-page-command", cmd: "pause" });
-  await popup.click("＋ この曲を追加");
+  await popup.click("この曲を追加");
   expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-add-page" });
   await popup.click("いいね");
   expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-add-page", liked: true });
@@ -144,7 +144,7 @@ it("shows the page song instead of a paused extension track and relays its own-t
   expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-page-command", cmd: "focus" });
   // The previous extension track has its own explicit resume control.
   expect(popup.container.querySelector(".extension-resume")?.textContent).toContain("拡張の曲");
-  await popup.click("▶ TC Jukebox で再生");
+  await popup.click("TC Jukebox で再生");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 });
   popup.data.state.playing = true;
   await popup.notify();
@@ -184,7 +184,7 @@ it("uses the original page token and active tab for playlist picker requests", a
   popup.data.page = { ...pageTrack, remote: true };
   await popup.mount();
   popup.sendMessage.mockImplementationOnce(async () => ({ ok: true, playlists: [{ id: "playlist", name: "好きな曲", containsTrack: false }] }));
-  await popup.click("＋ プレイリストに追加");
+  await popup.click("プレイリストに追加");
   const target = { target: "background", trackId: pageTrack.trackId, pageTarget: pageTrack.pageTarget, tabId: 5 };
   expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "playlist-list", page: true });
   const picker = document.querySelector<HTMLElement>(".playlist-picker")!;

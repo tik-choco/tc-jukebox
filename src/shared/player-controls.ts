@@ -1,4 +1,6 @@
 import type { PlayerCommand, PlayerView } from "./messages";
+import { Repeat, Repeat1, Shuffle } from "lucide";
+import { createIcon } from "./icons";
 import { isSleepTimerValue, SLEEP_MINUTES, type SleepTimerValue } from "./sleep-timer";
 
 export type PlayerControlCommand = (cmd: PlayerCommand, value?: number) => void;
@@ -14,10 +16,10 @@ export function createPlaybackModes(command: PlayerControlCommand) {
   element.append(shuffle, repeat);
   return { element, update(state: PlayerView) {
     const mode = state.repeat ?? "off";
-    repeat.textContent = mode === "one" ? "↻₁" : "↻";
+    repeat.replaceChildren(createIcon(mode === "one" ? Repeat1 : Repeat));
     repeat.setAttribute("aria-label", `リピート ${mode === "off" ? "オフ" : mode === "all" ? "全体" : "1 曲"}`);
     repeat.setAttribute("aria-pressed", String(mode !== "off"));
-    shuffle.textContent = "⤨";
+    if (!shuffle.firstChild) shuffle.append(createIcon(Shuffle));
     shuffle.setAttribute("aria-label", "シャッフル");
     shuffle.setAttribute("aria-pressed", String(!!state.shuffled));
     repeat.disabled = shuffle.disabled = !!state.preview;

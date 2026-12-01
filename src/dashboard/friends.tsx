@@ -1,3 +1,5 @@
+import { Heart } from "lucide";
+import { Icon } from "../shared/icons";
 import { confirmDialog } from "../shared/confirm-dialog";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Track } from "../core/types";
@@ -130,7 +132,7 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
       <div class="section-toolbar"><h2 id="friend-library-heading">{friend.name} さんのプレイリスト</h2><span>{tracks.length} 曲 ・ いいね順</span></div>
       {library && <p class="description">最終取得 {new Date(library.receivedAt).toLocaleString("ja-JP")}{friend.online ? "" : " ・ オフライン中は最後に取得した内容を表示しています。"}</p>}
       <div class="track-list friend-library">{tracks.map(item => <div key={item.track.id}>{renderTrack(item.track, <>
-        <p class="description">{item.liked ? "♥ いいね ・ " : ""}再生 {item.plays} 回</p>
+        <p class="description">{item.liked && <><Icon icon={Heart} filled />{" いいね ・ "}</>}再生 {item.plays} 回</p>
         <div class="actions"><button disabled={pending} onClick={() => addTrack(item.track)}>ライブラリに追加</button><button disabled={pending} onClick={() => void send({ type: "friend-play", did: friend.did, trackId: item.track.id })}>再生</button></div>
       </>)}</div>)}</div>
       {!tracks.length && <p class="empty panel">{library ? "共有されている曲はありません。" : "プレイリストは接続・認証後に取得します。"}</p>}

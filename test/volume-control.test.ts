@@ -26,11 +26,13 @@ describe("shared volume controls", () => {
     expect(control.slider?.getAttribute("aria-valuetext")).toBe("35%");
     expect(control.mute.getAttribute("aria-pressed")).toBe("true");
     expect(control.mute.getAttribute("aria-label")).toBe("ミュートを解除");
-    const mutedIcon = control.mute.querySelector("path")?.getAttribute("d");
+    expect(control.mute.dataset.state).toBe("muted");
+    expect(control.mute.querySelector("svg")?.getAttribute("focusable")).toBe("false");
+    expect(control.mute.querySelector("svg")?.getAttribute("stroke")).toBe("currentColor");
     control.update(35, false);
-    expect(control.mute.querySelector("path")?.getAttribute("d")).not.toBe(mutedIcon);
+    expect(control.mute.dataset.state).toBe("audible");
     control.update(0, false);
-    expect(control.mute.querySelector("path")?.getAttribute("d")).toBe(mutedIcon);
+    expect(control.mute.dataset.state).toBe("muted");
     control.mute.click();
     expect(control.send).toHaveBeenCalledWith("mute");
   });

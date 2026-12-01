@@ -1,3 +1,5 @@
+import { Music, Play } from "lucide";
+import { Icon } from "../shared/icons";
 import { useMemo } from "preact/hooks";
 import { sanitizeArtwork } from "../core/protocol";
 import type { LocalData } from "../shared/storage";
@@ -26,7 +28,7 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   </div>;
   return <div class="home-shelves">{shelves.map(shelf => <section class="home-shelf" key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
     <h2 id={`home-${shelf.id}`}>{shelf.title}</h2>
-    <div class="home-shelf-list" tabIndex={0} role="group" aria-labelledby={`home-${shelf.id}`}>
+    <div class="home-shelf-list" role="group" aria-labelledby={`home-${shelf.id}`}>
       {shelf.cards.map(card => <article class="panel home-card" key={card.id}>
         <button class="text home-play state-layer" type="button" disabled={pending || !card.tracks.length} onClick={() => play(card.play)} aria-label={`${card.title} を再生`}>
           <HomeArtwork artwork={card.artwork} />
@@ -42,5 +44,5 @@ function HomeArtwork({ artwork }: { artwork?: string }) {
   const url = sanitizeArtwork(artwork);
   return <span class="artwork" aria-hidden="true">{url
     ? <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />
-    : "♪"}</span>;
+    : <Icon icon={Music} className="artwork-icon" />}<span class="home-play-icon"><Icon icon={Play} /></span></span>;
 }

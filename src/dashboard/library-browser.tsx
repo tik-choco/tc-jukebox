@@ -1,3 +1,5 @@
+import { Check } from "lucide";
+import { Icon } from "../shared/icons";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { normalizeMusicSearch, TRACK_ORIGINS, type TrackOrigin } from "../shared/music-search";
@@ -97,6 +99,6 @@ export function LibraryBrowser({ library, renderRow, mixAction, help }: {
 
 function FilterChip({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: ComponentChildren }) {
   return <button class="filter-chip state-layer" type="button" aria-pressed={selected} onClick={onClick}>
-    {selected && <span aria-hidden="true">✓ </span>}{children}
+    {selected && <><Icon icon={Check} />{" "}</>}{children}
   </button>;
 }

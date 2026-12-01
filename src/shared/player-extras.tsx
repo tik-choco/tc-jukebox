@@ -1,4 +1,6 @@
 import { useEffect, useRef } from "preact/hooks";
+import { Moon } from "lucide";
+import { createIcon } from "./icons";
 import type { PlayerView } from "./messages";
 import { createPlaybackModes, createSleepControl } from "./player-controls";
 import type { PlayerControlCommand } from "./player-controls";
@@ -12,6 +14,7 @@ export function PlayerExtras({ state, command, sleep }: { state: PlayerView; com
   useEffect(() => {
     const modes = createPlaybackModes((cmd, value) => callbacks.current.command(cmd, value));
     const timer = createSleepControl(value => callbacks.current.sleep(value));
+    timer.element.querySelector("label")?.prepend(createIcon(Moon, { className: "sleep-control-icon" }));
     controls.current = { modes, timer };
     host.current?.append(modes.element, timer.element);
     modes.update(state);

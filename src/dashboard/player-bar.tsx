@@ -1,3 +1,5 @@
+import { AudioLines, ListMusic, Music, Pause, Play, SkipBack, SkipForward } from "lucide";
+import { Icon } from "../shared/icons";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { sanitizeArtwork } from "../core/protocol";
 import { playerTrackArtist } from "../shared/ai-songs";
@@ -112,18 +114,18 @@ export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, hidden
   const playing = preview?.playing ?? state.playing;
   const output = state.output === "local" ? "ローカル音声" : state.output === "embed" ? "サイドパネル" : state.output === "tab" ? "YouTube タブ" : data.settings.playbackTarget === "panel" ? "サイドパネル" : "YouTube タブ";
   return <section ref={bar} class="dashboard-player-bar glass" role="region" aria-label="再生中">
-    <button type="button" class="player-bar-art player-bar-open" aria-label="再生中の画面を開く" onClick={onNowPlaying}>{artwork ? <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : "♪"}</button>
+    <button type="button" class="player-bar-art player-bar-open" aria-label="再生中の画面を開く" onClick={onNowPlaying}>{artwork ? <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : <Icon icon={Music} className="artwork-icon" />}</button>
     <button type="button" class="player-bar-metadata player-bar-open" aria-label={`${title} の再生中の画面を開く`} onClick={onNowPlaying}><span class="player-bar-title" title={title}>{preview && <span>試聴 · </span>}{title}</span><span class="player-bar-artist" title={artist}>{artist}</span></button>
     <div class="player-bar-transport" role="group" aria-label="再生操作">
-      <button type="button" class="playback-button tonal player-bar-skip" aria-label="前へ" disabled={pending || preparing || !!preview} onClick={() => void command("prev")}>⏮</button>
-      <button type="button" class="playback-button playback-button--primary filled" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preparing || preview?.loading || state.needsGesture && state.output === "tab" ? "player-bar-status" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}><span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span></button>
-      <button type="button" class="playback-button tonal player-bar-skip" aria-label="次へ" disabled={pending || preparing || !!preview} onClick={() => void command("next")}>⏭</button>
+      <button type="button" class="playback-button tonal player-bar-skip" aria-label="前へ" disabled={pending || preparing || !!preview} onClick={() => void command("prev")}><Icon icon={SkipBack} /></button>
+      <button type="button" class="playback-button playback-button--primary filled" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preparing || preview?.loading || state.needsGesture && state.output === "tab" ? "player-bar-status" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}><Icon icon={playing ? Pause : Play} /></button>
+      <button type="button" class="playback-button tonal player-bar-skip" aria-label="次へ" disabled={pending || preparing || !!preview} onClick={() => void command("next")}><Icon icon={SkipForward} /></button>
     </div>
     <div class="player-bar-volume"><Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} /></div>
     {(preparing || preview?.loading || state.needsGesture && state.output === "tab") && <p id="player-bar-status" class="player-bar-status" role="status">{preparing ? "YouTube を準備しています…" : preview?.loading ? "試聴の音声を取得しています…" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
     <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
-    {onSimilar && !preview && currentTrack && <button class="text player-bar-similar" type="button" aria-label="再生中の曲に似た曲" onClick={() => onSimilar(currentTrack)}>似た曲</button>}
-    <button class="text player-bar-queue" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー ({state.queueLength})</button>
+    {onSimilar && !preview && currentTrack && <button class="text player-bar-similar" type="button" aria-label="再生中の曲に似た曲" onClick={() => onSimilar(currentTrack)}><Icon icon={AudioLines} className="player-bar-compact-icon" /><span class="player-bar-button-label">似た曲</span></button>}
+    <button class="text player-bar-queue" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}><Icon icon={ListMusic} className="player-bar-compact-icon" /><span class="player-bar-button-label">キュー ({state.queueLength})</span></button>
     <div class="player-bar-destination"><span>再生先　{output}</span>{state.playerTabOpen ? <button type="button" class="text" onClick={() => void send({ target: "background", type: "open-player-tab" })}>プレーヤーのタブを開く</button> : <button type="button" class="text" onClick={onSettings}>再生の設定を開く</button>}</div>
     {error && <p class="player-bar-status" role="alert">{error}</p>}
   </section>;

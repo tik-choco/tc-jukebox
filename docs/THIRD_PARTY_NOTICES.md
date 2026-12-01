@@ -1,5 +1,16 @@
 # Third-party notices
 
+## Lucide
+
+操作アイコンには `lucide@1.73.0` を使用しています。
+
+- ISC License
+- Copyright (c) 2026 Lucide Icons and Contributors
+- 一部のアイコンは Feather に由来し、MIT License で提供されています。
+- Copyright (c) 2013-present Cole Bemis
+
+[ISC と Feather MIT の全文](licenses/Lucide-ISC.txt)
+
 ## Mr Dafoe
 
 Neon、Miami Neon '86、カスタムテーマのロゴの字形は Mr Dafoe に基づき、SVG のパスとして使用しています。

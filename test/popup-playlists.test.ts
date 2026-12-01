@@ -15,7 +15,7 @@ it("adds the popup current track and renders its playlist source as text", async
   expect(popup.container.querySelector(".playlist-source")?.textContent).toBe("<img src=x>");
   expect(popup.container.querySelector(".playlist-source img")).toBeNull();
   popup.sendMessage.mockResolvedValueOnce({ ok: true, playlists: [{ id: "dummy-list", name: "選ぶ", containsTrack: false }] } as never);
-  await popup.click("＋ プレイリストに追加");
+  await popup.click("プレイリストに追加");
   const checkbox = document.querySelector<HTMLInputElement>('.playlist-picker input[type="checkbox"]')!;
   await popup.act(async () => { checkbox.click(); });
   await popup.flush();

@@ -27,6 +27,7 @@ export async function captureOverlayFixtures({ call, run, capture, screenSize, e
         return root;
       };
       chrome.runtime = { id: "local-ui-fixture", getURL: path => path, sendMessage: async () => ({ ok: true, playlists: [] }),
+        onMessage: { addListener() {}, removeListener() {} },
         connect: () => ({ postMessage(message) {
           if (message.type === "overlay-hide") queueMicrotask(() => fixtureReceive({ type: "overlay-visibility-result", request: "overlay-hide", scope: message.scope, ok: true, changed: true }));
           if (${addResultsOnly} && message.type === "add-page") {
@@ -117,7 +118,7 @@ async function captureAddResults({ run, capture, sessionId, scheme }) {
     fixtureReceive(fixturePageState);
   })()`);
   const button = "fixtureRoot.querySelector('.page-add')";
-  await until(() => run(sessionId, `${button}?.textContent === "＋ この曲を追加" &&
+  await until(() => run(sessionId, `${button}?.getAttribute("aria-label") === "この曲を追加" &&
     !${button}.hidden && !${button}.disabled`), "add button");
   await run(sessionId, `${button}.click()`);
   await until(() => run(sessionId, `(() => {
@@ -128,8 +129,8 @@ async function captureAddResults({ run, capture, sessionId, scheme }) {
   assert.equal(await run(sessionId, `${button}.disabled`), false, "Failed addition must be retryable");
   await capture(sessionId, "overlay-add-failed", scheme, true);
   await run(sessionId, `globalThis.fixtureAddSucceeded = true; ${button}.click()`);
-  await until(() => run(sessionId, `${button}.textContent === "✓ 追加済み" && ${button}.disabled`), "added button");
+  await until(() => run(sessionId, `${button}.getAttribute("aria-label") === "追加済み" && ${button}.disabled`), "added button");
   await run(sessionId, "fixtureReceive(fixturePageState)");
-  assert.equal(await run(sessionId, `${button}.textContent`), "✓ 追加済み", "Same-track state refresh must preserve the result");
+  assert.equal(await run(sessionId, `${button}.getAttribute("aria-label")`), "追加済み", "Same-track state refresh must preserve the result");
   await capture(sessionId, "overlay-add-completed", scheme, true);
 }

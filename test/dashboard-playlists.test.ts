@@ -45,7 +45,7 @@ beforeEach(async () => {
 afterEach(() => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function button(text: string): HTMLButtonElement {
-  const found = [...container.querySelectorAll("button")].find(item => item.textContent === text);
+  const found = [...container.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === text || item.textContent?.trim() === text);
   if (!found) throw new Error(`Missing button ${text}`);
   return found;
 }
@@ -119,7 +119,7 @@ it("shows a failed playlist restore in a separate alert while undo remains avail
 });
 
 it.each(["ライブラリ", "おすすめ", "フレンド", "ミックス"])("adds tracks from %s and creates with a snapshot", async tab => {
-  await mount(); await click(tab); await click("＋ プレイリストに追加");
+  await mount(); await click(tab); await click("プレイリストに追加");
   const box = container.querySelector<HTMLInputElement>(".playlist-menu input[type=checkbox]")!;
   await act(async () => { box.click(); });
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-add", id: playlist.id, tracks: [tab === "おすすめ" ? second : first] });
@@ -130,10 +130,10 @@ it.each(["ライブラリ", "おすすめ", "フレンド", "ミックス"])("ad
 it("saves a mix as a playlist and closes the picker with Escape", async () => {
   await mount(); await click("ミックス"); await click("プレイリストとして保存");
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-save-mix", mixId: "dummy-mix" });
-  await click("＋ プレイリストに追加");
+  await click("プレイリストに追加");
   await act(async () => { container.querySelector(".playlist-menu")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   expect(container.querySelector(".playlist-menu")).toBeNull();
-  expect(document.activeElement).toBe(button("＋ プレイリストに追加"));
+  expect(document.activeElement).toBe(button("プレイリストに追加"));
 });
 
 it.each(["ライブラリ", "おすすめ", "フレンド", "ミックス"])("adds tracks to either queue position from %s", async tab => {
@@ -165,7 +165,7 @@ it("marks aliased snapshots as already present and reports background duplicate 
   data.library![0].aliasKeys = ["yt:dummyOld001"];
   data.playlists!.items[playlist.id].tracks = [{ ...first, id: "yt:dummyOld001", youtubeId: "dummyOld001", title: "以前の曲名" }];
   sendMessage.mockResolvedValue({ ok: false, error: "すでに入っています" });
-  await mount(); await click("ライブラリ"); await click("＋ プレイリストに追加");
+  await mount(); await click("ライブラリ"); await click("プレイリストに追加");
   const box = container.querySelector<HTMLInputElement>(".playlist-menu input[type=checkbox]")!;
   expect(box.checked).toBe(true);
   await act(async () => { box.click(); });

@@ -32,7 +32,7 @@ beforeEach(async () => {
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("adds the panel current track through the playlist checklist", async () => {
-  const add = [...document.querySelectorAll("button")].find(button => button.textContent === "＋ プレイリストに追加")!;
+  const add = [...document.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "プレイリストに追加")!;
   add.click();
   await flush();
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-list", track });
@@ -48,7 +48,7 @@ it("updates the playlist source even when the playback queue is unchanged", () =
   receive({ type: "state", state: { ...state, sourceName: "保存ミックス", playlistSource: undefined }, queue: [track] });
   expect(document.querySelector<HTMLElement>(".playlist-source")?.hidden).toBe(true);
   receive({ type: "state", state: { ...state, current: undefined }, queue: [track] });
-  expect([...document.querySelectorAll("button")].find(button => button.textContent === "＋ プレイリストに追加")?.disabled).toBe(true);
+  expect([...document.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "プレイリストに追加")?.disabled).toBe(true);
 });
 
 it("shows GLOBAL preview metadata and disables library-related controls", () => {
@@ -57,8 +57,8 @@ it("shows GLOBAL preview metadata and disables library-related controls", () => 
   expect(document.querySelector(".details h2")?.textContent).toBe("<img src=x>");
   expect(document.querySelector(".details img")).toBeNull();
   expect(document.querySelector(".details")?.textContent).toContain("近くの人の AI 曲 (試聴)");
-  for (const text of ["前へ", "次へ", "♡ いいね", "＋ プレイリストに追加"]) {
-    expect([...document.querySelectorAll("button")].find(button => button.textContent === text)?.disabled).toBe(true);
+  for (const text of ["前へ", "次へ", "いいね", "プレイリストに追加"]) {
+    expect([...document.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === text)?.disabled).toBe(true);
   }
   expect(document.querySelector<HTMLElement>(".queue")?.hidden).toBe(true);
   expect(document.querySelector<HTMLInputElement>('input[aria-label="再生位置"]')?.disabled).toBe(false);

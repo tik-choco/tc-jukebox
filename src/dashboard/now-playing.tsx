@@ -1,3 +1,5 @@
+import { Music, Pause, Play, SkipBack, SkipForward } from "lucide";
+import { Icon } from "../shared/icons";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LibraryEntry, Recommendation, Track } from "../core/types";
 import { sanitizeArtwork } from "../core/protocol";
@@ -78,14 +80,14 @@ export function NowPlaying({ state, library, recommendations, send }: {
   const select = (item: Track, index: number) => <li key={`${item.id}:${index}`}><span><strong>{item.title}</strong><span>{playerTrackArtist(item)}</span></span><button type="button" class="text" disabled={pending} aria-label={`${item.title} を再生`} onClick={() => void request({ type: "queue-select", index: (queue?.queueIndex ?? -1) + index + 1, revision: queue?.revision })}>再生</button></li>;
   return <div class="now-playing">
     <section class="panel now-playing-main" ref={artworkHost} aria-label="再生中の曲">
-      <div class="now-playing-art" aria-hidden="true">{artwork ? <img src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : "♪"}</div>
+      <div class="now-playing-art" aria-hidden="true">{artwork ? <img src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : <Icon icon={Music} className="artwork-icon" />}</div>
       <div class="now-playing-details"><h2>{title}</h2><p class="artist">{artist}</p><p class="description">{source}</p></div>
       <label class="now-playing-seek">再生位置<input type="range" min="0" max={duration || 0} step="0.1" value={seeking ?? position} aria-label="再生位置" disabled={preparing || !!preview || !duration} onInput={event => setSeeking(Number(event.currentTarget.value))} onChange={event => { void command("seek", Number(event.currentTarget.value)); setSeeking(undefined); }} /></label>
       <div class="now-playing-time"><span>{time(seeking ?? position)}</span><span>{time(duration)}</span></div>
       <div class="now-playing-transport" role="group" aria-label="再生操作">
-        <button type="button" class="tonal playback-button" aria-label="前へ" disabled={pending || preparing || !!preview} onClick={() => void command("prev")}>⏮</button>
-        <button type="button" class="filled playback-button playback-button--primary" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preparing ? "now-playing-preparing" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}>{playing ? "Ⅱ" : "▶"}</button>
-        <button type="button" class="tonal playback-button" aria-label="次へ" disabled={pending || preparing || !!preview} onClick={() => void command("next")}>⏭</button>
+        <button type="button" class="tonal playback-button" aria-label="前へ" disabled={pending || preparing || !!preview} onClick={() => void command("prev")}><Icon icon={SkipBack} /></button>
+        <button type="button" class="filled playback-button playback-button--primary" aria-label={playing ? "一時停止" : "再生"} aria-pressed={playing} aria-describedby={preparing ? "now-playing-preparing" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}><Icon icon={playing ? Pause : Play} /></button>
+        <button type="button" class="tonal playback-button" aria-label="次へ" disabled={pending || preparing || !!preview} onClick={() => void command("next")}><Icon icon={SkipForward} /></button>
       </div>
       {preparing && <p id="now-playing-preparing" role="status">YouTube を準備しています…</p>}
       <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void request({ type: "sleep-timer", value }); }} />

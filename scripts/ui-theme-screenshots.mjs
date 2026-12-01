@@ -219,6 +219,7 @@ async function overlay(bundle, data, settings, scheme) {
       return root;
     };
     chrome.runtime = { id: 'theme-fixture', getURL: path => path, sendMessage: async () => ({ok:true,playlists:[]}),
+      onMessage: {addListener(){}, removeListener(){}},
       connect: () => ({postMessage() {},onMessage:{addListener: listener => globalThis.fixtureReceive = listener},onDisconnect:{addListener(){}}}) };
     chrome.storage = { local: {get: async () => ({settings:${JSON.stringify(settings)}})},
       onChanged: {addListener: listener => (globalThis.fixtureStorageListeners ??= []).push(listener), removeListener() {}} };

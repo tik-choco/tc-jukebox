@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { Plus } from "lucide";
+import { Icon } from "../shared/icons";
 import type { LibraryEntry, Track } from "../core/types";
 import type { DashboardRequest } from "../shared/messages";
 import { playlistContainsTrack } from "../shared/playlists";
@@ -35,7 +37,7 @@ export function PlaylistPicker({ track, playlists, library, pending, send }: {
       event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus();
     }
   }}>
-    <button class="text" type="button" ref={trigger} disabled={pending} aria-expanded={open} onClick={() => setOpen(value => !value)}>＋ プレイリストに追加</button>
+    <button class="text icon-label" type="button" ref={trigger} disabled={pending} aria-label="プレイリストに追加" aria-expanded={open} onClick={() => setOpen(value => !value)}><Icon icon={Plus} /> プレイリストに追加</button>
     {open && <div class="playlist-menu glass" role="group" aria-label="プレイリストに追加">
       {Object.values(playlists.items).map(playlist => <label class="check" key={playlist.id}>
         <input type="checkbox" disabled={pending} checked={playlistContainsTrack(playlist.tracks, track, library)} onChange={event => {

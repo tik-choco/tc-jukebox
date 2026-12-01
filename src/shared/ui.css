@@ -1,7 +1,9 @@
 .playback-modes, .sleep-control { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-controls); margin-block: .5rem; }
-.sleep-control { font: var(--type-body-small); }
+.sleep-control { font: var(--type-body-small); font-variant-numeric: tabular-nums; }
 .sleep-control label { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
 .sleep-control select { max-inline-size: 100%; }
+.player-extras { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem var(--space-controls); }
+.player-extras > :is(.playback-modes, .sleep-control) { margin-block: 0; }
 .queue-editor .queue { padding: 0; list-style: none; }
 .queue-editor .queue li { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; margin-block: .5rem; }
 .queue-editor .queue button { width: auto; padding: .5rem; }
@@ -1846,6 +1848,14 @@
 :where(body) { font: var(--type-body-medium); }
 :where(*, *::before, *::after) { box-sizing: border-box; }
 :where(button, input, select, textarea) { font: inherit; }
+.ui-icon {
+  inline-size: var(--icon-size, 1.125rem);
+  block-size: var(--icon-size, 1.125rem);
+  flex: none;
+  vertical-align: middle;
+}
+.sleep-control-icon { display: none; }
+:where(.icon-label) { display: inline-flex; align-items: center; justify-content: center; gap: .375rem; }
 :where(button, select, summary, input:not([type="hidden"])) { min-block-size: var(--target-size); }
 :where(button, summary) { min-inline-size: var(--target-size); }
 :where(a) { color: var(--color-action); }
@@ -2080,7 +2090,7 @@ input[role="switch"]:disabled::after { opacity: var(--state-disabled-content); }
   border-radius: var(--shape-small);
   font: var(--type-body-medium);
 }
-.snackbar-message { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snackbar-message { min-inline-size: 0; margin: 0; overflow-wrap: anywhere; }
 .snackbar button { flex: none; }
 .snackbar:empty { min-block-size: 0; padding: 0; border: 0; background: transparent; backdrop-filter: none; box-shadow: none; }
 .snackbar[hidden] { display: none; }

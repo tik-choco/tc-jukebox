@@ -1,3 +1,5 @@
+import { Check, Heart, ListMusic, Minus, Pause, Play, Plus, SkipBack, SkipForward, Users, X, type IconNode } from "lucide";
+import { createIcon } from "../shared/icons";
 import uiCss from "../shared/ui.css?raw";
 import { installTheme } from "../shared/theme-runtime";
 import { overlayThemeCss } from "../shared/overlay-theme-css";
@@ -66,14 +68,13 @@ style.replaceSync(fixedRem(`
   button { appearance: none; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: inherit; font: inherit; padding: 6px; cursor: pointer; border-radius: var(--shape-full); }
   button { position: relative; min-width: var(--target-size); min-height: var(--target-size); font: var(--type-label-large); }
   button.filled { background: var(--color-primary); color: var(--color-on-primary); }
-  button:focus-visible, .progress:focus-visible, .pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -3px; }
+  button:focus-visible, .progress:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -3px; }
   button:is(.filled, .toggle):focus-visible, .pill > button:first-child:focus-visible { outline-color: var(--color-on-primary); }
   .player button:disabled { color: var(--glass-on-surface-variant); cursor: default; }
   .player button:not(.text):disabled { background: color-mix(in srgb, var(--color-on-surface) var(--state-disabled-container), transparent); }
-  svg:not(.brand-logo) { width: 20px; height: 20px; flex-shrink: 0; }
   .header { display: flex; align-items: center; gap: var(--space-controls); padding: 12px 12px 10px; font: var(--type-title-medium); cursor: grab; touch-action: none; user-select: none; }
   .header h2 { flex: 1; min-inline-size: 0; margin: 0; font: inherit; }
-  .header button { font-size: 1.125rem; font-weight: 400; width: 28px; height: 28px; }
+  .header button { width: var(--target-size); height: var(--target-size); padding: 0; }
   .body { padding: 0 13px; }
   .track { display: flex; align-items: center; gap: .75rem; margin: 2px 0 14px; }
   .art { position: relative; flex: 0 0 64px; height: 64px; border-radius: var(--shape-small); background: var(--color-primary-container); overflow: hidden; }
@@ -81,7 +82,7 @@ style.replaceSync(fixedRem(`
   .details { position: relative; min-width: 0; flex: 1; }
   .title { position: relative; font: var(--type-title-medium); font-weight: var(--weight-bold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .artist { color: var(--glass-on-surface-variant); font: var(--type-body-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .likes { color: var(--glass-on-surface-variant); font: var(--type-body-medium); }
+  .likes { color: var(--glass-on-surface-variant); font: var(--type-body-medium); font-variant-numeric: tabular-nums; }
   .heart { color: var(--glass-on-action); padding: 3px; }
   .page-label { color: var(--glass-on-action); font: var(--type-body-small); margin-bottom: 3px; }
   .mix-source { color: var(--glass-on-action); font: var(--type-body-small); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -90,7 +91,7 @@ style.replaceSync(fixedRem(`
   .page-row button { flex-shrink: 0; padding: 4px; color: var(--glass-on-action); }
   .progress { height: var(--target-size); width: 100%; cursor: pointer; display: flex; align-items: center; touch-action: none; }
   .progress[aria-disabled="true"] { cursor: default; }
-  .progress-time { color: var(--glass-on-surface-variant); text-align: right; font: var(--type-body-small); }
+  .progress-time { color: var(--glass-on-surface-variant); text-align: right; font: var(--type-body-small); font-variant-numeric: tabular-nums; }
   .rail { width: 100%; height: 4px; border-radius: var(--shape-full); background: var(--glass-progress-rail); overflow: hidden; }
   .theme-root:not([data-theme="neon"]) .rail { outline: 1px solid var(--glass-outline); }
   .fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left; background: var(--glass-on-action); border-radius: inherit; transition: transform 1s linear; }
@@ -112,7 +113,7 @@ style.replaceSync(fixedRem(`
   .pill { display: none; align-items: center; gap: 7px; padding: 7px 10px; cursor: grab; touch-action: none; user-select: none; }
   .pill > button:first-child { flex-shrink: 0; }
   .pill button:disabled { pointer-events: none; }
-  .pill-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill-title { display: block; flex: 1; min-width: var(--target-size); padding: 0 4px; border-radius: var(--shape-small); cursor: inherit; font: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pill .pill-close { width: var(--target-size); height: var(--target-size); background: transparent; color: inherit; font-size: 1.125rem; opacity: 0; transition: opacity var(--duration-short-2) var(--ease-emphasized-decelerate); }
   .pill:hover .pill-close, .pill:focus-within .pill-close { opacity: 1; }
   .close-toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); padding: 8px 12px; display: flex; align-items: center; gap: 8px; z-index: 3; }
@@ -130,7 +131,7 @@ style.replaceSync(fixedRem(`
   .icon-old { position: absolute; }
   .drag-shield { position: absolute; width: 100vw; height: 100vh; z-index: 1; background: transparent; cursor: grabbing; touch-action: none; }
   @media (prefers-reduced-motion: reduce) {
-    button { transition: none; }
+    .player button { transition: none; }
     .fill { transition: none; }
   }
   @media (pointer: coarse) { button, .progress { min-width: 48px; min-height: 48px; } .controls { flex-wrap: wrap; } .pill { flex-wrap: wrap; } }
@@ -146,39 +147,21 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", 
   return node;
 }
 
-const paths = {
-  play: "M9 6l9 6-9 6Z",
-  pause: "M9 7v10m6-10v10",
-  prev: "M6 6v12m12-12-9 6 9 6Z",
-  next: "M18 6v12M6 6l9 6-9 6Z",
-  heart: "M20.5 5.5a5 5 0 0 0-7.1 0L12 7l-1.4-1.5a5 5 0 0 0-7.1 7.1L12 21l8.5-8.4a5 5 0 0 0 0-7.1Z",
-  people: "M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m15-12a3 3 0 0 1 0 6m3 6v-2a4 4 0 0 0-2-3M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z",
-  queue: "M4 6h12M4 11h9M4 16h7m7-10v11a2 2 0 1 1-2-2h2",
-};
-
-function icon(name: keyof typeof paths): SVGSVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "1.6");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", paths[name]);
-  svg.append(path);
-  return svg;
-}
-
-function button(label: string, action: () => void, name?: keyof typeof paths, className = "text"): HTMLButtonElement {
+function button(label: string, action: () => void, icon?: IconNode, className = "text"): HTMLButtonElement {
   const node = element("button", `state-layer ${className}`);
   node.type = "button";
   node.title = label;
   node.setAttribute("aria-label", label);
-  node.append(name ? icon(name) : document.createTextNode(label));
+  node.append(icon ? createIcon(icon) : document.createTextNode(label));
   node.addEventListener("click", action, { signal: lifecycle.signal });
   return node;
+}
+
+function setButtonLabel(button: HTMLButtonElement, label: string, icon: IconNode): void {
+  if (button.textContent !== label) button.replaceChildren(createIcon(icon), label);
+  button.classList.add("icon-label");
+  button.title = label;
+  button.setAttribute("aria-label", label);
 }
 
 let port: chrome.runtime.Port | undefined;
@@ -311,10 +294,8 @@ player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
 const header = element("div", "header");
 const heading = element("h2");
 heading.append(createBrandLogo("mark", themeRoot));
-header.append(heading, button("−", () => setMinimized(true)));
-header.lastElementChild?.setAttribute("aria-label", "最小化");
-const headerClose = button("このタブで閉じる", hideOverlay, undefined, "close");
-headerClose.textContent = "×";
+header.append(heading, button("最小化", () => setMinimized(true), Minus));
+const headerClose = button("このタブで閉じる", hideOverlay, X, "close");
 header.append(headerClose);
 const body = element("div", "body");
 const track = element("div", "track");
@@ -335,30 +316,33 @@ const heart = button("いいね", () => {
   animateHeart(heart);
   if (preview) addPage(!page?.liked);
   else command("like");
-}, "heart", "heart");
+}, Heart, "heart");
 track.append(art, details, heart);
 const pageRow = element("div", "page-row");
 const pageSummary = element("span");
-const rowAdd = button("＋ 追加", () => addPage());
-const rowHeart = button("♡ いいね", () => { animateHeart(rowHeart); addPage(!page?.liked); });
+const rowAdd = button("追加", () => addPage(), Plus);
+const rowHeart = button("いいね", () => { animateHeart(rowHeart); addPage(!page?.liked); }, Heart, "text icon-label");
+rowHeart.append("いいね");
 pageRow.append(pageSummary, rowAdd, rowHeart);
-const pageAdd = button("＋ この曲を追加", () => addPage(), undefined, "add page-add");
+const pageAdd = button("この曲を追加", () => addPage(), Plus, "add page-add");
 const playlistPickerOptions = { notify: showResult, nameInAddResult: true, addTimeoutMs, animate: (node: HTMLElement) => animateElement(node,
   [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]) };
-const playlistAdd = button("＋ この曲をプレイリストに追加", () => {
+const playlistAdd = button("この曲をプレイリストに追加", () => {
   if (preview && (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage))) return;
   const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId, ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}) }
     : state?.current ? [state.current.track] : undefined;
   if (target) void openPlaylistPicker(themeRoot, target, playlistPickerOptions);
-}, undefined, "playlist-add");
-const pagePlaylistAdd = button("＋ ページの曲をプレイリストに追加", () => {
+}, Plus, "playlist-add icon-label");
+const pagePlaylistAdd = button("ページの曲をプレイリストに追加", () => {
   if (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage)) return;
   if (page?.trackId) void openPlaylistPicker(themeRoot, { page: true, trackId: page.trackId, ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}) }, playlistPickerOptions);
-}, undefined, "page-playlist-add");
-const urlPlaylistAdd = button("＋ この曲をプレイリストに追加", () => {
+}, Plus, "page-playlist-add icon-label");
+const urlPlaylistAdd = button("この曲をプレイリストに追加", () => {
   const trackId = playlistPageTrackId(location.href);
   if (trackId) void openPlaylistPicker(themeRoot, { page: true, trackId }, playlistPickerOptions);
-}, undefined, "url-playlist-add");
+}, Plus, "url-playlist-add icon-label");
+playlistAdd.append("この曲をプレイリストに追加");
+pagePlaylistAdd.append("ページの曲をプレイリストに追加");
 const progress = element("div", "progress");
 progress.tabIndex = 0;
 progress.setAttribute("role", "slider");
@@ -389,9 +373,9 @@ progress.addEventListener("keydown", event => {
 const controls = element("div", "controls");
 controls.setAttribute("role", "group");
 controls.setAttribute("aria-label", "TC Jukebox の再生操作");
-const toggle = button("再生", togglePlayback, "play", "toggle filled playback-button playback-button--primary");
-const previous = button("前へ", () => command("prev"), "prev", "tonal playback-button");
-const next = button("次へ", () => command("next"), "next", "tonal playback-button");
+const toggle = button("再生", togglePlayback, Play, "toggle filled playback-button playback-button--primary");
+const previous = button("前へ", () => command("prev"), SkipBack, "tonal playback-button");
+const next = button("次へ", () => command("next"), SkipForward, "tonal playback-button");
 controls.append(previous, toggle, next);
 const volumeControl = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { collapsible: true });
 controls.append(volumeControl.element);
@@ -428,11 +412,11 @@ const retry = button("再試行", () => {
 addFeedback.append(result, retry);
 addFeedback.hidden = true;
 const completion = createSnackbar();
-const add = button("＋ この曲を追加", () => {
+const add = button("この曲を追加", () => {
   discardNavigatedPage();
   if (usesPageAdd() && latestPage && !latestPage.remote) { addPage(); return; }
   requestAdd({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" }, urlAddKey(), false);
-}, undefined, "add");
+}, Plus, "add");
 const consentNotice = element("p", "consent-notice", "ネットワーク機能を使う前に設定してください。");
 const welcome = button("はじめに", () => send({ type: "open-dashboard", welcome: true }));
 consentNotice.append(welcome);
@@ -442,30 +426,25 @@ const footer = element("div", "footer");
 const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
 const peerInfo = element("span", "peer-info");
-peerInfo.append(icon("people"), peers);
-footer.append(peerInfo, button("ダッシュボードを開く", () => send({ type: "open-dashboard" }), "queue"));
+peerInfo.append(createIcon(Users), peers);
+footer.append(peerInfo, button("ダッシュボードを開く", () => send({ type: "open-dashboard" }), ListMusic));
 const pill = element("div", "pill");
-pill.tabIndex = 0;
-pill.setAttribute("role", "button");
-pill.setAttribute("aria-label", "ミニプレーヤーを展開");
-const pillToggle = button("再生", togglePlayback, "play", "filled playback-button playback-button--primary");
+const pillToggle = button("再生", togglePlayback, Play, "filled playback-button playback-button--primary");
 pillToggle.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
-const pillTitle = element("span", "pill-title");
-pillTitle.id = "minimized-track-title";
-pillToggle.setAttribute("aria-describedby", pillTitle.id);
-const pillClose = button("このタブで閉じる", hideOverlay, undefined, "pill-close");
-pillClose.textContent = "×";
+const pillTitle = element("button", "pill-title");
+pillTitle.type = "button";
+pillTitle.setAttribute("aria-label", "ミニプレーヤーを展開");
+const pillTrackTitle = element("span");
+pillTrackTitle.id = "minimized-track-title";
+pillTitle.append(pillTrackTitle);
+pillToggle.setAttribute("aria-describedby", pillTrackTitle.id);
+const pillClose = button("このタブで閉じる", hideOverlay, X, "pill-close");
 pillClose.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
 const pillVolume = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { iconOnly: true });
 pill.append(pillToggle, pillTitle, pillVolume.element, pillClose);
 pill.addEventListener("click", () => setMinimized(false), { signal: lifecycle.signal });
-pill.addEventListener("keydown", event => {
-  if (event.target !== pill || !ui) return;
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    setMinimized(false);
-    return;
-  }
+pillTitle.addEventListener("keydown", event => {
+  if (!ui) return;
   const movement: Record<string, [number, number]> = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
   const delta = movement[event.key];
   if (!delta) return;
@@ -698,7 +677,7 @@ function setMinimized(minimized: boolean): void {
   if (!minimized) {
     for (const content of [header, body, footer]) animateElement(content, [{ opacity: 0 }, { opacity: 1 }], motion.fade, motion.stagger);
     header.querySelector<HTMLButtonElement>('[aria-label="最小化"]')?.focus({ preventScroll: true });
-  } else pill.focus({ preventScroll: true });
+  } else pillTitle.focus({ preventScroll: true });
   saveUi();
 }
 
@@ -713,7 +692,7 @@ function flipPlayer(first: DOMRect, right = false, bottom = false): void {
 }
 
 function animateHeart(node: HTMLElement): void {
-  animateElement(node, [{ transform: "scale(1)", opacity: 1 }, { transform: "scale(1.25)", opacity: 1, offset: .45 }, { transform: "scale(1)", opacity: 1 }]);
+  animateElement(node, [{ transform: "scale(1)" }, { transform: "scale(1.08)", offset: .45 }, { transform: "scale(1)" }], motion.fade);
 }
 
 function paintResult(text: string): void {
@@ -848,12 +827,10 @@ function render(): void {
   pagePlaylistAdd.hidden = !visiblePage?.trackId || preview;
   for (const addButton of [pageAdd, rowAdd]) {
     const added = !!visiblePage?.inLibrary || !!visiblePage && addedKey === pageKey(visiblePage);
-    addButton.textContent = added ? "✓ 追加済み" : addButton === pageAdd ? "＋ この曲を追加" : "＋ 追加";
-    addButton.title = addButton.textContent;
-    addButton.setAttribute("aria-label", addButton.textContent);
+    setButtonLabel(addButton, added ? "追加済み" : addButton === pageAdd ? "この曲を追加" : "追加", added ? Check : Plus);
     addButton.disabled = added || !!pendingAdd;
   }
-  rowHeart.textContent = visiblePage?.liked ? "♥ いいね" : "♡ いいね";
+  rowHeart.firstElementChild?.setAttribute("fill", visiblePage?.liked ? "currentColor" : "none");
   rowHeart.setAttribute("aria-pressed", String(!!visiblePage?.liked));
   rowHeart.setAttribute("aria-label", visiblePage?.liked ? "いいねを解除" : "いいね");
   rowHeart.disabled = !!pendingAdd;
@@ -863,7 +840,8 @@ function render(): void {
   heart.hidden = !!globalPreview;
   heart.disabled = preview && !!pendingAdd;
   previous.disabled = next.disabled = preview || !!globalPreview || preparing || playbackRequested;
-  heart.replaceChildren(preview ? document.createTextNode(liked ? "♥ いいね" : "♡ いいね") : icon("heart"));
+  if (Boolean(heart.textContent) !== preview) heart.replaceChildren(createIcon(Heart), ...(preview ? ["いいね"] : []));
+  heart.classList.toggle("icon-label", preview);
   heart.setAttribute("aria-pressed", String(!!liked));
   heart.setAttribute("aria-label", liked ? "いいねを解除" : "いいね");
   heart.firstElementChild?.setAttribute("fill", liked ? "currentColor" : "none");
@@ -916,7 +894,7 @@ function render(): void {
     progress.tabIndex = 0;
     updateExtensionProgress();
   }
-  pillTitle.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? "音声を取得しています…" : "近くの人の AI 曲 (試聴)"}` : preview && visiblePage?.remote
+  pillTrackTitle.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? "音声を取得しています…" : "近くの人の AI 曲 (試聴)"}` : preview && visiblePage?.remote
     ? `${visiblePage.title} · 別のタブの ${visiblePage.site}` : displayed && "localAudioId" in displayed && displayed.localAudioId
     ? `${displayed.title} · ${AI_SONG_LABEL}` : displayed?.title || "ダッシュボードで曲を追加";
   peerInfo.hidden = state.showDeveloperInfo !== true;
@@ -926,19 +904,15 @@ function render(): void {
   // The page song's own buttons (preview or row) already add this page; don't repeat them for the URL.
   const pageButtonsShown = !!visiblePage && !visiblePage.remote && usesPageAdd();
   urlPlaylistAdd.hidden = isPlayerTab || !urlTrackId || pageButtonsShown || !visiblePage?.remote && visiblePage?.trackId === urlTrackId;
-  urlPlaylistAdd.textContent = visiblePage?.remote ? "＋ このページの曲をプレイリストに追加" : "＋ この曲をプレイリストに追加";
-  urlPlaylistAdd.title = urlPlaylistAdd.textContent;
-  urlPlaylistAdd.setAttribute("aria-label", urlPlaylistAdd.textContent);
+  setButtonLabel(urlPlaylistAdd, visiblePage?.remote ? "このページの曲をプレイリストに追加" : "この曲をプレイリストに追加", Plus);
   add.hidden = isPlayerTab || (!isWatchPage() && !spotify) || pageButtonsShown;
   const added = pageButtonsShown && visiblePage ? !!visiblePage.inLibrary || addedKey === pageKey(visiblePage)
     : addedKey === urlAddKey() || libraryUrlKey === urlAddKey() && urlInLibrary;
   add.disabled = !!pendingAdd || usesPageAdd() && !!latestPage && pageKey(page) !== pageKey(latestPage);
-  const addLabel = added ? "✓ 追加済み" : spotify?.type === "album" ? "＋ このアルバムを追加"
-    : spotify?.type === "playlist" ? "＋ このプレイリストを追加" : visiblePage?.remote ? "＋ このページの曲を追加" : "＋ この曲を追加";
-  add.textContent = addLabel;
+  const addLabel = added ? "追加済み" : spotify?.type === "album" ? "このアルバムを追加"
+    : spotify?.type === "playlist" ? "このプレイリストを追加" : visiblePage?.remote ? "このページの曲を追加" : "この曲を追加";
+  setButtonLabel(add, addLabel, added ? Check : Plus);
   add.disabled ||= added;
-  add.title = addLabel;
-  add.setAttribute("aria-label", addLabel);
   const feedback = pendingAdd ?? retryAdd;
   const firstFeedbackHidden = addFeedback.hidden;
   addFeedback.hidden = !feedback || !sameAddTarget(feedback);
@@ -1350,7 +1324,7 @@ function updatePlaybackIndicator(playing: boolean): void {
   for (const control of [toggle, pillToggle]) {
     if (displayedPlaying !== playing) {
       const previous = control.firstElementChild as SVGSVGElement | null;
-      const next = icon(playing ? "pause" : "play");
+      const next = createIcon(playing ? Pause : Play);
       control.replaceChildren(next);
       if (displayedPlaying !== undefined && previous) {
         previous.classList.add("icon-old");

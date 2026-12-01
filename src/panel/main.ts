@@ -1,3 +1,5 @@
+import { Heart, Music, Pause, Play, Plus, SkipBack, SkipForward, type IconNode } from "lucide";
+import { createIcon } from "../shared/icons";
 import type { PanelInbound, PanelOutbound, PlayerCommand, PlayerView } from "../shared/messages";
 import { installTheme } from "../shared/theme-runtime";
 import { createPanelEmbed } from "./embed";
@@ -36,6 +38,9 @@ welcome.addEventListener("click", () => { void chrome.runtime.sendMessage({ targ
 consentNotice.append(welcome);
 const video = element("div");
 video.className = "video";
+const videoRegion = element("div");
+videoRegion.className = "video-region";
+videoRegion.append(video, createIcon(Music, { className: "video-placeholder" }));
 const sizeNotice = element("p", "サイドパネルを広げると再生できます");
 sizeNotice.className = "size-notice";
 sizeNotice.setAttribute("role", "status");
@@ -81,7 +86,7 @@ const playbackTarget = createPlaybackTarget(message => { status.textContent = me
 const completion = createSnackbar();
 nowPlaying.append(title, artist, source, controls, seek, time, status);
 details.append(heading, consentNotice, nowPlaying, playbackTarget, queue);
-app.append(video, sizeNotice, details, completion.element);
+app.append(videoRegion, sizeNotice, details, completion.element);
 let state: PlayerView | undefined;
 let seeking = false;
 let generation = 0;
@@ -114,25 +119,33 @@ lyricsSection.addEventListener("toggle", () => {
   }
   if (state) lyrics.update(state);
 });
-function button(text: string, cmd: PlayerCommand) {
-  const node = element("button", text);
+function button(label: string, cmd: PlayerCommand, icon: IconNode, showLabel = false) {
+  const node = element("button");
+  node.title = label;
+  node.setAttribute("aria-label", label);
+  node.append(createIcon(icon));
+  if (showLabel) {
+    node.className = "icon-label";
+    node.append(label);
+  }
   node.type = "button";
   node.addEventListener("click", () => command(cmd));
   controls.append(node);
   return node;
 }
-const previous = button("前へ", "prev");
+const previous = button("前へ", "prev", SkipBack);
 previous.className = "tonal playback-button";
-const toggle = button("▶", "toggle");
+const toggle = button("再生", "toggle", Play);
 toggle.className = "filled playback-button playback-button--primary";
-toggle.setAttribute("aria-label", "再生");
 toggle.setAttribute("aria-pressed", "false");
-const next = button("次へ", "next");
+const next = button("次へ", "next", SkipForward);
 next.className = "tonal playback-button";
-const like = button("♡ いいね", "like");
-const playlistAdd = element("button", "＋ プレイリストに追加");
+const like = button("いいね", "like", Heart, true);
+const playlistAdd = element("button");
+playlistAdd.append(createIcon(Plus), "プレイリストに追加");
 playlistAdd.type = "button";
-playlistAdd.className = "tonal";
+playlistAdd.setAttribute("aria-label", "プレイリストに追加");
+playlistAdd.className = "tonal icon-label";
 playlistAdd.disabled = true;
 playlistAdd.addEventListener("click", () => {
   if (state?.current && !state.preview) void openPlaylistPicker(app, [state.current.track], { notify: (message, completed) => {
@@ -210,12 +223,18 @@ function receive(message: PanelOutbound) {
     source.textContent = playlistName ?? "";
     source.hidden = !playlistName;
     playlistAdd.disabled = !!preview || !state.current;
-    toggle.textContent = state.playing ? "Ⅱ" : "▶";
+    if (toggle.getAttribute("aria-pressed") !== String(state.playing)) toggle.replaceChildren(createIcon(state.playing ? Pause : Play));
     toggle.title = state.playing ? "一時停止" : "再生";
     toggle.setAttribute("aria-label", toggle.title);
     toggle.setAttribute("aria-pressed", String(state.playing));
-    like.textContent = state.current?.liked ? "♥ いいね済み" : "♡ いいね";
-    like.setAttribute("aria-pressed", String(Boolean(state.current?.liked)));
+    const liked = Boolean(state.current?.liked);
+    const likeLabel = liked ? "いいね済み" : "いいね";
+    if (like.getAttribute("aria-pressed") !== String(liked)) {
+      like.replaceChildren(createIcon(Heart, { filled: liked }), likeLabel);
+      like.title = likeLabel;
+      like.setAttribute("aria-label", likeLabel);
+      like.setAttribute("aria-pressed", String(liked));
+    }
     for (const control of [previous, toggle, next, like]) control.disabled = false;
     for (const control of [previous, next, like]) control.disabled = !!preview;
     for (const control of [previous, next]) control.disabled ||= state.preparing === true;
