@@ -144,6 +144,7 @@ export type AiSettingsUpdateResult = { ok: true; aiRevision: string; aiConsent?:
 export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "playbackTarget" |
   "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean; consent?: Consent; spotifyClientId?: string };
 export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean; page?: PopupPage;
+  playlists: { id: string; name: string; trackCount: number }[];
   spotify?: { connected: boolean; displayName?: string; clientId: string; error?: string } } |
   Extract<DashboardResult, { ok: false }>;
 export type PopupRequest = { target: "background" } & (
@@ -157,7 +158,7 @@ export type PopupRequest = { target: "background" } & (
   | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured" | "consent">> }
   | ConsentUpdate
   | { type: "player-command"; cmd: PlayerCommand; value?: number }
-  | ({ type: "play"; source: "mix" } & PlaybackRequestContext)
+  | ({ type: "play"; source: "mix" | `playlist:${string}` } & PlaybackRequestContext)
   | { type: "open-dashboard"; settings?: boolean | "privacy"; welcome?: boolean }
 );
 export type AiModelsResult = { ok: true; models: string[] } | AiRpcFailure;

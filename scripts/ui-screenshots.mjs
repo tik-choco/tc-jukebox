@@ -182,6 +182,7 @@ async function captureAll() {
   const popupSeed = await openPage(`${origin}/popup.html`, 360, 900, "light");
   const popupData = await run(popupSeed.sessionId, "chrome.runtime.sendMessage({ target: 'background', type: 'popup-state' })");
   assert.ok(popupData?.ok && popupData.state && popupData.settings, "Could not obtain local playback fixture settings");
+  popupData.playlists = [{ id: "00000000-0000-4000-8000-000000000001", name: "午後のプレイリスト", trackCount: 3 }];
   await call("Target.closeTarget", { targetId: popupSeed.targetId });
   await run(seed.sessionId, `(() => {
     const now = Date.now();
@@ -269,7 +270,7 @@ async function captureAll() {
     for (const [name, file] of [["popup", "popup.html"], ["panel", "player.html"]]) {
       const page = await openPage(`${origin}/${file}`, 320, 900, scheme);
       if (name === "popup") {
-        await until(() => run(page.sessionId, "!!document.querySelector('#quick-settings')"), "popup settings");
+        await until(() => run(page.sessionId, "!!document.querySelector('#playlists-heading')"), "popup playlists");
       }
       await verifyWidth(page.sessionId, 320, name);
       await verifyBrand(page.sessionId, scheme, "h1", "wordmark");

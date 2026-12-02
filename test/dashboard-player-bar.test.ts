@@ -17,7 +17,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   data = {
-    ok: true, tabHidden: false,
+    ok: true, tabHidden: false, playlists: [],
     state: { playing: true, volume: 80, muted: false, position: 0, duration: 100, queueIndex: 0, queueLength: 2,
       nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true, output: "tab",
       current: { track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "ローカルのテスト曲", artist: "テスト歌手", tags: [] }, liked: false, likedBy: 0 } },

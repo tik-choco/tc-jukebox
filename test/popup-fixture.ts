@@ -9,7 +9,7 @@ export async function popupFixture() {
   container.id = "app";
   document.body.append(container);
   const data: Extract<PopupStateResult, { ok: true }> = {
-    ok: true, tabHidden: false,
+    ok: true, tabHidden: false, playlists: [],
     state: { playing: false, volume: 80, muted: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true },
     settings: { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "tab", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
   };
@@ -19,7 +19,6 @@ export async function popupFixture() {
     if (message.type === "popup-state") return structuredClone(data);
     if (message.type === "player-command" && message.cmd === "volume") data.state.volume = message.value;
     if (message.type === "player-command" && message.cmd === "mute") data.state.muted = !data.state.muted;
-    if (message.type === "consent-update") data.settings.consent = { version: 1, decidedAt: 2, global: message.global, autoImport: message.autoImport, allSites: message.allSites };
     if (message.type === "settings-update") Object.assign(data.settings, message.settings);
     if (message.type === "popup-overlay" && message.scope === "tab") data.tabHidden = !message.visible;
     if (message.type === "popup-overlay" && message.scope === "site") data.settings.overlayHiddenSites = message.visible ? [] : ["music.example.test"];
@@ -61,7 +60,7 @@ export async function popupFixture() {
   return {
     container, data, act, flush, query, sendMessage, open, postMessage, checkbox, toggle, click, mount,
     notify: async () => { await act(async () => { update(); }); },
-    storage: async () => { await act(async () => { for (const listener of storageListeners) listener({ settings: { newValue: data.settings } }, "local"); }); },
+    storage: async (changes: object = { settings: { newValue: data.settings } }) => { await act(async () => { for (const listener of storageListeners) listener(changes, "local"); }); },
     cleanup: () => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); },
   };
 }

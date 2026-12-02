@@ -2097,6 +2097,8 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin, from
       return {
         ok: true,
         state,
+        playlists: Object.values(local.playlists.items).sort((a, b) => b.updatedAt - a.updatedAt)
+          .map(({ id, name, tracks }) => ({ id, name, trackCount: tracks.length })),
         ...(selection ? { page: pageView(selection, true) } : {}),
         spotify: { connected: Boolean(local.spotifyAuth), displayName: local.spotifyAuth?.displayName,
           clientId: local.settings.spotifyClientId, error: spotifyError },
@@ -2141,7 +2143,10 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin, from
       }
       break;
     case "play":
-      if (message.source === "mix") return player.play("mix", undefined, undefined, undefined, origin);
+      if (message.source === "mix" || (typeof message.source === "string" && message.source.startsWith("playlist:")
+        && message.source.length > "playlist:".length && Object.hasOwn(local.playlists.items, message.source.slice("playlist:".length)))) {
+        return player.play(message.source, undefined, undefined, undefined, origin);
+      }
       break;
     case "open-dashboard":
       if (message.welcome === true) return openDashboard("#welcome");
