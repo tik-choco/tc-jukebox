@@ -616,6 +616,25 @@ const playlistTracks = [1, 2, 3, 4].map(number => {
   return { id: `yt:${youtubeId}`, youtubeId, title: `Playlist Track ${number}`, artist: "Test Artist", tags: [] };
 });
 
+it("lists saved playlists in popup state and only accepts valid playlist playback sources", async () => {
+  const { chrome, data, dashboard, popup } = await startBackground();
+  expect(await popup({ type: "popup-state" })).toMatchObject({ ok: true, playlists: [] });
+  const tracks = playlistTracks.slice(0, 2);
+  expect(await dashboard({ type: "playlist-create", name: "好きな曲", tracks })).toMatchObject({ ok: true });
+  expect(await dashboard({ type: "playlist-create", name: "空のリスト" })).toMatchObject({ ok: true });
+  const [id, emptyId] = Object.keys(data.playlists!.items);
+  expect(await popup({ type: "popup-state" })).toMatchObject({ ok: true, playlists: [
+    { id, name: "好きな曲", trackCount: 2 }, { id: emptyId, name: "空のリスト", trackCount: 0 },
+  ] });
+  expect(await popup({ type: "play", source: `playlist:${id}`, playbackTarget: "tab", windowId: 2 })).toEqual({ ok: true });
+  expect(chrome.tabs.query).toHaveBeenCalledWith({ active: true, windowId: 2 });
+  expect(data.player).toEqual({ source: `playlist:${id}`, queue: tracks, queueIndex: 0 });
+  for (const source of ["playlist:", "playlist:missing", "playlist:constructor", `playlist:${emptyId}`, "library", "mix:other", null, 123]) {
+    expect(await popup({ type: "play", source } as never)).toMatchObject({ ok: false });
+  }
+  expect(data.player).toEqual({ source: `playlist:${id}`, queue: tracks, queueIndex: 0 });
+});
+
 it("plays playlist snapshots in order, shuffles a copy, and can start at a selected song", async () => {
   const { chrome, data, dashboard } = await startBackground();
   Object.assign(chrome.tabs, { update: vi.fn().mockResolvedValue({ id: 101 }) });

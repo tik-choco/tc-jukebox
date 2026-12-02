@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { defaultSettings } from "../src/shared/storage";
-import { popupFixture } from "./popup-fixture";
 
 const builtIn = "0123456789abcdef0123456789abcdef";
 const customId = "abcdef0123456789abcdef0123456789";
@@ -145,41 +144,6 @@ it("dashboard offers manual URI copying if clipboard access is unavailable", asy
   vi.spyOn(navigator, "clipboard", "get").mockReturnValue(undefined as never);
   await ui.click("URI をコピー");
   expect(ui.container.textContent).toContain("URI を選択してコピーしてください。");
-});
-
-it.each([true, false])("popup switches the built-in login UI (%s)", async enabled => {
-  const ui = await popupFixture();
-  cleanup = ui.cleanup;
-  vi.stubGlobal("__SPOTIFY_CLIENT_ID__", enabled ? builtIn : "");
-  await ui.mount();
-  const login = [...ui.container.querySelectorAll("button")].find(button => button.textContent === "Spotify でログイン")!;
-  expect(login.disabled).toBe(!enabled);
-  expect(Boolean(clientInput(ui.container))).toBe(!enabled);
-  if (enabled) {
-    await ui.click("Spotify でログイン");
-    expect(ui.sendMessage).toHaveBeenCalledWith({ target: "background", type: "spotify-connect" });
-  }
-});
-
-it("popup reflects the account and logs out through background", async () => {
-  const ui = await popupFixture();
-  cleanup = ui.cleanup;
-  vi.stubGlobal("__SPOTIFY_CLIENT_ID__", builtIn);
-  ui.data.spotify = { connected: true, clientId: customId, displayName: "ダミー利用者" };
-  await ui.mount();
-  expect(ui.container.textContent).toContain("ログイン中 (ダミー利用者)");
-  expect(clientInput(ui.container)?.value).toBe(customId);
-  await ui.click("ログアウト");
-  expect(ui.sendMessage).toHaveBeenCalledWith({ target: "background", type: "spotify-disconnect" });
-});
-
-it("popup displays a saved registration error when reopened", async () => {
-  const ui = await popupFixture();
-  cleanup = ui.cleanup;
-  vi.stubGlobal("__SPOTIFY_CLIENT_ID__", builtIn);
-  ui.data.spotify = { connected: false, clientId: "", error: trialError };
-  await ui.mount();
-  expect(ui.container.querySelector('[role="alert"]')?.textContent).toBe(trialError);
 });
 
 it("dashboard displays an unregistered-user login failure", async () => {

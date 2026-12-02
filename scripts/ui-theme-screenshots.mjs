@@ -142,11 +142,14 @@ async function popup(origin, controller, data, scheme, theme, language, full, ch
   const sessionId = await attach(target.targetId);
   try {
     await media(sessionId, scheme);
-    await until(() => run(sessionId, "!!document.querySelector('#quick-settings')"), "quick settings");
+    await until(() => run(sessionId, "!!document.querySelector('#playlists-heading, #quick-settings')"), "popup ready");
     const track = { id: "yt:dummyVid001", youtubeId: "dummyVid001", tags: [], ...tracks[language] };
     await run(sessionId, `(() => {
       const original = chrome.runtime.sendMessage.bind(chrome.runtime);
-      const fixture = ${JSON.stringify({ ...data, state: { ...data.state, current: { track, liked: true, likedBy: 1 },
+      const fixture = ${JSON.stringify({ ...data, playlists: [
+        { id: "fixture-playlist", name: tracks[language].title, trackCount: 12 },
+        { id: "fixture-empty", name: "空のプレイリスト", trackCount: 0 },
+      ], state: { ...data.state, current: { track, liked: true, likedBy: 1 },
         playing: true, position: 64, duration: 240, queueIndex: 0, queueLength: 2 } })};
       chrome.runtime.sendMessage = request => request.type === 'popup-state' ? Promise.resolve(fixture) : original(request);
       return chrome.storage.local.get('settings').then(({settings}) => chrome.storage.local.set({
@@ -160,7 +163,7 @@ async function popup(origin, controller, data, scheme, theme, language, full, ch
       const {clientWidth, scrollWidth, scrollHeight} = document.documentElement;
       const controls = [...document.querySelectorAll('.controls button')].map(button => button.offsetTop);
       return {width:innerWidth,height:innerHeight,clientWidth,scrollWidth,scrollHeight,controlRows:new Set(controls).size,
-        playbackChoiceHeights:[...document.querySelectorAll('.segmented button')].map(button => Math.round(button.getBoundingClientRect().height))};
+        playlistRowHeights:[...document.querySelectorAll('.playlist-row')].map(button => Math.round(button.getBoundingClientRect().height))};
     })()`;
     const initial = await run(sessionId, measure);
     console.log(`Native popup ${mode} ${theme} ${scheme} ${language}`, initial);
@@ -174,6 +177,7 @@ async function popup(origin, controller, data, scheme, theme, language, full, ch
     await capture(sessionId, `popup-${theme}-${scheme}-${language}`);
     if (full) {
       for (const section of ["privacy-settings", "spotify-details"]) {
+        if (!await run(sessionId, `!!document.querySelector('.${section}')`)) continue;
         await run(sessionId, `(() => {
           const details = document.querySelector('.${section}');
           if (!details.open) details.querySelector('summary').click();
@@ -189,7 +193,7 @@ async function popup(origin, controller, data, scheme, theme, language, full, ch
         const large = await run(sessionId, measure);
         assert.equal(large.scrollWidth, large.clientWidth, "Large text must not cause horizontal scrolling");
         const bottomReachable = await run(sessionId, `(() => {
-          const end = document.querySelector('.shortcuts');
+          const end = document.querySelector('.destinations');
           end.scrollIntoView({block:'end'});
           return Math.ceil(end.getBoundingClientRect().bottom) <= innerHeight;
         })()`);
@@ -245,17 +249,15 @@ async function checkPopupZoom(origin, scheme) {
   const page = await tab(`${origin}/popup.html`, scheme, 320, 510);
   const { sessionId } = page;
   try {
-    await until(() => run(sessionId, "!!document.querySelector('#quick-settings')"), "compact popup settings");
+    await until(() => run(sessionId, "!!document.querySelector('#playlists-heading')"), "compact popup playlists");
     await run(sessionId, `(async () => {
       const tab = await chrome.tabs.getCurrent();
       await chrome.tabs.setZoomSettings(tab.id, { scope: 'per-tab' });
       await chrome.tabs.setZoom(tab.id, 1.5);
-      document.querySelector('.privacy-settings').open = true;
-      document.querySelector('.spotify-details').open = true;
     })()`);
     await run(sessionId, settle);
     const zoom = await run(sessionId, `(async () => {
-      const end = document.querySelector('.shortcuts');
+      const end = document.querySelector('.destinations');
       end.scrollIntoView({block:'end'});
       const root = document.documentElement;
       const tab = await chrome.tabs.getCurrent();

@@ -24,6 +24,7 @@ it("labels ephemeral GLOBAL playback and limits actions to preview controls", as
   expect(toggle?.getAttribute("aria-pressed")).toBe("false");
   expect(popup.container.querySelector('[aria-label="いいね"]')).toBeNull();
   expect(popup.container.textContent).not.toContain("プレイリストに追加");
+  expect(popup.container.querySelector("#playlists-heading")).toBeNull();
   await popup.click("再生");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd: "toggle" });
 });
@@ -34,8 +35,16 @@ it("starts the recommended mix and opens reused dashboard routes", async () => {
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 });
   await popup.click("ダッシュボードを開く");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard" });
-  await popup.click("ダッシュボードの設定を開く");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", settings: true });
+});
+
+it("keeps settings and shortcut instructions out of the popup", async () => {
+  popup.data.spotify = { connected: true, clientId: "", displayName: "Spotify 利用者" };
+  await popup.mount();
+  for (const text of ["クイック設定", "ミニプレーヤーを表示", "再生のしかた", "匿名で共有", "AI タグ付け", "共有とプライバシー", "Spotify 利用者", "ダッシュボードの設定を開く", "Alt+Shift+P"]) {
+    expect(popup.container.textContent).not.toContain(text);
+  }
+  await popup.click("ダッシュボードを開く");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard" });
 });
 
 it("shows preparation immediately, keeps it after the response, and restores controls on gesture request", async () => {
@@ -202,7 +211,7 @@ it("uses the original page token and active tab for playlist picker requests", a
   } finally { picker.remove(); }
 });
 
-it("saves each scoped and global toggle immediately and reflects committed values", async () => {
+it("saves tab and site visibility immediately and reflects committed values", async () => {
   await popup.mount();
   for (const [label, scope] of [["このタブで表示", "tab"], ["このサイトで表示", "site"]]) {
     await popup.toggle(label);
@@ -212,62 +221,33 @@ it("saves each scoped and global toggle immediately and reflects committed value
     });
     expect(popup.checkbox(label).checked).toBe(false);
   }
-  for (const [label, key] of [["ミニプレーヤーを表示", "overlayEnabled"], ["新しい曲を匿名で共有する", "shareByDefault"], ["AI タグ付け", "aiTaggingEnabled"]]) {
-    await popup.toggle(label);
-    expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { [key]: false } });
-    expect(popup.checkbox(label).checked).toBe(false);
-  }
 });
 
-it("reflects settings updated by the dashboard through local storage changes", async () => {
+it("reflects a site hidden from the dashboard through local storage changes", async () => {
   await popup.mount();
-  popup.data.settings.autoImport = false;
-  popup.data.settings.consent = { ...popup.data.settings.consent!, autoImport: false };
-  popup.data.settings.playbackTarget = "panel";
   popup.data.settings.overlayHiddenSites = ["music.example.test"];
   await popup.storage();
-  expect(popup.checkbox("聴いた曲を自動で取り込む").checked).toBe(false);
-  expect(popup.container.querySelector('.segmented button[aria-pressed="true"]')?.textContent).toBe("サイドパネル");
   expect(popup.checkbox("このサイトで表示").checked).toBe(false);
 });
 
-it("disables tab and site settings with a reason when the URL has no web site", async () => {
+it("disables tab and site visibility with a reason when the URL has no web site", async () => {
   popup.query.mockResolvedValue([{ id: 5, windowId: 2, url: "chrome://extensions/" }]);
   await popup.mount();
   expect(popup.checkbox("このタブで表示").disabled).toBe(true);
   expect(popup.checkbox("このサイトで表示").disabled).toBe(true);
-  expect(popup.checkbox("ミニプレーヤーを表示").disabled).toBe(false);
   expect(popup.container.querySelector("#site-unavailable")?.textContent).toContain("サイトを確認できない");
 });
 
-it("hides AI tagging until AI is configured", async () => {
-  popup.data.settings.aiConfigured = false;
+it("keeps keyboard focus on a committed toggle and exposes saving failures", async () => {
   await popup.mount();
-  expect(popup.container.textContent).not.toContain("AI タグ付け");
-  expect(popup.container.textContent).toContain("chrome://extensions/shortcuts");
-});
-
-it("keeps keyboard focus on a committed setting and exposes saving failures", async () => {
-  await popup.mount();
-  const setting = popup.checkbox("新しい曲を匿名で共有する");
+  const setting = popup.checkbox("このタブで表示");
   setting.focus();
-  await popup.toggle("新しい曲を匿名で共有する");
+  await popup.toggle("このタブで表示");
   expect(document.activeElement).toBe(setting);
   popup.sendMessage.mockImplementationOnce(async () => ({ ok: false, error: "fixture save failure" }));
-  await popup.toggle("新しい曲を匿名で共有する");
+  await popup.toggle("このタブで表示");
   expect(popup.container.querySelector('[role="status"]')?.textContent).toContain("fixture save failure");
   expect(setting.checked).toBe(false);
-});
-
-it("saves playback target immediately and exposes only the two private output choices", async () => {
-  await popup.mount();
-  const buttons = [...popup.container.querySelectorAll<HTMLButtonElement>(".segmented button")];
-  expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
-  expect(buttons.map(button => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["裏の YouTube タブ (ミニプレーヤーから操作)", "サイドパネル"]);
-  await popup.click("サイドパネル");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } });
-  expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
-  expect(popup.container.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it("guides undecided users to onboarding and disables recommendation playback", async () => {
@@ -279,17 +259,4 @@ it("guides undecided users to onboarding and disables recommendation playback", 
   expect(mix.disabled).toBe(true);
   await popup.click("はじめに");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", welcome: true });
-});
-
-it("changes GLOBAL from quick settings after confirming library sharing", async () => {
-  popup.data.settings.consent = { version: 1, decidedAt: 1, global: "receive", autoImport: false, allSites: false };
-  await popup.mount();
-  const radio = [...popup.container.querySelectorAll("label")].find(label => label.textContent === "匿名で共有")!.querySelector<HTMLInputElement>("input")!;
-  await popup.act(async () => { radio.click(); });
-  const save = [...popup.container.querySelectorAll("button")].find(button => button.textContent === "同意の設定を保存")!;
-  expect(save.disabled).toBe(true);
-  const selected = [...popup.container.querySelectorAll("label")].find(label => label.textContent?.startsWith("選んで共有"))!.querySelector<HTMLInputElement>("input")!;
-  await popup.act(async () => { selected.click(); });
-  await popup.click("同意の設定を保存");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "consent-update", global: "share", autoImport: false, allSites: false, shareLibrary: "selected" });
 });

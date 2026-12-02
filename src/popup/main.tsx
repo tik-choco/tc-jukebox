@@ -7,8 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { sanitizeArtwork } from "../core/protocol";
 import type { PopupRequest, PopupStateResult } from "../shared/messages";
 import { overlaySiteFromUrl } from "../shared/storage";
-import { QuickSettings } from "./settings";
-import { SpotifySettings } from "../shared/spotify-settings";
+import { OverlayVisibility } from "./overlay-visibility";
 import { Volume } from "./volume";
 import { openPlaylistPicker } from "../shared/playlist-picker";
 import { SNACKBAR_MS } from "../shared/snackbar";
@@ -62,7 +61,7 @@ function App() {
     refresh.current = load;
     const reload = () => { void load().catch(() => { if (active) setStatus("データを更新できませんでした。ポップアップを開き直してください。"); }); };
     const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === "local" && (changes.settings || changes.consent || changes.spotifyAuth)) reload();
+      if (area === "local" && (changes.settings || changes.consent || changes.playlists)) reload();
     };
     chrome.storage.onChanged.addListener(changed);
     void chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {
@@ -175,18 +174,21 @@ function App() {
         } catch (error) { setStatus(error instanceof Error ? error.message : "音量の変更に失敗しました。"); }
       }} />
       <PlayerExtras state={data.state} command={(cmd, value) => { void send({ target: "background", type: "player-command", cmd: cmd as Exclude<typeof cmd, "seek" | "select">, value }); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
+      {!preview && <section aria-labelledby="playlists-heading">
+        <h2 id="playlists-heading">プレイリスト</h2>
+        {data.playlists.length ? <div class="playlist-list">
+          {data.playlists.map(({ id, name, trackCount }) => <button key={id} class="wide tonal motion-press playlist-row" disabled={pending || preparing || data.state.consentPending || trackCount === 0} onClick={() => void send({ target: "background", type: "play", source: `playlist:${id}`, playbackTarget: data.settings.playbackTarget, windowId: tab?.windowId }, "プレイリストの再生を開始しました。")}><span>{name}</span><span class="playlist-count">{trackCount} 曲</span></button>)}
+        </div> : <p class="hint">ダッシュボードでプレイリストを作成できます。</p>}
+      </section>}
       {!preparing && data.state.needsGesture && <p class="hint">{data.state.output === "local" ? "▶ 再生を押してください。" : data.state.output === "embed" ? "サイドパネルの ▶ 再生を押してください。" : "プレーヤーのタブを開いて ▶ 再生を押してください。"}</p>}
       <div class="destinations">
         {data.state.playerTabOpen && <button class="player-tab text" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>プレーヤーのタブを開く</button>}
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>
       </div>
-      <QuickSettings data={data} tabId={tab?.id} host={host} pending={pending} send={send} />
-      <SpotifySettings clientId={data.spotify?.clientId ?? ""} connected={data.spotify?.connected ?? false} displayName={data.spotify?.displayName} error={data.spotify?.error} pending={pending} consentPending={Boolean(data.state.consentPending) || !data.settings.consent} send={(request, success) => send({ target: "background", ...request }, success)} />
-      <a href="dashboard.html#settings-overlay" onClick={event => { event.preventDefault(); void send({ target: "background", type: "open-dashboard", settings: true }); }}>ダッシュボードの設定を開く</a>
+      <OverlayVisibility tabHidden={data.tabHidden} hiddenSites={data.settings.overlayHiddenSites} tabId={tab?.id} host={host} pending={pending} send={send} />
     </> : <p role="status">読み込み中…</p>}
     <p role="status" aria-live="polite" class="status">{status || (pending ? "処理しています…" : "")}</p>
     <div role="status" aria-live="polite" class="completion-snackbar snackbar">{completion && <span class="snackbar-message">{completion.message}</span>}</div>
-    <p class="hint shortcuts">再生 Alt+Shift+P · 次へ Alt+Shift+. · 前へ Alt+Shift+, · 表示 Alt+Shift+M<br />chrome://extensions/shortcuts で変更できます。</p>
   </main>;
 }
 
