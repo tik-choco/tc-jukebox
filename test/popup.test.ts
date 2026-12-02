@@ -40,7 +40,7 @@ it("starts the recommended mix and opens reused dashboard routes", async () => {
 it("keeps settings and shortcut instructions out of the popup", async () => {
   popup.data.spotify = { connected: true, clientId: "", displayName: "Spotify 利用者" };
   await popup.mount();
-  for (const text of ["クイック設定", "ミニプレーヤーを表示", "再生のしかた", "匿名で共有", "AI タグ付け", "共有とプライバシー", "Spotify 利用者", "ダッシュボードの設定を開く", "Alt+Shift+P"]) {
+  for (const text of ["クイック設定", "再生のしかた", "匿名で共有", "AI タグ付け", "共有とプライバシー", "Spotify 利用者", "ダッシュボードの設定を開く", "Alt+Shift+P"]) {
     expect(popup.container.textContent).not.toContain(text);
   }
   await popup.click("ダッシュボードを開く");
@@ -223,6 +223,14 @@ it("saves tab and site visibility immediately and reflects committed values", as
   }
 });
 
+it("turns the mini player on and off everywhere and reflects the committed value", async () => {
+  await popup.mount();
+  expect(popup.checkbox("ミニプレーヤーを表示").checked).toBe(true);
+  await popup.toggle("ミニプレーヤーを表示");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { overlayEnabled: false } });
+  expect(popup.checkbox("ミニプレーヤーを表示").checked).toBe(false);
+});
+
 it("reflects a site hidden from the dashboard through local storage changes", async () => {
   await popup.mount();
   popup.data.settings.overlayHiddenSites = ["music.example.test"];
@@ -235,6 +243,7 @@ it("disables tab and site visibility with a reason when the URL has no web site"
   await popup.mount();
   expect(popup.checkbox("このタブで表示").disabled).toBe(true);
   expect(popup.checkbox("このサイトで表示").disabled).toBe(true);
+  expect(popup.checkbox("ミニプレーヤーを表示").disabled).toBe(false);
   expect(popup.container.querySelector("#site-unavailable")?.textContent).toContain("サイトを確認できない");
 });
 

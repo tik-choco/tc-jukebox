@@ -19,6 +19,7 @@ export async function popupFixture() {
     if (message.type === "popup-state") return structuredClone(data);
     if (message.type === "player-command" && message.cmd === "volume") data.state.volume = message.value;
     if (message.type === "player-command" && message.cmd === "mute") data.state.muted = !data.state.muted;
+    if (message.type === "settings-update") Object.assign(data.settings, message.settings);
     if (message.type === "popup-overlay" && message.scope === "tab") data.tabHidden = !message.visible;
     if (message.type === "popup-overlay" && message.scope === "site") data.settings.overlayHiddenSites = message.visible ? [] : ["music.example.test"];
     return { ok: true };

@@ -1,8 +1,8 @@
 import type { PopupRequest } from "../shared/messages";
 
-type Props = { tabHidden: boolean; hiddenSites: string[]; tabId?: number; host?: string; pending: boolean; send: (request: PopupRequest) => Promise<boolean> };
+type Props = { enabled: boolean; tabHidden: boolean; hiddenSites: string[]; tabId?: number; host?: string; pending: boolean; send: (request: PopupRequest) => Promise<boolean> };
 
-export function OverlayVisibility({ tabHidden, hiddenSites, tabId, host, pending, send }: Props) {
+export function OverlayVisibility({ enabled, tabHidden, hiddenSites, tabId, host, pending, send }: Props) {
   const unavailable = !host || tabId === undefined;
   const visibility = (scope: "tab" | "site", visible: boolean) => {
     if (tabId === undefined || !host) return;
@@ -11,6 +11,7 @@ export function OverlayVisibility({ tabHidden, hiddenSites, tabId, host, pending
   };
   return <fieldset class="overlay-visibility" disabled={pending}>
     <legend>ミニプレーヤー</legend>
+    <Toggle label="ミニプレーヤーを表示" checked={enabled} change={value => { void send({ target: "background", type: "settings-update", settings: { overlayEnabled: value } }); }} />
     <p class="site-name">{host ?? "サイトを取得できません"}</p>
     <Toggle label="このタブで表示" checked={!tabHidden} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("tab", value)} />
     <Toggle label="このサイトで表示" checked={Boolean(host && !hiddenSites.includes(host))} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("site", value)} />

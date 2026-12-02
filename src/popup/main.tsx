@@ -185,7 +185,7 @@ function App() {
         {data.state.playerTabOpen && <button class="player-tab text" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>プレーヤーのタブを開く</button>}
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>ダッシュボードを開く</button>
       </div>
-      <OverlayVisibility tabHidden={data.tabHidden} hiddenSites={data.settings.overlayHiddenSites} tabId={tab?.id} host={host} pending={pending} send={send} />
+      <OverlayVisibility enabled={data.settings.overlayEnabled} tabHidden={data.tabHidden} hiddenSites={data.settings.overlayHiddenSites} tabId={tab?.id} host={host} pending={pending} send={send} />
     </> : <p role="status">読み込み中…</p>}
     <p role="status" aria-live="polite" class="status">{status || (pending ? "処理しています…" : "")}</p>
     <div role="status" aria-live="polite" class="completion-snackbar snackbar">{completion && <span class="snackbar-message">{completion.message}</span>}</div>
