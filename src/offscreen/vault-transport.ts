@@ -1,4 +1,5 @@
 import { createMistVaultTransport } from "@tik-choco/mistvault";
+import { storage_add } from "@tik-choco/mistlib-web";
 import { createSharedMistaiNode, nodeStorageBackend } from "@tik-choco/mistseed";
 import type { SharedStorageBackend } from "@tik-choco/mistseed";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
@@ -18,7 +19,12 @@ export function createVaultTransport(ensureReady: () => Promise<void>) {
       handle.init = async () => { await ensureReady(); await init(); };
       return handle;
     },
-    storageAdd: async (_name, bytes) => (await storage()).store(bytes),
+    // mistvault names escrow blobs (tc-escrow.bin) and the escrow peer rejects a manifest
+    // with any other name as hash_mismatch, so the name must reach mistlib storage as given.
+    storageAdd: async (name, bytes) => {
+      await storage();
+      return storage_add(name, bytes);
+    },
     storageGet: async cid => {
       const bytes = await (await storage()).retrieve(cid);
       if (!bytes) throw new Error("暗号化バックアップが見つかりませんでした");
