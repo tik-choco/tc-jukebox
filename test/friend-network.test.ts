@@ -515,7 +515,13 @@ describe("DID authenticated friend network", { timeout: 20_000 }, () => {
     b.network.stop();
     await b.start();
     expect(b.state.libraries[a.identity.did].tracks).toEqual([song]);
-    await waitFor(() => expect(b.state.friends[0].online).toBe(true));
+    // The bye is authenticated, so a must have processed b's disconnect and
+    // re-authenticated b's new session before it can accept the removal.
+    await waitForReceived(a);
+    await waitFor(() => {
+      expect(b.state.friends[0].online).toBe(true);
+      expect(a.state.friends[0].online).toBe(true);
+    });
     await b.network.command({ type: "remove", did: a.identity.did });
     await waitFor(() => expect(a.state.friends).toHaveLength(0));
     expect(b.state.friends).toHaveLength(0);

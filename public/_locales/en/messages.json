@@ -178,5 +178,164 @@
   },
   "onboardingStart": {
     "message": "Get started"
+  },
+  "popupLoadFailed": {
+    "message": "Could not load data."
+  },
+  "popupRefreshFailed": {
+    "message": "Could not refresh data. Reopen the popup."
+  },
+  "popupReopenAfterLoadFailed": {
+    "message": "Could not load data. Reopen the popup."
+  },
+  "popupNoReply": {
+    "message": "No response received."
+  },
+  "popupActionFailed": {
+    "message": "The action failed."
+  },
+  "popupSetupToPlay": {
+    "message": "Set up network features in Getting Started to enable playback."
+  },
+  "popupSetupPrompt": {
+    "message": "Choose how to use network features before continuing."
+  },
+  "popupGettingStarted": {
+    "message": "Getting Started"
+  },
+  "popupPreviewLabel": {
+    "message": "Preview an AI track from someone nearby"
+  },
+  "popupPreviewHint": {
+    "message": "AI track from someone nearby (preview)"
+  },
+  "popupPause": {
+    "message": "Pause"
+  },
+  "popupPlay": {
+    "message": "Play"
+  },
+  "popupPreviewLoading": {
+    "message": "Loading preview audio…"
+  },
+  "popupNowPlaying": {
+    "message": "Now playing"
+  },
+  "popupUnlike": {
+    "message": "Unlike"
+  },
+  "popupLike": {
+    "message": "Like"
+  },
+  "popupAddedToLibrary": {
+    "message": "Added to your library."
+  },
+  "popupAlreadyAdded": {
+    "message": "Added"
+  },
+  "popupAddTrack": {
+    "message": "Add this track"
+  },
+  "popupAddToPlaylist": {
+    "message": "Add to playlist"
+  },
+  "popupOpenSourceTab": {
+    "message": "Open source tab"
+  },
+  "popupPrevious": {
+    "message": "Previous track"
+  },
+  "popupNext": {
+    "message": "Next track"
+  },
+  "popupPlayMix": {
+    "message": "Play recommended mix"
+  },
+  "popupPlayerControls": {
+    "message": "TC Jukebox controls"
+  },
+  "popupPlayer": {
+    "message": "TC Jukebox player"
+  },
+  "popupPlayInJukebox": {
+    "message": "Play in TC Jukebox"
+  },
+  "popupPreparingYouTube": {
+    "message": "Preparing YouTube…"
+  },
+  "popupVolumeFailed": {
+    "message": "Could not change the volume."
+  },
+  "popupPlaylists": {
+    "message": "Playlists"
+  },
+  "popupPlaylistStarted": {
+    "message": "Started playing the playlist."
+  },
+  "popupNoPlaylists": {
+    "message": "You can create playlists in the dashboard."
+  },
+  "popupPressPlay": {
+    "message": "Press ▶ Play."
+  },
+  "popupPressPlayInPanel": {
+    "message": "Press ▶ Play in the side panel."
+  },
+  "popupPressPlayInTab": {
+    "message": "Open the player tab and press ▶ Play."
+  },
+  "popupOpenPlayerTab": {
+    "message": "Open player tab"
+  },
+  "popupOpenDashboard": {
+    "message": "Open dashboard"
+  },
+  "popupLoading": {
+    "message": "Loading…"
+  },
+  "popupWorking": {
+    "message": "Working…"
+  },
+  "popupMiniPlayer": {
+    "message": "Mini player"
+  },
+  "popupShowMiniPlayer": {
+    "message": "Show mini player"
+  },
+  "popupUnknownSite": {
+    "message": "Site unavailable"
+  },
+  "popupShowInTab": {
+    "message": "Show in this tab"
+  },
+  "popupShowOnSite": {
+    "message": "Show on this site"
+  },
+  "popupSiteUnavailable": {
+    "message": "This page has no identifiable site, so tab and site visibility settings are unavailable."
+  },
+  "popupEnableRecommendations": {
+    "message": "Enable GLOBAL recommendations in the dashboard’s $1 settings to play."
+  },
+  "popupPrivacy": {
+    "message": "Privacy"
+  },
+  "popupPlayingOnSite": {
+    "message": "Playing on $1"
+  },
+  "popupPausedOnSite": {
+    "message": "Paused on $1"
+  },
+  "popupPlayingInOtherTab": {
+    "message": "Playing on $1 in another tab"
+  },
+  "popupPausedInOtherTab": {
+    "message": "Paused on $1 in another tab"
+  },
+  "popupTrackCount": {
+    "message": "$1 tracks"
+  },
+  "popupTrackCountOne": {
+    "message": "$1 track"
   }
 }

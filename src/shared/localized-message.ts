@@ -2,11 +2,17 @@ import en from "../../public/_locales/en/messages.json";
 import ja from "../../public/_locales/ja/messages.json";
 import zhCN from "../../public/_locales/zh_CN/messages.json";
 
-export function onboardingMessage(key: Extract<keyof typeof ja, `onboarding${string}`>): string {
+export function localizedLanguage(): "ja" | "en" | "zh-CN" {
   const language = globalThis.chrome?.i18n?.getUILanguage?.().toLowerCase().replaceAll("_", "-");
   if (language === "zh" || language === "zh-cn" || language === "zh-hans" || language?.startsWith("zh-hans-")) {
-    return zhCN[key].message;
+    return "zh-CN";
   }
-  if (language === "en" || language?.startsWith("en-")) return en[key].message;
-  return ja[key].message;
+  if (language === "en" || language?.startsWith("en-")) return "en";
+  return "ja";
+}
+
+const catalogs = { ja, en, "zh-CN": zhCN };
+
+export function localizedMessage(key: keyof typeof ja): string {
+  return catalogs[localizedLanguage()][key].message;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "preact/hooks";
 import type { Consent, GlobalMode } from "../shared/consent";
 import type { DashboardRequest } from "../shared/messages";
-import { onboardingMessage as t } from "./onboarding-i18n";
+import { localizedMessage as t } from "../shared/localized-message";
 
 type Request = Omit<Extract<DashboardRequest, { type: "consent-update" }>, "target">;
 type Props = { consent?: Consent; pending: boolean; send: (request: Request, success?: string) => Promise<boolean>; compact?: boolean };

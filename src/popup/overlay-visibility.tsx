@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { PopupRequest } from "../shared/messages";
 
 type Props = { enabled: boolean; tabHidden: boolean; hiddenSites: string[]; tabId?: number; host?: string; pending: boolean; send: (request: PopupRequest) => Promise<boolean> };
@@ -10,12 +11,12 @@ export function OverlayVisibility({ enabled, tabHidden, hiddenSites, tabId, host
     void send(scope === "site" ? { ...request, scope, host } : { ...request, scope });
   };
   return <fieldset class="overlay-visibility" disabled={pending}>
-    <legend>ミニプレーヤー</legend>
-    <Toggle label="ミニプレーヤーを表示" checked={enabled} change={value => { void send({ target: "background", type: "settings-update", settings: { overlayEnabled: value } }); }} />
-    <p class="site-name">{host ?? "サイトを取得できません"}</p>
-    <Toggle label="このタブで表示" checked={!tabHidden} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("tab", value)} />
-    <Toggle label="このサイトで表示" checked={Boolean(host && !hiddenSites.includes(host))} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("site", value)} />
-    {unavailable && <p class="hint" id="site-unavailable">このページではサイトを確認できないため、タブ・サイトの表示設定を変更できません。</p>}
+    <legend>{t("popupMiniPlayer")}</legend>
+    <Toggle label={t("popupShowMiniPlayer")} checked={enabled} change={value => { void send({ target: "background", type: "settings-update", settings: { overlayEnabled: value } }); }} />
+    <p class="site-name">{host ?? t("popupUnknownSite")}</p>
+    <Toggle label={t("popupShowInTab")} checked={!tabHidden} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("tab", value)} />
+    <Toggle label={t("popupShowOnSite")} checked={Boolean(host && !hiddenSites.includes(host))} disabled={unavailable} describedBy={unavailable ? "site-unavailable" : undefined} change={value => visibility("site", value)} />
+    {unavailable && <p class="hint" id="site-unavailable">{t("popupSiteUnavailable")}</p>}
   </fieldset>;
 }
 

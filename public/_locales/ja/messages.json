@@ -178,5 +178,164 @@
   },
   "onboardingStart": {
     "message": "始める"
+  },
+  "popupLoadFailed": {
+    "message": "データを読み込めませんでした。"
+  },
+  "popupRefreshFailed": {
+    "message": "データを更新できませんでした。ポップアップを開き直してください。"
+  },
+  "popupReopenAfterLoadFailed": {
+    "message": "データを読み込めませんでした。ポップアップを開き直してください。"
+  },
+  "popupNoReply": {
+    "message": "応答がありませんでした。"
+  },
+  "popupActionFailed": {
+    "message": "操作に失敗しました。"
+  },
+  "popupSetupToPlay": {
+    "message": "はじめにでネットワーク機能を設定すると再生できます。"
+  },
+  "popupSetupPrompt": {
+    "message": "ネットワーク機能を使う前に利用方法を選んでください。"
+  },
+  "popupGettingStarted": {
+    "message": "はじめに"
+  },
+  "popupPreviewLabel": {
+    "message": "近くの人の AI 曲の試聴"
+  },
+  "popupPreviewHint": {
+    "message": "近くの人の AI 曲 (試聴)"
+  },
+  "popupPause": {
+    "message": "一時停止"
+  },
+  "popupPlay": {
+    "message": "再生"
+  },
+  "popupPreviewLoading": {
+    "message": "試聴の音声を取得しています…"
+  },
+  "popupNowPlaying": {
+    "message": "再生中の曲"
+  },
+  "popupUnlike": {
+    "message": "いいねを解除"
+  },
+  "popupLike": {
+    "message": "いいね"
+  },
+  "popupAddedToLibrary": {
+    "message": "ライブラリに追加しました。"
+  },
+  "popupAlreadyAdded": {
+    "message": "追加済み"
+  },
+  "popupAddTrack": {
+    "message": "この曲を追加"
+  },
+  "popupAddToPlaylist": {
+    "message": "プレイリストに追加"
+  },
+  "popupOpenSourceTab": {
+    "message": "再生元のタブを開く"
+  },
+  "popupPrevious": {
+    "message": "前へ"
+  },
+  "popupNext": {
+    "message": "次へ"
+  },
+  "popupPlayMix": {
+    "message": "おすすめミックスを再生"
+  },
+  "popupPlayerControls": {
+    "message": "TC Jukebox の操作"
+  },
+  "popupPlayer": {
+    "message": "TC Jukebox のプレーヤー"
+  },
+  "popupPlayInJukebox": {
+    "message": "TC Jukebox で再生"
+  },
+  "popupPreparingYouTube": {
+    "message": "YouTube を準備しています…"
+  },
+  "popupVolumeFailed": {
+    "message": "音量の変更に失敗しました。"
+  },
+  "popupPlaylists": {
+    "message": "プレイリスト"
+  },
+  "popupPlaylistStarted": {
+    "message": "プレイリストの再生を開始しました。"
+  },
+  "popupNoPlaylists": {
+    "message": "ダッシュボードでプレイリストを作成できます。"
+  },
+  "popupPressPlay": {
+    "message": "▶ 再生を押してください。"
+  },
+  "popupPressPlayInPanel": {
+    "message": "サイドパネルの ▶ 再生を押してください。"
+  },
+  "popupPressPlayInTab": {
+    "message": "プレーヤーのタブを開いて ▶ 再生を押してください。"
+  },
+  "popupOpenPlayerTab": {
+    "message": "プレーヤーのタブを開く"
+  },
+  "popupOpenDashboard": {
+    "message": "ダッシュボードを開く"
+  },
+  "popupLoading": {
+    "message": "読み込み中…"
+  },
+  "popupWorking": {
+    "message": "処理しています…"
+  },
+  "popupMiniPlayer": {
+    "message": "ミニプレーヤー"
+  },
+  "popupShowMiniPlayer": {
+    "message": "ミニプレーヤーを表示"
+  },
+  "popupUnknownSite": {
+    "message": "サイトを取得できません"
+  },
+  "popupShowInTab": {
+    "message": "このタブで表示"
+  },
+  "popupShowOnSite": {
+    "message": "このサイトで表示"
+  },
+  "popupSiteUnavailable": {
+    "message": "このページではサイトを確認できないため、タブ・サイトの表示設定を変更できません。"
+  },
+  "popupEnableRecommendations": {
+    "message": "ダッシュボードの$1で GLOBAL のおすすめを有効にすると再生できます。"
+  },
+  "popupPrivacy": {
+    "message": "プライバシー"
+  },
+  "popupPlayingOnSite": {
+    "message": "$1 で再生中"
+  },
+  "popupPausedOnSite": {
+    "message": "$1 で一時停止中"
+  },
+  "popupPlayingInOtherTab": {
+    "message": "別のタブの $1 で再生中"
+  },
+  "popupPausedInOtherTab": {
+    "message": "別のタブの $1 で一時停止中"
+  },
+  "popupTrackCount": {
+    "message": "$1 曲"
+  },
+  "popupTrackCountOne": {
+    "message": "$1 曲"
   }
 }

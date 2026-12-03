@@ -178,5 +178,164 @@
   },
   "onboardingStart": {
     "message": "开始"
+  },
+  "popupLoadFailed": {
+    "message": "无法加载数据。"
+  },
+  "popupRefreshFailed": {
+    "message": "无法刷新数据。请重新打开弹出窗口。"
+  },
+  "popupReopenAfterLoadFailed": {
+    "message": "无法加载数据。请重新打开弹出窗口。"
+  },
+  "popupNoReply": {
+    "message": "未收到响应。"
+  },
+  "popupActionFailed": {
+    "message": "操作失败。"
+  },
+  "popupSetupToPlay": {
+    "message": "在“开始使用”中设置网络功能后即可播放。"
+  },
+  "popupSetupPrompt": {
+    "message": "继续前，请选择网络功能的使用方式。"
+  },
+  "popupGettingStarted": {
+    "message": "开始使用"
+  },
+  "popupPreviewLabel": {
+    "message": "试听附近用户的 AI 歌曲"
+  },
+  "popupPreviewHint": {
+    "message": "附近用户的 AI 歌曲（试听）"
+  },
+  "popupPause": {
+    "message": "暂停"
+  },
+  "popupPlay": {
+    "message": "播放"
+  },
+  "popupPreviewLoading": {
+    "message": "正在加载试听音频…"
+  },
+  "popupNowPlaying": {
+    "message": "正在播放的歌曲"
+  },
+  "popupUnlike": {
+    "message": "取消喜欢"
+  },
+  "popupLike": {
+    "message": "喜欢"
+  },
+  "popupAddedToLibrary": {
+    "message": "已添加到曲库。"
+  },
+  "popupAlreadyAdded": {
+    "message": "已添加"
+  },
+  "popupAddTrack": {
+    "message": "添加这首歌"
+  },
+  "popupAddToPlaylist": {
+    "message": "添加到播放列表"
+  },
+  "popupOpenSourceTab": {
+    "message": "打开来源标签页"
+  },
+  "popupPrevious": {
+    "message": "上一首"
+  },
+  "popupNext": {
+    "message": "下一首"
+  },
+  "popupPlayMix": {
+    "message": "播放推荐歌单"
+  },
+  "popupPlayerControls": {
+    "message": "TC Jukebox 控件"
+  },
+  "popupPlayer": {
+    "message": "TC Jukebox 播放器"
+  },
+  "popupPlayInJukebox": {
+    "message": "在 TC Jukebox 中播放"
+  },
+  "popupPreparingYouTube": {
+    "message": "正在准备 YouTube…"
+  },
+  "popupVolumeFailed": {
+    "message": "无法更改音量。"
+  },
+  "popupPlaylists": {
+    "message": "播放列表"
+  },
+  "popupPlaylistStarted": {
+    "message": "已开始播放列表。"
+  },
+  "popupNoPlaylists": {
+    "message": "你可以在控制面板中创建播放列表。"
+  },
+  "popupPressPlay": {
+    "message": "请按 ▶ 播放。"
+  },
+  "popupPressPlayInPanel": {
+    "message": "请在侧边栏中按 ▶ 播放。"
+  },
+  "popupPressPlayInTab": {
+    "message": "请打开播放器标签页并按 ▶ 播放。"
+  },
+  "popupOpenPlayerTab": {
+    "message": "打开播放器标签页"
+  },
+  "popupOpenDashboard": {
+    "message": "打开控制面板"
+  },
+  "popupLoading": {
+    "message": "正在加载…"
+  },
+  "popupWorking": {
+    "message": "正在处理…"
+  },
+  "popupMiniPlayer": {
+    "message": "迷你播放器"
+  },
+  "popupShowMiniPlayer": {
+    "message": "显示迷你播放器"
+  },
+  "popupUnknownSite": {
+    "message": "无法识别网站"
+  },
+  "popupShowInTab": {
+    "message": "在此标签页中显示"
+  },
+  "popupShowOnSite": {
+    "message": "在此网站上显示"
+  },
+  "popupSiteUnavailable": {
+    "message": "无法识别此页面所属的网站，因此无法更改标签页和网站的显示设置。"
+  },
+  "popupEnableRecommendations": {
+    "message": "请在控制面板的$1设置中启用 GLOBAL 推荐后再播放。"
+  },
+  "popupPrivacy": {
+    "message": "隐私"
+  },
+  "popupPlayingOnSite": {
+    "message": "正在 $1 上播放"
+  },
+  "popupPausedOnSite": {
+    "message": "已在 $1 上暂停"
+  },
+  "popupPlayingInOtherTab": {
+    "message": "正在另一个标签页的 $1 上播放"
+  },
+  "popupPausedInOtherTab": {
+    "message": "已在另一个标签页的 $1 上暂停"
+  },
+  "popupTrackCount": {
+    "message": "$1 首"
+  },
+  "popupTrackCountOne": {
+    "message": "$1 首"
   }
 }

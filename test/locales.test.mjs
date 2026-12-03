@@ -14,3 +14,21 @@ it.each(locales)("%s has all the Japanese locale keys and non-blank messages", l
     expect(typeof entry?.message === "string" && entry.message.trim().length > 0, `${locale}.${key}`).toBe(true);
   }
 });
+
+it("keeps popup text in the locale catalogs", () => {
+  const keys = new Set();
+  for (const file of ["main.tsx", "overlay-visibility.tsx", "volume.tsx"]) {
+    const source = readFileSync(new URL(`../src/popup/${file}`, import.meta.url), "utf8");
+    expect(source, file).not.toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
+    for (const [, key] of source.matchAll(/"(popup[A-Z]\w*)"/g)) keys.add(key);
+  }
+
+  expect(keys.size).toBeGreaterThan(0);
+  for (const locale of locales) {
+    for (const key of keys) {
+      expect(messages[locale][key]?.message, `${locale}.${key}`).toBeTruthy();
+      expect(messages[locale][key].message.match(/\$\d+/g), `${locale}.${key} placeholders`)
+        .toEqual(messages.ja[key].message.match(/\$\d+/g));
+    }
+  }
+});
