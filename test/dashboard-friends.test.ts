@@ -68,6 +68,26 @@ const locales = [
   { locale: "zh_CN", catalog: zh },
 ];
 
+it.each([
+  { ...locales[0], titles: ["Z", "阿", "中"] },
+  { ...locales[1], titles: ["Z", "中", "阿"] },
+  { ...locales[2], titles: ["阿", "中", "Z"] },
+])("sorts equally ranked Friends tracks by title in $locale", async ({ locale, catalog, titles }) => {
+  vi.spyOn(chrome.i18n, "getUILanguage").mockReturnValue(locale);
+  data.friendState!.friends = [{ did, name: "Listener", addedAt: 1, online: false }];
+  data.friendState!.libraries[did] = { rev: 1, receivedAt: 1, tracks: [
+    { track: { ...track, id: "yt:dummyvideo2", title: "A" }, liked: false, plays: 20 },
+    { track: { ...track, id: "yt:dummyvideo3", title: "中" }, liked: true, plays: 1 },
+    { track: { ...track, id: "yt:dummyvideo4", title: "Z" }, liked: true, plays: 1 },
+    { track: { ...track, id: "yt:dummyvideo5", title: "阿" }, liked: true, plays: 1 },
+    { track: { ...track, id: "yt:dummyvideo6", title: "龘" }, liked: true, plays: 2 },
+  ] };
+
+  await mount();
+  await click(catalog.dashboardFriends.message);
+  expect([...container.querySelectorAll(".friend-library h2")].map(item => item.textContent)).toEqual(["龘", ...titles, "A"]);
+});
+
 it.each(locales)("renders Friends setup, empty, and retry states in $locale", async ({ locale, catalog }) => {
   vi.spyOn(chrome.i18n, "getUILanguage").mockReturnValue(locale);
   delete data.consent;

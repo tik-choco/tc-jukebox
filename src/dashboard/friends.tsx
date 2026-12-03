@@ -49,7 +49,8 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
   }, [state.friends, selected]);
   const friend = state.friends.find(item => item.did === selected);
   const library = state.libraries[selected];
-  const tracks = [...(library?.tracks ?? [])].sort((a, b) => Number(b.liked) - Number(a.liked) || b.plays - a.plays || a.track.title.localeCompare(b.track.title, "ja"));
+  const language = localizedLanguage();
+  const tracks = [...(library?.tracks ?? [])].sort((a, b) => Number(b.liked) - Number(a.liked) || b.plays - a.plays || a.track.title.localeCompare(b.track.title, language));
   const limit = state.friends.length >= 50;
   const [setupBefore, setupAfter] = t("friendsSetupHelp").split("$1");
   const cannotInvite = consentPending ? <>{setupBefore}<a href="#welcome">{t("onboardingWelcome")}</a>{setupAfter}</> : limit ? t("friendsLimit") : "";
