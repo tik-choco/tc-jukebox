@@ -48,7 +48,7 @@
     "message": "There aren’t any liked or tagged tracks to base recommendations on yet. Add a track using a YouTube URL, then like it or give it a tag."
   },
   "recsNoPeers": {
-    "message": "We haven’t found anyone with similar taste yet. Check back later. Recommendations will appear here automatically when they arrive."
+    "message": "You’re connected to GLOBAL. There are no recommendations yet. Check back later. New recommendations will appear here automatically."
   },
   "recsOpenLibrary": {
     "message": "Open Library"

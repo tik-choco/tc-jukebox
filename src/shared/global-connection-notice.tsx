@@ -2,6 +2,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { Consent } from "./consent";
 import { GLOBAL_CONNECTION_TIMEOUT_MS, globalConnectionState } from "./global-connection";
 import type { GlobalConnectionState } from "./global-connection";
+import { localizedMessage as t } from "./localized-message";
 import type { NetworkStatus } from "./messages";
 
 export function useGlobalConnection(
@@ -29,7 +30,6 @@ export function GlobalConnectionNotice({ state, pending, onRetry }: {
   if (state !== "connecting" && state !== "failed-or-stalled") return null;
   const failed = state === "failed-or-stalled";
   const brave = Boolean((navigator as Navigator & { brave?: unknown }).brave);
-  const t = (key: string) => chrome.i18n.getMessage(key);
   return <div class="global-connection-notice">
     <div role="status">
       <p>{t(failed ? "globalConnectionFailed" : "globalConnectionConnecting")}</p>

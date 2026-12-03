@@ -116,6 +116,25 @@ describe("Recommendations screen", () => {
         expect(container.querySelector(".recommendation-empty")?.getAttribute("data-reason")).toBe("globalOff");
       }
     });
+    it.each([
+      { network: "connecting", message: "globalConnectionConnecting" },
+      { network: "error", message: "globalConnectionFailed" },
+      { network: "online", message: "recsNoPeers" },
+    ] as const)("explains $network and plays the mix from liked songs", async ({ network, message }) => {
+      getUILanguage.mockReturnValue(locale);
+      data = { consent, network, globalConnectingSince: Date.now(), library: [entry({ liked: true })] };
+      const card = (await open(catalog.dashboardRecommendations.message))!;
+      expect(card.dataset.reason).toBe("noPeers");
+      expect(card.querySelector("p")?.textContent).toBe(catalog[message].message);
+      expect(container.querySelectorAll(".global-connection-notice")).toHaveLength(network === "online" ? 0 : 1);
+      if (network === "error") {
+        expect(card.textContent).toContain(catalog.globalConnectionNetworkHint.message);
+        await click(catalog.globalConnectionRetry.message, card);
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "global-rejoin" }));
+      }
+      await click(catalog.homePlayRecommendedMix.message, card);
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "mix" }));
+    });
   });
 
   it("explains that GLOBAL is off and opens Privacy settings", async () => {
@@ -178,19 +197,8 @@ describe("Recommendations screen", () => {
     expect([...container.querySelectorAll(".track-list h2")].map(heading => heading.textContent)).toEqual([song().title]);
   });
 
-  it("says matching is in progress and plays the mix from liked songs", async () => {
-    data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, library: [entry({ liked: true })] };
-    const card = (await open())!;
-    expect(card.dataset.reason).toBe("noPeers");
-    expect(card.querySelector("p")?.textContent).toBe(messages.recsNoPeers.message);
-    expect(card.textContent).not.toMatch(/\d/);
-    expect(labels(card)).toEqual([messages.homePlayRecommendedMix.message]);
-    await click(messages.homePlayRecommendedMix.message, card);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "mix" }));
-  });
-
   it("offers Library instead of the mix when no song is liked", async () => {
-    data = { consent, peersProtocol: PROTOCOL_VERSION, library: [entry()] };
+    data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, library: [entry()] };
     const card = (await open())!;
     expect(card.dataset.reason).toBe("noPeers");
     expect(labels(card)).toEqual([messages.recsOpenLibrary.message]);

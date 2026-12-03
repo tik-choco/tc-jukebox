@@ -339,6 +339,7 @@ function App() {
   const globalConnection = useGlobalConnection(data.consent, data.network, data.globalConnectingSince);
   const showGlobalConnection = globalConnection === "connecting" || globalConnection === "failed-or-stalled";
   const recommendationEmptyReason = getRecommendationEmptyReason({ consent: data.consent, library: visibleLibrary, recommendations: data.recommendations });
+  const retryGlobalConnection = () => void send({ type: "global-rejoin" }, "");
   const openLibraryAdd = () => {
     focusLibraryUrl.current = true;
     openPage("dashboardLibrary");
@@ -380,9 +381,9 @@ function App() {
       {(tab === "dashboardLibrary" || tab === "dashboardMixes") && data.aiStatus?.errorCode === MISTL_ORIGIN_NOT_ALLOWED &&
         <div role="status" class="status-error">{formatAiError(new MistlOriginNotAllowedError())} <a href={MISTL_ORIGIN_HELP_HREF}>{t("aiErrorOriginHelp")}</a></div>}
 
-      {(tab === "dashboardHome" || tab === "dashboardRecommendations" && recommendationEmptyReason || tab === "dashboardPeers" && !peers.length) &&
+      {(tab === "dashboardHome" || tab === "dashboardRecommendations" && recommendationEmptyReason === "noTaste" || tab === "dashboardPeers" && !peers.length) &&
         <GlobalConnectionNotice state={globalConnection} pending={pending > 0}
-          onRetry={() => void send({ type: "global-rejoin" }, "")} />}
+          onRetry={retryGlobalConnection} />}
       {deletion.notice}
       {tab === "dashboardNowPlaying" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} />}
       {tab === "dashboardHome" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
@@ -436,7 +437,7 @@ function App() {
           <p class="reasons">{item.reasons.length ? item.reasons.join(t("dashboardReasonSeparator")) : t("dashboardRecommendationReason")}<span class="score">{t("dashboardScore").replace("$1", String(Math.round(item.score * 100)))}</span></p>
           <div class="actions"><button onClick={() => play("recommendations", item.track.id)}>{t("dashboardPlay")}</button><button class="icon-label" onClick={() => addTrack(item.track, true)}><MotionIcon icon={Heart} filled={data.library.some(entry => entry.track.id === item.track.id && entry.liked)} like identity={item.track.id} />{t("dashboardLike")}</button><button onClick={() => addTrack(item.track)}>{t("dashboardAddToLibrary")}</button></div>
         </TrackRow>)}</div>
-        {recommendationEmptyReason && <RecommendationEmpty reason={recommendationEmptyReason} pending={pending > 0} connectionNotice={showGlobalConnection}
+        {recommendationEmptyReason && <RecommendationEmpty reason={recommendationEmptyReason} pending={pending > 0} connection={globalConnection} retryConnection={retryGlobalConnection}
           openPrivacy={openPrivacy} openLibrary={() => openPage("dashboardLibrary")} openLibraryAdd={openLibraryAdd}
           playMix={mixAvailable ? () => play("mix") : undefined} />}
       </>}

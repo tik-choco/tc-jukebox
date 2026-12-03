@@ -1,3 +1,5 @@
+import type { GlobalConnectionState } from "../shared/global-connection";
+import { GlobalConnectionNotice } from "../shared/global-connection-notice";
 import type { LocalData } from "../shared/storage";
 import { localizedMessage as t } from "../shared/localized-message";
 
@@ -13,10 +15,11 @@ export function getRecommendationEmptyReason(
   return "noPeers";
 }
 
-export function RecommendationEmpty({ reason, pending, connectionNotice, openPrivacy, openLibrary, openLibraryAdd, playMix }: {
+export function RecommendationEmpty({ reason, pending, connection, retryConnection, openPrivacy, openLibrary, openLibraryAdd, playMix }: {
   reason: RecommendationEmptyReason;
   pending: boolean;
-  connectionNotice?: boolean;
+  connection: GlobalConnectionState;
+  retryConnection: () => void;
   openPrivacy: () => void;
   openLibrary: () => void;
   openLibraryAdd: () => void;
@@ -39,7 +42,9 @@ export function RecommendationEmpty({ reason, pending, connectionNotice, openPri
       </div>
     </>}
     {reason === "noPeers" && <>
-      {!connectionNotice && <p>{t("recsNoPeers")}</p>}
+      {connection === "connected"
+        ? <p>{t("recsNoPeers")}</p>
+        : <GlobalConnectionNotice state={connection} pending={pending} onRetry={retryConnection} />}
       <div class="actions">{playMix
         ? <button type="button" class="tonal" disabled={pending} onClick={playMix}>{t("homePlayRecommendedMix")}</button>
         : <button type="button" class="tonal" onClick={openLibrary}>{t("recsOpenLibrary")}</button>}</div>
