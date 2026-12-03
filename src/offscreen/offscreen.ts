@@ -248,24 +248,27 @@ async function start(message: PublishMessage): Promise<void> {
   });
 }
 
+function rejoinGlobal(): boolean {
+  if (closing || !latest?.global || latest.global === "off") return false;
+  if (host) host.rejoin();
+  else {
+    attempt = 0;
+    if (!starting) {
+      clearTimeout(retry);
+      retry = undefined;
+      launchStart(latest);
+    }
+  }
+  return true;
+}
+
+window.addEventListener("online", rejoinGlobal);
 chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequest | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
   // Only the service worker may enable transport or send payloads on this channel.
   if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
   if (message.type === "global-rejoin") {
-    if (closing || !latest?.global || latest.global === "off") {
-      sendResponse({ ok: false });
-      return;
-    }
-    if (host) {
-      host.publish({ ...latest, global: "off", rev: 0, tracks: [], globalAiSongs: [] });
-      host.publish(latest);
-    } else if (!starting) {
-      clearTimeout(retry);
-      retry = undefined;
-      launchStart(latest);
-    }
-    sendResponse({ ok: true });
+    sendResponse({ ok: rejoinGlobal() });
     return;
   }
   if (message.type === "network-diagnostics") {

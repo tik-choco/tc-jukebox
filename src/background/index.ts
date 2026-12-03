@@ -2738,6 +2738,18 @@ chrome.alarms.onAlarm.addListener(({ name }) => {
 });
 chrome.commands.onCommand.addListener((command, tab) => enqueue(() => shortcut(command, tab)));
 chrome.runtime.onStartup.addListener(() => enqueue(() => syncOffscreen()));
+chrome.idle?.onStateChanged.addListener(state => {
+  if (state !== "active") return;
+  enqueue(async () => {
+    if (!recommendationsEnabled()) return;
+    if (!await findOffscreen()) {
+      await syncOffscreen();
+      return;
+    }
+    const request: GlobalRejoinRequest = { target: "offscreen", type: "global-rejoin" };
+    await chrome.runtime.sendMessage(request);
+  });
+});
 chrome.runtime.onInstalled.addListener(({ reason }) => enqueue(async () => {
   if (reason === "install" || (reason === "update" && !local.consent)) await openDashboard("#welcome");
 }));

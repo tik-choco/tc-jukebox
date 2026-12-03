@@ -103,6 +103,20 @@ export class OffscreenHost {
     await this.join();
   }
 
+  rejoin(): void {
+    if (this.stopped || !this.started || this.global === "off") return;
+    this.attempt = 0;
+    if (this.joining) return;
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    if (this.joined) {
+      this.joined = false;
+      this.globalAi.stopSession();
+      this.protocol.disconnect();
+    }
+    void this.join();
+  }
+
   publish(message: PublishMessage): void {
     const previous = this.global;
     this.global = message.global ?? "off";

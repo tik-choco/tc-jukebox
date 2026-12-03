@@ -632,23 +632,52 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false, relayM
   let listener: (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender, sendResponse: (value: unknown) => void) => void = () => {};
   const respond = vi.fn();
   const receive = (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender) => listener(message, sender, respond);
-  let close: () => void = () => {};
+  const events = new EventTarget();
   const sendMessage = vi.fn(async (_event: OffscreenEvent) => {});
   const lock = vi.fn(async (_name: string, _options: object, callback: (lock: object | null) => Promise<void>) => {
     await callback(lockAvailable ? {} : null);
   });
   vi.stubGlobal("navigator", { locks: { request: lock } });
-  vi.stubGlobal("window", { addEventListener: (_name: string, handler: () => void) => { close = handler; } });
+  vi.stubGlobal("window", events);
   vi.stubGlobal("chrome", { runtime: {
     id: "extension-id", getURL: (path: string) => `chrome-extension://extension-id/${path}`,
     sendMessage, onMessage: { addListener: (handler: typeof listener) => { listener = handler; } },
   } });
   const { boundRoomJoins } = await import("../src/offscreen/offscreen");
   const { networkDiagnostics } = await import("../src/shared/network-diagnostics");
-  return { receive, close: () => close(), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins, disableVault, stored, networkDiagnostics };
+  return { receive, online: () => events.dispatchEvent(new Event("online")), close: () => events.dispatchEvent(new Event("pagehide")), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins, disableVault, stored, networkDiagnostics };
 }
 
 describe("offscreen のブラウザー入口", () => {
+  it("rejoins immediately on online and restarts the retry delay after failure", async () => {
+    vi.useFakeTimers();
+    const browser = await browserEntry(true);
+    const failure = new Error("join failed");
+    let rejectJoin!: (error: Error) => void;
+    const join = browser.node.joinRoomAsync;
+    join
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(failure)
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectJoin = reject; }));
+    browser.receive(published, { id: "extension-id" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(join).toHaveBeenCalledTimes(3);
+
+    browser.online();
+    expect(join).toHaveBeenCalledTimes(4);
+    browser.online();
+    expect(join).toHaveBeenCalledTimes(4);
+    rejectJoin(failure);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(join).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(join).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(join).toHaveBeenCalledTimes(5);
+    browser.close();
+  });
+
   it("runtime のみで起動時の記録設定を受け取り、background のみ診断ログを取得と消去できる", async () => {
     const browser = await browserEntry(true);
     browser.receive({ ...published, diagnosticsEnabled: true }, { id: "extension-id" });
