@@ -4,6 +4,17 @@
 
 TC Jukebox 是一款适用于 Chrome、Edge、Brave 等 Chromium 系浏览器的 Manifest V3 扩展。它通过 mistseed 管理 mistlib 的 WebRTC 连接，与音乐偏好相近的对等用户匿名交换共享曲目。扩展根据相似的音乐偏好和点赞记录推荐曲目，并通过 YouTube 官方嵌入式播放器或观看页面播放。
 
+## 无需构建即可试用
+
+请使用 Chrome 120 或更高版本、Edge 120 或更高版本，或基于 Chromium 120 或更高版本的 Brave。无需安装 Node.js 或 just。
+
+1. 打开 [Releases](https://github.com/tik-choco/tc-jukebox/releases)，从预发布版本的 **Assets** 中下载 `tc-jukebox-<版本>.zip` 并解压。
+2. 在地址栏打开 `chrome://extensions`（Edge 使用 `edge://extensions`，Brave 使用 `brave://extensions`）。
+3. 开启**开发者模式**，选择**加载已解压的扩展程序**。
+4. 选择解压后包含 `manifest.json` 的文件夹。首次安装时，TC Jukebox 会打开入门页面。
+
+如需在 ZIP 版中关联 Spotify 账号，请配置自己的 Spotify 应用。
+
 使用基本功能无需注册账号，也无需在 Spotify Developer Dashboard 注册应用。扩展会通过 Apple iTunes Search API 和 MusicBrainz 自动补全已添加曲目的信息。
 
 - GLOBAL 是房间 ID 为 `tc-jukebox` 的推荐房间。在「はじめに」（入门）中选择「受け取るだけ」（仅接收）或「匿名で共有」（匿名共享）即可加入。选择「使わない」（不参与）时无法使用 GLOBAL 推荐。信令命名空间与 tik-choco 系列应用共用。

@@ -4,6 +4,17 @@
 
 TC Jukebox is a Manifest V3 extension for Chromium-based browsers such as Chrome, Edge, and Brave. It uses mistseed to manage mistlib's WebRTC connections and anonymously exchanges shared tracks with peers who have similar tastes. It recommends tracks based on overlapping tastes and likes, and plays them in YouTube's official embedded player or on YouTube watch pages.
 
+## Try without building
+
+Use Chrome 120 or later, Edge 120 or later, or Brave based on Chromium 120 or later. You do not need Node.js or just.
+
+1. Open [Releases](https://github.com/tik-choco/tc-jukebox/releases), download `tc-jukebox-<version>.zip` from the pre-release's **Assets**, and extract it.
+2. Open `chrome://extensions` in Chrome, `edge://extensions` in Edge, or `brave://extensions` in Brave.
+3. Turn on **Developer mode** and select **Load unpacked**.
+4. Select the extracted folder containing `manifest.json`. TC Jukebox opens its Getting started screen on first install.
+
+To connect a Spotify account in the ZIP version, configure your own Spotify app.
+
 The core features work without creating an account or registering an app in the Spotify Developer Dashboard. Track information is filled in automatically using the Apple iTunes Search API and MusicBrainz.
 
 - GLOBAL is the recommendation room `tc-jukebox`. Users join it by choosing 「受け取るだけ」 (Receive only) or 「匿名で共有」 (Share anonymously) in 「はじめに」 (Getting started). Choosing 「使わない」 (Do not participate) disables GLOBAL recommendations. The signaling namespace is shared with the tik-choco apps.

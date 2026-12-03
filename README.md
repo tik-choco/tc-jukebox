@@ -4,6 +4,17 @@
 
 Chrome／Edge／Brave などの Chromium 系ブラウザ向けの Manifest V3 拡張機能です。mistseed で mistlib の WebRTC 接続を管理し、好みが近いピアと匿名で共有曲を交換します。好みやいいねの重なりからおすすめを作り、YouTube の公式埋め込みプレーヤーや視聴ページで再生します。
 
+## ビルドせずに試す
+
+Chrome 120 以降、Edge 120 以降、または Chromium 120 以降を搭載した Brave で利用できます。Node.js や just は不要です。
+
+1. [Releases](https://github.com/tik-choco/tc-jukebox/releases) のプレリリースの **Assets** から `tc-jukebox-<バージョン>.zip` をダウンロードし、展開します。
+2. アドレスバーで `chrome://extensions`（Edge は `edge://extensions`、Brave は `brave://extensions`）を開きます。
+3. **デベロッパーモード**をオンにし、**パッケージ化されていない拡張機能を読み込む**を選びます。
+4. 展開したファイルのうち、`manifest.json` が入っているフォルダを選びます。初回は TC Jukebox の「はじめに」が開きます。
+
+ZIP 版で Spotify アカウントを連携するには、自分の Spotify アプリの設定が必要です。
+
 基本機能はアカウント登録や Spotify Developer Dashboard のアプリ登録なしで利用できます。追加した曲の情報は Apple iTunes Search API と MusicBrainz で自動補完します。
 
 - 「はじめに」で GLOBAL を「受け取るだけ」または「匿名で共有」に選んだ利用者が、ルーム ID `tc-jukebox` に参加します。「参加しない」では GLOBAL のおすすめを利用できません。シグナリング名前空間は tik-choco アプリ群と共通です。

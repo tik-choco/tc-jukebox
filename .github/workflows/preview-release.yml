@@ -1,0 +1,48 @@
+name: Browser extension pre-release
+
+on:
+  push:
+    tags:
+      - 'v*-preview.*'
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Match the tag to the extension version
+        run: |
+          node --input-type=module <<'JS'
+          import { readReleaseVersion } from "./scripts/release-config.mjs";
+          const version = await readReleaseVersion(process.cwd());
+          const tag = /^v(.+)-preview\.([1-9][0-9]*)$/.exec(process.env.GITHUB_REF_NAME);
+          if (tag?.[1] !== version) {
+            throw new Error(`Expected v${version}-preview.<positive integer>`);
+          }
+          JS
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: node scripts/package.mjs
+      - run: node scripts/release-check.mjs
+      - name: Publish the verified ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/*.zip --verify-tag --prerelease \
+            --title "TC Jukebox $GITHUB_REF_NAME" --notes-file - <<'NOTES'
+          Try TC Jukebox on Chrome 120+, Edge 120+, or Brave based on Chromium 120+.
+          Download the TC Jukebox ZIP from Assets, extract it, and use Load unpacked in your browser's extensions page. See the README for step-by-step instructions.
+
+          Spotify account sign-in requires your own Spotify app. Register the redirect URI shown in TC Jukebox settings with your Spotify app, then enter the app’s Client ID in TC Jukebox.
+          NOTES
