@@ -1,5 +1,6 @@
 import type { Track } from "../core/types";
 import { playlistTrackSnapshot } from "./playlist-track";
+import { localizedMessage as t } from "./localized-message";
 
 interface PickerPlaylist { id: string; name: string; containsTrack: boolean }
 type PickerTarget = Track[] | { page: true; trackId: string; pageTarget?: string; tabId?: number };
@@ -24,29 +25,29 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   dialog.className = "playlist-picker-surface glass";
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-label", "プレイリストに追加");
+  dialog.setAttribute("aria-label", t("playlistPickerTitle"));
   const heading = document.createElement("strong");
-  heading.textContent = "プレイリストに追加";
+  heading.textContent = t("playlistPickerTitle");
   const list = document.createElement("div");
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   status.id = "playlist-picker-status";
-  status.textContent = "読み込み中…";
+  status.textContent = t("playlistPickerLoading");
   const form = document.createElement("form");
   const name = document.createElement("input");
   name.type = "text";
   name.maxLength = 80;
-  name.placeholder = "名前（空でも作成できます）";
-  name.setAttribute("aria-label", "新しいプレイリストの名前");
+  name.placeholder = t("playlistPickerNamePlaceholder");
+  name.setAttribute("aria-label", t("playlistPickerNameLabel"));
   const create = document.createElement("button");
   create.type = "submit";
   create.className = "filled";
   create.setAttribute("aria-describedby", status.id);
-  create.textContent = "新しいプレイリストを作成";
+  create.textContent = t("playlistPickerCreate");
   const close = document.createElement("button");
   close.type = "button";
   close.className = "text";
-  close.textContent = "閉じる";
+  close.textContent = t("playlistPickerClose");
   const finish = () => {
     backdrop.remove();
     if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
@@ -64,7 +65,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   });
   const request = async (message: object) => {
     const reply = await chrome.runtime.sendMessage({ target: "background", ...message });
-    if (!reply?.ok) throw new Error(reply?.error ?? "操作に失敗しました。");
+    if (!reply?.ok) throw new Error(reply?.error ?? t("playlistPickerActionFailed"));
     return reply;
   };
   const add = async (message: object) => {
@@ -73,7 +74,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([response, new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("追加できませんでした")), options.addTimeoutMs);
+        timer = setTimeout(() => reject(new Error(t("playlistPickerAddTimedOut"))), options.addTimeoutMs);
       })]);
     } finally {
       clearTimeout(timer);
@@ -83,15 +84,15 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   form.addEventListener("submit", event => {
     event.preventDefault();
     create.disabled = true;
-    create.textContent = "作成しています…";
-    status.textContent = "プレイリストを作成しています…";
+    create.textContent = t("playlistPickerCreating");
+    status.textContent = t("playlistPickerCreatingStatus");
     void request(page ? { type: "playlist-create-page", name: name.value, trackId: page.trackId,
       ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}),
       ...(page.tabId === undefined ? {} : { tabId: page.tabId }) }
       : { type: "playlist-create", name: name.value, tracks }).then(() => {
-      report("プレイリストを作成しました。", true);
+      report(t("playlistPickerCreated"), true);
       finish();
-    }).catch(error => { report(error instanceof Error ? error.message : "作成に失敗しました。"); create.disabled = false; create.textContent = "新しいプレイリストを作成"; });
+    }).catch(error => { report(error instanceof Error ? error.message : t("playlistPickerCreateFailed")); create.disabled = false; create.textContent = t("playlistPickerCreate"); });
   });
   form.append(name, create);
   dialog.append(heading, list, form, close, status);
@@ -103,7 +104,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
     const reply = await request({ type: "playlist-list", ...(page ?? { track: tracks?.[0] }) });
     if (!backdrop.isConnected) return;
     const playlists = (reply.playlists ?? []) as PickerPlaylist[];
-    status.textContent = playlists.length ? "" : "プレイリストを作成してください。";
+    status.textContent = playlists.length ? "" : t("playlistPickerEmpty");
     for (const playlist of playlists) {
       const label = document.createElement("label");
       label.className = "state-layer";
@@ -111,6 +112,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
       checkbox.type = "checkbox";
       checkbox.checked = playlist.containsTrack;
       checkbox.disabled = checkbox.checked;
+      const playlistName = playlist.name || t("playlistPickerUntitled");
       checkbox.addEventListener("change", () => {
         checkbox.disabled = true;
         void add(page ? { type: "playlist-add-page", id: playlist.id, trackId: page.trackId,
@@ -118,14 +120,14 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
           ...(page.tabId === undefined ? {} : { tabId: page.tabId }) }
           : { type: "playlist-add", id: playlist.id, tracks }).then(() => {
           const message = options.nameInAddResult
-            ? `✓ ${playlist.name || "無題のプレイリスト"} に追加しました` : "プレイリストに追加しました。";
+            ? t("playlistPickerAddedTo").replace("$1", () => playlistName) : t("playlistPickerAdded");
           report(message, true);
         })
-          .catch(error => { checkbox.checked = false; checkbox.disabled = false; report(error instanceof Error ? error.message : "追加に失敗しました。"); });
+          .catch(error => { checkbox.checked = false; checkbox.disabled = false; report(error instanceof Error ? error.message : t("playlistPickerAddFailed")); });
       });
-      const labelText = `${playlist.name || "無題のプレイリスト"}${playlist.containsTrack ? "（すでに入っています）" : ""}`;
+      const labelText = playlist.containsTrack ? t("playlistPickerAlreadyIn").replace("$1", () => playlistName) : playlistName;
       label.append(checkbox, document.createTextNode(labelText));
       list.append(label);
     }
-  } catch (error) { report(error instanceof Error ? error.message : "一覧を読み込めませんでした。"); }
+  } catch (error) { report(error instanceof Error ? error.message : t("playlistPickerListFailed")); }
 }

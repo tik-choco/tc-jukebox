@@ -619,5 +619,24 @@
   },
   "vaultErrorPlaylistDeletedAt": {
     "message": "播放列表的删除时间无效。"
-  }
+  },
+  "playlistPickerTitle": { "message": "添加到播放列表" },
+  "playlistPickerLoading": { "message": "正在加载…" },
+  "playlistPickerNamePlaceholder": { "message": "名称（可留空）" },
+  "playlistPickerNameLabel": { "message": "新播放列表名称" },
+  "playlistPickerCreate": { "message": "新建播放列表" },
+  "playlistPickerClose": { "message": "关闭" },
+  "playlistPickerActionFailed": { "message": "操作失败。" },
+  "playlistPickerAddTimedOut": { "message": "无法添加" },
+  "playlistPickerCreating": { "message": "正在创建…" },
+  "playlistPickerCreatingStatus": { "message": "正在创建播放列表…" },
+  "playlistPickerCreated": { "message": "已创建播放列表。" },
+  "playlistPickerCreateFailed": { "message": "创建失败。" },
+  "playlistPickerEmpty": { "message": "请先创建播放列表。" },
+  "playlistPickerAddedTo": { "message": "✓ 已添加到 $1" },
+  "playlistPickerAdded": { "message": "已添加到播放列表。" },
+  "playlistPickerAddFailed": { "message": "添加失败。" },
+  "playlistPickerUntitled": { "message": "未命名播放列表" },
+  "playlistPickerAlreadyIn": { "message": "$1（已在列表中）" },
+  "playlistPickerListFailed": { "message": "无法加载播放列表。" }
 }

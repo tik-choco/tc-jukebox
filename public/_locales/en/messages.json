@@ -619,5 +619,24 @@
   },
   "vaultErrorPlaylistDeletedAt": {
     "message": "The playlist deletion time is invalid."
-  }
+  },
+  "playlistPickerTitle": { "message": "Add to playlist" },
+  "playlistPickerLoading": { "message": "Loading…" },
+  "playlistPickerNamePlaceholder": { "message": "Name (optional)" },
+  "playlistPickerNameLabel": { "message": "New playlist name" },
+  "playlistPickerCreate": { "message": "Create new playlist" },
+  "playlistPickerClose": { "message": "Close" },
+  "playlistPickerActionFailed": { "message": "The action failed." },
+  "playlistPickerAddTimedOut": { "message": "Couldn't add the track" },
+  "playlistPickerCreating": { "message": "Creating…" },
+  "playlistPickerCreatingStatus": { "message": "Creating playlist…" },
+  "playlistPickerCreated": { "message": "Playlist created." },
+  "playlistPickerCreateFailed": { "message": "Couldn't create the playlist." },
+  "playlistPickerEmpty": { "message": "Create a playlist to get started." },
+  "playlistPickerAddedTo": { "message": "✓ Added to $1" },
+  "playlistPickerAdded": { "message": "Added to playlist." },
+  "playlistPickerAddFailed": { "message": "Couldn't add to the playlist." },
+  "playlistPickerUntitled": { "message": "Untitled playlist" },
+  "playlistPickerAlreadyIn": { "message": "$1 (already added)" },
+  "playlistPickerListFailed": { "message": "Couldn't load your playlists." }
 }

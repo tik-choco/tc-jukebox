@@ -17,10 +17,10 @@ it.each(locales)("%s has all the Japanese locale keys and non-blank messages", l
 
 it("keeps popup text in the locale catalogs", () => {
   const keys = new Set();
-  for (const file of ["main.tsx", "overlay-visibility.tsx", "volume.tsx"]) {
-    const source = readFileSync(new URL(`../src/popup/${file}`, import.meta.url), "utf8");
+  for (const file of ["popup/main.tsx", "popup/overlay-visibility.tsx", "popup/volume.tsx", "shared/playlist-picker.ts"]) {
+    const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
     expect(source, file).not.toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
-    for (const [, key] of source.matchAll(/"(popup[A-Z]\w*)"/g)) keys.add(key);
+    for (const [, key] of source.matchAll(/"((?:popup|playlistPicker)[A-Z]\w*)"/g)) keys.add(key);
   }
 
   expect(keys.size).toBeGreaterThan(0);

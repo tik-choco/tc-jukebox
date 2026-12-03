@@ -619,5 +619,24 @@
   },
   "vaultErrorPlaylistDeletedAt": {
     "message": "プレイリストの削除日時が不正です。"
-  }
+  },
+  "playlistPickerTitle": { "message": "プレイリストに追加" },
+  "playlistPickerLoading": { "message": "読み込み中…" },
+  "playlistPickerNamePlaceholder": { "message": "名前（空でも作成できます）" },
+  "playlistPickerNameLabel": { "message": "新しいプレイリストの名前" },
+  "playlistPickerCreate": { "message": "新しいプレイリストを作成" },
+  "playlistPickerClose": { "message": "閉じる" },
+  "playlistPickerActionFailed": { "message": "操作に失敗しました。" },
+  "playlistPickerAddTimedOut": { "message": "追加できませんでした" },
+  "playlistPickerCreating": { "message": "作成しています…" },
+  "playlistPickerCreatingStatus": { "message": "プレイリストを作成しています…" },
+  "playlistPickerCreated": { "message": "プレイリストを作成しました。" },
+  "playlistPickerCreateFailed": { "message": "作成に失敗しました。" },
+  "playlistPickerEmpty": { "message": "プレイリストを作成してください。" },
+  "playlistPickerAddedTo": { "message": "✓ $1 に追加しました" },
+  "playlistPickerAdded": { "message": "プレイリストに追加しました。" },
+  "playlistPickerAddFailed": { "message": "追加に失敗しました。" },
+  "playlistPickerUntitled": { "message": "無題のプレイリスト" },
+  "playlistPickerAlreadyIn": { "message": "$1（すでに入っています）" },
+  "playlistPickerListFailed": { "message": "一覧を読み込めませんでした。" }
 }
