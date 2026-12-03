@@ -7,6 +7,8 @@ import { useVisualizerSource } from "./use-source";
 import { BeatLockOverlay } from "./game/overlay";
 import "./visualizer.css";
 
+declare const __DEV__: boolean;
+
 const motionQuery = "(prefers-reduced-motion: reduce)";
 
 export function VisualizerPanel({ playing, position, supported, sourceKey, trackKey = sourceKey }: { playing: boolean; position: number; supported: boolean; sourceKey: string; trackKey?: string }) {
@@ -66,7 +68,7 @@ export function VisualizerPanel({ playing, position, supported, sourceKey, track
 
   return <section class="visualizer" aria-label="ビジュアライザー" ref={host} data-audio={availability}>
     <div class="visualizer-stage"><canvas ref={canvas} aria-hidden="true" />
-      {gameOpen && <BeatLockOverlay signal={frame} active={active} visible={visible} trackKey={trackKey} reducedMotion={gameReducedMotion} reduceFlashes={preferences.reduceFlashes} />}
+      {(typeof __DEV__ === "undefined" || __DEV__) && gameOpen && <BeatLockOverlay signal={frame} active={active} visible={visible} trackKey={trackKey} reducedMotion={gameReducedMotion} reduceFlashes={preferences.reduceFlashes} />}
     </div>
     <div class="visualizer-console glass">
       <div class="visualizer-controls">
@@ -75,11 +77,11 @@ export function VisualizerPanel({ playing, position, supported, sourceKey, track
         </select></label>
         <div class="visualizer-actions">
           <button type="button" class="tonal" aria-pressed={paused} onClick={() => setPaused(!paused)}>映像を一時停止</button>
-          <button type="button" class="tonal" ref={gameToggle} aria-pressed={gameOpen} onClick={() => setGameOpen(!gameOpen)}>ミニゲーム</button>
+          {(typeof __DEV__ === "undefined" || __DEV__) && <button type="button" class="tonal" ref={gameToggle} aria-pressed={gameOpen} onClick={() => setGameOpen(!gameOpen)}>ミニゲーム</button>}
           <button type="button" class="tonal" disabled={document.fullscreenEnabled === false} onClick={() => void toggleFullscreen()}>{fullscreen ? "全画面を終了" : "全画面"}</button>
         </div>
       </div>
-      {gameOpen && <p class="visualizer-status beat-lock-help" id="beat-lock-help">押したままなぞって最大8個ロック、離して発射。矢印キーで照準、Spaceを押してロック・離して発射。Escで終了。</p>}
+      {(typeof __DEV__ === "undefined" || __DEV__) && gameOpen && <p class="visualizer-status beat-lock-help" id="beat-lock-help">押したままなぞって最大8個ロック、離して発射。矢印キーで照準、Spaceを押してロック・離して発射。Escで終了。</p>}
       {availability === "unavailable" && <p class="visualizer-status" role="status">この再生方法では音声を解析できないため、音に合わせた動きは止めています</p>}
       {error && <p class="visualizer-status" role="alert">{error}</p>}
       <details class="visualizer-settings">

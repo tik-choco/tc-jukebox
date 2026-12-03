@@ -43,7 +43,7 @@ it("requires an explicit GLOBAL choice and starts with optional features off", a
 it("exposes each optional setting as a labeled switch with its checked state", async () => {
   await mount();
   const switches = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"][role="switch"]')];
-  expect(switches).toHaveLength(2);
+  expect(switches).toHaveLength(1);
   for (const toggle of switches) {
     expect(toggle.labels?.[0]?.textContent).toBeTruthy();
     expect(toggle.checked).toBe(false);
@@ -74,37 +74,11 @@ it("allows choosing per-track sharing and receive without a bulk share", async (
   expect(send.mock.calls[1][0]).toEqual({ type: "consent-update", global: "receive", autoImport: false, allSites: false });
 });
 
-it("requests all-site permissions from the save gesture", async () => {
-  await mount();
-  await choose("受け取るだけ");
-  await choose("すべてのサイトにミニプレーヤーを表示");
-  expect(request).not.toHaveBeenCalled();
-  await submit();
-  expect(request).toHaveBeenCalledWith({ origins: ["<all_urls>"] });
-  expect(send.mock.calls[0][0]).toMatchObject({ allSites: true });
-});
-
-it("keeps allSites false and explains a rejected permission request", async () => {
-  request.mockResolvedValue(false);
-  await mount();
-  await choose("使わない");
-  await choose("すべてのサイトにミニプレーヤーを表示");
-  await submit();
-  expect(input("すべてのサイトにミニプレーヤーを表示").checked).toBe(false);
-  expect(container.querySelector('[role="status"]')?.textContent).toContain("許可されなかった");
-  expect(send).not.toHaveBeenCalled();
-  await submit();
-  expect(send.mock.calls[0][0]).toMatchObject({ allSites: false });
-});
-
-it("saves revocation without requesting additional host access", async () => {
+it("keeps legacy consent choices without requesting unrestricted access", async () => {
   await mount({ version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: true });
-  await choose("使わない");
-  await choose("聴いた曲を自動で取り込む");
-  await choose("すべてのサイトにミニプレーヤーを表示");
   await submit();
   expect(request).not.toHaveBeenCalled();
-  expect(send.mock.calls[0][0]).toEqual({ type: "consent-update", global: "off", autoImport: false, allSites: false });
+  expect(send.mock.calls[0][0]).toEqual({ type: "consent-update", global: "share", autoImport: true, allSites: false });
 });
 
 it("discloses GLOBAL identifiability, IP addresses and metadata destinations", async () => {

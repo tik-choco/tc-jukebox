@@ -59,7 +59,6 @@ import { validatePlaylistTrack } from "./playlist-validation";
 import { reconcilePlaylistQueue } from "./playlist-playback";
 import { createOverlayTabs } from "./overlay-tabs";
 import type { PlaybackOrigin } from "./tab-start";
-import { syncAllSites } from "./all-sites";
 import { deleteExtensionDatabases } from "./clear-data";
 import { createAiSongManager, songReferencePatch } from "./ai-songs";
 import { AI_SONG_ID, isAiSongTrack, publicMusicLibrary } from "../shared/ai-songs";
@@ -463,7 +462,7 @@ async function playerView() {
     overlayEnabled: local.settings.overlayEnabled,
   });
   return { ...view, sleepTimer: sleepTimer.view, consentPending: !local.consent, recommendationsEnabled: recommendationsEnabled(),
-    allSitesEnabled: local.consent?.allSites === true };
+    allSitesEnabled: false };
 }
 
 function remotePageAllowed(state: PlayerView): boolean {
@@ -847,7 +846,7 @@ async function initialize(): Promise<void> {
     }
   }
   if (!local.consent?.autoImport && session.pagePlaybackByTab) await chrome.storage.session.remove(["pagePlaybackByTab"]);
-  await reconcileAllSites();
+  if (local.consent?.allSites) await save({ consent: { ...local.consent, allSites: false } });
   if (local.aiStatus?.running || local.aiStatus?.tagging?.state === "running") {
     await save({ aiStatus: { ...local.aiStatus, running: false,
       ...(local.aiStatus.tagging?.state === "running" ? { tagging: { ...local.aiStatus.tagging, state: "cancelled" } } : {}) } });
@@ -1742,14 +1741,6 @@ async function updateSettings(patch: Partial<Settings>, request?: Extract<Dashbo
   if (aiChanged || taggingChanged) aiQueue.schedule();
 }
 
-async function reconcileAllSites(): Promise<void> {
-  const accepted = await syncAllSites(local.consent?.allSites === true).catch(async () => {
-    await syncAllSites(false).catch(() => {});
-    return false;
-  });
-  if (!accepted && local.consent?.allSites) await save({ consent: { ...local.consent, allSites: false } });
-}
-
 async function updateConsent(request: ConsentUpdate): Promise<void> {
   if (!isGlobalMode(request.global) || typeof request.autoImport !== "boolean" || typeof request.allSites !== "boolean") {
     throw new Error("プライバシー設定を選択してください。");
@@ -1761,7 +1752,7 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
   }
   const updates: Partial<LocalData> = {
     consent: { version: CONSENT_VERSION, decidedAt: Date.now(), global: request.global,
-      autoImport: request.autoImport, allSites: request.allSites },
+      autoImport: request.autoImport, allSites: false },
     settings: { ...local.settings, autoImport: request.autoImport },
   };
   if (!previous) updates.aiConsent = undefined;
@@ -1784,7 +1775,7 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
     if (library.some(revoke)) updates.library = library.map(entry =>
       revoke(entry) ? { ...entry, metadataPermission: undefined } : entry);
   }
-  if (previous && ((previous.autoImport && !request.autoImport) || (previous.allSites && !request.allSites)
+  if (previous && ((previous.autoImport && !request.autoImport)
     || (previous.global !== "off" && request.global === "off") || (previous.global === "share" && request.global !== "share"))) {
     cancelMetadata();
     aiQueue.cancel();
@@ -1804,8 +1795,6 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
     pageThumbnails.clear();
     await chrome.storage.session.remove(["pagePlaybackByTab"]);
   }
-  await reconcileAllSites();
-  if (request.allSites && !local.consent?.allSites) throw new Error("すべてのサイトへのアクセスが許可されていません。");
 }
 
 async function clearData(): Promise<void> {
@@ -1846,7 +1835,7 @@ async function clearData(): Promise<void> {
   resetPublish();
   await player.reset();
   await sleepTimer.cancel();
-  const otherStores = await Promise.allSettled([deleteExtensionDatabases(), syncAllSites(false)]);
+  const otherStores = await Promise.allSettled([deleteExtensionDatabases()]);
   await chrome.storage.local.clear();
   networkDiagnostics.setEnabled(false);
   await chrome.storage.session.clear();
@@ -2750,6 +2739,5 @@ chrome.runtime.onStartup.addListener(() => enqueue(() => syncOffscreen()));
 chrome.runtime.onInstalled.addListener(({ reason }) => enqueue(async () => {
   if (reason === "install" || (reason === "update" && !local.consent)) await openDashboard("#welcome");
 }));
-chrome.permissions?.onRemoved?.addListener(() => enqueue(reconcileAllSites));
 enqueue(async () => {});
 

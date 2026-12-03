@@ -5,7 +5,7 @@
   "name": "__MSG_extensionName__",
   "version": "0.1.0",
   "description": "__MSG_extensionDescription__",
-  "permissions": ["storage", "offscreen", "identity", "alarms", "sidePanel", "declarativeNetRequestWithHostAccess", "activeTab", "scripting"],
+  "permissions": ["storage", "offscreen", "identity", "alarms", "sidePanel", "declarativeNetRequestWithHostAccess", "activeTab"],
   "host_permissions": [
     "https://www.youtube.com/*",
     "https://www.youtube-nocookie.com/*",
@@ -23,7 +23,7 @@
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],
-  "optional_host_permissions": ["https://*/*", "<all_urls>"],
+  "optional_host_permissions": ["https://lrclib.net/*", "https://*/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
     "default_popup": "popup.html",

@@ -13,7 +13,7 @@ GLOBAL は `off`、`receive`、`share` の選択を必須とする。`off` は�
 
 ## 全体構成
 
-静的 overlay 注入は YouTube と対象音楽サイトの 7 ホストに限定する。`optional_host_permissions` の `<all_urls>` は画面のユーザー操作で要求する。`background/all-sites.ts` の `syncAllSites` は同意と permissions.contains を確認し、許可済みなら scripting の動的登録を作成・更新する。静的対象は excludeMatches で二重注入を防ぐ。無効化・権限取消時は登録を解除し、無効化時は任意権限も削除する。`tabs` 権限は使わない。
+ミニプレーヤーは対応する音楽サイトのみに表示する。ほかのサイトでもツールバーメニューから再生を操作できる。
 
 `content/nowplaying.ts` は consent.autoImport が有効になるまで Media Session を参照せず、storage.onChanged で即座に停止する。対象ページの DOM・URL を収集せず、Media Session の曲情報と再生状態を用いる。無効化した後の再開は聴取カウンターを初期化する。
 

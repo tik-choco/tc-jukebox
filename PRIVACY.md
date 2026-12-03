@@ -1,9 +1,9 @@
 # TC Jukebox プライバシーポリシー
 
-最終更新日: 2026年11月29日
+最終更新日: 2026年12月3日
 
 TC Jukebox（以下「本拡張機能」）は、好みの近い利用者どうしで音楽の情報を P2P（端末どうしの直接通信）で交換し、新しい曲の発見と再生を助ける Chrome / Edge 用の拡張機能です。
-本拡張機能の運営者（tik-choco）は**中央サーバーを持たず、利用者のデータを受け取ったり、保存したり、販売したりしません**。データは原則として利用者の端末の中に保存されます。
+ライブラリや設定は端末内に保存します。運営者はライブラリを集約せず、利用者のデータを広告に使ったり販売したりしません。機能に応じて、下記の通信相手やサービスへ端末からデータを送ります。
 
 このポリシーでは、本拡張機能が扱う情報、その目的、送られる先、保存期間、利用者が選べることを説明します。
 
@@ -31,7 +31,7 @@ TC Jukebox（以下「本拡張機能」）は、好みの近い利用者どう�
 | Spotify のアクセストークン（連携した場合） | Spotify の上位曲の取り込み | 端末内 |
 | mistvault のコード（有効にした場合） | 暗号化バックアップと同期 | 端末内 |
 
-本拡張機能は、**閲覧中の Web ページの URL・内容・閲覧履歴を収集しません**。自動取り込みは、対象の音楽サイトで Media Session API（ブラウザーが提供する再生中の曲の情報）から上の項目だけを読み取ります。
+閲覧履歴の一覧、一般のページ本文、入力したパスワード、位置情報を収集しません。ミニプレーヤーは対応する音楽サイトで動作します。再生や表示に必要な範囲でサイト名や曲・動画の URL を端末内で参照します。明示的に追加した URL は曲の識別と情報取得に使います。自動取り込みを有効にすると、Media Session の曲情報と再生状態を読み取ります。
 
 ## 3. 情報が送られる先
 
@@ -128,7 +128,7 @@ DID の秘密鍵・フレンドの鍵・AI の接続設定、タスク設定、�
 
 - GLOBAL ルームへの参加方法（参加しない / 受け取るだけ / 匿名で共有）と、曲ごとの共有の有無
 - 自動取り込みのオン / オフ
-- すべてのサイトにミニプレーヤーを表示するかどうか（表示する場合だけ、すべてのサイトへのアクセス権限を求めます）
+- 対応する音楽サイトでミニプレーヤーを表示するかどうか
 - フレンドの追加と解除、招待リンクの無効化
 - AI の接続の有無と接続先、API キーの表示と削除
 - Spotify 連携と mistvault の有効 / 無効
@@ -137,7 +137,7 @@ DID の秘密鍵・フレンドの鍵・AI の接続設定、タスク設定、�
 
 ## 6. 第三者への提供
 
-本拡張機能の運営者は、利用者のデータを販売せず、広告に使わず、第三者に提供しません。上の「3. 情報が送られる先」は、利用者が選んだ機能を動かすために、端末から直接送られるものです。
+利用者のデータの販売、広告利用、信用力の判断は行いません。上の「3. 情報が送られる先」は、利用者が選んだ機能を動かすために、端末から直接送られるものです。
 
 ## 7. 子どもの利用
 
@@ -145,7 +145,7 @@ DID の秘密鍵・フレンドの鍵・AI の接続設定、タスク設定、�
 
 ## 8. 変更
 
-このポリシーを変更する場合は、このファイルを更新します。送る情報や送り先が変わる場合は、拡張機能の「はじめに」で改めて確認します。
+このポリシーを変更する場合は、このページを更新します。送る情報や送り先が変わる場合は、拡張機能の「はじめに」で改めて確認します。
 
 ## 9. お問い合わせ
 
@@ -153,14 +153,26 @@ GitHub の Issues（https://github.com/tik-choco/tc-jukebox/issues）でお問�
 
 ---
 
-## English summary
+## Privacy policy (English)
 
-TC Jukebox does not operate a central server and never receives, sells, or shares your data. Your library, ratings, play counts, playlists, and settings stay in your browser.
-Nothing is sent to the GLOBAL peer-to-peer room, no now-playing information is read, and nothing is sent to AI providers until you choose in the onboarding screen.
-If you choose "share anonymously", other peers receive song metadata and ratings for up to 150 eligible songs and a taste vector, without your name or DID. The list is selected to represent your library's overall taste. Peers can see your IP address because WebRTC is used.
-GLOBAL publication of an AI song additionally requires consent for that song and defaults to off. Eligible self-created songs send their title, format, size, duration, audio, and a random session ID. People receiving the same audio, including friends, may recognize you. Recipients can record or save audio outside the extension, so publication cannot be recalled. Received GLOBAL AI songs are preview-only within the extension and remain in session memory without entering the library, history, listening records, recommendations, playlists, or vault sync.
-Approved friends receive your display name, DID, and library (excluding disliked or hidden songs), encrypted with AES-GCM.
-Song titles and artist names are sent to the iTunes Search API, MusicBrainz, and YouTube search to complete metadata. AI, Spotify, and mistvault backup are optional and off until you enable them.
-Lyrics from LRCLIB (lrclib.net) are off by default. With your consent and browser permission, TC Jukebox sends the current track's title, artist, album, and duration to display lyrics. The `Lrclib-Client` header contains the extension name, version, and project URL to identify the client. Requests omit the referrer and cookies. AI songs and GLOBAL previews are excluded. The local lyrics cache holds up to 200 tracks for 30 days and is excluded from vault sync. You can turn lyrics off in Settings or revoke the site permission. Erasing local data removes the lyrics consent and cache.
-Optional network diagnostics are recorded in local device memory only when developer mode and the per-device recording switch are both on. The logs are cleared when either setting is turned off and are never sent automatically. You can copy, save, or clear them in Settings.
-You can stop sharing, remove friends, and erase all local data at any time from the dashboard. Contact: https://github.com/tik-choco/tc-jukebox/issues
+Updated December 3, 2026.
+
+TC Jukebox helps you discover, organize, and play music. Your browser stores your library, song metadata, ratings, plays and skips, playlists, mixes, preferences, and consent choices. Enabled integrations may also store friend identity and encryption keys, provider credentials, generated audio and prompts, and your vault code. Configured API keys are stored unencrypted in the browser profile. The extension does not collect general browsing history, general page text, typed passwords, or device location. It uses a supported music site's name or track URL locally for playback and display, and uses music URLs you explicitly add to identify and look up tracks. It does not sell user data or use it for advertising or credit decisions.
+
+- **Play and import.** The official YouTube player receives normal playback requests. The sidebar sends the project URL as the embed referrer. With auto-import enabled, the extension reads current song metadata and playback state on supported music sites. Added tracks can send titles and artists to iTunes, MusicBrainz, and YouTube search for metadata or playback matching. Spotify URLs you add can be fetched from Spotify's public embed pages. Optional Spotify sign-in uses OAuth to import top tracks. Signing out clears the local token.
+- **Recommendations and friends.** GLOBAL is disconnected until you choose a mode. Receive-only mode requests lists and fetches audio only when you select a preview. Anonymous sharing sends eligible track metadata and ratings, a taste vector and coordinates, and list revision and size. Display names, durable friend identifiers, and play timestamps are excluded from GLOBAL lists. Approved friends can receive your display name, public identifier, and the permitted part of your music library, including likes and play counts, over encrypted connections. Relays help peers connect, and peers can see your IP address. Friends may be able to link your public sharing to your friend identity.
+- **Optional creation and sharing.** If you configure a provider and consent, the selected service or peer room receives data needed for the music task, such as titles, artists, tags, member display names and tags for friend mixes, or your composition prompt. A configured API key is used only with its API. Sharing generated songs with friends sends the title and encrypted audio. Publishing an eligible self-created song in GLOBAL requires separate per-song consent and sends the title, format, size, duration, audio and a random session identifier. Preview catalogs and audio received from GLOBAL are kept in session memory. Ending sharing cannot erase copies already made by recipients.
+- **Optional lyrics and backup.** If you enable lyrics and grant site permission, LRCLIB receives the current track title, artist, album, duration, and a header identifying the extension, version and project. Requests omit cookies and referrers. The local lyrics cache holds up to 200 tracks for 30 days. An enabled vault encrypts library data, selected preferences and generated songs before syncing to the vault you configure. Friend keys, provider credentials, consent records for provider requests and caches are excluded.
+- **Local processing and controls.** The visualizer analyzes playback audio locally while active, without recording or sending it. Optional network diagnostics stay in device memory unless you copy or save them. You can disable automatic import, disconnect integrations, stop sharing, remove friends and erase local data in Settings. Local data remains until erased or the extension is removed, subject to cache expiry. Clearing local data leaves separately stored vault backups in the vault. [Contact](https://github.com/tik-choco/tc-jukebox/issues)
+
+## 隐私政策（简体中文）
+
+更新日期为 2026 年 12 月 3 日。
+
+TC Jukebox 用于发现、整理和播放音乐。浏览器在本机保存曲库、曲目信息、评分、播放和跳过次数、播放列表、混音、偏好和同意记录。启用相应功能后，本机也可能保存好友身份和密钥、服务凭据、生成的音频和提示词，以及保管库代码。配置的 API 密钥以未加密形式保存在浏览器配置文件中。扩展不收集一般浏览历史、普通网页正文、输入的密码或设备位置。播放和显示功能会在本机识别受支持的音乐网站或曲目 URL。你主动添加的音乐 URL 用于识别曲目和查询曲目信息。用户数据不会被出售或用于广告或信用评估。
+
+- **播放与导入。** YouTube 官方播放器接收正常播放请求。侧栏播放器会以项目网址作为嵌入请求的来源。启用自动导入后，扩展会读取受支持的音乐网站提供的当前曲目信息和播放状态。新增曲目的名称和艺人可能会发送给 iTunes、MusicBrainz 或 YouTube 搜索，用于补充信息或匹配播放内容。主动添加 Spotify 链接时，扩展可能获取 Spotify 的公开嵌入页面。可选的 Spotify 登录通过 OAuth 导入常听曲目，退出登录会删除本机令牌。
+- **推荐与好友。** 选择模式前不会连接 GLOBAL。仅接收模式会请求分享列表，点击试听时才获取音频。匿名分享模式会发送符合条件的曲目信息和评分、音乐偏好向量及坐标、列表版本和曲目数量。GLOBAL 列表不包含显示名称、长期好友标识或播放时间。已批准的好友可通过加密连接收到你的显示名称、公开标识，以及你允许分享的曲库、点赞和播放次数。中继协助建立连接，通信对端可看到你的 IP 地址。好友可能将匿名分享记录与你的好友身份关联。
+- **可选的创作与分享。** 完成服务设置并同意后，指定服务或点对点房间会收到完成音乐任务所需的信息，例如曲名、艺人、标签、好友混音所用的显示名称和标签，或作曲提示词。配置的 API 密钥仅用于对应接口。向好友分享生成的曲目时，会发送曲名和加密音频。在 GLOBAL 发布符合条件的自创曲目须逐首同意，发布内容包括曲名、格式、大小、时长、音频和随机会话标识。从 GLOBAL 接收的试听目录和音频仅保留在会话内存中。停止分享后无法收回接收者已保存的副本。
+- **可选的歌词与备份。** 启用歌词并授权后，扩展会向 LRCLIB 发送当前曲名、艺人、专辑、时长及标识扩展名称、版本和项目网址的请求头。请求不包含 Cookie 或来源网址。歌词在本机最多缓存 200 首，有效期为 30 天。开启保管库后，扩展会在本机加密曲库、部分偏好和生成的歌曲，再同步至你配置的保管库。好友密钥、服务凭据、服务请求的同意记录和缓存不参与同步。
+- **本机处理和控制。** 可视化功能只在启用时在本机分析播放音频，不录音或外传。可选的网络诊断数据保留在设备内存中，供你主动复制或保存。你可以在设置中关闭自动导入、断开服务、停止分享、移除好友或清除本机数据。缓存按期限清理，其余本机数据保留至清除或卸载扩展。清除本机数据后，保管库中的备份仍保留在保管库内。[联系](https://github.com/tik-choco/tc-jukebox/issues)

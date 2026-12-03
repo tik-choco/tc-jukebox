@@ -1,5 +1,7 @@
 # Chrome ウェブストアへのリリース
 
+提出する版は[ストア審査前のチェックリスト](STORE_REVIEW.md)で確認します。
+
 ## Spotify アプリの作成と設定
 
 Spotify 連携をログインボタンだけで使えるようにするには、公開者の tik-choco が Spotify アプリを用意し、その Client ID をビルド時に組み込みます。
