@@ -1,3 +1,4 @@
+import { localizedLanguage, localizedMessage as t } from "./localized-message";
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import { FEATURE_DIM, PROTOCOL_VERSION } from "../core/constants";
 import { recommend } from "../core/recommender";
@@ -127,29 +128,29 @@ function readPlaylistStore(value: unknown): PlaylistStore {
   const dictionary = (item: unknown): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item);
   const timestamp = (item: unknown): item is number => typeof item === "number" && Number.isFinite(item) && item >= 0;
   if (!dictionary(value) || !dictionary(value.items) || !dictionary(value.deleted)
-    || value.prunedBefore !== undefined && !timestamp(value.prunedBefore)) throw new Error("プレイリストの形式が不正です。");
+    || value.prunedBefore !== undefined && !timestamp(value.prunedBefore)) throw new Error(t("vaultErrorPlaylistFormat"));
   for (const [id, raw] of Object.entries(value.items)) {
     if (!dictionary(raw) || raw.id !== id || typeof raw.name !== "string" || !Array.isArray(raw.tracks)
       || !timestamp(raw.createdAt) || !timestamp(raw.updatedAt) || raw.updatedAt < raw.createdAt
       || raw.description !== undefined && typeof raw.description !== "string"
-      || raw.visibility !== undefined && raw.visibility !== "private") throw new Error("プレイリストの形式が不正です。");
+      || raw.visibility !== undefined && raw.visibility !== "private") throw new Error(t("vaultErrorPlaylistFormat"));
     for (const track of raw.tracks) {
       if (!dictionary(track) || typeof track.id !== "string" || !track.id || typeof track.title !== "string"
         || typeof track.artist !== "string" || !Array.isArray(track.tags) || track.tags.some(tag => typeof tag !== "string")
         || ["youtubeId", "spotifyId", "localAudioId", "artwork"].some(key => track[key] !== undefined && typeof track[key] !== "string")
         || track.durationSec !== undefined && (typeof track.durationSec !== "number" || !Number.isFinite(track.durationSec))) {
-        throw new Error("プレイリストの曲情報が不正です。");
+        throw new Error(t("vaultErrorPlaylistTrack"));
       }
     }
   }
-  if (Object.values(value.deleted).some(time => !timestamp(time))) throw new Error("プレイリストの削除日時が不正です。");
+  if (Object.values(value.deleted).some(time => !timestamp(time))) throw new Error(t("vaultErrorPlaylistDeletedAt"));
   return { ...value, prunedBefore: value.prunedBefore ?? 0 } as unknown as PlaylistStore;
 }
 
 function playlistReadError(key: PlaylistStorageKey, error: unknown): string {
-  const label = key === "playlists" ? "プレイリスト" : "スマートプレイリスト";
+  const message = t(key === "playlists" ? "vaultErrorPlaylistRead" : "vaultErrorSmartPlaylistRead");
   const reason = error instanceof Error ? error.message : String(error);
-  return `${label}の保存データを読み込めませんでした。元のデータを保護するため書き込みを停止しています。${reason}`;
+  return localizedLanguage() === "ja" ? message + reason : `${message} ${reason}`;
 }
 
 export const defaultSettings: Settings = {

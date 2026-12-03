@@ -442,5 +442,182 @@
   },
   "aiError_AI_CONSENT_REQUIRED": {
     "message": "In AI settings, confirm consent to send data to the current endpoint."
+  },
+  "vaultErrorStatus": {
+    "message": "Vault operation failed"
+  },
+  "vaultErrorLoad": {
+    "message": "Could not load the vault."
+  },
+  "vaultErrorOperation": {
+    "message": "The operation failed."
+  },
+  "vaultErrorRoom": {
+    "message": "Check the room name."
+  },
+  "vaultErrorCode": {
+    "message": "Check the vault code."
+  },
+  "vaultErrorClosed": {
+    "message": "Backup settings are closed."
+  },
+  "vaultErrorConnection": {
+    "message": "Could not connect to the vault. Reload the extension."
+  },
+  "vaultErrorCodeTimeout": {
+    "message": "The vault code operation could not be completed."
+  },
+  "vaultErrorCodeFailed": {
+    "message": "The vault code operation failed."
+  },
+  "vaultErrorInvalidCommand": {
+    "message": "Invalid vault operation."
+  },
+  "vaultErrorInvalidInput": {
+    "message": "Invalid vault input."
+  },
+  "vaultErrorCommandFailed": {
+    "message": "Could not complete the vault operation."
+  },
+  "vaultErrorStorageUnavailable": {
+    "message": "Encrypted storage is unavailable."
+  },
+  "vaultErrorBackupMissing": {
+    "message": "The encrypted backup could not be found."
+  },
+  "vaultErrorGlobalRoom": {
+    "message": "The GLOBAL room cannot be used for the vault."
+  },
+  "vaultErrorSnapshot": {
+    "message": "Could not read the data to back up."
+  },
+  "vaultErrorRevisionMissing": {
+    "message": "The backup data revision is missing."
+  },
+  "vaultErrorApply": {
+    "message": "Could not apply the backup."
+  },
+  "vaultErrorSmartSnapshot": {
+    "message": "Could not read smart playlist rules."
+  },
+  "vaultErrorSmartRestore": {
+    "message": "Could not restore smart playlist rules."
+  },
+  "vaultErrorRefresh": {
+    "message": "Reload the vault status and try again."
+  },
+  "vaultErrorSmartSize": {
+    "message": "Smart playlist data is too large."
+  },
+  "vaultErrorSmartCount": {
+    "message": "The smart playlist data contains too many entries."
+  },
+  "vaultErrorRefreshBeforeRestore": {
+    "message": "Reload the vault status before restoring."
+  },
+  "vaultErrorDataSize": {
+    "message": "Vault data is too large."
+  },
+  "vaultErrorSchema": {
+    "message": "This vault data version is unsupported."
+  },
+  "vaultErrorDuplicateTracks": {
+    "message": "The vault contains duplicate tracks."
+  },
+  "vaultErrorDataFormat": {
+    "message": "The vault data format is invalid."
+  },
+  "vaultErrorDataFields": {
+    "message": "The vault contains unsupported fields."
+  },
+  "vaultErrorDataText": {
+    "message": "The vault contains invalid text."
+  },
+  "vaultErrorDataNumber": {
+    "message": "The vault contains an invalid number."
+  },
+  "vaultErrorDataSetting": {
+    "message": "The vault contains an invalid setting."
+  },
+  "vaultErrorDataCount": {
+    "message": "The vault contains too many entries."
+  },
+  "vaultErrorDataId": {
+    "message": "The vault contains an invalid identifier."
+  },
+  "vaultErrorDataUpdatedAt": {
+    "message": "The vault contains an invalid update time."
+  },
+  "vaultErrorDataIdOrTime": {
+    "message": "The vault contains an invalid identifier or timestamp."
+  },
+  "vaultErrorDataVisibility": {
+    "message": "The vault contains an invalid visibility setting."
+  },
+  "vaultErrorDataMixCount": {
+    "message": "A mix in the vault has an invalid track count."
+  },
+  "vaultErrorDataTrackMissing": {
+    "message": "Track information is missing from the vault."
+  },
+  "vaultErrorDataSite": {
+    "message": "The vault contains an invalid site name."
+  },
+  "vaultErrorSmartFormat": {
+    "message": "The smart playlist format is invalid."
+  },
+  "vaultErrorSmartFields": {
+    "message": "The smart playlist contains unsupported rules."
+  },
+  "vaultErrorSmartText": {
+    "message": "Enter text between 1 and $1 characters long."
+  },
+  "vaultErrorSmartNumber": {
+    "message": "A rule value is out of range."
+  },
+  "vaultErrorSmartMode": {
+    "message": "The rule combination is invalid."
+  },
+  "vaultErrorSmartSort": {
+    "message": "The sort order is invalid."
+  },
+  "vaultErrorSmartRuleCount": {
+    "message": "Specify 1 to 20 rules."
+  },
+  "vaultErrorSmartBoolean": {
+    "message": "A rule has an invalid true or false value."
+  },
+  "vaultErrorSmartRule": {
+    "message": "This rule is unsupported."
+  },
+  "vaultErrorSmartTrackLimit": {
+    "message": "Set the track limit to a number from 1 to 500."
+  },
+  "vaultErrorSmartIdOrVisibility": {
+    "message": "The playlist identifier or visibility is invalid."
+  },
+  "vaultErrorSmartUpdatedAt": {
+    "message": "The update time is invalid."
+  },
+  "vaultErrorSmartId": {
+    "message": "The identifier is invalid."
+  },
+  "vaultErrorSetup": {
+    "message": "Complete the initial setup first."
+  },
+  "vaultErrorPlaylistRead": {
+    "message": "Could not read saved playlists. Writes are paused to protect the original data."
+  },
+  "vaultErrorSmartPlaylistRead": {
+    "message": "Could not read saved smart playlists. Writes are paused to protect the original data."
+  },
+  "vaultErrorPlaylistFormat": {
+    "message": "The playlist format is invalid."
+  },
+  "vaultErrorPlaylistTrack": {
+    "message": "The playlist contains invalid track information."
+  },
+  "vaultErrorPlaylistDeletedAt": {
+    "message": "The playlist deletion time is invalid."
   }
 }

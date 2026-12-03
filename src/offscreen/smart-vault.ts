@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { createVault, loadAppState, saveAppState } from "@tik-choco/mistvault";
 import type { VaultAdapter, VaultController } from "@tik-choco/mistvault";
 import type { SmartPlaylistStore } from "../shared/smart-playlists";
@@ -15,15 +16,15 @@ export function createSmartVaultRuntime(main: VaultController, storage: Storage,
     app: SMART_VAULT_APP, schema: SMART_VAULT_SCHEMA,
     async snapshot() {
       const result = await chrome.runtime.sendMessage({ target: "background", type: "smart-vault-snapshot" });
-      if (!result?.ok || typeof result.revision !== "string") throw new Error(result?.error || "条件を取得できませんでした。");
+      if (!result?.ok || typeof result.revision !== "string") throw new Error(result?.error || t("vaultErrorSmartSnapshot"));
       revision = result.revision;
       return parseSmartVault(result.state);
     },
     parse: parseSmartVault, merge: (local, remote) => parseSmartVault(mergeSmartPlaylists(local, remote)),
     async apply(state) {
-      if (!isCurrent() || !revision) throw new Error("保管庫の状態を読み直してください。");
+      if (!isCurrent() || !revision) throw new Error(t("vaultErrorRefresh"));
       const result = await chrome.runtime.sendMessage({ target: "background", type: "smart-vault-apply", state, revision });
-      if (!result?.ok) throw new Error(result?.error || "条件を復元できませんでした。");
+      if (!result?.ok) throw new Error(result?.error || t("vaultErrorSmartRestore"));
     },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };

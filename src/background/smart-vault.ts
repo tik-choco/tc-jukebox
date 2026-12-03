@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { assertPlaylistStoreReadable } from "../shared/storage";
 import type { LocalData } from "../shared/storage";
 import { emptySmartPlaylists, parseSmartVault, protectSmartChanges } from "../shared/smart-vault";
@@ -21,7 +22,7 @@ export function createSmartVaultBridge(deps: { getData(): LocalData; save(patch:
         return { ok: true, state: current, revision };
       }
       const base = snapshots.get(request.revision);
-      if (!base) throw new Error("保管庫の状態を読み直してください。");
+      if (!base) throw new Error(t("vaultErrorRefresh"));
       const merged = parseSmartVault(pruneSmartPlaylists(protectSmartChanges(base, current, parseSmartVault(request.state))));
       if (JSON.stringify(current) !== JSON.stringify(merged)) await deps.save({ smartPlaylistsV1: merged });
       snapshots.delete(request.revision);

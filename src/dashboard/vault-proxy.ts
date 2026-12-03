@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { VaultView, VaultMode } from "@tik-choco/mistvault";
 
 /** Offscreen commands return promises because extension messages cross contexts. */
@@ -22,9 +23,9 @@ export function createVaultProxy(runtime = chrome.runtime, openChannel = (name: 
   };
   runtime.onMessage?.addListener(receive);
   async function command<T>(method: string, ...args: unknown[]): Promise<T> {
-    if (disposed) throw new Error("バックアップ設定は閉じられています。");
+    if (disposed) throw new Error(t("vaultErrorClosed"));
     const reply = await runtime.sendMessage({ target: "offscreen", type: "vault-command", method, args });
-    if (!reply?.ok) throw new Error(reply?.error || "保管庫に接続できません。拡張機能を再読み込みしてください。");
+    if (!reply?.ok) throw new Error(reply?.error || t("vaultErrorConnection"));
     return reply.value as T;
   }
   const refresh = async () => { const next = await command<VaultView>("getView"); if (next) update(next); };
@@ -34,12 +35,12 @@ export function createVaultProxy(runtime = chrome.runtime, openChannel = (name: 
     return value;
   }
   function secret<T>(method: "importCode" | "revealCode", args: unknown[] = []): Promise<T> {
-    if (disposed) return Promise.reject(new Error("バックアップ設定は閉じられています。"));
+    if (disposed) return Promise.reject(new Error(t("vaultErrorClosed")));
     return new Promise((resolve, reject) => {
       const channel = openChannel("tc-jukebox-vault-secret");
       const id = crypto.randomUUID();
       const finish = () => { clearTimeout(timeout); channel.close(); pendingSecrets.delete(cancel); };
-      const cancel = () => { finish(); reject(new Error("コードの操作を完了できませんでした。")); };
+      const cancel = () => { finish(); reject(new Error(t("vaultErrorCodeTimeout"))); };
       const timeout = setTimeout(cancel, 15_000);
       pendingSecrets.add(cancel);
       channel.onmessage = event => {
@@ -47,7 +48,7 @@ export function createVaultProxy(runtime = chrome.runtime, openChannel = (name: 
         if (reply?.id !== id || typeof reply.ok !== "boolean") return;
         finish();
         if (reply.ok) resolve(reply.value as T);
-        else reject(new Error("コードの操作に失敗しました。"));
+        else reject(new Error(t("vaultErrorCodeFailed")));
       };
       channel.postMessage({ id, method, args });
     });

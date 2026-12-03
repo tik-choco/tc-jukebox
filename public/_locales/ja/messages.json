@@ -442,5 +442,182 @@
   },
   "aiError_AI_CONSENT_REQUIRED": {
     "message": "AI 設定で現在の接続先への送信同意を確認してください。"
+  },
+  "vaultErrorStatus": {
+    "message": "エラー"
+  },
+  "vaultErrorLoad": {
+    "message": "保管庫を読み込めません。"
+  },
+  "vaultErrorOperation": {
+    "message": "操作に失敗しました。"
+  },
+  "vaultErrorRoom": {
+    "message": "ルーム名を確認してください。"
+  },
+  "vaultErrorCode": {
+    "message": "保管庫コードを確認してください。"
+  },
+  "vaultErrorClosed": {
+    "message": "バックアップ設定は閉じられています。"
+  },
+  "vaultErrorConnection": {
+    "message": "保管庫に接続できません。拡張機能を再読み込みしてください。"
+  },
+  "vaultErrorCodeTimeout": {
+    "message": "コードの操作を完了できませんでした。"
+  },
+  "vaultErrorCodeFailed": {
+    "message": "コードの操作に失敗しました。"
+  },
+  "vaultErrorInvalidCommand": {
+    "message": "保管庫の操作が不正です"
+  },
+  "vaultErrorInvalidInput": {
+    "message": "保管庫の入力が不正です"
+  },
+  "vaultErrorCommandFailed": {
+    "message": "保管庫を操作できませんでした"
+  },
+  "vaultErrorStorageUnavailable": {
+    "message": "暗号化ストレージを利用できませんでした"
+  },
+  "vaultErrorBackupMissing": {
+    "message": "暗号化バックアップが見つかりませんでした"
+  },
+  "vaultErrorGlobalRoom": {
+    "message": "GLOBAL ルームを保管庫には使えません"
+  },
+  "vaultErrorSnapshot": {
+    "message": "バックアップ対象を取得できませんでした"
+  },
+  "vaultErrorRevisionMissing": {
+    "message": "バックアップ対象のリビジョンがありません"
+  },
+  "vaultErrorApply": {
+    "message": "バックアップを適用できませんでした"
+  },
+  "vaultErrorSmartSnapshot": {
+    "message": "条件を取得できませんでした。"
+  },
+  "vaultErrorSmartRestore": {
+    "message": "条件を復元できませんでした。"
+  },
+  "vaultErrorRefresh": {
+    "message": "保管庫の状態を読み直してください。"
+  },
+  "vaultErrorSmartSize": {
+    "message": "スマートプレイリストのデータが大きすぎます。"
+  },
+  "vaultErrorSmartCount": {
+    "message": "スマートプレイリストの件数が上限を超えています。"
+  },
+  "vaultErrorRefreshBeforeRestore": {
+    "message": "保管庫の状態を読み直してから復元してください。"
+  },
+  "vaultErrorDataSize": {
+    "message": "保管庫のデータが大きすぎます。"
+  },
+  "vaultErrorSchema": {
+    "message": "保管庫のスキーマが未対応です。"
+  },
+  "vaultErrorDuplicateTracks": {
+    "message": "保管庫に重複した曲があります。"
+  },
+  "vaultErrorDataFormat": {
+    "message": "保管庫のデータ形式が不正です。"
+  },
+  "vaultErrorDataFields": {
+    "message": "保管庫に未対応の項目があります。"
+  },
+  "vaultErrorDataText": {
+    "message": "保管庫の文字列が不正です。"
+  },
+  "vaultErrorDataNumber": {
+    "message": "保管庫の数値が不正です。"
+  },
+  "vaultErrorDataSetting": {
+    "message": "保管庫の設定が不正です。"
+  },
+  "vaultErrorDataCount": {
+    "message": "保管庫の件数が上限を超えています。"
+  },
+  "vaultErrorDataId": {
+    "message": "保管庫の識別子が不正です。"
+  },
+  "vaultErrorDataUpdatedAt": {
+    "message": "保管庫の更新日時が不正です。"
+  },
+  "vaultErrorDataIdOrTime": {
+    "message": "保管庫の識別子または日時が不正です。"
+  },
+  "vaultErrorDataVisibility": {
+    "message": "保管庫の公開設定が不正です。"
+  },
+  "vaultErrorDataMixCount": {
+    "message": "保管庫のミックス曲数が不正です。"
+  },
+  "vaultErrorDataTrackMissing": {
+    "message": "保管庫の曲情報がありません。"
+  },
+  "vaultErrorDataSite": {
+    "message": "保管庫のサイト名が不正です。"
+  },
+  "vaultErrorSmartFormat": {
+    "message": "スマートプレイリストの形式が不正です。"
+  },
+  "vaultErrorSmartFields": {
+    "message": "未対応の条件が含まれています。"
+  },
+  "vaultErrorSmartText": {
+    "message": "文字列は 1〜$1 文字で指定してください。"
+  },
+  "vaultErrorSmartNumber": {
+    "message": "条件の数値が範囲外です。"
+  },
+  "vaultErrorSmartMode": {
+    "message": "条件の組み合わせが不正です。"
+  },
+  "vaultErrorSmartSort": {
+    "message": "並び順が不正です。"
+  },
+  "vaultErrorSmartRuleCount": {
+    "message": "条件は 1〜20 件で指定してください。"
+  },
+  "vaultErrorSmartBoolean": {
+    "message": "条件の真偽値が不正です。"
+  },
+  "vaultErrorSmartRule": {
+    "message": "未対応の条件です。"
+  },
+  "vaultErrorSmartTrackLimit": {
+    "message": "最大曲数は 1〜500 曲で指定してください。"
+  },
+  "vaultErrorSmartIdOrVisibility": {
+    "message": "識別子または公開範囲が不正です。"
+  },
+  "vaultErrorSmartUpdatedAt": {
+    "message": "更新日時が不正です。"
+  },
+  "vaultErrorSmartId": {
+    "message": "識別子が不正です。"
+  },
+  "vaultErrorSetup": {
+    "message": "はじめにの設定を完了してください。"
+  },
+  "vaultErrorPlaylistRead": {
+    "message": "プレイリストの保存データを読み込めませんでした。元のデータを保護するため書き込みを停止しています。"
+  },
+  "vaultErrorSmartPlaylistRead": {
+    "message": "スマートプレイリストの保存データを読み込めませんでした。元のデータを保護するため書き込みを停止しています。"
+  },
+  "vaultErrorPlaylistFormat": {
+    "message": "プレイリストの形式が不正です。"
+  },
+  "vaultErrorPlaylistTrack": {
+    "message": "プレイリストの曲情報が不正です。"
+  },
+  "vaultErrorPlaylistDeletedAt": {
+    "message": "プレイリストの削除日時が不正です。"
   }
 }

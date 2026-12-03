@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { VaultAdapter } from "@tik-choco/mistvault";
 import { mergeVaultData, parseVaultData } from "../shared/vault-data";
 import type { VaultData } from "../shared/vault-data";
@@ -17,7 +18,7 @@ export function createVaultAdapter(isCurrent = () => true) {
     schema: "tc-jukebox/v1",
     async snapshot() {
       const response = await chrome.runtime.sendMessage({ target: "background", type: "vault-snapshot" });
-      if (!response?.ok || typeof response.revision !== "string") throw new Error("バックアップ対象を取得できませんでした");
+      if (!response?.ok || typeof response.revision !== "string") throw new Error(t("vaultErrorSnapshot"));
       const state = parseVaultData(response.state);
       revision = response.revision;
       snapshot = state;
@@ -27,9 +28,9 @@ export function createVaultAdapter(isCurrent = () => true) {
     merge: mergeVaultData,
     async apply(state) {
       if (!isCurrent()) throw new Error("Vault storage was cleared");
-      if (revision === undefined) throw new Error("バックアップ対象のリビジョンがありません");
+      if (revision === undefined) throw new Error(t("vaultErrorRevisionMissing"));
       const response = await chrome.runtime.sendMessage({ target: "background", type: "vault-apply", state, revision });
-      if (!response?.ok) throw new Error("バックアップを適用できませんでした");
+      if (!response?.ok) throw new Error(t("vaultErrorApply"));
     },
     subscribe(onChange) {
       listeners.add(onChange);

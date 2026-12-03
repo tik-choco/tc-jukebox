@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { createMistVaultTransport } from "@tik-choco/mistvault";
 import { storage_add } from "@tik-choco/mistlib-web";
 import { createSharedMistaiNode, nodeStorageBackend } from "@tik-choco/mistseed";
@@ -9,7 +10,7 @@ export function createVaultTransport(ensureReady: () => Promise<void>) {
   let backend: Promise<SharedStorageBackend> | undefined;
   const storage = () => backend ??= ensureReady().then(async () => {
     const result = await nodeStorageBackend();
-    if (!result) throw new Error("暗号化ストレージを利用できませんでした");
+    if (!result) throw new Error(t("vaultErrorStorageUnavailable"));
     return result;
   }).catch(error => { backend = undefined; throw error; });
   const transport = createMistVaultTransport({
@@ -27,13 +28,13 @@ export function createVaultTransport(ensureReady: () => Promise<void>) {
     },
     storageGet: async cid => {
       const bytes = await (await storage()).retrieve(cid);
-      if (!bytes) throw new Error("暗号化バックアップが見つかりませんでした");
+      if (!bytes) throw new Error(t("vaultErrorBackupMissing"));
       return bytes;
     },
   });
   const join = transport.join.bind(transport);
   transport.join = async room => {
-    if (room === JUKEBOX_ROOM_ID) throw new Error("GLOBAL ルームを保管庫には使えません");
+    if (room === JUKEBOX_ROOM_ID) throw new Error(t("vaultErrorGlobalRoom"));
     await join(room);
   };
   return transport;

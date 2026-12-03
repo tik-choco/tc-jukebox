@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { VAULT_SETTING_FIELDS } from "../shared/vault-settings-fields";
 import { createVaultProxy } from "./vault-proxy";
@@ -6,7 +7,7 @@ import type { VaultProxy } from "./vault-proxy";
 const statusLabels = {
   off: "オフ", searching: "保管先を探しています", noProvider: "保管先が見つかりません",
   restoring: "復元中", saving: "保存中", saved: "保存済み", restored: "復元済み",
-  upToDate: "最新です", error: "エラー",
+  upToDate: "最新です",
 };
 
 export function VaultSettingsPanel({ active = true }: { active?: boolean; children?: preact.ComponentChildren }) {
@@ -50,7 +51,7 @@ export function VaultSettingsPanel({ active = true }: { active?: boolean; childr
   }, [revealed, clearSecrets]);
   useEffect(() => {
     const unsubscribe = proxy.subscribe(setView);
-    void proxy.refresh().catch(error => setMessage(error instanceof Error ? error.message : "保管庫を読み込めません。"));
+    void proxy.refresh().catch(error => setMessage(error instanceof Error ? error.message : t("vaultErrorLoad")));
     return () => { unsubscribe(); proxy.dispose(); };
   }, [proxy]);
   useEffect(() => setRoom(view.room), [view.room]);
@@ -58,7 +59,7 @@ export function VaultSettingsPanel({ active = true }: { active?: boolean; childr
     setPending(true);
     setMessage("");
     try { await action(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "操作に失敗しました。"); }
+    catch (error) { setMessage(error instanceof Error ? error.message : t("vaultErrorOperation")); }
     finally { setPending(false); }
   };
   const enabled = view.mode !== "off";
@@ -74,11 +75,11 @@ export function VaultSettingsPanel({ active = true }: { active?: boolean; childr
       void run(() => proxy.setAppEnabled(checked));
     }} />TC Jukebox のデータを保存する</label>
     {!enabled && <p id="vault-disabled" class="description">データを保存するには暗号化バックアップと同期をオンにしてください。</p>}
-    <p id="vault-status" role="status" class="description">{message || view.error || (pending && view.status !== "saving" && view.status !== "restoring" ? "保管庫を処理中…" : statusLabels[view.status])}</p>
+    <p id="vault-status" role="status" class="description">{message || view.error || (pending && view.status !== "saving" && view.status !== "restoring" ? "保管庫を処理中…" : view.status === "error" ? t("vaultErrorStatus") : statusLabels[view.status])}</p>
     {enabled && <>
       <details><summary>保存先ルームの設定</summary><form onSubmit={event => {
         event.preventDefault();
-        void run(async () => { if (!await proxy.configure("custom", room)) throw new Error("ルーム名を確認してください。"); });
+        void run(async () => { if (!await proxy.configure("custom", room)) throw new Error(t("vaultErrorRoom")); });
       }}>
         <label>保存先ルーム<input value={room} onInput={event => setRoom(event.currentTarget.value)} autoComplete="off" spellcheck={false} /></label>
         <div class="actions"><button disabled={busy}>指定したルームを使用</button><button type="button" disabled={busy} onClick={() => void run(() => proxy.configure("auto"))}>自動ルームを使用</button></div>
@@ -104,7 +105,7 @@ export function VaultSettingsPanel({ active = true }: { active?: boolean; childr
       event.preventDefault();
       const code = codeInput.trim();
       clearSecrets();
-      void run(async () => { if (!await proxy.importCode(code)) throw new Error("保管庫コードを確認してください。"); });
+      void run(async () => { if (!await proxy.importCode(code)) throw new Error(t("vaultErrorCode")); });
     }}>
       <label>別の端末の保管庫コード<input ref={importedInput} type="password" value={codeInput} onInput={event => setCodeInput(event.currentTarget.value)} autoComplete="off" spellcheck={false} /></label>
       <button disabled={busy || !codeInput.trim()}>コードを読み込む</button>

@@ -442,5 +442,182 @@
   },
   "aiError_AI_CONSENT_REQUIRED": {
     "message": "请在 AI 设置中确认同意向当前端点发送数据。"
+  },
+  "vaultErrorStatus": {
+    "message": "保管库操作失败"
+  },
+  "vaultErrorLoad": {
+    "message": "无法加载保管库。"
+  },
+  "vaultErrorOperation": {
+    "message": "操作失败。"
+  },
+  "vaultErrorRoom": {
+    "message": "请检查房间名称。"
+  },
+  "vaultErrorCode": {
+    "message": "请检查保管库代码。"
+  },
+  "vaultErrorClosed": {
+    "message": "备份设置已关闭。"
+  },
+  "vaultErrorConnection": {
+    "message": "无法连接到保管库。请重新加载扩展程序。"
+  },
+  "vaultErrorCodeTimeout": {
+    "message": "未能完成保管库代码操作。"
+  },
+  "vaultErrorCodeFailed": {
+    "message": "保管库代码操作失败。"
+  },
+  "vaultErrorInvalidCommand": {
+    "message": "保管库操作无效。"
+  },
+  "vaultErrorInvalidInput": {
+    "message": "保管库输入无效。"
+  },
+  "vaultErrorCommandFailed": {
+    "message": "无法完成保管库操作。"
+  },
+  "vaultErrorStorageUnavailable": {
+    "message": "无法使用加密存储。"
+  },
+  "vaultErrorBackupMissing": {
+    "message": "找不到加密备份。"
+  },
+  "vaultErrorGlobalRoom": {
+    "message": "GLOBAL 房间不能用作保管库。"
+  },
+  "vaultErrorSnapshot": {
+    "message": "无法读取要备份的数据。"
+  },
+  "vaultErrorRevisionMissing": {
+    "message": "缺少备份数据的版本。"
+  },
+  "vaultErrorApply": {
+    "message": "无法应用备份。"
+  },
+  "vaultErrorSmartSnapshot": {
+    "message": "无法读取智能播放列表的规则。"
+  },
+  "vaultErrorSmartRestore": {
+    "message": "无法恢复智能播放列表的规则。"
+  },
+  "vaultErrorRefresh": {
+    "message": "请重新加载保管库状态后重试。"
+  },
+  "vaultErrorSmartSize": {
+    "message": "智能播放列表的数据过大。"
+  },
+  "vaultErrorSmartCount": {
+    "message": "智能播放列表数据的条目数超出上限。"
+  },
+  "vaultErrorRefreshBeforeRestore": {
+    "message": "请重新加载保管库状态后再恢复。"
+  },
+  "vaultErrorDataSize": {
+    "message": "保管库数据过大。"
+  },
+  "vaultErrorSchema": {
+    "message": "不支持此保管库数据版本。"
+  },
+  "vaultErrorDuplicateTracks": {
+    "message": "保管库中有重复的曲目。"
+  },
+  "vaultErrorDataFormat": {
+    "message": "保管库数据格式无效。"
+  },
+  "vaultErrorDataFields": {
+    "message": "保管库中有不受支持的字段。"
+  },
+  "vaultErrorDataText": {
+    "message": "保管库中有无效的文本。"
+  },
+  "vaultErrorDataNumber": {
+    "message": "保管库中有无效的数值。"
+  },
+  "vaultErrorDataSetting": {
+    "message": "保管库中有无效的设置。"
+  },
+  "vaultErrorDataCount": {
+    "message": "保管库的条目数超出上限。"
+  },
+  "vaultErrorDataId": {
+    "message": "保管库中有无效的标识符。"
+  },
+  "vaultErrorDataUpdatedAt": {
+    "message": "保管库中有无效的更新时间。"
+  },
+  "vaultErrorDataIdOrTime": {
+    "message": "保管库中有无效的标识符或时间戳。"
+  },
+  "vaultErrorDataVisibility": {
+    "message": "保管库中有无效的可见性设置。"
+  },
+  "vaultErrorDataMixCount": {
+    "message": "保管库中的混合歌单曲目数无效。"
+  },
+  "vaultErrorDataTrackMissing": {
+    "message": "保管库中缺少曲目信息。"
+  },
+  "vaultErrorDataSite": {
+    "message": "保管库中有无效的网站名称。"
+  },
+  "vaultErrorSmartFormat": {
+    "message": "智能播放列表的格式无效。"
+  },
+  "vaultErrorSmartFields": {
+    "message": "智能播放列表中有不受支持的规则。"
+  },
+  "vaultErrorSmartText": {
+    "message": "请输入 1 至 $1 个字符。"
+  },
+  "vaultErrorSmartNumber": {
+    "message": "规则中的数值超出范围。"
+  },
+  "vaultErrorSmartMode": {
+    "message": "规则的组合方式无效。"
+  },
+  "vaultErrorSmartSort": {
+    "message": "排序方式无效。"
+  },
+  "vaultErrorSmartRuleCount": {
+    "message": "请指定 1 至 20 条规则。"
+  },
+  "vaultErrorSmartBoolean": {
+    "message": "规则中的布尔值无效。"
+  },
+  "vaultErrorSmartRule": {
+    "message": "不支持此规则。"
+  },
+  "vaultErrorSmartTrackLimit": {
+    "message": "请将曲目数上限设为 1 至 500。"
+  },
+  "vaultErrorSmartIdOrVisibility": {
+    "message": "播放列表的标识符或可见性无效。"
+  },
+  "vaultErrorSmartUpdatedAt": {
+    "message": "更新时间无效。"
+  },
+  "vaultErrorSmartId": {
+    "message": "标识符无效。"
+  },
+  "vaultErrorSetup": {
+    "message": "请先完成初始设置。"
+  },
+  "vaultErrorPlaylistRead": {
+    "message": "无法读取已保存的播放列表。为保护原始数据，已暂停写入。"
+  },
+  "vaultErrorSmartPlaylistRead": {
+    "message": "无法读取已保存的智能播放列表。为保护原始数据，已暂停写入。"
+  },
+  "vaultErrorPlaylistFormat": {
+    "message": "播放列表的格式无效。"
+  },
+  "vaultErrorPlaylistTrack": {
+    "message": "播放列表中有无效的曲目信息。"
+  },
+  "vaultErrorPlaylistDeletedAt": {
+    "message": "播放列表的删除时间无效。"
   }
 }

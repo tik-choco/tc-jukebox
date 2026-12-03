@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { createVault } from "@tik-choco/mistvault";
 import type { VaultController } from "@tik-choco/mistvault";
 import { createVaultAdapter } from "./vault-adapter";
@@ -42,7 +43,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
     if (request.target !== "offscreen") return;
     if (request.type !== "vault-command" || sender.url !== chrome.runtime.getURL("dashboard.html")) return;
     if (typeof request.method !== "string" || !COMMANDS.has(request.method) || !Array.isArray(request.args)) {
-      reply({ ok: false, error: "保管庫の操作が不正です" });
+      reply({ ok: false, error: t("vaultErrorInvalidCommand") });
       return;
     }
     const method = request.method as keyof VaultController;
@@ -52,7 +53,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
         (args[1] === undefined || typeof args[1] === "string" && args[1].length <= 256) &&
         !(args[0] === "custom" && args[1] === JUKEBOX_ROOM_ID)
       : args.length === 0;
-    if (!valid) { reply({ ok: false, error: "保管庫の入力が不正です" }); return; }
+    if (!valid) { reply({ ok: false, error: t("vaultErrorInvalidInput") }); return; }
     void Promise.resolve().then(() => {
       if (!persistence.isCurrent()) throw new Error("Vault storage was cleared");
       if (method === "getView") return getView();
@@ -62,7 +63,7 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
       if (method === "saveNow") await smart.controller.saveNow();
       if (method === "restoreNow") await smart.controller.restoreNow();
       reply({ ok: true, value });
-    }, () => reply({ ok: false, error: "保管庫を操作できませんでした" })).catch(() => reply({ ok: false, error: "保管庫を操作できませんでした" }));
+    }, () => reply({ ok: false, error: t("vaultErrorCommandFailed") })).catch(() => reply({ ok: false, error: t("vaultErrorCommandFailed") }));
     return true;
   };
   chrome.runtime.onMessage.addListener(onMessage);

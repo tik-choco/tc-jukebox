@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { classifyLibraryUrl, type LibraryAddDetailsFailure, type LibraryAddResult } from "../shared/library-add";
 import { globalConnectionState } from "../shared/global-connection";
 import { createVisualizerRouter } from "./visualizer";
@@ -2397,7 +2398,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   if (message.type === "vault-snapshot" || message.type === "vault-apply") {
     if (sender.url !== offscreenUrl || sender.tab) return;
     void run(async () => {
-      if (!local.consent) throw new Error("はじめにの設定を完了してください。");
+      if (!local.consent) throw new Error(t("vaultErrorSetup"));
       return vault.handle(message);
     }).then(reply, () => reply({ ok: false, error: "保管庫のデータを処理できませんでした。" }));
     return true;
@@ -2405,7 +2406,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   if (message.type === "smart-vault-snapshot" || message.type === "smart-vault-apply") {
     if (sender.url !== offscreenUrl || sender.tab) return;
     void run(async () => {
-      if (!local.consent) throw new Error("はじめにの設定を完了してください。");
+      if (!local.consent) throw new Error(t("vaultErrorSetup"));
       return smartVault.handle(message);
     }).then(reply, error => reply(errorResult(error)));
     return true;

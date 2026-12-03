@@ -1,6 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { VaultView } from "@tik-choco/mistvault";
+import en from "../public/_locales/en/messages.json";
+import ja from "../public/_locales/ja/messages.json";
+import zh_CN from "../public/_locales/zh_CN/messages.json";
 import { createVaultRuntime } from "../src/offscreen/vault-runtime";
+import { localizedMessage } from "../src/shared/localized-message";
+import { parseSmartVault } from "../src/shared/smart-vault";
 
 const smart = vi.hoisted(() => ({
   view: { status: "off" } as VaultView,
@@ -19,6 +24,19 @@ vi.mock("../src/offscreen/vault-adapter", () => ({ createVaultAdapter: () => ({
     merge: vi.fn(), apply: vi.fn(), subscribe: () => () => {} }, changed: vi.fn(),
 }) }));
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+const vaultErrorKeys = (Object.keys(ja) as (keyof typeof ja)[]).filter(key => key.startsWith("vaultError"));
+
+it.each(Object.entries({ ja, en, zh_CN }))("provides every vault error in %s", (locale, catalog) => {
+  vi.stubGlobal("chrome", { i18n: { getUILanguage: () => locale } });
+  for (const key of vaultErrorKeys) {
+    expect(catalog[key].message.trim(), key).not.toBe("");
+    expect(localizedMessage(key), key).toBe(catalog[key].message);
+  }
+  expect(() => parseSmartVault("x".repeat(2 * 1024 * 1024))).toThrow(catalog.vaultErrorSmartSize.message);
+  const items = Object.fromEntries(Array.from({ length: 201 }, (_, index) => [index, {}]));
+  expect(() => parseSmartVault({ items, deleted: {}, prunedBefore: 0 })).toThrow(catalog.vaultErrorSmartCount.message);
+});
 
 function fixture() {
   smart.view = { mode: "auto", appEnabled: true, status: "saved" } as VaultView;
@@ -53,7 +71,7 @@ function fixture() {
 it("publishes automatic smart sync errors and serves them when the dashboard refreshes", async () => {
   const app = fixture();
   try {
-    smart.view = { ...smart.view, status: "error", error: "スマートプレイリストのデータが大きすぎます。" };
+    smart.view = { ...smart.view, status: "error", error: localizedMessage("vaultErrorSmartSize") };
     smart.listener!();
     expect(app.sendMessage).toHaveBeenLastCalledWith({ target: "dashboard", type: "vault-view",
       view: expect.objectContaining(smart.view) });
@@ -71,7 +89,7 @@ it("keeps a caught smart restore failure visible after a manual command resolves
   const app = fixture();
   try {
     smart.restoreNow.mockImplementationOnce(async () => {
-      smart.view = { ...smart.view, status: "error", error: "スマートプレイリストの件数が上限を超えています。" };
+      smart.view = { ...smart.view, status: "error", error: localizedMessage("vaultErrorSmartCount") };
       smart.listener!();
     });
     const restored = app.command("restoreNow");

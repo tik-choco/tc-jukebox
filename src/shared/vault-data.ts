@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import type { LibraryEntry } from "../core/types";
 import { trackKeys } from "../core/recommender";
 import { MAX_LIBRARY_TOMBSTONES, pruneLibraryTombstones } from "./library-tombstones";
@@ -31,16 +32,16 @@ export interface VaultData {
 /** Reject external input before it can reach chrome.storage or the recommender. */
 export function parseVaultData(value: unknown): VaultData {
   const encoded = JSON.stringify(value);
-  if (!encoded || new TextEncoder().encode(encoded).byteLength > MAX_VAULT_BYTES) throw new Error("保管庫のデータが大きすぎます。");
+  if (!encoded || new TextEncoder().encode(encoded).byteLength > MAX_VAULT_BYTES) throw new Error(t("vaultErrorDataSize"));
   const raw = object(value);
   fields(raw, ["schema", "library", "libraryDeleted", "libraryPrunedBefore", "playlists", "mixes", "settings", "settingsUpdatedAt", "aiSongs"]);
-  if (raw.schema !== VAULT_SCHEMA) throw new Error("保管庫のスキーマが未対応です。");
+  if (raw.schema !== VAULT_SCHEMA) throw new Error(t("vaultErrorSchema"));
   const library = parseLibrary(raw.library).sort((left, right) => {
     const a = trackKeys(left.track)[0];
     const b = trackKeys(right.track)[0];
     return a < b ? -1 : a > b ? 1 : 0;
   });
-  if (new Set(library.map(entry => trackKeys(entry.track)[0])).size !== library.length) throw new Error("保管庫に重複した曲があります。");
+  if (new Set(library.map(entry => trackKeys(entry.track)[0])).size !== library.length) throw new Error(t("vaultErrorDuplicateTracks"));
   return { schema: VAULT_SCHEMA, library, libraryDeleted: record(raw.libraryDeleted, MAX_LIBRARY_TOMBSTONES, time),
     libraryPrunedBefore: raw.libraryPrunedBefore === undefined ? 0 : time(raw.libraryPrunedBefore),
     playlists: parsePlaylists(raw.playlists), mixes: parseMixes(raw.mixes),
