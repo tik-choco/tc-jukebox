@@ -13,6 +13,11 @@ Use Chrome 120 or later, Edge 120 or later, or Brave based on Chromium 120 or la
 3. Turn on **Developer mode** and select **Load unpacked**.
 4. Select the extracted folder containing `manifest.json`. TC Jukebox opens its Getting started screen on first install.
 
+#### Recover from ZIP installation errors
+
+- If **Load unpacked** fails, extract the ZIP and try again. Open the extracted folder in your file manager and select the folder where `manifest.json` is directly inside. If you only see another folder, open it and check there.
+- If the Getting started screen does not open or you closed it, return to the browser’s extensions page. Find **TC Jukebox** and select **Details** → **Extension options** to open it.
+
 To connect a Spotify account in the ZIP version, configure your own Spotify app.
 
 The core features work without creating an account or registering an app in the Spotify Developer Dashboard. Track information is filled in automatically using the Apple iTunes Search API and MusicBrainz.
