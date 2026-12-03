@@ -38,21 +38,30 @@ TC Jukebox 是一款适用于 Chrome、Edge、Brave 等 Chromium 系浏览器的
 
 启用 AI 前，你需要确认房间 ID 或 URL、模型、将要发送的数据（曲名、艺人、现有标签、视频标题与频道名、混音的显示名称与排名靠前的标签），以及发送目的。连接目标变更时需要重新确认。你可以在设置中查看或删除 API 密钥。密钥以未加密的形式存储在当前浏览器的配置文件中。[隐私政策](https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md)
 
-## 准备
+## 试用开发版
 
 构建需要 Node.js 22 或更高版本。运行扩展需要 Chrome、Edge、Brave 等 Chromium 系浏览器的 120 或更高版本。使用 `just install` 构建开发版并打开浏览器的扩展程序页面。在 Windows 上可通过 `winget install Casey.Just` 或 `scoop install just` 安装 just，在 macOS 上可通过 `brew install just` 安装。Windows 上的 just 配方使用系统自带的 PowerShell（`powershell.exe`）。
 
-在仓库根目录执行与你的浏览器对应的命令。
+克隆 `develop` 分支并进入仓库目录。
+
+```sh
+git clone --branch develop https://github.com/tik-choco/tc-jukebox.git
+cd tc-jukebox
+```
+
+运行与你的浏览器对应的命令。
 
 ```powershell
-just install       # Chrome 向け
-just install edge  # Edge 向け
-just install brave # Brave 向け
+just install       # Chrome
+just install edge  # Edge
+just install brave # Brave
 ```
 
 首次安装时，在打开的扩展程序页面启用开发者模式，选择**加载已解压的扩展程序**，然后粘贴已复制的 **dist-dev 的绝对路径**。如果当前环境无法复制到剪贴板，请使用显示的路径。之后可以使用同一安装命令更新，扩展会自动重新加载。运行 `just watch` 时，每次修改都会重新构建并更新开发版。
 
 开发版名称为 **TC Jukebox (Dev)**。仓库中保存的开发用公钥用于固定扩展 ID。需要创建 Spotify 集成应用的发布者，请按照[创建并配置 Spotify 应用](docs/RELEASE.md#spotify-アプリの作成と設定)设置 Redirect URI 和 `TCJB_SPOTIFY_CLIENT_ID`。运行 `just --list` 可查看命令列表，运行 `just check` 可执行类型检查、测试和生产构建。
+
+### 构建生产版
 
 要构建生产版，请在 PowerShell 中运行以下命令。
 

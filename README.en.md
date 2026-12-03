@@ -38,21 +38,30 @@ If you enable auto-import, the extension reads the current track title, artist, 
 
 Just before you enable AI, you review the room ID or URL, the model, the data to be sent (track titles, artists, existing tags, video titles and channel names, and mix display names and top tags), and the purpose. You review these details again if the destination changes. You can view and delete the API key in settings. It is stored unencrypted in this browser profile. [Privacy policy](https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md)
 
-## Setup
+## Try the development build
 
 Building requires Node.js 22 or later. Running the extension requires version 120 or later of a Chromium-based browser such as Chrome, Edge, or Brave. Use `just install` to build the development version and open the browser's extensions page. To install just on Windows, run `winget install Casey.Just` or `scoop install just`. On macOS, run `brew install just`. The Windows just recipes use the built-in Windows PowerShell (`powershell.exe`).
 
-Run the command for your browser from the repository root.
+Clone the `develop` branch and change to the repository directory.
+
+```sh
+git clone --branch develop https://github.com/tik-choco/tc-jukebox.git
+cd tc-jukebox
+```
+
+Run the command for your browser.
 
 ```powershell
-just install       # Chrome 向け
-just install edge  # Edge 向け
-just install brave # Brave 向け
+just install       # Chrome
+just install edge  # Edge
+just install brave # Brave
 ```
 
 For the first installation, turn on Developer mode on the extensions page that opens, click **Load unpacked**, and paste the copied **absolute path to dist-dev**. If your environment cannot copy to the clipboard, use the displayed path. For subsequent updates, run the same install command to reload the extension automatically. While `just watch` is running, each change triggers a rebuild and refresh of the development version.
 
 The development version is named **TC Jukebox (Dev)**. The development public key stored in the repository keeps the extension ID fixed. If you publish the extension and are setting up a Spotify integration app, follow [Creating and configuring a Spotify app](docs/RELEASE.md#spotify-アプリの作成と設定) to set the Redirect URI and `TCJB_SPOTIFY_CLIENT_ID`. Run `just --list` to see the available commands, or `just check` to run type checking, tests, and the production build.
+
+### Build the production version
 
 To build the production version, run the following commands in PowerShell.
 

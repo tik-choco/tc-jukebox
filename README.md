@@ -38,11 +38,18 @@ ZIP 版で Spotify アカウントを連携するには、自分の Spotify ア�
 
 AI の利用を有効にする直前に、ルーム ID または URL とモデル、送信する曲名・アーティスト・既存タグ、動画タイトルとチャンネル名、ミックスの表示名と上位タグ、目的を確認します。接続先の変更時は再確認します。API キーは設定画面で表示・削除でき、このブラウザーのプロファイル内に暗号化されずに保存されます。[プライバシーポリシー](https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md)
 
-## 準備
+## 開発版を試す
 
 ビルドには Node.js 22 以降、拡張機能には Chrome・Edge・Brave など Chromium 系ブラウザのバージョン 120 以降が必要です。開発版は `just install` でビルドし、ブラウザの導入画面を開けます。just は Windows では `winget install Casey.Just` または `scoop install just`、macOS では `brew install just` で入手できます。Windows の just レシピは Windows 標準の PowerShell (`powershell.exe`) を使用します。
 
-リポジトリ直下で実行します。
+`develop` ブランチをクローンし、リポジトリ直下に移動します。
+
+```sh
+git clone --branch develop https://github.com/tik-choco/tc-jukebox.git
+cd tc-jukebox
+```
+
+ブラウザに対応するコマンドを実行します。
 
 ```powershell
 just install       # Chrome 向け
@@ -53,6 +60,8 @@ just install brave # Brave 向け
 初回のみ、開いた拡張機能ページでデベロッパーモードを ON にし、「パッケージ化されていない拡張機能を読み込む」からコピー済みの **dist-dev の絶対パス** を貼り付けて読み込みます。クリップボードにコピーできない環境では、表示されたパスを使ってください。2 回目以降は同じインストールコマンドで更新でき、拡張機能が自動で再読み込みされます。`just watch` を実行している間は、変更のたびに開発版を再ビルドして反映します。
 
 開発版の名前は **TC Jukebox (Dev)** です。リポジトリに保存した開発用公開鍵で拡張機能 ID を固定します。Spotify 連携用のアプリを準備する公開者は、[Spotify アプリの作成と設定](docs/RELEASE.md#spotify-アプリの作成と設定)に従って Redirect URI と `TCJB_SPOTIFY_CLIENT_ID` を設定してください。`just --list` でコマンド一覧、`just check` で型検査・テスト・本番ビルドを実行できます。
+
+### 本番版をビルドする
 
 本番版をビルドする場合は PowerShell で次のコマンドを実行します。
 
