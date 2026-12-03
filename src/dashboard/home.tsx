@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { Music, Play } from "lucide";
 import { Icon } from "../shared/icons";
 import { useMemo } from "preact/hooks";
@@ -25,18 +26,18 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   const shelves = useMemo(() => homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs }),
     [library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs]);
   if (!shelves.length) return <div class="empty panel home-empty">
-    <p>{chrome.i18n.getMessage("homeLibraryEmpty")}</p>
+    <p>{t("homeLibraryEmpty")}</p>
     <div class="actions">
-      <button type="button" class="tonal" onClick={openLibraryAdd}>{chrome.i18n.getMessage("homeAddUrl")}</button>
-      <button type="button" onClick={openPrivacy}>{chrome.i18n.getMessage("homeEnableAutoImport")}</button>
-      {playRecommendedMix && <button type="button" disabled={pending} onClick={playRecommendedMix}>{chrome.i18n.getMessage("homePlayRecommendedMix")}</button>}
+      <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>
+      <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>
+      {playRecommendedMix && <button type="button" disabled={pending} onClick={playRecommendedMix}>{t("homePlayRecommendedMix")}</button>}
     </div>
   </div>;
   return <div class="home-shelves">{shelves.map(shelf => <section class="home-shelf" key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
     <h2 id={`home-${shelf.id}`}>{shelf.title}</h2>
     <div class="home-shelf-list" role="group" aria-labelledby={`home-${shelf.id}`}>
       {shelf.cards.map(card => <article class="panel home-card" key={card.id}>
-        <button class="text home-play state-layer" type="button" disabled={pending || !card.tracks.length} onClick={() => play(card.play)} aria-label={`${card.title} を再生`}>
+        <button class="text home-play state-layer" type="button" disabled={pending || !card.tracks.length} onClick={() => play(card.play)} aria-label={t("homePlayCard").replace("$1", () => card.title)}>
           <HomeArtwork artwork={card.artwork} />
           <strong>{card.title}</strong><small>{card.subtitle}</small>
         </button>

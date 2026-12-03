@@ -1,4 +1,5 @@
 import type { Track } from "../core/types";
+import { localizedMessage as t } from "../shared/localized-message";
 import { aiSongTrack } from "../shared/ai-songs";
 import type { PlaySource } from "../shared/messages";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
@@ -31,8 +32,9 @@ function libraryCard({ track }: HomeData["library"][number]): HomeCard {
 }
 
 function collectionCard(source: PlaySource, name: string, kind: string, tracks: readonly Track[]): HomeCard {
+  const count = t(tracks.length === 1 ? "popupTrackCountOne" : "popupTrackCount").replace("$1", String(tracks.length));
   return {
-    id: source, title: name, subtitle: `${kind} ・ ${tracks.length} 曲`,
+    id: source, title: name, subtitle: t("homeCollectionSubtitle").replace("$1", kind).replace("$2", count),
     tracks, artwork: tracks.find(track => track.artwork)?.artwork,
     play: { type: "play", source },
   };
@@ -45,21 +47,21 @@ export function homeShelves({ library, mixes, mixTracks, playlists, smartPlaylis
   const collections = [
     ...mixes.map(mix => ({ createdAt: mix.createdAt, card: () => {
       const tracks = mixTracks[mix.id]?.tracks;
-      return collectionCard(`mix:${mix.id}`, mix.name, "ミックス", mix.trackKeys.flatMap(key => tracks?.[key] ? [tracks[key]] : []));
+      return collectionCard(`mix:${mix.id}`, mix.name, t("dashboardMixes"), mix.trackKeys.flatMap(key => tracks?.[key] ? [tracks[key]] : []));
     } })),
     ...Object.values(playlists.items).map(playlist => ({ createdAt: playlist.createdAt,
-      card: () => collectionCard(`playlist:${playlist.id}`, playlist.name, "プレイリスト", playlist.tracks) })),
+      card: () => collectionCard(`playlist:${playlist.id}`, playlist.name, t("dashboardPlaylists"), playlist.tracks) })),
     ...Object.values(smartPlaylistsV1?.items ?? {}).map(playlist => ({ createdAt: playlist.createdAt,
-      card: () => collectionCard(`smart-playlist:${playlist.id}`, playlist.name, "スマート", resolveSmartPlaylist(playlist, library)) })),
+      card: () => collectionCard(`smart-playlist:${playlist.id}`, playlist.name, t("homeSmartPlaylist"), resolveSmartPlaylist(playlist, library)) })),
   ].sort((a, b) => b.createdAt - a.createdAt).slice(0, SHELF_SIZE).map(item => item.card());
   return [
-    { id: "recent", title: "最近追加した曲", cards: recent.slice(0, SHELF_SIZE).map(libraryCard) },
-    { id: "frequent", title: "よく聴く曲", cards: mostPlayed.slice(0, SHELF_SIZE).map(libraryCard) },
-    { id: "liked", title: "いいねした曲", cards: recent.filter(entry => entry.liked).slice(0, SHELF_SIZE).map(libraryCard) },
-    { id: "collections", title: "最近のミックス・プレイリスト", cards: collections },
-    { id: "ai", title: "AI で作った曲", cards: ownSongs.slice(0, SHELF_SIZE).map(song => {
+    { id: "recent", title: t("homeRecent"), cards: recent.slice(0, SHELF_SIZE).map(libraryCard) },
+    { id: "frequent", title: t("homeMostPlayed"), cards: mostPlayed.slice(0, SHELF_SIZE).map(libraryCard) },
+    { id: "liked", title: t("dashboardLikedTracks"), cards: recent.filter(entry => entry.liked).slice(0, SHELF_SIZE).map(libraryCard) },
+    { id: "collections", title: t("homeCollections"), cards: collections },
+    { id: "ai", title: t("dashboardAiTrack"), cards: ownSongs.slice(0, SHELF_SIZE).map(song => {
       const track = aiSongTrack(song);
-      return { id: song.id, title: song.title, subtitle: track.artist, tracks: [track],
+      return { id: song.id, title: song.title, subtitle: t("dashboardAiTrack"), tracks: [track],
         play: { type: "ai-song-play" as const, id: song.id } };
     }) },
   ].filter(shelf => shelf.cards.length > 0);

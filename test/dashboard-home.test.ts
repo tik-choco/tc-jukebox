@@ -5,7 +5,9 @@ import type { AiSong } from "../src/shared/ai-songs";
 import type { LocalData } from "../src/shared/storage";
 import { emptyPlaylists } from "../src/shared/playlists";
 import { homeShelves } from "../src/dashboard/home-shelves";
+import english from "../public/_locales/en/messages.json";
 import messages from "../public/_locales/ja/messages.json";
+import simplifiedChinese from "../public/_locales/zh_CN/messages.json";
 import { song } from "./playlist-fixtures";
 
 const ownId = `ai:${"a".repeat(64)}`;
@@ -60,7 +62,7 @@ beforeEach(async () => {
     : { ok: true });
   addStorageListener.mockClear();
   vi.stubGlobal("chrome", {
-    i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message },
+    i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message, getUILanguage: () => "ja" },
     runtime: { sendMessage: send },
     storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: addStorageListener, removeListener: vi.fn() } },
   });
@@ -68,6 +70,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => render(null, container));
   container.remove();
+  document.documentElement.removeAttribute("lang");
   sessionStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -88,6 +91,29 @@ it("opens onboarding on a fresh install and Home after consent is saved", async 
 });
 
 const consent = { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false } as const;
+
+it.each([
+  { uiLanguage: "en-US", lang: "en", catalogMessages: english },
+  { uiLanguage: "zh-CN", lang: "zh-CN", catalogMessages: simplifiedChinese },
+])("keeps the $uiLanguage locale from onboarding through home and playback errors", async ({ uiLanguage, lang, catalogMessages }) => {
+  vi.spyOn(chrome.i18n, "getUILanguage").mockReturnValue(uiLanguage);
+  data = catalog;
+  await mount();
+  expect(container.querySelector("h1")?.textContent).toBe(catalogMessages.onboardingWelcome.message);
+  expect(document.documentElement.lang).toBe(lang);
+  await act(async () => { container.querySelector<HTMLInputElement>('input[value="off"]')!.click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('.consent-panel button[type="submit"]')!.click(); });
+
+  await vi.waitFor(() => expect(container.querySelector("h1")?.textContent).toBe(catalogMessages.dashboardHome.message));
+  expect(container.querySelector("nav")?.getAttribute("aria-label")).toBe(catalogMessages.dashboardMainMenu.message);
+  expect(container.querySelector('nav [aria-current="page"]')?.textContent).toBe(catalogMessages.dashboardHome.message);
+  expect(container.querySelector("#home-recent")?.textContent).toBe(catalogMessages.homeRecent.message);
+  const play = container.querySelector<HTMLButtonElement>(".home-play")!;
+  expect(play.getAttribute("aria-label")).toBe(catalogMessages.homePlayCard.message.replace("$1", song(12).title));
+  send.mockResolvedValueOnce(undefined);
+  await act(async () => { play.click(); });
+  await vi.waitFor(() => expect(container.querySelector('main [role="alert"]')?.textContent).toBe(catalogMessages.dashboardNoResponse.message));
+});
 
 it("shows the empty-library card, then replaces it with a shelf when the first song arrives", async () => {
   data = { consent };

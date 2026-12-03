@@ -82,10 +82,10 @@ describe("Recommendations screen", () => {
   const click = (label: string, root: ParentNode = container) => act(async () => {
     [...root.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!.click();
   });
-  async function open() {
+  async function open(label = messages.dashboardRecommendations.message) {
     await act(async () => { await import("../src/dashboard/main"); });
     await act(async () => {});
-    await click("おすすめ");
+    await click(label, container.querySelector("nav")!);
     return container.querySelector<HTMLElement>(".recommendation-empty");
   }
   const labels = (card: Element) => [...card.querySelectorAll("button")].map(button => button.textContent);
@@ -100,7 +100,7 @@ describe("Recommendations screen", () => {
       // Extension messages can fall back to Japanese even when the browser UI uses another locale.
       getUILanguage.mockReturnValue(locale);
       data = { consent: state.consent, library: [...(state.library ?? [])], network: "online", peersProtocol: PROTOCOL_VERSION };
-      const card = (await open())!;
+      const card = (await open(catalog.dashboardRecommendations.message))!;
       expect(card.dataset.reason).toBe(reason);
       const explanation = card.querySelector("p")?.textContent;
       expect(explanation).toBe(catalog[message].message);
