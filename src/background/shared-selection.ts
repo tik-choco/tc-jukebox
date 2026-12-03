@@ -9,8 +9,8 @@ const CENTROID_STEPS = 200;
 const POSITION_ERROR_WEIGHT = 0.25;
 
 /** Small playback changes within these bands leave the representative set unchanged. */
-function selectionEntry(entry: LibraryEntry): LibraryEntry {
-  return { ...entry, plays: Math.floor(Math.min(entry.plays, 10) / PLAY_BAND) * PLAY_BAND,
+function selectionEntry(entry: LibraryEntry, minimumPlays: number): LibraryEntry {
+  return { ...entry, plays: Math.floor(Math.min(entry.plays - minimumPlays, 10) / PLAY_BAND) * PLAY_BAND,
     skips: Math.floor(Math.min(entry.skips, 5) / SKIP_BAND) * SKIP_BAND };
 }
 
@@ -25,13 +25,15 @@ export function selectSharedEntries(library: readonly LibraryEntry[]): LibraryEn
     && (entry.track.youtubeId || entry.track.spotifyId));
   if (eligible.length <= MAX_SHARED_TRACKS) return eligible;
 
+  // Anchor the play bands to the library so a uniform count change moves no track between bands.
+  const minimumPlays = publicLibrary.reduce((minimum, entry) => Math.min(minimum, entry.plays), Infinity);
   const vectors = new Map(publicLibrary.map(entry => [entry.track.id, trackVector(entry.track)]));
   const positions = new Map(publicLibrary.map(entry => [entry.track.id, trackPosition(entry.track)]));
   const target = vectors.get(eligible[0].track.id)!.map(() => 0);
   const position = [0, 0, 0];
   let positiveWeight = 0;
   for (const entry of publicLibrary) {
-    const weight = entryWeight(selectionEntry(entry));
+    const weight = entryWeight(selectionEntry(entry, minimumPlays));
     const vector = vectors.get(entry.track.id)!;
     for (let i = 0; i < target.length; i++) target[i] += weight * vector[i];
     if (weight > 0) {
@@ -50,7 +52,7 @@ export function selectSharedEntries(library: readonly LibraryEntry[]): LibraryEn
   const targetSquared = target.reduce((sum, value) => sum + value * value, 0);
   // Sparse vectors keep the greedy search bounded even for large libraries.
   const candidates = eligible.map(entry => {
-    const stable = selectionEntry(entry);
+    const stable = selectionEntry(entry, minimumPlays);
     const rating = entryRating(stable);
     const weight = entryWeight({ ...stable, liked: rating >= 0.8, disliked: false,
       plays: Math.max(0, Math.round((rating - 0.3) / 0.05)), skips: 0 });
