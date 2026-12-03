@@ -1,3 +1,5 @@
+日本語 | [English](README.en.md) | [简体中文](README.zh-CN.md)
+
 # TC Jukebox
 
 Chrome／Edge／Brave などの Chromium 系ブラウザ向けの Manifest V3 拡張機能です。mistseed で mistlib の WebRTC 接続を管理し、好みが近いピアと匿名で共有曲を交換します。好みやいいねの重なりからおすすめを作り、YouTube の公式埋め込みプレーヤーや視聴ページで再生します。

@@ -1,0 +1,69 @@
+[日本語](README.md) | [English](README.en.md) | 简体中文
+
+# TC Jukebox
+
+TC Jukebox 是一款适用于 Chrome、Edge、Brave 等 Chromium 系浏览器的 Manifest V3 扩展。它通过 mistseed 管理 mistlib 的 WebRTC 连接，与音乐偏好相近的对等用户匿名交换共享曲目。扩展根据相似的音乐偏好和点赞记录推荐曲目，并通过 YouTube 官方嵌入式播放器或观看页面播放。
+
+使用基本功能无需注册账号，也无需在 Spotify Developer Dashboard 注册应用。扩展会通过 Apple iTunes Search API 和 MusicBrainz 自动补全已添加曲目的信息。
+
+- GLOBAL 是房间 ID 为 `tc-jukebox` 的推荐房间。在「はじめに」（入门）中选择「受け取るだけ」（仅接收）或「匿名で共有」（匿名共享）即可加入。选择「使わない」（不参与）时无法使用 GLOBAL 推荐。信令命名空间与 tik-choco 系列应用共用。
+- 扩展根据标签生成 256 维偏好向量，并将其降为三维坐标（能量、情绪、声音），作为在 mistlib 中的位置。在偏好空间中距离较近的对等用户即为「近くのピア」（附近的对等用户）。
+- 有关设计和推荐算法的详细信息，请参阅 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## 隐私
+
+### 同意选项与网站访问
+
+「はじめに」（入门）中的 GLOBAL 没有默认选项，必须做出选择后才能开始使用。你可以在设置和弹出菜单中切换「使わない」（不参与）、「受け取るだけ」（仅接收）和「匿名で共有」（匿名共享）。停止共享后，扩展会停止发送 hello 消息和共享列表。选择不参与时，扩展会退出 GLOBAL。即使匿名，其他人也可能根据你的音乐偏好推断个人特征。WebRTC 对等用户可以看到你的 IP 地址。已验证的好友可以通过比对连接 ID 识别你的匿名资料。
+
+默认情况下，扩展仅在 YouTube、Spotify、YouTube Music、Apple Music、SoundCloud 和 Amazon Music 中注入迷你播放器。开启「すべてのサイトにミニプレーヤーを表示」（在所有网站上显示迷你播放器）时，扩展会请求可选的 `<all_urls>` 权限，获得授权后通过 `scripting` 动态注册。如果拒绝授权，该选项会保持关闭。关闭选项后，扩展会取消动态注册并移除可选权限。扩展启动时也会核对同意状态、权限和注册状态。扩展还声明了供 AI 使用的可选 HTTPS 权限。
+
+启用自动导入后，扩展会从受支持音乐网站的 Media Session 读取正在播放的曲名、艺人、专辑和播放状态。同一首歌累计播放 30 秒后，扩展会将其添加到本机曲库。扩展不会读取或发送页面的 URL 或内容。添加曲目后，扩展会将曲名和艺人发送至 iTunes / MusicBrainz / YouTube 搜索以补全信息。手动添加的曲目也使用同样的补全流程。
+
+启用 AI 前，你需要确认房间 ID 或 URL、模型、将要发送的数据（曲名、艺人、现有标签、视频标题与频道名、混音的显示名称与排名靠前的标签），以及发送目的。连接目标变更时需要重新确认。你可以在设置中查看或删除 API 密钥。密钥以未加密的形式存储在当前浏览器的配置文件中。[隐私政策](https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md)
+
+## 准备
+
+构建需要 Node.js 22 或更高版本。运行扩展需要 Chrome、Edge、Brave 等 Chromium 系浏览器的 120 或更高版本。使用 `just install` 构建开发版并打开浏览器的扩展程序页面。在 Windows 上可通过 `winget install Casey.Just` 或 `scoop install just` 安装 just，在 macOS 上可通过 `brew install just` 安装。Windows 上的 just 配方使用系统自带的 PowerShell（`powershell.exe`）。
+
+在仓库根目录执行与你的浏览器对应的命令。
+
+```powershell
+just install       # Chrome 向け
+just install edge  # Edge 向け
+just install brave # Brave 向け
+```
+
+首次安装时，在打开的扩展程序页面启用开发者模式，选择**加载已解压的扩展程序**，然后粘贴已复制的 **dist-dev 的绝对路径**。如果当前环境无法复制到剪贴板，请使用显示的路径。之后可以使用同一安装命令更新，扩展会自动重新加载。运行 `just watch` 时，每次修改都会重新构建并更新开发版。
+
+开发版名称为 **TC Jukebox (Dev)**。仓库中保存的开发用公钥用于固定扩展 ID。需要创建 Spotify 集成应用的发布者，请按照[创建并配置 Spotify 应用](docs/RELEASE.md#spotify-アプリの作成と設定)设置 Redirect URI 和 `TCJB_SPOTIFY_CLIENT_ID`。运行 `just --list` 可查看命令列表，运行 `just check` 可执行类型检查、测试和生产构建。
+
+要构建生产版，请在 PowerShell 中运行以下命令。
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+npm.cmd test
+```
+
+在 Chrome 的 `chrome://extensions`、Edge 的 `edge://extensions` 或 Brave 的 `brave://extensions` 中启用开发者模式。选择**加载已解压的扩展程序**，然后选择 **dist**。更新后，请重新加载扩展和已经打开的网页。
+
+运行 `npm.cmd run typecheck` 可执行类型检查，运行 `npm.cmd run watch:dev` 可在文件变更时重新构建开发版。随附的许可证位于 `dist/mistlib-LICENSE`、`dist/mistai-LICENSE` 和 `dist/mistseed-LICENSE`。mistai 和 mistseed 采用 MPL-2.0 许可证。
+
+### 在 Brave 中使用
+
+`just install brave` 会在 Windows 的 Program Files 或 LocalAppData、macOS 的 `/Applications/Brave Browser.app`，或 Linux 的 PATH（查找 `brave-browser` 或 `brave`）中查找 Brave，并打开 `brave://extensions`。如果页面没有自动打开，请在 Brave 地址栏中输入 `brave://extensions`。
+
+- 如果 YouTube 嵌入式播放器无法播放，请在「再生のしかた」（播放方式）中尝试「裏の YouTube タブ (ミニプレーヤーから操作)」（后台 YouTube 标签页，通过迷你播放器控制）。如果观看页面也无法播放，请通过地址栏中的 Brave Shields 检查该网站的脚本和 Cookie 拦截设置。[Brave Shields 的网站专属设置](https://support.brave.app/hc/en-us/articles/360023646212-How-do-I-configure-global-and-site-specific-Shields-settings)
+- 如果无法与 GLOBAL 或好友建立 P2P 连接，请检查 `brave://settings/privacy` 中的 **WebRTC IP handling policy** 设置。**Disable non-proxied UDP** 等限制会减少可用的连接路径。放宽设置后，对等用户可能看到更多 IP 地址。[Brave 的 WebRTC 设置](https://support.brave.app/hc/en-us/articles/360017989132-How-do-I-change-my-Privacy-Settings)
+- 要连接 Spotify，请在 Spotify 中注册设置页面显示的 Redirect URI。如果本地 mistl 需要允许该来源，请将 AI 设置中显示的 `chrome-extension://<ID>` 添加到 `ai.api_allowed_origins`。
+
+## 使用方法
+
+1. 首次安装或同意说明的版本更新时，请在「はじめに」（入门）中选择如何参与 GLOBAL、是否自动导入曲目以及是否在所有网站上显示迷你播放器。完成选择之前，扩展不会启动 GLOBAL、好友、AI 或保管库通信，也不会自动导入曲目。同意后可从「ホーム」（首页）打开仪表板。点击工具栏上的 TC Jukebox 图标打开菜单，即可控制播放和使用快捷设置。点击「ダッシュボードを開く」（打开仪表板）可进入曲库等页面。如果仪表板已打开，扩展会复用该页面。
+2. 自动导入默认关闭。开启后，在受支持的音乐网站上累计收听同一首歌 30 秒，扩展就会将它添加到曲库。对于迷你播放器中显示的曲目，可点击「＋ 追加」（添加）手动添加，或点击「♡ いいね」（喜欢）添加并点赞。已添加的曲目会显示「追加済み」（已添加）和心形图标的状态。在「ライブラリ」（曲库）中，可以通过 YouTube URL 或 Spotify 曲目、专辑、播放列表的 URL 添加曲目，也可以填写标签。在 YouTube 观看页面还可以使用「＋ この曲を追加」（添加此曲）。
+3. 将 GLOBAL 设置为「匿名で共有」（匿名共享）时，扩展会询问是「すべて共有 (低評価の曲を除く)」（共享全部，低评价曲目除外）还是「選んで共有 (曲ごとの共有設定を使用)」（选择共享，使用各曲目的共享设置）。新曲目默认不共享。每首曲目的「匿名で共有」（匿名共享）设置会保留，只有在 GLOBAL 设置为匿名共享期间才会发送曲目。发布前的迁移 `anonShareV2` 会将所有现有曲目的 `shared` 和 `settings.shareByDefault` 重置为 false，对旧迁移产生的设置和单独选择的设置同样处理。
+4. 在「おすすめ」（推荐）中查看推荐理由，选择「おすすめミックスを再生」（播放推荐混音）即可播放喜欢的曲目和推荐曲目。显示本地化标签时，按钮文字为 **播放推荐混音**。在「ピア」（对等用户）和「好みマップ」（偏好地图）中可查看相似度及在偏好空间中的位置。
+5. 网页右下角的迷你播放器默认用作后台 YouTube 标签页的遥控器。如果已有播放标签页，下一首歌会继续在该标签页播放。否则，扩展会从迷你播放器或弹出菜单识别到的网页播放中选择一个页面。如果该页面位于 `www.youtube.com`，扩展就用它的标签页播放。扩展优先选择发起操作的页面，其次考虑正在播放或最近播放的页面。YouTube Music 和其他网站的标签页不在此列。如果没有符合条件的标签页，扩展会在后台打开一个固定标签页。在弹出菜单或仪表板的「再生のしかた」（播放方式）中，可以选择「裏の YouTube タブ (ミニプレーヤーから操作)」（后台 YouTube 标签页，通过迷你播放器控制）或「サイドパネル」（侧边栏）。如果已有打开的侧边栏，就在其中播放。
+
+完整指南请参阅[日文 README](README.md)。

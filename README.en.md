@@ -1,0 +1,69 @@
+[日本語](README.md) | English | [简体中文](README.zh-CN.md)
+
+# TC Jukebox
+
+TC Jukebox is a Manifest V3 extension for Chromium-based browsers such as Chrome, Edge, and Brave. It uses mistseed to manage mistlib's WebRTC connections and anonymously exchanges shared tracks with peers who have similar tastes. It recommends tracks based on overlapping tastes and likes, and plays them in YouTube's official embedded player or on YouTube watch pages.
+
+The core features work without creating an account or registering an app in the Spotify Developer Dashboard. Track information is filled in automatically using the Apple iTunes Search API and MusicBrainz.
+
+- GLOBAL is the recommendation room `tc-jukebox`. Users join it by choosing 「受け取るだけ」 (Receive only) or 「匿名で共有」 (Share anonymously) in 「はじめに」 (Getting started). Choosing 「使わない」 (Do not participate) disables GLOBAL recommendations. The signaling namespace is shared with the tik-choco apps.
+- The extension builds a 256-dimensional vector from tags and reduces it to three coordinates (energy, mood, and sound) to use as the position in mistlib. Peers close to each other in this space are 「近くのピア」 (Nearby peers).
+- See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details on the design and recommendation algorithm.
+
+## Privacy
+
+### Consent and site access
+
+There is no default GLOBAL choice in 「はじめに」 (Getting started). You must make a choice before getting started. In settings and the pop-up, you can switch between 「使わない」 (Do not participate), 「受け取るだけ」 (Receive only), and 「匿名で共有」 (Share anonymously). Turning off sharing stops the extension from sending hello messages and shared lists. Choosing to opt out disconnects you from GLOBAL. Even when sharing anonymously, others may infer personal traits from your music taste. Your WebRTC peers can see your IP address. Authenticated friends can identify your anonymous profile by matching connection IDs.
+
+By default, the mini player is injected only into YouTube, Spotify, YouTube Music, Apple Music, SoundCloud, and Amazon Music. Turning on 「すべてのサイトにミニプレーヤーを表示」 (Show the mini player on all sites) requests the optional `<all_urls>` permission. If granted, the extension registers the mini player dynamically using `scripting`. If denied, the setting stays off. Turning the setting off removes the dynamic registration and optional permission. The extension also reconciles consent, permission, and registration at startup. It declares optional HTTPS permissions for AI use.
+
+If you enable auto-import, the extension reads the current track title, artist, album, and playback state from Media Session on supported music sites. After you listen to a track for a total of 30 seconds, it adds the track to your local library. It neither collects nor sends the page URL or contents. After adding a track, it sends the title and artist to iTunes / MusicBrainz / YouTube search to fill in track information. Manually added tracks use the same process.
+
+Just before you enable AI, you review the room ID or URL, the model, the data to be sent (track titles, artists, existing tags, video titles and channel names, and mix display names and top tags), and the purpose. You review these details again if the destination changes. You can view and delete the API key in settings. It is stored unencrypted in this browser profile. [Privacy policy](https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md)
+
+## Setup
+
+Building requires Node.js 22 or later. Running the extension requires version 120 or later of a Chromium-based browser such as Chrome, Edge, or Brave. Use `just install` to build the development version and open the browser's extensions page. To install just on Windows, run `winget install Casey.Just` or `scoop install just`. On macOS, run `brew install just`. The Windows just recipes use the built-in Windows PowerShell (`powershell.exe`).
+
+Run the command for your browser from the repository root.
+
+```powershell
+just install       # Chrome 向け
+just install edge  # Edge 向け
+just install brave # Brave 向け
+```
+
+For the first installation, turn on Developer mode on the extensions page that opens, click **Load unpacked**, and paste the copied **absolute path to dist-dev**. If your environment cannot copy to the clipboard, use the displayed path. For subsequent updates, run the same install command to reload the extension automatically. While `just watch` is running, each change triggers a rebuild and refresh of the development version.
+
+The development version is named **TC Jukebox (Dev)**. The development public key stored in the repository keeps the extension ID fixed. If you publish the extension and are setting up a Spotify integration app, follow [Creating and configuring a Spotify app](docs/RELEASE.md#spotify-アプリの作成と設定) to set the Redirect URI and `TCJB_SPOTIFY_CLIENT_ID`. Run `just --list` to see the available commands, or `just check` to run type checking, tests, and the production build.
+
+To build the production version, run the following commands in PowerShell.
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+npm.cmd test
+```
+
+Enable Developer mode at `chrome://extensions` in Chrome, `edge://extensions` in Edge, or `brave://extensions` in Brave. Click **Load unpacked** and select **dist**. After updating, reload the extension and any web pages that were already open.
+
+Run `npm.cmd run typecheck` for type checking and `npm.cmd run watch:dev` to watch and rebuild the development version. The bundled licenses are in `dist/mistlib-LICENSE`, `dist/mistai-LICENSE`, and `dist/mistseed-LICENSE`. mistai and mistseed are licensed under MPL-2.0.
+
+### Using Brave
+
+`just install brave` looks for Brave in Program Files or LocalAppData on Windows, in `/Applications/Brave Browser.app` on macOS, or as `brave-browser` or `brave` on the Linux PATH, then opens `brave://extensions`. If the page does not open automatically, enter `brave://extensions` in Brave's address bar.
+
+- If embedded YouTube playback fails, try 「裏の YouTube タブ (ミニプレーヤーから操作)」 (Background YouTube tab, controlled from the mini player) under 「再生のしかた」 (Playback method). If playback also fails on the watch page, open Brave Shields from the address bar and check the site's script and cookie blocking settings. [Site-specific Brave Shields settings](https://support.brave.app/hc/en-us/articles/360023646212-How-do-I-configure-global-and-site-specific-Shields-settings)
+- If P2P connections to GLOBAL or friends fail, check **WebRTC IP handling policy** at `brave://settings/privacy`. Restrictions such as **Disable non-proxied UDP** reduce the available connection routes. Relaxing these settings may make more IP addresses visible to peers. [Brave WebRTC settings](https://support.brave.app/hc/en-us/articles/360017989132-How-do-I-change-my-Privacy-Settings)
+- To connect Spotify, register the Redirect URI shown in settings with Spotify. If your local mistl requires origin allowlisting, add the `chrome-extension://<ID>` shown in AI settings to `ai.api_allowed_origins`.
+
+## Usage
+
+1. On first installation and whenever the consent notice version changes, use 「はじめに」 (Getting started) to choose how to participate in GLOBAL, whether to auto-import tracks, and whether to show the mini player on all sites. Until you finish choosing, the extension does not start GLOBAL, friend, AI, or vault communications or auto-import. After giving consent, you can open the dashboard from 「ホーム」 (Home). Click the TC Jukebox toolbar icon to open the menu for playback controls and quick settings. Use 「ダッシュボードを開く」 (Open dashboard) to access the library and other screens. If the dashboard is already open, the extension reuses it.
+2. Auto-import is off by default. If you turn it on, the extension adds a track to the library after you listen to it for a total of 30 seconds on a supported music site. For tracks shown in the mini player, use 「＋ 追加」 (Add) to add them manually or 「♡ いいね」 (Like) to add them with a like. Tracks already in the library show 「追加済み」 (Added) and the state of the heart icon. In 「ライブラリ」 (Library), you can add a YouTube URL or a Spotify track, album, or playlist URL along with optional tags. You can also use 「＋ この曲を追加」 (Add this track) on a YouTube watch page.
+3. If you choose 「匿名で共有」 (Share anonymously) for GLOBAL, the extension asks whether to 「すべて共有 (低評価の曲を除く)」 (Share all except disliked tracks) or 「選んで共有 (曲ごとの共有設定を使用)」 (Share selected tracks using per-track settings). Sharing is off by default for new tracks. Each track keeps its 「匿名で共有」 (Share anonymously) setting and is sent only while GLOBAL is set to share anonymously. The pre-release migration `anonShareV2` resets `shared` for all existing tracks and `settings.shareByDefault` to false, treating settings from earlier migrations and individual choices alike.
+4. Check why tracks were recommended in 「おすすめ」 (Recommendations), then select 「おすすめミックスを再生」 (Play recommended mix) to play liked and recommended tracks. When the localized label is shown, it reads **Play recommended mix**. Use 「ピア」 (Peers) and 「好みマップ」 (Taste map) to see similarity and positions in taste space.
+5. By default, the mini player in the lower-right corner of a web page acts as a remote control for a background YouTube tab. If there is already a playback tab, the next track plays there too. Otherwise, the extension checks the page playback recognized by the mini player or pop-up and uses the chosen tab if it is on `www.youtube.com`. It prioritizes the page the controls were used from, then active and recent playback. It skips YouTube Music and other sites. If there is no eligible tab, it opens one pinned tab in the background. Under 「再生のしかた」 (Playback method) in the pop-up or dashboard, you can choose 「裏の YouTube タブ (ミニプレーヤーから操作)」 (Background YouTube tab, controlled from the mini player) or 「サイドパネル」 (Side panel). If a side panel is already open, playback uses it.
+
+The full guide is available in the [Japanese README](README.md).
