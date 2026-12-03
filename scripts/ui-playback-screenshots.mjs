@@ -40,11 +40,11 @@ function artworkPng(kind) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk("IHDR", header), pngChunk("IDAT", deflateSync(rows)), pngChunk("IEND", Buffer.alloc(0))]);
 }
 
-export function fixtureScript(popupData, overlay, fixtureUrl) {
+export function fixtureScript(popupData, overlay, fixtureUrl, trackLabels = {}) {
   return `(() => {
     const base = ${JSON.stringify(popupData)};
     let state = { ...base.state, playing: true, position: 64, duration: 240, volume: 65, muted: false,
-      current: { track: ${JSON.stringify({ ...track, artwork: fixtureUrl })}, liked: true, likedBy: 2 }, queueIndex: 0, queueLength: 3,
+      current: { track: ${JSON.stringify({ ...track, ...trackLabels, artwork: fixtureUrl })}, liked: true, likedBy: 2 }, queueIndex: 0, queueLength: 3,
       output: 'local', playbackTarget: 'panel', overlayEnabled: true, allSitesEnabled: true, needsGesture: false };
     const ports = new Set();
     const originalSend = chrome.runtime?.sendMessage?.bind(chrome.runtime);

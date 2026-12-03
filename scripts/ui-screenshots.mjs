@@ -1,26 +1,26 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { connect, evaluate, until } from "./ui-cdp.mjs";
 import { captureOverlayFixtures } from "./ui-glass-screenshots.mjs";
-import { capturePlaybackFixtures } from "./ui-playback-screenshots.mjs";
+import { capturePlaybackFixtures, fixtureScript } from "./ui-playback-screenshots.mjs";
 
 const [chromePath, extensionPath = "dist-dev", mode] = process.argv.slice(2);
-if (!chromePath || (mode && mode !== "--overlay-add-results")) {
-  throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev] [--overlay-add-results]");
+if (!chromePath || (mode && !["--overlay-add-results", "--store"].includes(mode))) {
+  throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev] [--overlay-add-results|--store]");
 }
 const chrome = await realpath(chromePath);
 const extension = await realpath(extensionPath);
-const output = resolve("ui-screenshots");
+const output = resolve(mode === "--store" ? "docs/store" : "ui-screenshots");
 await mkdir(output, { recursive: true });
-const profileRoot = await realpath(mode ? "." : tmpdir());
+const profileRoot = await realpath(mode === "--overlay-add-results" ? "." : tmpdir());
 const profile = await mkdtemp(join(profileRoot, "tc-jukebox-ui-"));
 const browser = spawn(chrome, ["--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
   `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking",
-  "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"],
+  "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"],
 { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true });
 const exited = once(browser, "exit");
 void exited.catch(() => {});
@@ -48,7 +48,7 @@ async function openPage(url, width, height, scheme) {
   return { sessionId, targetId };
 }
 
-async function capture(sessionId, name, scheme, viewportOnly = false) {
+async function capture(sessionId, name, scheme, viewportOnly = false, filename = `${name}-${scheme}`) {
   await run(sessionId, "document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))");
   assert.equal(await run(sessionId, "getComputedStyle(document.documentElement).colorScheme"), scheme, `${name} did not apply ${scheme}`);
   const { cssContentSize, cssVisualViewport } = await call("Page.getLayoutMetrics", {}, sessionId);
@@ -57,7 +57,7 @@ async function capture(sessionId, name, scheme, viewportOnly = false) {
   const { data } = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: !viewportOnly,
     ...(viewportOnly ? {} : { clip: { x: 0, y: 0, width, height, scale: 1 } }),
   }, sessionId);
-  const path = join(output, `${name}-${scheme}.png`);
+  const path = join(output, `${filename}.png`);
   await writeFile(path, Buffer.from(data, "base64"));
   screenshotCount++;
   console.log(`${path} (${width} × ${height})`);
@@ -166,11 +166,85 @@ async function verifyAccessibility(sessionId, scheme) {
   assert.deepEqual(undersized, [], "Touch buttons must be at least 48px in both dimensions");
 }
 
+async function captureStore(origin, seed) {
+  const scheme = "light";
+  const dashboard = seed.sessionId;
+  const save = (session, name) => capture(session, name, scheme, true, name);
+  const openTab = async (label, selector) => {
+    await run(dashboard, `[...document.querySelectorAll('nav button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
+    await until(() => run(dashboard, `document.querySelector('h1')?.textContent === ${JSON.stringify(label)} && !!document.querySelector(${JSON.stringify(selector)})`), label);
+  };
+  await openTab("プレイリスト", ".playlist-select");
+  await save(dashboard, "playlists");
+
+  // Simulate received recommendations in the dashboard only. The background stays offline.
+  const { library } = await run(dashboard, "chrome.storage.local.get('library')");
+  const recommendations = library.map(({ track }, index) => ({
+    track, score: 0.96 - index * 0.07, likedBy: 3 - index, reasons: ["好みに近いタグ"],
+  }));
+  const { targetId } = await call("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
+  try {
+    await screenSize(sessionId, 1280, 800);
+    await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] }, sessionId);
+    await call("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+      const get = chrome.storage.local.get.bind(chrome.storage.local);
+      chrome.storage.local.get = async keys => {
+        const data = await get(keys);
+        return keys === undefined ? { ...data, consent: { ...data.consent, global: 'receive' },
+          recommendations: ${JSON.stringify(recommendations)} } : data;
+      };
+    })()` }, sessionId);
+    await call("Page.navigate", { url: `${origin}/dashboard.html` }, sessionId);
+    await until(() => run(sessionId, "[...document.querySelectorAll('nav button')].some(button => button.textContent === 'おすすめ')"), "dashboard navigation");
+    await run(sessionId, "[...document.querySelectorAll('nav button')].find(button => button.textContent === 'おすすめ').click()");
+    await until(() => run(sessionId, "document.querySelectorAll('.track-row .reasons').length === 3"), "fixture recommendations");
+    await save(sessionId, "recommendations");
+  } finally {
+    await call("Target.closeTarget", { targetId });
+  }
+
+  const popupData = await run(dashboard, "chrome.runtime.sendMessage({ target: 'background', type: 'popup-state' })");
+  const panel = await openPage(`${origin}/player.html`, 1280, 800, scheme);
+  try {
+    await call("Page.addScriptToEvaluateOnNewDocument", {
+      source: fixtureScript(popupData, false, "", { title: "静かな午後", artist: "架空のアーティスト" }),
+    }, panel.sessionId);
+    await call("Page.reload", {}, panel.sessionId);
+    await until(() => run(panel.sessionId, "document.querySelector('.playback-button--primary')?.getAttribute('aria-pressed') === 'true'"), "side panel playback");
+    await run(panel.sessionId, `Object.assign(document.body.style, {
+      background: 'linear-gradient(135deg, #fff3f9, #bfa4dc)',
+    }); Object.assign(document.querySelector('#app').style, {
+      width: '400px', marginLeft: 'auto', background: 'var(--color-background)',
+    })`);
+    await save(panel.sessionId, "side-panel");
+  } finally {
+    await call("Target.closeTarget", { targetId: panel.targetId });
+  }
+
+  const overlay = await call("Target.createTarget", { url: "about:blank" });
+  const { sessionId: overlaySession } = await call("Target.attachToTarget", { targetId: overlay.targetId, flatten: true });
+  try {
+    await screenSize(overlaySession, 1280, 800);
+    await run(overlaySession, "document.documentElement.style.colorScheme = 'light'; document.body.style.background = 'linear-gradient(135deg, #fff3f9, #bfa4dc)';");
+    await run(overlaySession, fixtureScript(popupData, true, "", { title: "静かな午後", artist: "架空のアーティスト" }));
+    await run(overlaySession, await readFile(join(extension, "overlay.js"), "utf8"));
+    await until(() => run(overlaySession, "globalThis.fixtureRoot?.querySelector('.playback-button--primary')"), "mini player controls");
+    await save(overlaySession, "mini-player");
+  } finally {
+    await call("Target.closeTarget", { targetId: overlay.targetId });
+  }
+}
+
 async function captureAll() {
   const { product } = await call("Browser.getVersion");
   const { id } = await call("Extensions.loadUnpacked", { path: extension });
   const origin = `chrome-extension://${id}`;
-  const seed = await openPage(`${origin}/dashboard.html`, 1280, 900, "light");
+  const seed = await openPage(`${origin}/dashboard.html`, 1280, mode === "--store" ? 800 : 900, "light");
+  if (mode === "--store") {
+    await until(() => run(seed.sessionId, "document.querySelector('h1')?.textContent === 'はじめに'"), "first-run onboarding");
+    await capture(seed.sessionId, "welcome", "light", true, "welcome");
+  }
   // This disposable profile records a local-only choice so onboarding doesn't obscure each page.
   const seeded = await run(seed.sessionId, `chrome.runtime.sendMessage({
     target: "background", type: "consent-update", global: "off", autoImport: false, allSites: false
@@ -188,7 +262,7 @@ async function captureAll() {
     const now = Date.now();
     const tracks = ["静かな午後", "夜の散歩", "朝の光"].map((title, index) => ({
       id: 'yt:dummyVid00' + (index + 1), youtubeId: 'dummyVid00' + (index + 1), title,
-      artist: "ローカルの表示用アーティスト", tags: index === 1 ? ["ambient", "chill"] : ["chill"],
+      artist: ${JSON.stringify(mode === "--store" ? "架空のアーティスト" : "ローカルの表示用アーティスト")}, tags: index === 1 ? ["ambient", "chill"] : ["chill"],
     }));
     const playlist = { id: "00000000-0000-4000-8000-000000000001", name: "午後のプレイリスト",
       tracks, createdAt: now, updatedAt: now, visibility: "private" };
@@ -204,6 +278,11 @@ async function captureAll() {
         createdAt: now, updatedAt: now, visibility: "private" } }, deleted: {} },
     }));
   })()`);
+  if (mode === "--store") {
+    await captureStore(origin, seed);
+    await call("Target.closeTarget", { targetId: seed.targetId });
+    return;
+  }
   await call("Target.closeTarget", { targetId: seed.targetId });
   console.log(`${product}; offline extension ${id}`);
   const pages = [
