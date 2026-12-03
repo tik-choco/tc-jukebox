@@ -1,4 +1,31 @@
 {
+  "extensionName": {
+    "message": "TC Jukebox"
+  },
+  "extensionDescription": {
+    "message": "在迷你播放器中与品味相近的人分享音乐，并在 YouTube 上发现新歌曲。"
+  },
+  "extensionActionTitle": {
+    "message": "打开 TC Jukebox"
+  },
+  "commandPlaybackToggle": {
+    "message": "播放或暂停"
+  },
+  "commandPlaybackNext": {
+    "message": "下一首"
+  },
+  "commandPlaybackPrevious": {
+    "message": "上一首"
+  },
+  "commandToggleOverlay": {
+    "message": "显示或隐藏此标签页中的迷你播放器"
+  },
+  "commandVolumeUp": {
+    "message": "音量提高 5"
+  },
+  "commandVolumeDown": {
+    "message": "音量降低 5"
+  },
   "homeLibraryEmpty": {
     "message": "你的音乐库是空的。"
   },

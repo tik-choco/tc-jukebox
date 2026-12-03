@@ -1,4 +1,31 @@
 {
+  "extensionName": {
+    "message": "TC Jukebox"
+  },
+  "extensionDescription": {
+    "message": "Share music with people who have similar tastes and discover new tracks on YouTube in a mini player."
+  },
+  "extensionActionTitle": {
+    "message": "Open TC Jukebox"
+  },
+  "commandPlaybackToggle": {
+    "message": "Play or pause"
+  },
+  "commandPlaybackNext": {
+    "message": "Next track"
+  },
+  "commandPlaybackPrevious": {
+    "message": "Previous track"
+  },
+  "commandToggleOverlay": {
+    "message": "Show or hide the mini player in this tab"
+  },
+  "commandVolumeUp": {
+    "message": "Increase volume by 5"
+  },
+  "commandVolumeDown": {
+    "message": "Decrease volume by 5"
+  },
   "homeLibraryEmpty": {
     "message": "Your library is empty."
   },

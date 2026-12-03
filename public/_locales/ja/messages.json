@@ -1,4 +1,31 @@
 {
+  "extensionName": {
+    "message": "TC Jukebox"
+  },
+  "extensionDescription": {
+    "message": "好みが近いピアと曲を共有し、YouTube で新しい曲を聴けるミニプレーヤー。"
+  },
+  "extensionActionTitle": {
+    "message": "TC Jukebox を開く"
+  },
+  "commandPlaybackToggle": {
+    "message": "再生・一時停止"
+  },
+  "commandPlaybackNext": {
+    "message": "次の曲へ"
+  },
+  "commandPlaybackPrevious": {
+    "message": "前の曲へ"
+  },
+  "commandToggleOverlay": {
+    "message": "このタブのミニプレーヤーを表示・非表示"
+  },
+  "commandVolumeUp": {
+    "message": "音量を 5 上げる"
+  },
+  "commandVolumeDown": {
+    "message": "音量を 5 下げる"
+  },
   "homeLibraryEmpty": {
     "message": "ライブラリは空です。"
   },
