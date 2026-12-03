@@ -337,5 +337,110 @@
   },
   "popupTrackCountOne": {
     "message": "$1 曲"
+  },
+  "aiError_NO_ROOM_ID": {
+    "message": "LLM Network の Room ID が設定されていません。"
+  },
+  "aiError_JOIN_FAILED": {
+    "message": "Room への接続に失敗しました。"
+  },
+  "aiError_PROVIDER_NOT_FOUND": {
+    "message": "プロバイダーが見つかりません。"
+  },
+  "aiError_TOOLS_UNSUPPORTED": {
+    "message": "ツール呼び出しに対応するプロバイダーが見つかりません。"
+  },
+  "aiError_PROVIDER_DISCONNECTED": {
+    "message": "プロバイダーとの接続が切断されました。"
+  },
+  "aiError_REQUEST_TIMEOUT": {
+    "message": "リクエストがタイムアウトしました。"
+  },
+  "aiError_TTS_TEXT_TOO_LONG": {
+    "message": "読み上げるテキストが長すぎます。"
+  },
+  "aiError_TTS_TIMEOUT": {
+    "message": "音声合成がタイムアウトしました。"
+  },
+  "aiError_STT_TIMEOUT": {
+    "message": "音声認識がタイムアウトしました。"
+  },
+  "aiError_TTS_OUT_OF_ORDER": {
+    "message": "音声データを正しい順序で受信できませんでした。"
+  },
+  "aiError_TTS_AUDIO_TOO_LARGE": {
+    "message": "受信した音声データが大きすぎます。"
+  },
+  "aiError_TTS_DECODE_FAILED": {
+    "message": "音声データのデコードに失敗しました。"
+  },
+  "aiError_REMOTE_ERROR": {
+    "message": "プロバイダー側でエラーが発生しました。"
+  },
+  "aiError_UNSUPPORTED_SERVICE": {
+    "message": "このプロバイダーは要求されたサービスを提供していません。"
+  },
+  "aiError_MODEL_NOT_SHARED": {
+    "message": "このプロバイダーは要求されたモデルを共有していません。"
+  },
+  "aiError_FORBIDDEN": {
+    "message": "このプロバイダーへのアクセスが拒否されました。"
+  },
+  "aiError_USAGE_LIMIT_EXCEEDED": {
+    "message": "利用上限を超えました。"
+  },
+  "aiError_UNSUPPORTED_PATH": {
+    "message": "要求された API パスには対応していません。"
+  },
+  "aiError_REQUEST_REJECTED": {
+    "message": "リクエストが拒否されました。"
+  },
+  "aiError_REQUEST_TOO_LARGE": {
+    "message": "リクエストが大きすぎます。"
+  },
+  "aiError_UPSTREAM_REQUEST_FAILED": {
+    "message": "LLM API へのリクエストに失敗しました。"
+  },
+  "aiError_UPSTREAM_HTTP_ERROR": {
+    "message": "LLM API がエラーを返しました。"
+  },
+  "aiError_UPSTREAM_BAD_RESPONSE": {
+    "message": "LLM API の応答形式が不正です。"
+  },
+  "aiError_MODEL_LIST_EMPTY": {
+    "message": "モデル一覧を取得できませんでした。"
+  },
+  "aiError_ENDPOINT_NOT_CONFIGURED": {
+    "message": "このプロバイダーにはエンドポイントが設定されていません。"
+  },
+  "aiError_INVALID_PAIRING_CODE": {
+    "message": "ペアリングコードが不正です。"
+  },
+  "aiError_PAIRING_TIMEOUT": {
+    "message": "ペアリングがタイムアウトしました。"
+  },
+  "aiError_PAIRING_REJECTED": {
+    "message": "ペアリングリクエストが拒否されました。"
+  },
+  "aiError_PAIRING_INVALID_DELEGATION": {
+    "message": "受信した委譲が不正です。"
+  },
+  "aiErrorFallback": {
+    "message": "エラー"
+  },
+  "aiErrorExtensionOrigin": {
+    "message": "この拡張機能のオリジン"
+  },
+  "aiError_MISTL_ORIGIN_NOT_ALLOWED": {
+    "message": "mistl がこの拡張機能からの接続を許可していません。mistl の ai.api_allowed_origins に $1 を追加してください"
+  },
+  "aiErrorOriginHelp": {
+    "message": "mistl の設定手順"
+  },
+  "aiErrorCheckSettings": {
+    "message": "AI の設定を確認してください。"
+  },
+  "aiError_AI_CONSENT_REQUIRED": {
+    "message": "AI 設定で現在の接続先への送信同意を確認してください。"
   }
 }

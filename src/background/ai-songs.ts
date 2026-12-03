@@ -1,3 +1,4 @@
+import { AiConsentRequiredError } from "../shared/ai-errors";
 import type { Track } from "../core/types";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { resolveAiTarget } from "../shared/ai-config";
@@ -91,7 +92,7 @@ export function createAiSongManager(deps: Deps) {
   function requireConnection(expected?: { consentTarget?: string; aiRevision?: string }): string {
     const data = getData();
     const resolved = resolveAiTarget(data.settings, "composition");
-    if (!resolved || !hasAiConsent(data, "composition")) throw new Error("AI 設定で現在の接続先への送信に同意してください。");
+    if (!resolved || !hasAiConsent(data, "composition")) throw new AiConsentRequiredError();
     const target = aiTarget(resolved);
     if (expected?.consentTarget !== undefined && expected.consentTarget !== target
       || expected?.aiRevision !== undefined && expected.aiRevision !== data.settings.ai.updatedAt) throw cancelled();
@@ -194,7 +195,7 @@ export function createAiSongManager(deps: Deps) {
           else {
             if (message.visibility !== "friends" && message.visibility !== "private") throw new Error("公開範囲が不正です。");
             if (message.visibility === "friends") {
-              if (!hasAiConsent(getData())) throw new Error("AI 設定で現在の接続先への送信に同意してください。");
+              if (!hasAiConsent(getData())) throw new AiConsentRequiredError();
               if (song.source) throw new Error("受け取った AI 曲は再共有できません。");
             }
             updated.visibility = message.visibility;

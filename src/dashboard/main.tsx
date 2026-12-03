@@ -1,3 +1,4 @@
+import { localizedMessage } from "../shared/localized-message";
 import { classifyLibraryUrl, type LibraryAddDetailsFailure, type LibraryAddError, type LibraryAddResult } from "../shared/library-add";
 import { GlobalConnectionNotice, useGlobalConnection } from "../shared/global-connection-notice";
 import { Heart, Music } from "lucide";
@@ -32,7 +33,7 @@ import type { LocalData, Settings } from "../shared/storage";
 import { ConsentPanel } from "./onboarding";
 import { SpotifySettings } from "../shared/spotify-settings";
 import { AiSettingsPanel } from "./ai-settings";
-import { MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED } from "../shared/ai-errors";
+import { formatAiError, MistlOriginNotAllowedError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED } from "../shared/ai-errors";
 import { VaultSettingsPanel } from "./vault-settings";
 import { FriendsPanel } from "./friends";
 import { MixesPanel } from "./mixes";
@@ -364,7 +365,7 @@ function App() {
       <div role="status" aria-live="polite" class={enriching || pending ? "status" : "status snackbar"}>{statusText && <span class="snackbar-message">{statusText}</span>}</div>
       {status?.error && status.text && <div role="alert" class="status-error">{status.text}</div>}
       {(tab === "ライブラリ" || tab === "ミックス") && data.aiStatus?.errorCode === MISTL_ORIGIN_NOT_ALLOWED &&
-        <div role="status" class="status-error">{data.aiStatus.error} <a href={MISTL_ORIGIN_HELP_HREF}>mistl の設定手順</a></div>}
+        <div role="status" class="status-error">{formatAiError(new MistlOriginNotAllowedError())} <a href={MISTL_ORIGIN_HELP_HREF}>{localizedMessage("aiErrorOriginHelp")}</a></div>}
 
       {(tab === "ホーム" || tab === "おすすめ" && recommendationEmptyReason || tab === "ピア" && !peers.length) &&
         <GlobalConnectionNotice state={globalConnection} pending={pending > 0}

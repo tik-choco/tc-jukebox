@@ -1,4 +1,5 @@
-import { formatMistaiError, MESSAGES_JA, MistaiError, type MistaiErrorCode } from "@tik-choco/mistai";
+import { MESSAGES_JA, MistaiError, type MistaiErrorCode } from "@tik-choco/mistai";
+import { localizedMessage } from "./localized-message";
 
 export const MISTL_ORIGIN_HELP_HREF = "#settings/ai/mistl-origin";
 export const MISTL_ORIGIN_NOT_ALLOWED = "MISTL_ORIGIN_NOT_ALLOWED";
@@ -12,14 +13,23 @@ export class MistlOriginNotAllowedError extends Error {
   }
 }
 
-export type AiErrorCode = MistaiErrorCode | MistlOriginNotAllowedError["code"];
+export class AiConsentRequiredError extends Error {
+  readonly code = "AI_CONSENT_REQUIRED" as const;
+
+  constructor() {
+    super(localizedMessage("aiError_AI_CONSENT_REQUIRED"));
+    this.name = "AiConsentRequiredError";
+  }
+}
+
+export type AiErrorCode = MistaiErrorCode | MistlOriginNotAllowedError["code"] | AiConsentRequiredError["code"];
 export type AiRpcFailure = { ok: false; code?: AiErrorCode; error: string };
 
 export function extensionOrigin(): string {
   const origin = typeof location === "undefined" ? "" : location.origin;
   if (/^(chrome-extension:\/\/[a-p]{32}|moz-extension:\/\/[0-9a-f-]{36})$/.test(origin)) return origin;
   return typeof chrome !== "undefined" && /^[a-p]{32}$/.test(chrome.runtime?.id ?? "")
-    ? `chrome-extension://${chrome.runtime.id}` : "この拡張機能のオリジン";
+    ? `chrome-extension://${chrome.runtime.id}` : localizedMessage("aiErrorExtensionOrigin");
 }
 
 export function isLocalMistlUrl(value: string): boolean {
@@ -72,24 +82,25 @@ async function readMistlOriginDenied(response: Response, signal?: AbortSignal): 
   }
 }
 
-export function aiErrorFromCode(code: unknown): MistaiError | MistlOriginNotAllowedError | undefined {
+export function aiErrorFromCode(code: unknown): MistaiError | MistlOriginNotAllowedError | AiConsentRequiredError | undefined {
+  if (code === "AI_CONSENT_REQUIRED") return new AiConsentRequiredError();
   if (code === MISTL_ORIGIN_NOT_ALLOWED) return new MistlOriginNotAllowedError();
   if (typeof code === "string" && Object.hasOwn(MESSAGES_JA.errors, code)) {
     return new MistaiError(code as MistaiErrorCode, "");
   }
 }
 
-export function redactMistaiError(error: unknown): MistaiError | MistlOriginNotAllowedError | undefined {
+export function redactMistaiError(error: unknown): MistaiError | MistlOriginNotAllowedError | AiConsentRequiredError | undefined {
   if (error instanceof MistlOriginNotAllowedError) return new MistlOriginNotAllowedError();
-  return error instanceof MistaiError ? aiErrorFromCode(error.code) : undefined;
+  return error instanceof MistaiError || error instanceof AiConsentRequiredError ? aiErrorFromCode(error.code) : undefined;
 }
 
 export function formatAiError(error: unknown, fallback?: string): string {
   const safe = redactMistaiError(error);
   if (safe instanceof MistlOriginNotAllowedError) {
-    return `mistl がこの拡張機能からの接続を許可していません。mistl の ai.api_allowed_origins に ${extensionOrigin()} を追加してください`;
+    return localizedMessage("aiError_MISTL_ORIGIN_NOT_ALLOWED").replace("$1", extensionOrigin());
   }
-  return formatMistaiError(safe, MESSAGES_JA, fallback);
+  return safe ? localizedMessage(`aiError_${safe.code}`) : fallback ?? localizedMessage("aiErrorFallback");
 }
 
 export function aiRpcFailure(error: unknown, fallback: string): AiRpcFailure {

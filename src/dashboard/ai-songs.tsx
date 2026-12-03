@@ -1,3 +1,4 @@
+import { localizedMessage } from "../shared/localized-message";
 import { confirmDialog } from "../shared/confirm-dialog";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -13,7 +14,7 @@ import { resolveAiTarget } from "../shared/ai-config";
 import type { AiModelInfo, AiSettings } from "../shared/ai-config";
 import { resolveModel } from "@tik-choco/mistai/llm-config";
 import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
-import { formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
+import { aiErrorFromCode, formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
 import { AiSongRow } from "./ai-songs-row";
 import type { GlobalAiOffer } from "../shared/global-ai";
 import { GlobalAiSongs } from "./global-ai-songs";
@@ -134,7 +135,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
           return false;
         }
         setStructure(reply?.structure);
-        throw new Error(reply?.error || "処理に失敗しました。");
+        throw new Error(formatAiError(aiErrorFromCode(reply?.code), reply?.error || undefined));
       }
       if (reply.models) {
         setModels(reply.models);
@@ -224,7 +225,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       <p role="status" aria-live="polite">{busy ? progress
         ? `${progressStage}${progressPercent !== undefined ? ` · ${progressPercent}%` : ""} · ${progress.bytesReceived.toLocaleString()} バイト受信`
         : "作曲中… 開始しています。" : loadingModels ? "作曲モデルを取得しています。"
-        : message instanceof MistlOriginNotAllowedError ? <>{formatAiError(message)} <a href={MISTL_ORIGIN_HELP_HREF}>mistl の設定手順</a></> : message}</p>
+        : message instanceof MistlOriginNotAllowedError ? <>{formatAiError(message)} <a href={MISTL_ORIGIN_HELP_HREF}>{localizedMessage("aiErrorOriginHelp")}</a></> : message}</p>
       {structure !== undefined && <details open><summary>応答の構造</summary><pre class="ai-song-structure">{typeof structure === "string" ? structure : JSON.stringify(structure, null, 2)}</pre></details>}
     </div>
     <div class="section-toolbar"><span>{songs.length} 曲</span></div>

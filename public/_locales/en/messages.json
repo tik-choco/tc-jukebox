@@ -337,5 +337,110 @@
   },
   "popupTrackCountOne": {
     "message": "$1 track"
+  },
+  "aiError_NO_ROOM_ID": {
+    "message": "LLM Network room ID is not set."
+  },
+  "aiError_JOIN_FAILED": {
+    "message": "Failed to join the room."
+  },
+  "aiError_PROVIDER_NOT_FOUND": {
+    "message": "No provider found on the LLM Network."
+  },
+  "aiError_TOOLS_UNSUPPORTED": {
+    "message": "No tool-capable provider found on the LLM Network."
+  },
+  "aiError_PROVIDER_DISCONNECTED": {
+    "message": "Connection to the provider was lost."
+  },
+  "aiError_REQUEST_TIMEOUT": {
+    "message": "The request timed out."
+  },
+  "aiError_TTS_TEXT_TOO_LONG": {
+    "message": "The text to speak is too long."
+  },
+  "aiError_TTS_TIMEOUT": {
+    "message": "Speech synthesis timed out."
+  },
+  "aiError_STT_TIMEOUT": {
+    "message": "Speech recognition timed out."
+  },
+  "aiError_TTS_OUT_OF_ORDER": {
+    "message": "Audio data arrived out of order."
+  },
+  "aiError_TTS_AUDIO_TOO_LARGE": {
+    "message": "The received audio data is too large."
+  },
+  "aiError_TTS_DECODE_FAILED": {
+    "message": "Failed to decode the audio data."
+  },
+  "aiError_REMOTE_ERROR": {
+    "message": "The provider reported an error."
+  },
+  "aiError_UNSUPPORTED_SERVICE": {
+    "message": "This provider does not offer the requested service."
+  },
+  "aiError_MODEL_NOT_SHARED": {
+    "message": "This provider does not share the requested model."
+  },
+  "aiError_FORBIDDEN": {
+    "message": "Access to this provider was denied."
+  },
+  "aiError_USAGE_LIMIT_EXCEEDED": {
+    "message": "The usage limit has been exceeded."
+  },
+  "aiError_UNSUPPORTED_PATH": {
+    "message": "The requested API path is not supported."
+  },
+  "aiError_REQUEST_REJECTED": {
+    "message": "The request was rejected."
+  },
+  "aiError_REQUEST_TOO_LARGE": {
+    "message": "The request is too large."
+  },
+  "aiError_UPSTREAM_REQUEST_FAILED": {
+    "message": "The LLM API request failed."
+  },
+  "aiError_UPSTREAM_HTTP_ERROR": {
+    "message": "The LLM API returned an error."
+  },
+  "aiError_UPSTREAM_BAD_RESPONSE": {
+    "message": "The LLM API returned a response with an unexpected format."
+  },
+  "aiError_MODEL_LIST_EMPTY": {
+    "message": "Could not retrieve the model list."
+  },
+  "aiError_ENDPOINT_NOT_CONFIGURED": {
+    "message": "This provider has no such endpoint configured."
+  },
+  "aiError_INVALID_PAIRING_CODE": {
+    "message": "The pairing code is invalid."
+  },
+  "aiError_PAIRING_TIMEOUT": {
+    "message": "Pairing timed out."
+  },
+  "aiError_PAIRING_REJECTED": {
+    "message": "The pairing request was rejected."
+  },
+  "aiError_PAIRING_INVALID_DELEGATION": {
+    "message": "The received delegation is invalid."
+  },
+  "aiErrorFallback": {
+    "message": "An error occurred."
+  },
+  "aiErrorExtensionOrigin": {
+    "message": "this extension’s origin"
+  },
+  "aiError_MISTL_ORIGIN_NOT_ALLOWED": {
+    "message": "mistl does not allow connections from this extension. Add $1 to ai.api_allowed_origins in the mistl settings."
+  },
+  "aiErrorOriginHelp": {
+    "message": "mistl setup instructions"
+  },
+  "aiErrorCheckSettings": {
+    "message": "Check your AI settings."
+  },
+  "aiError_AI_CONSENT_REQUIRED": {
+    "message": "In AI settings, confirm consent to send data to the current endpoint."
   }
 }

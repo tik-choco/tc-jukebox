@@ -24,7 +24,7 @@ import { MAX_FRIEND_NAME } from "../shared/friends";
 import { AI_TASKS, defaultAiSettings, MISTL_BASE_URL, normalizeAiBaseUrl, parseAiConfig, parseAiLocalSettings, parseAiSettings, resolveAiTarget } from "../shared/ai-config";
 import type { AiEnrichment, AiStatus, AiTarget, AiTaskId } from "../shared/ai-config";
 import { aiTarget, aiTargetRequiresApproval, hasAiConsent } from "../shared/ai-consent";
-import { aiRpcFailure } from "../shared/ai-errors";
+import { AiConsentRequiredError, aiRpcFailure } from "../shared/ai-errors";
 import { listAiModels } from "../shared/ai-http";
 import { isYouTubeMusicMetadata } from "../shared/listening";
 import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry } from "../shared/metadata";
@@ -2513,7 +2513,8 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     return true;
   }
   if (page === dashboardUrl && isAiSongDashboardRequest(message)) {
-    void aiSongs.dashboard(message).then(reply, error => reply(errorResult(error)));
+    void aiSongs.dashboard(message).then(reply, error =>
+      reply(error instanceof AiConsentRequiredError ? aiRpcFailure(error, error.message) : errorResult(error)));
     return true;
   }
   if (page === panelUrl && message.type === "open-dashboard" && message.welcome === true) {

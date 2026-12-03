@@ -5,7 +5,7 @@ import { aiHttpsPermission } from "../shared/ai-config";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import type { AiConsent } from "../shared/ai-consent";
 import { networkDiagnostics, sanitizeDiagnosticCode, type CompositionErrorKind } from "../shared/network-diagnostics";
-import { MistlOriginNotAllowedError, redactMistaiError } from "../shared/ai-errors";
+import { AiConsentRequiredError, formatAiError, MistlOriginNotAllowedError } from "../shared/ai-errors";
 import {
   AiSongResponseError,
   filterMusicModels,
@@ -33,7 +33,6 @@ type ApprovalCheck = (() => Promise<void>) & { holds: () => Promise<boolean> };
 const DEFAULT_POLL_INTERVAL_MS = OAI_MEDIA_POLL_INTERVAL_MS;
 const DELETE_TIMEOUT_MS = 5_000;
 const MAX_HTTP_KIND_CACHE_ORIGINS = 16;
-const CONSENT_REQUIRED = "AI 設定と接続先への送信同意を確認してください。";
 const PERMISSION_REQUIRED = "AI 接続先への権限を設定してください。";
 const MUSIC_JOB_FAILED = "作曲ジョブが提供者側で失敗しました。モデルやプロンプトを確認してください。";
 const AUDIO_VALIDATION_MESSAGES = new Set([
@@ -204,7 +203,7 @@ export function createAiComposition(deps: CompositionDeps) {
   async function approved(): Promise<CompositionData> {
     const data = await deps.getData();
     if (roomSession && !matchesRoom(data, roomSession)) releaseRoom();
-    if (!hasAiConsent(data, "composition")) throw new Error(CONSENT_REQUIRED);
+    if (!hasAiConsent(data, "composition")) throw new AiConsentRequiredError();
     const settings = data.settings.ai;
     const target = aiTarget(settings);
     const revision = data.aiRevision;
@@ -291,16 +290,16 @@ export function createAiComposition(deps: CompositionDeps) {
       }
       if (error instanceof AiSongResponseError) throw error;
       if (controller.signal.aborted) throw timedOut ? new Error(timeoutMessage) : cancelled();
-      if (error instanceof MistlOriginNotAllowedError) throw error;
+      if (error instanceof MistlOriginNotAllowedError || error instanceof AiConsentRequiredError) throw error;
       if (error instanceof CompositionRequestError) throw new Error(compositionRequestMessage(error));
       if (error instanceof MistaiError) {
         if (error.code === "REQUEST_TOO_LARGE") throw new Error("音声は 32 MiB 以下にしてください。");
-        throw new Error(formatMistaiError(redactMistaiError(error), MESSAGES_JA, "AI の作曲応答を取得できませんでした。"));
+        throw new MistaiError(error.code, formatAiError(error, "AI の作曲応答を取得できませんでした。"));
       }
       if (errorKind === "timeout") throw new Error("作曲がタイムアウトしました。");
       if (errorKind === "aborted") throw cancelled();
       if (error instanceof Error && (errorKind === "audio-validation"
-        || [CONSENT_REQUIRED, PERMISSION_REQUIRED, MUSIC_JOB_FAILED].includes(error.message))) {
+        || [PERMISSION_REQUIRED, MUSIC_JOB_FAILED].includes(error.message))) {
         throw new Error(error.message);
       }
       throw new Error("AI で作曲できませんでした。接続先・モデル・応答形式を確認してください。(詳細は開発者モードのネットワークログ)");

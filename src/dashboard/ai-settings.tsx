@@ -1,10 +1,11 @@
+import { localizedMessage } from "../shared/localized-message";
 import { MotionIcon, useCopyFeedback } from "../shared/motion-icon";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { LlmEnvironmentProvider, LlmSettings, Switch } from "@tik-choco/mistai/preact";
 import type { LlmLocalSettings } from "@tik-choco/mistai/preact";
 import { createProvider, emptyLlmConfig, isNetworkProviderBaseUrl, patchProvider, roomIdFromBaseUrl, setDefaultModel } from "@tik-choco/mistai/llm-config";
 import type { LlmProviderV1, SharedLlmConfigV1 } from "@tik-choco/mistai/llm-config";
-import { MESSAGES_JA, MistaiError, createModelCatalog, formatMistaiError, releaseRoomConsumersForCatalog } from "@tik-choco/mistai";
+import { MistaiError, createModelCatalog, releaseRoomConsumersForCatalog } from "@tik-choco/mistai";
 import type { MistaiErrorCode, ModelCatalog, ModelListFetcher } from "@tik-choco/mistai";
 import { AI_ROOM_DEFAULT_MODEL, AI_TASKS, MISTL_BASE_URL, MISTL_DEFAULT_ALLOWED_ORIGINS, normalizeAiBaseUrl, resolveAiTarget } from "../shared/ai-config";
 import { aiErrorFromCode, extensionOrigin, formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
@@ -40,7 +41,7 @@ function modelList(reply: unknown): string[] | undefined {
 
 function modelFetchError(code: MistaiErrorCode): MistaiError {
   // The catalog stores the error's message for its status component.
-  return new MistaiError(code, formatMistaiError(new MistaiError(code, ""), MESSAGES_JA));
+  return new MistaiError(code, formatAiError(aiErrorFromCode(code)));
 }
 
 async function requestModelList(message: Extract<Command, { type: "ai-models" | "ai-probe-mistl" }>): Promise<string[]> {
@@ -50,8 +51,9 @@ async function requestModelList(message: Extract<Command, { type: "ai-models" | 
   const found = modelList(reply);
   if (!found) {
     const error = reply && typeof reply === "object" && "code" in reply ? aiErrorFromCode(reply.code) : undefined;
-    if (error instanceof MistlOriginNotAllowedError) throw error;
-    throw modelFetchError(error?.code ?? "UPSTREAM_BAD_RESPONSE");
+    if (error instanceof MistaiError) throw modelFetchError(error.code);
+    if (error) throw error;
+    throw modelFetchError("UPSTREAM_BAD_RESPONSE");
   }
   return found;
 }
@@ -82,8 +84,8 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
   const unchanged = (snapshot: ReturnType<typeof get>) => !current.current.consentPending && get() === snapshot;
   const report = (error: unknown) => {
     setOriginFailure(error instanceof MistlOriginNotAllowedError);
-    setNotice(error instanceof MistlOriginNotAllowedError ? formatAiError(error)
-      : formatMistaiError(error, MESSAGES_JA, "AI の設定を確認してください。"));
+    setNotice(error instanceof MistaiError || error instanceof MistlOriginNotAllowedError
+      ? formatAiError(error) : error instanceof Error ? error.message : localizedMessage("aiErrorCheckSettings"));
   };
   const copy = async (text: string, showCopied: () => void) => {
     try { await navigator.clipboard.writeText(text); showCopied(); onCopied?.(); }
@@ -290,8 +292,8 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
         {` 対象 ${status.tagging.total} 件・処理済み ${status.tagging.processed} 件`}</p>}
       {status?.running && !status.tagging && <p>AI 処理中…</p>}
       {status?.lastSuccessAt && <p>最後の成功 {new Date(status.lastSuccessAt).toLocaleString("ja-JP")}</p>}
-      {status?.lastFailureAt && <p>最後の失敗 {new Date(status.lastFailureAt).toLocaleString("ja-JP")}{status.error ? `・${status.error}` : ""}{status.errorCode === MISTL_ORIGIN_NOT_ALLOWED && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>mistl の設定手順</a></>}</p>}
-      {notice && <p>{notice}{originFailure && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>mistl の設定手順</a></>}</p>}
+      {status?.lastFailureAt && <p>最後の失敗 {new Date(status.lastFailureAt).toLocaleString("ja-JP")}{status.error ? `・${formatAiError(aiErrorFromCode(status.errorCode), status.error)}` : ""}{status.errorCode === MISTL_ORIGIN_NOT_ALLOWED && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{localizedMessage("aiErrorOriginHelp")}</a></>}</p>}
+      {notice && <p>{notice}{originFailure && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{localizedMessage("aiErrorOriginHelp")}</a></>}</p>}
       {saveNotice && <p>{saveNotice}</p>}
     </div>
   </section>;

@@ -337,5 +337,110 @@
   },
   "popupTrackCountOne": {
     "message": "$1 首"
+  },
+  "aiError_NO_ROOM_ID": {
+    "message": "未设置 LLM 网络房间 ID。"
+  },
+  "aiError_JOIN_FAILED": {
+    "message": "无法加入房间。"
+  },
+  "aiError_PROVIDER_NOT_FOUND": {
+    "message": "在 LLM 网络上找不到提供方。"
+  },
+  "aiError_TOOLS_UNSUPPORTED": {
+    "message": "在 LLM 网络上找不到支持工具调用的提供方。"
+  },
+  "aiError_PROVIDER_DISCONNECTED": {
+    "message": "与提供方的连接已断开。"
+  },
+  "aiError_REQUEST_TIMEOUT": {
+    "message": "请求超时。"
+  },
+  "aiError_TTS_TEXT_TOO_LONG": {
+    "message": "要朗读的文本过长。"
+  },
+  "aiError_TTS_TIMEOUT": {
+    "message": "语音合成超时。"
+  },
+  "aiError_STT_TIMEOUT": {
+    "message": "语音识别超时。"
+  },
+  "aiError_TTS_OUT_OF_ORDER": {
+    "message": "收到的音频数据顺序不正确。"
+  },
+  "aiError_TTS_AUDIO_TOO_LARGE": {
+    "message": "收到的音频数据过大。"
+  },
+  "aiError_TTS_DECODE_FAILED": {
+    "message": "无法解码音频数据。"
+  },
+  "aiError_REMOTE_ERROR": {
+    "message": "提供方报告了错误。"
+  },
+  "aiError_UNSUPPORTED_SERVICE": {
+    "message": "此提供方未提供所请求的服务。"
+  },
+  "aiError_MODEL_NOT_SHARED": {
+    "message": "此提供方未共享所请求的模型。"
+  },
+  "aiError_FORBIDDEN": {
+    "message": "访问此提供方的请求被拒绝。"
+  },
+  "aiError_USAGE_LIMIT_EXCEEDED": {
+    "message": "已超出使用限额。"
+  },
+  "aiError_UNSUPPORTED_PATH": {
+    "message": "不支持所请求的 API 路径。"
+  },
+  "aiError_REQUEST_REJECTED": {
+    "message": "请求被拒绝。"
+  },
+  "aiError_REQUEST_TOO_LARGE": {
+    "message": "请求过大。"
+  },
+  "aiError_UPSTREAM_REQUEST_FAILED": {
+    "message": "LLM API 请求失败。"
+  },
+  "aiError_UPSTREAM_HTTP_ERROR": {
+    "message": "LLM API 返回了错误。"
+  },
+  "aiError_UPSTREAM_BAD_RESPONSE": {
+    "message": "LLM API 返回了格式异常的响应。"
+  },
+  "aiError_MODEL_LIST_EMPTY": {
+    "message": "无法获取模型列表。"
+  },
+  "aiError_ENDPOINT_NOT_CONFIGURED": {
+    "message": "此提供方未配置相应的端点。"
+  },
+  "aiError_INVALID_PAIRING_CODE": {
+    "message": "配对码无效。"
+  },
+  "aiError_PAIRING_TIMEOUT": {
+    "message": "配对超时。"
+  },
+  "aiError_PAIRING_REJECTED": {
+    "message": "配对请求被拒绝。"
+  },
+  "aiError_PAIRING_INVALID_DELEGATION": {
+    "message": "收到的委托无效。"
+  },
+  "aiErrorFallback": {
+    "message": "发生错误。"
+  },
+  "aiErrorExtensionOrigin": {
+    "message": "此扩展程序的来源"
+  },
+  "aiError_MISTL_ORIGIN_NOT_ALLOWED": {
+    "message": "mistl 不允许此扩展程序连接。请在 mistl 设置的 ai.api_allowed_origins 中添加 $1。"
+  },
+  "aiErrorOriginHelp": {
+    "message": "mistl 设置说明"
+  },
+  "aiErrorCheckSettings": {
+    "message": "请检查 AI 设置。"
+  },
+  "aiError_AI_CONSENT_REQUIRED": {
+    "message": "请在 AI 设置中确认同意向当前端点发送数据。"
   }
 }
