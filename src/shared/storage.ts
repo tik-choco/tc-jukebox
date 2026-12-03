@@ -97,6 +97,7 @@ export interface LocalData {
   spotifyAuth?: SpotifyAuth;
   onlinePeerIds: string[];
   network: NetworkStatus;
+  globalConnectingSince?: number;
   publishRevision?: { digest: string; rev: number };
   friendPublishRevision?: { digest: string; rev: number };
   friendState: FriendState;

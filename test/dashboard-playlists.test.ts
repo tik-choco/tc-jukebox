@@ -29,7 +29,7 @@ beforeEach(async () => {
   friendState.friends = [{ did: "dummy-friend", name: "友人", addedAt: 1, online: false }];
   friendState.libraries["dummy-friend"] = { tracks: [{ track: first, liked: true, plays: 1 }], receivedAt: 1, rev: 1 };
   data = { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false },
-    settings: defaultSettings, friendState, migrations: { anonShareV1: true }, peersProtocol: PROTOCOL_VERSION,
+    settings: defaultSettings, network: "online", friendState, migrations: { anonShareV1: true }, peersProtocol: PROTOCOL_VERSION,
     library: [{ track: first, liked: true, disliked: false, plays: 1, skips: 0, addedAt: 1, shared: false }],
     recommendations: [{ track: second, score: 1, likedBy: 1, reasons: [] }],
     playlists: { ...emptyPlaylists(), items: { [playlist.id]: structuredClone(playlist) } },

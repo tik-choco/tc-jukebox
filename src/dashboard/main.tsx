@@ -1,3 +1,4 @@
+import { GlobalConnectionNotice, useGlobalConnection } from "../shared/global-connection-notice";
 import { Heart, Music } from "lucide";
 import { Icon } from "../shared/icons";
 import { Odometer } from "../shared/odometer";
@@ -260,6 +261,8 @@ function App() {
   }, [data.library, deletion.hidden]);
   const visibleMixes = useMemo(() => data.mixes.filter(mix => !deletion.hidden.includes(`mix:${mix.id}`)), [data.mixes, deletion.hidden]);
   const mixAvailable = visibleLibrary.some(entry => entry.liked);
+  const globalConnection = useGlobalConnection(data.consent, data.network, data.globalConnectingSince);
+  const showGlobalConnection = globalConnection === "connecting" || globalConnection === "failed-or-stalled";
   const recommendationEmptyReason = getRecommendationEmptyReason({ consent: data.consent, library: visibleLibrary, recommendations: data.recommendations });
   const openLibraryAdd = () => {
     focusLibraryUrl.current = true;
@@ -302,6 +305,9 @@ function App() {
       {(tab === "ライブラリ" || tab === "ミックス") && data.aiStatus?.errorCode === MISTL_ORIGIN_NOT_ALLOWED &&
         <div role="status" class="status-error">{data.aiStatus.error} <a href={MISTL_ORIGIN_HELP_HREF}>mistl の設定手順</a></div>}
 
+      {(tab === "ホーム" || tab === "おすすめ" && recommendationEmptyReason || tab === "ピア" && !peers.length) &&
+        <GlobalConnectionNotice state={globalConnection} pending={pending > 0}
+          onRetry={() => void send({ type: "global-rejoin" }, "")} />}
       {deletion.notice}
       {tab === "再生中" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} />}
       {tab === "ホーム" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
@@ -338,7 +344,7 @@ function App() {
           <p class="reasons">{item.reasons.length ? item.reasons.join(" ・ ") : "好みの近いピアから届いた曲"}<span class="score">スコア {Math.round(item.score * 100)}%</span></p>
           <div class="actions"><button onClick={() => play("recommendations", item.track.id)}>再生</button><button class="icon-label" onClick={() => addTrack(item.track, true)}><MotionIcon icon={Heart} filled={data.library.some(entry => entry.track.id === item.track.id && entry.liked)} like identity={item.track.id} />いいね</button><button onClick={() => addTrack(item.track)}>ライブラリへ追加</button></div>
         </TrackRow>)}</div>
-        {recommendationEmptyReason && <RecommendationEmpty reason={recommendationEmptyReason} pending={pending > 0}
+        {recommendationEmptyReason && <RecommendationEmpty reason={recommendationEmptyReason} pending={pending > 0} connectionNotice={showGlobalConnection}
           openPrivacy={openPrivacy} openLibrary={() => openPage("ライブラリ")} openLibraryAdd={openLibraryAdd}
           playMix={mixAvailable ? () => play("mix") : undefined} />}
       </>}
@@ -346,7 +352,7 @@ function App() {
       {tab === "ピア" && <>
         <p class="description">好みが近いピアと、共有された曲を表示します。</p>
         <div class="peer-list">{peerSimilarities(data.library, peers).sort((a, b) => b.sim - a.sim).map(({ peer, sim }) => <article class="panel peer-row" key={peer.id}><div class="peer-avatar" aria-hidden="true"><Icon icon={Music} /></div><div class="peer-details"><h2>{anonymousPeerName(peer.id)}</h2><p>{data.onlinePeerIds.includes(peer.id) ? peer.nearby ? "近く・オンライン" : "オンライン" : "オフライン"} ・ 共有 <Odometer value={peer.tracks.length} suffix=" 曲" /></p><p>最終確認 {new Date(peer.lastSeen).toLocaleString("ja-JP")}</p></div><div class="similarity"><strong>{Math.round(Math.min(1, sim) * 100)}%</strong><span>類似度</span></div></article>)}</div>
-        {!peers.length && <Empty>ピアを探しています。接続すると共有リストがここに表示されます。</Empty>}
+        {!peers.length && !showGlobalConnection && <Empty>{chrome.i18n.getMessage(globalEnabled ? "globalPeersEmpty" : "recsGlobalOff")}</Empty>}
       </>}
 
       {tab === "フレンド" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}

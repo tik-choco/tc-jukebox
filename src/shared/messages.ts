@@ -143,7 +143,7 @@ export type DashboardResult = { ok: true } | { ok: false; error: string };
 export type AiSettingsUpdateResult = { ok: true; aiRevision: string; aiConsent?: AiConsent } | Extract<DashboardResult, { ok: false }>;
 export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "playbackTarget" |
   "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean; consent?: Consent; spotifyClientId?: string };
-export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; tabHidden: boolean; page?: PopupPage;
+export type PopupStateResult = { ok: true; state: PlayerView; settings: PopupSettings; globalConnectingSince?: number; tabHidden: boolean; page?: PopupPage;
   playlists: { id: string; name: string; trackCount: number }[];
   spotify?: { connected: boolean; displayName?: string; clientId: string; error?: string } } |
   Extract<DashboardResult, { ok: false }>;
@@ -151,6 +151,7 @@ export type PopupRequest = { target: "background" } & (
   | SleepTimerRequest
   | PlaybackRequest
   | { type: "popup-state"; tabId?: number }
+  | { type: "global-rejoin" }
   | { type: "popup-page-command"; tabId?: number; pageTarget: string; cmd: "play" | "pause" | "focus" }
   | { type: "popup-add-page"; tabId?: number; pageTarget: string; liked?: boolean }
   | { type: "spotify-connect" | "spotify-disconnect" | "spotify-import" }
@@ -225,6 +226,11 @@ export type YoutubeCommand = { type: "yt-observe"; active: boolean } | ({ type: 
   | { cmd: "play" | "pause" | "seek"; value?: number }
   | { cmd: "audio"; volume: number; muted: boolean }
 ));
+
+export interface GlobalRejoinRequest {
+  target: "offscreen";
+  type: "global-rejoin";
+}
 
 export interface PublishMessage {
   target: "offscreen";
@@ -325,6 +331,7 @@ export type PlaylistListResult = { ok: true; playlists: { id: string; name: stri
   | Extract<DashboardResult, { ok: false }>;
 
 export type DashboardRequest = { target: "background" } & (
+  | { type: "global-rejoin" }
   | SleepTimerRequest
   | QueueRequest
   | PlaybackRequest

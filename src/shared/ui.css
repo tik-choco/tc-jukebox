@@ -2735,3 +2735,15 @@ input.motion-slider::-webkit-slider-thumb {
   :where(.motion-press, .playback-button, .volume-mute, .controls button, .motion-controls button, .dashboard-player-bar button, .track-row .actions button):active,
   input.motion-slider::-webkit-slider-thumb { transform: none; }
 }
+
+.global-connection-notice {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-controls);
+  margin-block-end: var(--space-controls);
+  padding: var(--space-controls);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--shape-small);
+  font: var(--type-body-medium);
+}
+.global-connection-notice p + p { margin-block-start: .375rem; }

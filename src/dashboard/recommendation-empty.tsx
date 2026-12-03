@@ -12,9 +12,10 @@ export function getRecommendationEmptyReason(
   return "noPeers";
 }
 
-export function RecommendationEmpty({ reason, pending, openPrivacy, openLibrary, openLibraryAdd, playMix }: {
+export function RecommendationEmpty({ reason, pending, connectionNotice, openPrivacy, openLibrary, openLibraryAdd, playMix }: {
   reason: RecommendationEmptyReason;
   pending: boolean;
+  connectionNotice?: boolean;
   openPrivacy: () => void;
   openLibrary: () => void;
   openLibraryAdd: () => void;
@@ -35,7 +36,7 @@ export function RecommendationEmpty({ reason, pending, openPrivacy, openLibrary,
       </div>
     </>}
     {reason === "noPeers" && <>
-      <p>{t("recsNoPeers")}</p>
+      {!connectionNotice && <p>{t("recsNoPeers")}</p>}
       <div class="actions">{playMix
         ? <button type="button" class="tonal" disabled={pending} onClick={playMix}>{t("homePlayRecommendedMix")}</button>
         : <button type="button" class="tonal" onClick={openLibrary}>{t("recsOpenLibrary")}</button>}</div>

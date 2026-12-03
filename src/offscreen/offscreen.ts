@@ -5,7 +5,7 @@ import { configureNode, currentNodeId, ensureNode, mistSignalingConfig, ensureSh
 import type { MistNode } from "@tik-choco/mistlib-web";
 import type { NodeTransport } from "./host";
 import { AOI_RANGE } from "../core/constants";
-import type { AiRoomCancel, AiRoomRequest, FriendOffscreenRequest, OffscreenEvent, PublishMessage } from "../shared/messages";
+import type { AiRoomCancel, AiRoomRequest, FriendOffscreenRequest, GlobalRejoinRequest, OffscreenEvent, PublishMessage } from "../shared/messages";
 import { FriendNetwork } from "./friend-network";
 import { configureSongSharing } from "./ai-song-friends";
 import { friendInviteInputKey } from "../shared/friends";
@@ -252,10 +252,26 @@ async function start(message: PublishMessage): Promise<void> {
   });
 }
 
-chrome.runtime.onMessage.addListener((message: PublishMessage | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequest | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
   // Only the service worker may enable transport or send payloads on this channel.
   if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
+  if (message.type === "global-rejoin") {
+    if (closing || !latest?.global || latest.global === "off") {
+      sendResponse({ ok: false });
+      return;
+    }
+    if (host) {
+      host.publish({ ...latest, global: "off", rev: 0, tracks: [], globalAiSongs: [] });
+      host.publish(latest);
+    } else if (!starting) {
+      clearTimeout(retry);
+      retry = undefined;
+      launchStart(latest);
+    }
+    sendResponse({ ok: true });
+    return;
+  }
   if (message.type === "network-diagnostics") {
     if (sender.url !== chrome.runtime.getURL("background.js")) return;
     if (message.action === "recording") {

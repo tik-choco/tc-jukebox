@@ -1,3 +1,4 @@
+import { GlobalConnectionNotice, useGlobalConnection } from "../shared/global-connection-notice";
 import { Check, Heart, Pause, Play, Plus, SkipBack, SkipForward } from "lucide";
 import { Icon } from "../shared/icons";
 import { MotionIcon } from "../shared/motion-icon";
@@ -61,7 +62,7 @@ function App() {
     refresh.current = load;
     const reload = () => { void load().catch(() => { if (active) setStatus("データを更新できませんでした。ポップアップを開き直してください。"); }); };
     const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === "local" && (changes.settings || changes.consent || changes.playlists)) reload();
+      if (area === "local" && (changes.settings || changes.consent || changes.playlists || changes.network || changes.globalConnectingSince)) reload();
     };
     chrome.storage.onChanged.addListener(changed);
     void chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {
@@ -101,6 +102,7 @@ function App() {
       ? { target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget, windowId: tab?.windowId }
       : { target: "background", type: "player-command", cmd });
   };
+  const globalConnection = useGlobalConnection(data?.settings.consent, data?.state.network ?? "offline", data?.globalConnectingSince);
   const current = data?.state.current;
   const preview = data?.state.preview;
   const preparing = starting || data?.state.preparing === true;
@@ -119,6 +121,8 @@ function App() {
   return <main>
     <h1><BrandLogo /></h1>
     {data ? <>
+      <GlobalConnectionNotice state={globalConnection} pending={pending}
+        onRetry={() => void send({ target: "background", type: "global-rejoin" })} />
       {data.state.consentPending && <div class="setup-notice"><p class="hint">ネットワーク機能を使う前に利用方法を選んでください。</p><button disabled={pending} onClick={() => void send({ target: "background", type: "open-dashboard", welcome: true })}>はじめに</button></div>}
       {preview ? <section key="preview" aria-label="近くの人の AI 曲の試聴">
         <p class="title">{preview.title}</p><p class="hint">近くの人の AI 曲 (試聴)</p>

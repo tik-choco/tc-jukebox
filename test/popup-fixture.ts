@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import messages from "../public/_locales/ja/messages.json";
 import type { PopupStateResult } from "../src/shared/messages";
 
 export async function popupFixture() {
@@ -10,7 +11,7 @@ export async function popupFixture() {
   document.body.append(container);
   const data: Extract<PopupStateResult, { ok: true }> = {
     ok: true, tabHidden: false, playlists: [],
-    state: { playing: false, volume: 80, muted: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true },
+    state: { playing: false, volume: 80, muted: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "online", needsGesture: false, overlayEnabled: true },
     settings: { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "tab", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
   };
   let update: () => void = () => undefined;
@@ -29,6 +30,7 @@ export async function popupFixture() {
   const postMessage = vi.fn();
   const disconnect = vi.fn();
   vi.stubGlobal("chrome", {
+    i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message },
     runtime: { sendMessage, connect: vi.fn(() => ({ postMessage, disconnect, onMessage: { addListener: (listener: typeof update) => { update = listener; } } })) },
     permissions: { request: vi.fn(async () => true) },
     tabs: { query }, sidePanel: { open },

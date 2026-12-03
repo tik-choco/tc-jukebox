@@ -114,7 +114,7 @@ describe("Recommendations screen", () => {
   });
 
   it("says matching is in progress and plays the mix from liked songs", async () => {
-    data = { consent, peersProtocol: PROTOCOL_VERSION, library: [entry({ liked: true })] };
+    data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, library: [entry({ liked: true })] };
     const card = (await open())!;
     expect(card.dataset.reason).toBe("noPeers");
     expect(card.querySelector("p")?.textContent).toBe(messages.recsNoPeers.message);

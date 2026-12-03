@@ -269,3 +269,20 @@ it("guides undecided users to onboarding and disables recommendation playback", 
   await popup.click("はじめに");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard", welcome: true });
 });
+
+it("updates the GLOBAL notice when the connection fails or recovers and routes retry", async () => {
+  popup.data.state.network = "connecting";
+  popup.data.globalConnectingSince = Date.now();
+  await popup.mount();
+  const notice = () => popup.container.querySelector(".global-connection-notice");
+  expect(notice()?.textContent).toContain("接続しています");
+  popup.data.state.network = "error";
+  await popup.storage({ network: { newValue: "error" } });
+  expect(notice()?.textContent).toContain("VPN");
+  expect(notice()?.textContent).not.toContain("WebRTC IP handling policy");
+  await popup.click("再試行");
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "global-rejoin" });
+  popup.data.state.network = "online";
+  await popup.storage({ network: { newValue: "online" } });
+  expect(notice()).toBeNull();
+});

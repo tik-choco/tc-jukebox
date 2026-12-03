@@ -25,5 +25,23 @@
   },
   "recsOpenLibrary": {
     "message": "Open Library"
+  },
+  "globalConnectionConnecting": {
+    "message": "Connecting to the recommendations network…"
+  },
+  "globalConnectionFailed": {
+    "message": "Couldn’t connect to the recommendations network."
+  },
+  "globalConnectionNetworkHint": {
+    "message": "Check your internet connection or VPN settings, then try again."
+  },
+  "globalConnectionBraveHint": {
+    "message": "In Brave, check “WebRTC IP handling policy” at brave://settings/privacy."
+  },
+  "globalConnectionRetry": {
+    "message": "Try again"
+  },
+  "globalPeersEmpty": {
+    "message": "Shared tracks will appear here when they’re found."
   }
 }

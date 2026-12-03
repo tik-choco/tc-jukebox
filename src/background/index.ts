@@ -1,3 +1,4 @@
+import { globalConnectionState } from "../shared/global-connection";
 import { createVisualizerRouter } from "./visualizer";
 import { PeerVersions } from "./peer-versions";
 import { validBeatLockScore } from "../shared/beat-lock-score";
@@ -12,7 +13,7 @@ import { CONSENT_VERSION, isGlobalMode } from "../shared/consent";
 import type { ConsentUpdate } from "../shared/consent";
 import type {
   AiModelsResult, AiSettingsUpdateResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
-  FriendOffscreenRequest, OffscreenEvent, PlaybackRequest, PlaybackRequestContext, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
+  FriendOffscreenRequest, GlobalRejoinRequest, OffscreenEvent, PlaybackRequest, PlaybackRequestContext, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
   PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest, PlaylistRequest,
   PageMediaCommand, PageMediaReply, PageMediaSample, PageMediaState, PlayerView, PopupPage,
   OffscreenNetworkReason, PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound,
@@ -662,19 +663,23 @@ async function prunePeers(recalculate = true): Promise<void> {
     : { peers, onlinePeerIds });
 }
 
-async function networkStatus(network: LocalData["network"], reason: NetworkChangeReason, error?: unknown): Promise<void> {
+async function networkStatus(network: LocalData["network"], reason: NetworkChangeReason, error?: unknown, restartWait = false): Promise<void> {
+  const globalConnectingSince = network === "online" || !recommendationsEnabled()
+    ? undefined : restartWait ? Date.now() : local.globalConnectingSince ?? Date.now();
+  const patch = { network, globalConnectingSince };
   if (network !== "online") {
     peerVersions.clear();
     nearby.clear();
     if (local.onlinePeerIds.length || Object.values(local.peers).some((peer) => peer.nearby)) {
       const peers = Object.fromEntries(Object.entries(local.peers).map(([id, peer]) => [id, { ...peer, nearby: false }]));
-      await save({ network, peers, onlinePeerIds: [] }, false, reason, error);
+      await save({ ...patch, peers, onlinePeerIds: [] }, false, reason, error);
       scheduleRecommendations();
       return;
     }
   }
-  if (local.network !== network) await save({ network }, false, reason, error);
-  else if (network === "error" && networkDiagnostics.enabled) {
+  if (local.network !== network || local.globalConnectingSince !== globalConnectingSince) {
+    await save(patch, false, reason, error);
+  } else if (network === "error" && networkDiagnostics.enabled) {
     networkDiagnostics.record("status", "error", () => ({ event: "state", status: network, reason, error }));
   }
 }
@@ -727,7 +732,7 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
       if (local.friendState.friends.some(friend => friend.online)) await save({
         friendState: { ...local.friendState, friends: local.friendState.friends.map(friend => ({ ...friend, online: false })) },
       });
-      if (recommendationsEnabled()) await networkStatus("connecting", "offscreen-start");
+      if (recommendationsEnabled()) await networkStatus("connecting", "offscreen-start", undefined, true);
       const rooms = approvedAiRooms(local);
       if (rooms.length) await save({ aiStatus: aiRoomStatus(rooms) });
       await chrome.offscreen.createDocument({
@@ -1749,7 +1754,7 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
   }
   if (request.global === "off") {
     nearby.clear();
-    Object.assign(updates, { peers: {}, recommendations: [], onlinePeerIds: [], network: "offline" });
+    Object.assign(updates, { peers: {}, recommendations: [], onlinePeerIds: [], network: "offline", globalConnectingSince: undefined });
   } else if (request.global === "receive" && previous?.global === "share") {
     nearby.clear();
     updates.peers = Object.fromEntries(Object.entries(local.peers).map(([id, peer]) => [id,
@@ -1771,6 +1776,7 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
     aiDiscovery = new AbortController();
     if (local.aiStatus?.running) updates.aiStatus = { ...local.aiStatus, running: false };
   }
+  if (request.global !== "off" && (!previous || previous.global === "off")) updates.globalConnectingSince = Date.now();
   await save(updates, false, "global-disabled");
   if (previous?.global !== request.global) {
     globalAiCatalog.replace([]);
@@ -2097,6 +2103,7 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin, from
       return {
         ok: true,
         state,
+        globalConnectingSince: local.globalConnectingSince,
         playlists: Object.values(local.playlists.items).sort((a, b) => b.updatedAt - a.updatedAt)
           .map(({ id, name, tracks }) => ({ id, name, trackCount: tracks.length })),
         ...(selection ? { page: pageView(selection, true) } : {}),
@@ -2417,6 +2424,25 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     return;
   }
   const page = sender.url?.split(/[?#]/, 1)[0];
+  if (message.type === "global-rejoin") {
+    if (page !== dashboardUrl && page !== popupUrl) return;
+    void run(async () => {
+      if (globalConnectionState(local.consent, local.network, local.globalConnectingSince, Date.now()) !== "failed-or-stalled") return;
+      if (!await findOffscreen()) {
+        await syncOffscreen();
+        return;
+      }
+      await networkStatus("connecting", "global-joining", undefined, true);
+      const request: GlobalRejoinRequest = { target: "offscreen", type: "global-rejoin" };
+      try {
+        const result = await chrome.runtime.sendMessage(request);
+        if (!result?.ok) await networkStatus("error", "global-join-failed");
+      } catch (error) {
+        await networkStatus("error", "global-join-failed", error);
+      }
+    }).then(() => reply({ ok: true }), error => reply(errorResult(error)));
+    return true;
+  }
   if (message.type === "peer-version-counts") {
     if (page !== dashboardUrl) return;
     void run(async () => local.settings.showDeveloperInfo && local.consent?.global !== "off" ? peerVersions.counts() : [])

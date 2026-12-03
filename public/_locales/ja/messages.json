@@ -25,5 +25,23 @@
   },
   "recsOpenLibrary": {
     "message": "ライブラリを開く"
+  },
+  "globalConnectionConnecting": {
+    "message": "おすすめネットワークに接続しています…"
+  },
+  "globalConnectionFailed": {
+    "message": "おすすめネットワークに接続できませんでした。"
+  },
+  "globalConnectionNetworkHint": {
+    "message": "インターネット接続や VPN の設定を確認してから、もう一度お試しください。"
+  },
+  "globalConnectionBraveHint": {
+    "message": "Brave をお使いの場合は、brave://settings/privacy の「WebRTC IP handling policy」を確認してください。"
+  },
+  "globalConnectionRetry": {
+    "message": "再試行"
+  },
+  "globalPeersEmpty": {
+    "message": "共有された曲が見つかると、ここに表示されます。"
   }
 }
