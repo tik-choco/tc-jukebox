@@ -10,5 +10,20 @@
   },
   "homePlayRecommendedMix": {
     "message": "播放推荐混音"
+  },
+  "recsGlobalOff": {
+    "message": "要获得品味相近的人的推荐，请将 GLOBAL 设为“受け取るだけ”（仅接收）或“匿名で共有”（匿名分享）。"
+  },
+  "recsOpenPrivacy": {
+    "message": "打开隐私设置"
+  },
+  "recsNoTaste": {
+    "message": "推荐基于你的歌曲和喜欢的内容。"
+  },
+  "recsNoPeers": {
+    "message": "正在寻找品味相近的人。找到后，推荐会自动显示在这里。"
+  },
+  "recsOpenLibrary": {
+    "message": "打开音乐库"
   }
 }

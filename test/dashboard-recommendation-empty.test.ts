@@ -1,0 +1,142 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PROTOCOL_VERSION } from "../src/core/constants";
+import type { LibraryEntry } from "../src/core/types";
+import type { LocalData } from "../src/shared/storage";
+import { getRecommendationEmptyReason } from "../src/dashboard/recommendation-empty";
+import en from "../public/_locales/en/messages.json";
+import messages from "../public/_locales/ja/messages.json";
+import zh from "../public/_locales/zh_CN/messages.json";
+import { song } from "./playlist-fixtures";
+
+const consent = { version: 1, decidedAt: 1, global: "receive", autoImport: false, allSites: false } as const;
+const off = { ...consent, global: "off" } as const;
+const entry = (patch: Partial<LibraryEntry> = {}): LibraryEntry => ({
+  track: song(), addedAt: 1, plays: 0, liked: false, disliked: false, skips: 0, shared: false, ...patch });
+const untagged = entry({ track: { ...song(), tags: [] } });
+const recommendations = [{ track: song(2), score: 1, likedBy: 1, reasons: [] }];
+
+describe("getRecommendationEmptyReason", () => {
+  it("returns globalOff when GLOBAL is off or not chosen yet", () => {
+    expect(getRecommendationEmptyReason({ consent: off, library: [entry({ liked: true })], recommendations: [] })).toBe("globalOff");
+    expect(getRecommendationEmptyReason({ library: [entry({ liked: true })], recommendations: [] })).toBe("globalOff");
+  });
+
+  it("returns noTaste for an empty library or one with no likes and no tags", () => {
+    expect(getRecommendationEmptyReason({ consent, library: [], recommendations: [] })).toBe("noTaste");
+    expect(getRecommendationEmptyReason({ consent, library: [untagged], recommendations: [] })).toBe("noTaste");
+  });
+
+  it("returns noPeers when there are likes or tags but nothing has arrived", () => {
+    expect(getRecommendationEmptyReason({ consent, library: [{ ...untagged, liked: true }], recommendations: [] })).toBe("noPeers");
+    expect(getRecommendationEmptyReason({ consent, library: [entry()], recommendations: [] })).toBe("noPeers");
+    expect(getRecommendationEmptyReason({ consent: { ...consent, global: "share" }, library: [entry()], recommendations: [] })).toBe("noPeers");
+  });
+
+  it("checks globalOff before noTaste before noPeers", () => {
+    expect(getRecommendationEmptyReason({ consent: off, library: [], recommendations: [] })).toBe("globalOff");
+    expect(getRecommendationEmptyReason({ consent: off, library: [], recommendations })).toBe("globalOff");
+    expect(getRecommendationEmptyReason({ consent, library: [], recommendations: [] })).toBe("noTaste");
+  });
+
+  it("returns no reason when recommendations are available", () => {
+    expect(getRecommendationEmptyReason({ consent, library: [], recommendations })).toBeUndefined();
+    expect(getRecommendationEmptyReason({ consent, library: [entry({ liked: true })], recommendations })).toBeUndefined();
+  });
+});
+
+it("has every message in ja, en and zh", () => {
+  for (const key of ["recsGlobalOff", "recsOpenPrivacy", "recsNoTaste", "recsNoPeers", "recsOpenLibrary"] as const) {
+    for (const table of [messages, en, zh]) expect(table[key].message).toBeTruthy();
+  }
+});
+
+describe("Recommendations screen", () => {
+  let act: typeof import("preact/test-utils")["act"];
+  let render: typeof import("preact")["render"];
+  let container: HTMLDivElement;
+  let data: Partial<LocalData>;
+  const send = vi.fn();
+  beforeEach(async () => {
+    vi.resetModules();
+    ({ act } = await import("preact/test-utils"));
+    ({ render } = await import("preact"));
+    history.replaceState(null, "", "/dashboard.html");
+    container = document.createElement("div");
+    container.id = "app";
+    document.body.append(container);
+    send.mockReset().mockImplementation(async request => request.type === "popup-state"
+      ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "tab" } }
+      : { ok: true });
+    vi.stubGlobal("chrome", {
+      i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message },
+      runtime: { sendMessage: send },
+      storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
+    });
+  });
+  afterEach(() => {
+    act(() => render(null, container));
+    container.remove();
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  const click = (label: string, root: ParentNode = container) => act(async () => {
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!.click();
+  });
+  async function open() {
+    await act(async () => { await import("../src/dashboard/main"); });
+    await act(async () => {});
+    await click("おすすめ");
+    return container.querySelector<HTMLElement>(".recommendation-empty");
+  }
+  const labels = (card: Element) => [...card.querySelectorAll("button")].map(button => button.textContent);
+
+  it("explains that GLOBAL is off and opens Privacy settings", async () => {
+    data = { consent: off, library: [entry({ liked: true })] };
+    const card = (await open())!;
+    expect(card.dataset.reason).toBe("globalOff");
+    expect(card.querySelector("p")?.textContent).toBe(messages.recsGlobalOff.message);
+    expect(labels(card)).toEqual([messages.recsOpenPrivacy.message]);
+    await click(messages.recsOpenPrivacy.message);
+    expect(container.querySelector("#settings-tab-privacy")?.getAttribute("aria-selected")).toBe("true");
+    expect(location.hash).toBe("#settings/privacy");
+  });
+
+  it("points an empty library to adding songs and auto-import", async () => {
+    data = { consent, peersProtocol: PROTOCOL_VERSION };
+    const card = (await open())!;
+    expect(card.dataset.reason).toBe("noTaste");
+    expect(card.querySelector("p")?.textContent).toBe(messages.recsNoTaste.message);
+    expect(labels(card)).toEqual([messages.homeAddUrl.message, messages.homeEnableAutoImport.message]);
+    await click(messages.homeAddUrl.message);
+    expect(document.activeElement).toBe(container.querySelector('.add-form input[type="url"]'));
+  });
+
+  it("says matching is in progress and plays the mix from liked songs", async () => {
+    data = { consent, peersProtocol: PROTOCOL_VERSION, library: [entry({ liked: true })] };
+    const card = (await open())!;
+    expect(card.dataset.reason).toBe("noPeers");
+    expect(card.querySelector("p")?.textContent).toBe(messages.recsNoPeers.message);
+    expect(card.textContent).not.toMatch(/\d/);
+    expect(labels(card)).toEqual([messages.homePlayRecommendedMix.message]);
+    await click(messages.homePlayRecommendedMix.message, card);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "mix" }));
+  });
+
+  it("offers Library instead of the mix when no song is liked", async () => {
+    data = { consent, peersProtocol: PROTOCOL_VERSION, library: [entry()] };
+    const card = (await open())!;
+    expect(card.dataset.reason).toBe("noPeers");
+    expect(labels(card)).toEqual([messages.recsOpenLibrary.message]);
+    await click(messages.recsOpenLibrary.message);
+    expect(container.querySelector("h1")?.textContent).toBe("ライブラリ");
+  });
+
+  it("shows no message when recommendations are listed", async () => {
+    data = { consent, peersProtocol: PROTOCOL_VERSION, library: [entry({ liked: true })], recommendations };
+    expect(await open()).toBeNull();
+    expect(container.querySelector(".track-list")?.textContent).toContain(song(2).title);
+    expect([...container.querySelectorAll(".section-toolbar button")].map(button => button.textContent)).toContain("おすすめミックスを再生");
+  });
+});

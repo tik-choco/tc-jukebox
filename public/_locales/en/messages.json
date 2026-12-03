@@ -10,5 +10,20 @@
   },
   "homePlayRecommendedMix": {
     "message": "Play recommended mix"
+  },
+  "recsGlobalOff": {
+    "message": "To get recommendations from people with similar taste, set GLOBAL to 「受け取るだけ」 (receive only) or 「匿名で共有」 (share anonymously)."
+  },
+  "recsOpenPrivacy": {
+    "message": "Open Privacy settings"
+  },
+  "recsNoTaste": {
+    "message": "Recommendations are based on your songs and likes."
+  },
+  "recsNoPeers": {
+    "message": "Still looking for people with similar taste. Recommendations will appear here automatically."
+  },
+  "recsOpenLibrary": {
+    "message": "Open Library"
   }
 }

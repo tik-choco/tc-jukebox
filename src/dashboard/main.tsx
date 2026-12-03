@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { normalizeTags, tasteProfile, trackPosition } from "../core/features";
 import { AXIS_LABELS } from "../core/lexicon";
 import { peerSimilarities } from "../core/recommender";
+import { RecommendationEmpty, getRecommendationEmptyReason } from "./recommendation-empty";
 import type { LibraryEntry, PeerState, Track, Vec3 } from "../core/types";
 import type { DashboardRequest, DashboardResult, LibraryPatch, PlaylistMutationResult } from "../shared/messages";
 import { anonymousPeerName, defaultSettings, normalizeOverlaySite, readLocal } from "../shared/storage";
@@ -259,7 +260,15 @@ function App() {
   }, [data.library, deletion.hidden]);
   const visibleMixes = useMemo(() => data.mixes.filter(mix => !deletion.hidden.includes(`mix:${mix.id}`)), [data.mixes, deletion.hidden]);
   const mixAvailable = visibleLibrary.some(entry => entry.liked);
-  const recommendationHelp = !globalEnabled ? <>GLOBAL のおすすめを使うには<a href={consentPending ? "#welcome" : "#settings/privacy"}>{consentPending ? "はじめに" : "共有とプライバシー"}</a>で受け取るだけ、または匿名で共有を選んでください。</> : !data.recommendations.length ? "おすすめが届くと再生できます。" : "";
+  const recommendationEmptyReason = getRecommendationEmptyReason({ consent: data.consent, library: visibleLibrary, recommendations: data.recommendations });
+  const openLibraryAdd = () => {
+    focusLibraryUrl.current = true;
+    openPage("ライブラリ");
+  };
+  const openPrivacy = () => {
+    settingsFocusTarget.current = "panel";
+    openSettings("privacy");
+  };
   const enrich = async (trackId: string) => {
     setEnriching(trackId);
     try { await send({ type: "enrich", trackId }, "曲情報を補完しました。"); }
@@ -297,13 +306,8 @@ function App() {
       {tab === "再生中" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} />}
       {tab === "ホーム" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
         smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send}
-        play={request => void send(request, "再生を開始しました。")} openLibraryAdd={() => {
-          focusLibraryUrl.current = true;
-          openPage("ライブラリ");
-        }} openPrivacy={() => {
-          settingsFocusTarget.current = "panel";
-          openSettings("privacy");
-        }} playRecommendedMix={recommendationHelp ? undefined : () => play("mix")} />}
+        play={request => void send(request, "再生を開始しました。")} openLibraryAdd={openLibraryAdd} openPrivacy={openPrivacy}
+        playRecommendedMix={recommendationEmptyReason ? undefined : () => play("mix")} />}
       {tab === "ライブラリ" && <>
         <form class="add-form panel" onSubmit={async event => {
           event.preventDefault();
@@ -328,14 +332,15 @@ function App() {
       </>}
 
       {tab === "おすすめ" && <>
-        <div class="section-toolbar"><span><Odometer value={data.recommendations.length} suffix=" 曲" /></span><button class="filled motion-press" disabled={Boolean(recommendationHelp)} aria-describedby={recommendationHelp ? "recommendation-help" : undefined} onClick={() => play("mix")}>おすすめミックスを再生</button></div>
-        {recommendationHelp && <p id="recommendation-help" class="description">{recommendationHelp}</p>}
+        <div class="section-toolbar"><span><Odometer value={data.recommendations.length} suffix=" 曲" /></span>{!recommendationEmptyReason && <button class="filled motion-press" onClick={() => play("mix")}>おすすめミックスを再生</button>}</div>
         <div class="track-list">{(globalEnabled ? data.recommendations : []).map(item => <TrackRow key={item.track.id} track={item.track}>
           {playlistAction(item.track)}
           <p class="reasons">{item.reasons.length ? item.reasons.join(" ・ ") : "好みの近いピアから届いた曲"}<span class="score">スコア {Math.round(item.score * 100)}%</span></p>
           <div class="actions"><button onClick={() => play("recommendations", item.track.id)}>再生</button><button class="icon-label" onClick={() => addTrack(item.track, true)}><MotionIcon icon={Heart} filled={data.library.some(entry => entry.track.id === item.track.id && entry.liked)} like identity={item.track.id} />いいね</button><button onClick={() => addTrack(item.track)}>ライブラリへ追加</button></div>
         </TrackRow>)}</div>
-        {!data.recommendations.length && <Empty>ライブラリにいいねを付けると、ピアの共有曲からおすすめが届きます。</Empty>}
+        {recommendationEmptyReason && <RecommendationEmpty reason={recommendationEmptyReason} pending={pending > 0}
+          openPrivacy={openPrivacy} openLibrary={() => openPage("ライブラリ")} openLibraryAdd={openLibraryAdd}
+          playMix={mixAvailable ? () => play("mix") : undefined} />}
       </>}
 
       {tab === "ピア" && <>

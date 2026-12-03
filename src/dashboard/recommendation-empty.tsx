@@ -1,0 +1,44 @@
+import type { LocalData } from "../shared/storage";
+
+export type RecommendationEmptyReason = "globalOff" | "noTaste" | "noPeers";
+
+/** Why the Recommendations screen has nothing to show; undefined when there are recommendations. */
+export function getRecommendationEmptyReason(
+  state: Pick<LocalData, "consent" | "library" | "recommendations">,
+): RecommendationEmptyReason | undefined {
+  if (!state.consent || state.consent.global === "off") return "globalOff";
+  if (state.recommendations.length) return undefined;
+  if (!state.library.some(entry => entry.liked || entry.track.tags.length > 0)) return "noTaste";
+  return "noPeers";
+}
+
+export function RecommendationEmpty({ reason, pending, openPrivacy, openLibrary, openLibraryAdd, playMix }: {
+  reason: RecommendationEmptyReason;
+  pending: boolean;
+  openPrivacy: () => void;
+  openLibrary: () => void;
+  openLibraryAdd: () => void;
+  /** Omitted when there are no liked songs to play. */
+  playMix?: () => void;
+}) {
+  const t = (key: string) => chrome.i18n.getMessage(key);
+  return <div class="empty panel home-empty recommendation-empty" data-reason={reason}>
+    {reason === "globalOff" && <>
+      <p>{t("recsGlobalOff")}</p>
+      <div class="actions"><button type="button" class="tonal" onClick={openPrivacy}>{t("recsOpenPrivacy")}</button></div>
+    </>}
+    {reason === "noTaste" && <>
+      <p>{t("recsNoTaste")}</p>
+      <div class="actions">
+        <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>
+        <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>
+      </div>
+    </>}
+    {reason === "noPeers" && <>
+      <p>{t("recsNoPeers")}</p>
+      <div class="actions">{playMix
+        ? <button type="button" class="tonal" disabled={pending} onClick={playMix}>{t("homePlayRecommendedMix")}</button>
+        : <button type="button" class="tonal" onClick={openLibrary}>{t("recsOpenLibrary")}</button>}</div>
+    </>}
+  </div>;
+}
