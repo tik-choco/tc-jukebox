@@ -26,7 +26,10 @@ export function RecommendationEmpty({ reason, pending, connectionNotice, openPri
   return <div class="empty panel home-empty recommendation-empty" data-reason={reason}>
     {reason === "globalOff" && <>
       <p>{t("recsGlobalOff")}</p>
-      <div class="actions"><button type="button" class="tonal" onClick={openPrivacy}>{t("recsOpenPrivacy")}</button></div>
+      <div class="actions">
+        <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>
+        <button type="button" onClick={openPrivacy}>{t("recsOpenPrivacy")}</button>
+      </div>
     </>}
     {reason === "noTaste" && <>
       <p>{t("recsNoTaste")}</p>

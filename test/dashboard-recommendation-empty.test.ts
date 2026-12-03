@@ -92,7 +92,7 @@ describe("Recommendations screen", () => {
 
   describe.each([{ locale: "ja", catalog: messages }, { locale: "en-US", catalog: en }, { locale: "zh_CN", catalog: zh }])("$locale copy", ({ locale, catalog }) => {
     it.each([
-      { reason: "globalOff", state: { consent: off }, message: "recsGlobalOff", actions: ["recsOpenPrivacy"] },
+      { reason: "globalOff", state: { consent: off }, message: "recsGlobalOff", actions: ["homeAddUrl", "recsOpenPrivacy"] },
       { reason: "noTaste", state: { consent }, message: "recsNoTaste", actions: ["homeAddUrl", "homeEnableAutoImport"] },
       { reason: "noPeers", state: { consent, library: [entry()] }, message: "recsNoPeers", actions: ["recsOpenLibrary"] },
       { reason: "noPeers", state: { consent, library: [entry({ liked: true })] }, message: "recsNoPeers", actions: ["homePlayRecommendedMix"] },
@@ -107,6 +107,14 @@ describe("Recommendations screen", () => {
       expect(explanation?.trim()).toBeTruthy();
       expect(labels(card)).toEqual(actions.map(key => catalog[key].message));
       expect(labels(card).every(label => label?.trim())).toBe(true);
+      if (reason === "globalOff") {
+        send.mockClear();
+        await click(catalog.homeAddUrl.message, card);
+        expect(container.querySelector('.add-form input[type="url"]')).toBe(document.activeElement);
+        expect(send).not.toHaveBeenCalled();
+        await click(catalog.dashboardRecommendations.message, container.querySelector("nav")!);
+        expect(container.querySelector(".recommendation-empty")?.getAttribute("data-reason")).toBe("globalOff");
+      }
     });
   });
 
@@ -115,7 +123,7 @@ describe("Recommendations screen", () => {
     const card = (await open())!;
     expect(card.dataset.reason).toBe("globalOff");
     expect(card.querySelector("p")?.textContent).toBe(messages.recsGlobalOff.message);
-    expect(labels(card)).toEqual([messages.recsOpenPrivacy.message]);
+    expect(labels(card)).toEqual([messages.homeAddUrl.message, messages.recsOpenPrivacy.message]);
     await click(messages.recsOpenPrivacy.message);
     expect(container.querySelector("#settings-tab-privacy")?.getAttribute("aria-selected")).toBe("true");
     expect(location.hash).toBe("#settings/privacy");
