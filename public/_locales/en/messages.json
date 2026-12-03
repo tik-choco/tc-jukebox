@@ -39,16 +39,16 @@
     "message": "Play recommended mix"
   },
   "recsGlobalOff": {
-    "message": "To get recommendations from people with similar taste, set GLOBAL to 「受け取るだけ」 (receive only) or 「匿名で共有」 (share anonymously)."
+    "message": "Recommendations are off because GLOBAL is off. In Privacy settings, choose “Receive only” or “Share anonymously” to get recommendations."
   },
   "recsOpenPrivacy": {
     "message": "Open Privacy settings"
   },
   "recsNoTaste": {
-    "message": "Recommendations are based on your songs and likes."
+    "message": "There aren’t any liked or tagged tracks to base recommendations on yet. Add a track using a YouTube URL, then like it or give it a tag."
   },
   "recsNoPeers": {
-    "message": "Still looking for people with similar taste. Recommendations will appear here automatically."
+    "message": "We haven’t found anyone with similar taste yet. Check back later. Recommendations will appear here automatically when they arrive."
   },
   "recsOpenLibrary": {
     "message": "Open Library"

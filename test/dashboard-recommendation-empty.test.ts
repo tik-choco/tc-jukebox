@@ -45,17 +45,12 @@ describe("getRecommendationEmptyReason", () => {
   });
 });
 
-it("has every message in ja, en and zh", () => {
-  for (const key of ["recsGlobalOff", "recsOpenPrivacy", "recsNoTaste", "recsNoPeers", "recsOpenLibrary"] as const) {
-    for (const table of [messages, en, zh]) expect(table[key].message).toBeTruthy();
-  }
-});
-
 describe("Recommendations screen", () => {
   let act: typeof import("preact/test-utils")["act"];
   let render: typeof import("preact")["render"];
   let container: HTMLDivElement;
   let data: Partial<LocalData>;
+  const getMessage = vi.fn<(key: keyof typeof messages) => string>();
   const send = vi.fn();
   beforeEach(async () => {
     vi.resetModules();
@@ -68,8 +63,9 @@ describe("Recommendations screen", () => {
     send.mockReset().mockImplementation(async request => request.type === "popup-state"
       ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "tab" } }
       : { ok: true });
+    getMessage.mockReset().mockImplementation(key => messages[key]?.message ?? "");
     vi.stubGlobal("chrome", {
-      i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message },
+      i18n: { getMessage },
       runtime: { sendMessage: send },
       storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
     });
@@ -91,6 +87,26 @@ describe("Recommendations screen", () => {
     return container.querySelector<HTMLElement>(".recommendation-empty");
   }
   const labels = (card: Element) => [...card.querySelectorAll("button")].map(button => button.textContent);
+
+  describe.each([{ locale: "ja", catalog: messages }, { locale: "en", catalog: en }, { locale: "zh-CN", catalog: zh }])("$locale copy", ({ catalog }) => {
+    it.each([
+      { reason: "globalOff", state: { consent: off }, message: "recsGlobalOff", actions: ["recsOpenPrivacy"] },
+      { reason: "noTaste", state: { consent }, message: "recsNoTaste", actions: ["homeAddUrl", "homeEnableAutoImport"] },
+      { reason: "noPeers", state: { consent, library: [entry()] }, message: "recsNoPeers", actions: ["recsOpenLibrary"] },
+      { reason: "noPeers", state: { consent, library: [entry({ liked: true })] }, message: "recsNoPeers", actions: ["homePlayRecommendedMix"] },
+    ] as const)("renders $reason with $actions", async ({ reason, state, message, actions }) => {
+      getMessage.mockImplementation(key => catalog[key]?.message ?? "");
+      data = { consent: state.consent, library: [...(state.library ?? [])], network: "online", peersProtocol: PROTOCOL_VERSION };
+      const card = (await open())!;
+      expect(card.dataset.reason).toBe(reason);
+      const explanation = card.querySelector("p")?.textContent;
+      expect(explanation).toBe(catalog[message].message);
+      expect(explanation?.trim()).toBeTruthy();
+      expect(labels(card)).toEqual(actions.map(key => catalog[key].message));
+      expect(labels(card).every(label => label?.trim())).toBe(true);
+      expect(getMessage.mock.results.every(result => result.type === "return" && result.value.trim())).toBe(true);
+    });
+  });
 
   it("explains that GLOBAL is off and opens Privacy settings", async () => {
     data = { consent: off, library: [entry({ liked: true })] };
