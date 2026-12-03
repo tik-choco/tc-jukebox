@@ -1,4 +1,5 @@
 import type { LocalData } from "../shared/storage";
+import { localizedMessage as t } from "../shared/localized-message";
 
 export type RecommendationEmptyReason = "globalOff" | "noTaste" | "noPeers";
 
@@ -22,7 +23,6 @@ export function RecommendationEmpty({ reason, pending, connectionNotice, openPri
   /** Omitted when there are no liked songs to play. */
   playMix?: () => void;
 }) {
-  const t = (key: string) => chrome.i18n.getMessage(key);
   return <div class="empty panel home-empty recommendation-empty" data-reason={reason}>
     {reason === "globalOff" && <>
       <p>{t("recsGlobalOff")}</p>

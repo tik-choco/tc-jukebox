@@ -51,6 +51,7 @@ describe("Recommendations screen", () => {
   let container: HTMLDivElement;
   let data: Partial<LocalData>;
   const getMessage = vi.fn<(key: keyof typeof messages) => string>();
+  const getUILanguage = vi.fn<() => string>();
   const send = vi.fn();
   beforeEach(async () => {
     vi.resetModules();
@@ -64,8 +65,9 @@ describe("Recommendations screen", () => {
       ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "tab" } }
       : { ok: true });
     getMessage.mockReset().mockImplementation(key => messages[key]?.message ?? "");
+    getUILanguage.mockReset().mockReturnValue("ja");
     vi.stubGlobal("chrome", {
-      i18n: { getMessage },
+      i18n: { getMessage, getUILanguage },
       runtime: { sendMessage: send },
       storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
     });
@@ -88,14 +90,15 @@ describe("Recommendations screen", () => {
   }
   const labels = (card: Element) => [...card.querySelectorAll("button")].map(button => button.textContent);
 
-  describe.each([{ locale: "ja", catalog: messages }, { locale: "en", catalog: en }, { locale: "zh-CN", catalog: zh }])("$locale copy", ({ catalog }) => {
+  describe.each([{ locale: "ja", catalog: messages }, { locale: "en-US", catalog: en }, { locale: "zh_CN", catalog: zh }])("$locale copy", ({ locale, catalog }) => {
     it.each([
       { reason: "globalOff", state: { consent: off }, message: "recsGlobalOff", actions: ["recsOpenPrivacy"] },
       { reason: "noTaste", state: { consent }, message: "recsNoTaste", actions: ["homeAddUrl", "homeEnableAutoImport"] },
       { reason: "noPeers", state: { consent, library: [entry()] }, message: "recsNoPeers", actions: ["recsOpenLibrary"] },
       { reason: "noPeers", state: { consent, library: [entry({ liked: true })] }, message: "recsNoPeers", actions: ["homePlayRecommendedMix"] },
     ] as const)("renders $reason with $actions", async ({ reason, state, message, actions }) => {
-      getMessage.mockImplementation(key => catalog[key]?.message ?? "");
+      // Extension messages can fall back to Japanese even when the browser UI uses another locale.
+      getUILanguage.mockReturnValue(locale);
       data = { consent: state.consent, library: [...(state.library ?? [])], network: "online", peersProtocol: PROTOCOL_VERSION };
       const card = (await open())!;
       expect(card.dataset.reason).toBe(reason);
@@ -104,7 +107,6 @@ describe("Recommendations screen", () => {
       expect(explanation?.trim()).toBeTruthy();
       expect(labels(card)).toEqual(actions.map(key => catalog[key].message));
       expect(labels(card).every(label => label?.trim())).toBe(true);
-      expect(getMessage.mock.results.every(result => result.type === "return" && result.value.trim())).toBe(true);
     });
   });
 
