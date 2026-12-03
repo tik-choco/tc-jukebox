@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FALLBACK_RELAYS, filterRelays, RELAY_LIST_URL, resolveRelays } from "../src/offscreen/relays";
+import { FALLBACK_RELAYS, filterRelays, RELAY_LIST_URL, resolveRelays, resolveRelaySignaling } from "../src/offscreen/relays";
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("ライブラリ既定モードでも fetch 失敗時は有効な内蔵リレーを使う", async () => {
+  const fakeFetch = vi.fn<typeof fetch>().mockRejectedValue(new Error("network error"));
+  const signaling = await resolveRelaySignaling("library", fakeFetch);
+  expect(signaling.mode).toBe("nostr_auto");
+  const { relays } = signaling.nostr;
+  expect(relays.length).toBeGreaterThan(0);
+  expect(relays).toEqual(FALLBACK_RELAYS);
+  expect(filterRelays(relays)).toEqual(relays);
 });
 
 describe("filterRelays", () => {

@@ -2,7 +2,7 @@ import { localizedMessage as t } from "../shared/localized-message";
 import { connectVisualizerSource } from "../content/visualizer-source";
 import init from "@tik-choco/mistlib";
 import { MistaiError } from "@tik-choco/mistai";
-import { configureNode, currentNodeId, ensureNode, mistSignalingConfig, ensureSharedDidIdentity, setNetworkEnabled } from "@tik-choco/mistseed";
+import { configureNode, currentNodeId, ensureNode, ensureSharedDidIdentity, setNetworkEnabled } from "@tik-choco/mistseed";
 import type { MistNode } from "@tik-choco/mistlib-web";
 import type { NodeTransport } from "./host";
 import { AOI_RANGE } from "../core/constants";
@@ -12,7 +12,7 @@ import { configureSongSharing } from "./ai-song-friends";
 import { friendInviteInputKey } from "../shared/friends";
 import type { FriendCommand, FriendTrack } from "../shared/friends";
 import { OffscreenHost, deadline, retryDelay, sharedRooms } from "./host";
-import { RELAY_MODE, resolveRelays } from "./relays";
+import { resolveRelaySignaling } from "./relays";
 import { createVaultRuntime } from "./vault-runtime";
 import { hasAiConsent } from "../shared/ai-consent";
 import { aiRpcFailure } from "../shared/ai-errors";
@@ -204,18 +204,13 @@ async function start(message: PublishMessage): Promise<void> {
       networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-start" }));
       await init({ module_or_path: chrome.runtime.getURL("mistlib_wasm_bg.wasm") });
       if (closing) return;
-      // #23 comparison builds hand relay discovery to mistseed's default (nostr_auto).
-      const libraryRelays = RELAY_MODE === "library";
-      const relays = libraryRelays ? [] : await resolveRelays();
+      const signaling = await resolveRelaySignaling();
       if (closing) return;
       if (!configured) {
-        const { signaling } = mistSignalingConfig();
-        networkDiagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: libraryRelays ? "nostr-auto" : "nostr", count: relays.length }));
+        networkDiagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: signaling.mode === "nostr_auto" ? "nostr-auto" : "nostr", count: signaling.nostr.relays.length }));
         // A fresh key prevents session restore from retaining a GLOBAL transport identity.
         configureNode({ app: "tc-jukebox", nodeIdKey: `tc-jukebox:node-id:${crypto.randomUUID()}`, config: {
-          signaling: libraryRelays ? signaling : { ...signaling, mode: "nostr", nostr: {
-            ...signaling.nostr, relays,
-          } },
+          signaling,
           aoiRange: AOI_RANGE,
         }, onReady: boundRoomJoins });
         configured = true;

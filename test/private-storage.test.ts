@@ -82,7 +82,6 @@ it("消去開始時に DID・フレンド・保管庫の保持済み保存ハン
   const node = { joinRoomAsync: async () => {}, leaveRoom: vi.fn() };
   vi.doMock("@tik-choco/mistseed", () => ({
     configureNode: vi.fn(), currentNodeId: () => "dummy-node", ensureNode: async () => node,
-    mistSignalingConfig: () => ({ signaling: {} }),
     ensureSharedDidIdentity: async ({ storage }: { storage: Storage }) => {
       lateWrites.push(() => storage.setItem("dummy-did-key", "dummy-secret"));
       return { did: "did:key:dummy" };
@@ -96,7 +95,9 @@ it("消去開始時に DID・フレンド・保管庫の保持済み保存ハン
       globalAi = { catalog: [], clear: clearGlobalAi, cancelPreview: vi.fn() };
     },
   }));
-  vi.doMock("../src/offscreen/relays", () => ({ RELAY_MODE: "extension", resolveRelays: async () => [] }));
+  vi.doMock("../src/offscreen/relays", () => ({
+    resolveRelaySignaling: async () => ({ mode: "nostr", nostr: { relays: [] } }),
+  }));
   let receive!: (message: unknown, sender: unknown, reply: (value: unknown) => void) => void;
   vi.stubGlobal("chrome", { runtime: { id: "dummy", getURL: (path: string) => path,
     sendMessage: async () => {}, onMessage: { addListener: (handler: typeof receive) => { receive = handler; } } } });

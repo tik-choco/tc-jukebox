@@ -621,8 +621,13 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false, relayM
     },
     acquireRoom: rooms.acquire, subscribeRoom: rooms.subscribe,
   }));
-  const resolveRelays = vi.fn(async () => ["wss://dummy.example"]);
-  vi.doMock("../src/offscreen/relays", () => ({ RELAY_MODE: relayMode, resolveRelays }));
+  const fetchRelays = vi.fn<typeof fetch>();
+  if (relayMode === "library") fetchRelays.mockRejectedValue(new Error("network error"));
+  else fetchRelays.mockResolvedValue(Response.json(["wss://dummy.example"]));
+  vi.doMock("../src/offscreen/relays", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../src/offscreen/relays")>();
+    return { resolveRelaySignaling: () => actual.resolveRelaySignaling(relayMode, fetchRelays) };
+  });
   type BrowserSender = { id: string; url?: string; tab?: object };
   let listener: (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender, sendResponse: (value: unknown) => void) => void = () => {};
   const respond = vi.fn();
@@ -834,13 +839,14 @@ describe("offscreen のブラウザー入口", () => {
     browser.close();
   });
 
-  it("#23 の比較用の版では、リレー一覧を取得せず mistseed の既定 (nostr_auto) に任せる", async () => {
+  it("ライブラリ既定モードでリレー一覧の取得に失敗すると内蔵リレーを渡す", async () => {
     const browser = await browserEntry(true, false, "library");
     browser.receive(published, { id: "extension-id" });
     await vi.waitFor(() => expect(browser.configure).toHaveBeenCalledTimes(1));
     const { signaling } = browser.configure.mock.calls[0][0].config;
     expect(signaling).toEqual({ mode: "nostr_auto", nostr: {
-      relays: [], discoveryKind: 25049, messageKind: 25050,
+      relays: ["wss://nostr.fediverse.jp", "wss://relay-jp.nostr.wirednet.jp", "wss://relay.primal.net"],
+      discoveryKind: 25049, messageKind: 25050,
       ttlSeconds: 600, inviteSalt: "tik-choco-v1", inviteCode: "tik-choco-public-v1",
     } });
     browser.close();

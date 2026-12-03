@@ -1,3 +1,4 @@
+import { mistSignalingConfig } from "@tik-choco/mistseed/signaling";
 import { diagnosticFetch } from "../shared/diagnostic-fetch";
 declare const __RELAY_MODE__: string | undefined;
 /** "library" only in #23 comparison builds (scripts/build.mjs --relay-library). */
@@ -66,4 +67,17 @@ export async function resolveRelays(
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function resolveRelaySignaling(
+  relayMode = RELAY_MODE,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const { signaling } = mistSignalingConfig();
+  const relays = await resolveRelays(fetchImpl);
+  return {
+    ...signaling,
+    mode: relayMode === "library" ? signaling.mode : "nostr" as const,
+    nostr: { ...signaling.nostr, relays },
+  };
 }

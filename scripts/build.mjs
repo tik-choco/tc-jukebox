@@ -18,10 +18,10 @@ const mistai = resolve(root, "node_modules/@tik-choco/mistai");
 const mistseed = resolve(root, "node_modules/@tik-choco/mistseed");
 const mistvault = resolve(root, "node_modules/@tik-choco/mistvault");
 const watch = process.argv.includes("--watch");
-// #23 comparison builds: let mistseed's default relay discovery (nostr_auto) pick relays. Development builds only.
+// Comparison builds use mistseed's default signaling mode (nostr_auto). Development builds only.
 const relayMode = process.argv.includes("--relay-library") ? "library" : "extension";
 if (relayMode === "library" && !dev) throw new Error("--relay-library は開発版 (--dev) だけで使えます。");
-if (relayMode === "library") console.log("リレー一覧: ライブラリの既定 (nostr_auto) を使う比較用の開発版です。");
+if (relayMode === "library") console.log("シグナリング: ライブラリの既定 (nostr_auto) を使う比較用の開発版です。");
 const spotifyClientId = validateSpotifyClientId(process.env.TCJB_SPOTIFY_CLIENT_ID);
 console.log(`Spotify Client ID: 組み込み${spotifyClientId ? "あり" : "なし"}`);
 /** Commit-derived and therefore reproducible: short hash, "+" when the tree has uncommitted changes, and the commit date. */

@@ -32,7 +32,7 @@ install browser="chrome":
     node scripts/build.mjs --dev
     node scripts/install-dev.mjs "{{browser}}"
 
-# #23 の比較用: リレー一覧の取得を mistseed の既定 (nostr_auto) に任せた開発版を入れます
+# 比較用: mistseed の既定のシグナリングモード (nostr_auto) を使う開発版を入れます
 install-relay-library browser="chrome":
     node -e "if (!require('node:fs').existsSync('node_modules')) require('node:child_process').execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci'], { stdio: 'inherit', shell: process.platform === 'win32' })"
     node scripts/build.mjs --dev --relay-library
