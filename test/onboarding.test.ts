@@ -88,3 +88,36 @@ it("discloses GLOBAL identifiability, IP addresses and metadata destinations", a
   }
   expect(container.querySelector("a")?.getAttribute("href")).toBe("https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md");
 });
+
+it.each([
+  {
+    language: "en", title: "Getting started", off: "Off", receive: "Receive only",
+    share: "Share anonymously", autoImport: "Automatically import tracks you listen to",
+    chooseGlobal: "Choose how to use GLOBAL.", chooseLibrary: "Choose how to share your library.",
+    libraryHeading: "Share tracks from your library too?", libraryAll: "Share all tracks",
+    privacy: "Privacy policy", start: "Get started", saved: "Consent preferences saved.",
+  },
+  {
+    language: "zh_CN", title: "开始使用", off: "关闭", receive: "仅接收",
+    share: "匿名分享", autoImport: "自动导入听过的歌曲",
+    chooseGlobal: "请选择 GLOBAL 的使用方式。", chooseLibrary: "请选择音乐库的分享方式。",
+    libraryHeading: "也要分享音乐库中的歌曲吗？", libraryAll: "分享所有歌曲",
+    privacy: "隐私政策", start: "开始", saved: "已保存同意设置。",
+  },
+])("renders onboarding in $language", async ({ language, title, off, receive, share, autoImport, chooseGlobal, chooseLibrary, libraryHeading, libraryAll, privacy, start, saved }) => {
+  vi.stubGlobal("chrome", { i18n: { getUILanguage: () => language } });
+  await mount();
+  expect(container.querySelector("h2")?.textContent).toBe(title);
+  expect(container.querySelector("a")?.textContent).toBe(privacy);
+  expect(button().textContent).toBe(start);
+  expect(container.textContent).toContain(chooseGlobal);
+  for (const label of [off, receive, share, autoImport]) expect(input(label)).toBeTruthy();
+  const initialText = container.textContent;
+  await choose(share);
+  expect(container.textContent).toContain(libraryHeading);
+  expect(container.textContent).toContain(chooseLibrary);
+  expect(initialText + container.textContent).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}]/u);
+  await choose(libraryAll);
+  await submit();
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ global: "share", shareLibrary: "all" }), saved);
+});

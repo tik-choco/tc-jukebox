@@ -109,5 +109,74 @@
   },
   "libraryAddSuccess": {
     "message": "已添加到曲库。"
+  },
+  "onboardingWait": {
+    "message": "请等待当前操作完成。"
+  },
+  "onboardingChooseGlobal": {
+    "message": "请选择 GLOBAL 的使用方式。"
+  },
+  "onboardingChooseLibrary": {
+    "message": "请选择音乐库的分享方式。"
+  },
+  "onboardingSaved": {
+    "message": "已保存同意设置。"
+  },
+  "onboardingPrivacyHeading": {
+    "message": "分享与隐私"
+  },
+  "onboardingWelcome": {
+    "message": "开始使用"
+  },
+  "onboardingIntro": {
+    "message": "使用联网功能前，请选择要启用的功能。稍后可在设置中修改。"
+  },
+  "onboardingGlobalHeading": {
+    "message": "GLOBAL 音乐推荐"
+  },
+  "onboardingOff": {
+    "message": "关闭"
+  },
+  "onboardingOffDescription": {
+    "message": "你将不会连接到 GLOBAL，也不会收到其他用户的推荐。"
+  },
+  "onboardingReceive": {
+    "message": "仅接收"
+  },
+  "onboardingReceiveDescription": {
+    "message": "你将向 GLOBAL 的其他用户请求分享列表，并使用收到的歌曲信息在设备上计算推荐。你的歌曲、音乐偏好向量和坐标不会被发送。"
+  },
+  "onboardingShare": {
+    "message": "匿名分享"
+  },
+  "onboardingShareDescription": {
+    "message": "GLOBAL 的其他用户会收到你设为分享的歌曲的歌名、艺人、标签、YouTube 和 Spotify ID、封面图片网址和评分，以及你的音乐偏好向量和坐标。你的显示名称、DID、播放记录、时间戳和正在浏览的页面不会被发送。"
+  },
+  "onboardingShareRisks": {
+    "message": "即使匿名分享，他人也可能从你的音乐偏好推测出个人特征。使用 WebRTC 时，通信对端可以看到你的 IP 地址。好友可以通过比对连接 ID 识别你的匿名资料。仅接收模式下，WebRTC 连接也会使用你的 IP 地址。"
+  },
+  "onboardingLibraryHeading": {
+    "message": "也要分享音乐库中的歌曲吗？"
+  },
+  "onboardingLibraryAll": {
+    "message": "分享所有歌曲（低评分歌曲除外）"
+  },
+  "onboardingLibrarySelected": {
+    "message": "分享选中的歌曲（按每首歌的分享设置）"
+  },
+  "onboardingAutoImport": {
+    "message": "自动导入听过的歌曲"
+  },
+  "onboardingAutoImportDescription": {
+    "message": "在支持的网站（Spotify、YouTube Music、Apple Music、SoundCloud、Amazon Music 和 YouTube 上的音乐视频）上，仅通过 Media Session 读取当前歌曲的歌名、艺人、专辑和播放状态。同一首歌累计收听 30 秒后，会被添加到设备上的音乐库。页面网址仅在设备上用于判断歌曲是否切换，不会收集浏览记录或页面正文。已添加歌曲的歌名和艺人会发送给 iTunes、MusicBrainz 和 YouTube 搜索，以补充歌曲信息。"
+  },
+  "onboardingPrivacyPolicy": {
+    "message": "隐私政策"
+  },
+  "onboardingSave": {
+    "message": "保存同意设置"
+  },
+  "onboardingStart": {
+    "message": "开始"
   }
 }

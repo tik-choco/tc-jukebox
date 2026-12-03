@@ -109,5 +109,74 @@
   },
   "libraryAddSuccess": {
     "message": "Added to your library."
+  },
+  "onboardingWait": {
+    "message": "Please wait for the current operation to finish."
+  },
+  "onboardingChooseGlobal": {
+    "message": "Choose how to use GLOBAL."
+  },
+  "onboardingChooseLibrary": {
+    "message": "Choose how to share your library."
+  },
+  "onboardingSaved": {
+    "message": "Consent preferences saved."
+  },
+  "onboardingPrivacyHeading": {
+    "message": "Sharing and privacy"
+  },
+  "onboardingWelcome": {
+    "message": "Getting started"
+  },
+  "onboardingIntro": {
+    "message": "Choose which features to use before enabling network features. You can change your choices later in Settings."
+  },
+  "onboardingGlobalHeading": {
+    "message": "GLOBAL music recommendations"
+  },
+  "onboardingOff": {
+    "message": "Off"
+  },
+  "onboardingOffDescription": {
+    "message": "You won’t connect to GLOBAL or get recommendations from peers."
+  },
+  "onboardingReceive": {
+    "message": "Receive only"
+  },
+  "onboardingReceiveDescription": {
+    "message": "You’ll request shared track lists from GLOBAL peers and use that track information to calculate recommendations on your device. Your tracks, taste vector, and coordinates won’t be sent."
+  },
+  "onboardingShare": {
+    "message": "Share anonymously"
+  },
+  "onboardingShareDescription": {
+    "message": "GLOBAL peers receive the titles, artists, tags, YouTube and Spotify IDs, artwork URLs, and ratings of tracks you choose to share, along with your taste vector and coordinates. Your display name, DID, playback history, timestamps, and the page you’re viewing won’t be sent."
+  },
+  "onboardingShareRisks": {
+    "message": "Even when you share anonymously, others may infer personal traits from your music tastes. WebRTC exposes your IP address to peers. Friends can identify your anonymous profile by matching connection IDs. WebRTC also uses your IP address in receive-only mode."
+  },
+  "onboardingLibraryHeading": {
+    "message": "Share tracks from your library too?"
+  },
+  "onboardingLibraryAll": {
+    "message": "Share all tracks (except tracks with low ratings)"
+  },
+  "onboardingLibrarySelected": {
+    "message": "Share selected tracks (use each track’s sharing setting)"
+  },
+  "onboardingAutoImport": {
+    "message": "Automatically import tracks you listen to"
+  },
+  "onboardingAutoImportDescription": {
+    "message": "On supported sites (Spotify, YouTube Music, Apple Music, SoundCloud, Amazon Music, and music videos on YouTube), only the current track’s title, artist, album, and playback state are read from Media Session. After you listen to a track for a total of 30 seconds, it’s added to the library on your device. The page URL is used on your device to detect track changes. Browsing history and page contents aren’t collected. The title and artist of each added track are sent to iTunes, MusicBrainz, and YouTube search to look up more details."
+  },
+  "onboardingPrivacyPolicy": {
+    "message": "Privacy policy"
+  },
+  "onboardingSave": {
+    "message": "Save consent preferences"
+  },
+  "onboardingStart": {
+    "message": "Get started"
   }
 }

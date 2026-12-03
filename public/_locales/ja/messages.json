@@ -109,5 +109,74 @@
   },
   "libraryAddSuccess": {
     "message": "曲を追加しました。"
+  },
+  "onboardingWait": {
+    "message": "処理の完了をお待ちください。"
+  },
+  "onboardingChooseGlobal": {
+    "message": "GLOBAL の利用方法を選んでください。"
+  },
+  "onboardingChooseLibrary": {
+    "message": "ライブラリの共有方法を選んでください。"
+  },
+  "onboardingSaved": {
+    "message": "同意の設定を保存しました。"
+  },
+  "onboardingPrivacyHeading": {
+    "message": "共有とプライバシー"
+  },
+  "onboardingWelcome": {
+    "message": "はじめに"
+  },
+  "onboardingIntro": {
+    "message": "ネットワーク機能を利用する前に、使いたい機能を選んでください。後から設定で変更できます。"
+  },
+  "onboardingGlobalHeading": {
+    "message": "GLOBAL の音楽おすすめ"
+  },
+  "onboardingOff": {
+    "message": "使わない"
+  },
+  "onboardingOffDescription": {
+    "message": "GLOBAL に接続しません。ピアからのおすすめは使えません。"
+  },
+  "onboardingReceive": {
+    "message": "受け取るだけ"
+  },
+  "onboardingReceiveDescription": {
+    "message": "GLOBAL のピアに共有リストの要求を送り、曲情報を受け取って端末内でおすすめを計算します。自分の曲・好みのベクトル・座標は送りません。"
+  },
+  "onboardingShare": {
+    "message": "匿名で共有"
+  },
+  "onboardingShareDescription": {
+    "message": "送り先は GLOBAL の通信相手です。送るものは共有に設定した曲の曲名・アーティスト・タグ・YouTube/Spotify の ID・アートワークの URL・評価、好みのベクトルと座標です。表示名・DID・再生履歴・日時・閲覧中のページは送りません。"
+  },
+  "onboardingShareRisks": {
+    "message": "匿名でも音楽の好みから個人の特徴が推測される場合があります。WebRTC では通信相手に IP アドレスが見えます。フレンドは接続 ID を照合して自分の匿名プロフィールを特定できます。受け取るだけの場合も WebRTC の接続に IP アドレスを使用します。"
+  },
+  "onboardingLibraryHeading": {
+    "message": "ライブラリの曲も共有しますか"
+  },
+  "onboardingLibraryAll": {
+    "message": "すべて共有 (低評価の曲を除く)"
+  },
+  "onboardingLibrarySelected": {
+    "message": "選んで共有 (曲ごとの共有設定を使用)"
+  },
+  "onboardingAutoImport": {
+    "message": "聴いた曲を自動で取り込む"
+  },
+  "onboardingAutoImportDescription": {
+    "message": "対象サイト (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画) で再生中の曲名・アーティスト・アルバム・再生状態だけを Media Session から読み、同じ曲を累計 30 秒聴いたら端末内のライブラリに追加します。ページの URL は端末内で曲の切り替わりの判定に使い、閲覧履歴やページ本文は収集しません。追加した曲の曲名とアーティストは補完のため iTunes / MusicBrainz / YouTube 検索に送られます。"
+  },
+  "onboardingPrivacyPolicy": {
+    "message": "プライバシーポリシー"
+  },
+  "onboardingSave": {
+    "message": "同意の設定を保存"
+  },
+  "onboardingStart": {
+    "message": "始める"
   }
 }
