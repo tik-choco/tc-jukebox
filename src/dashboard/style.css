@@ -215,6 +215,9 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
 .player-bar-volume .volume-row { display: flex; }
 .player-bar-destination { display: grid; justify-items: start; gap: .25rem; font: var(--type-body-small); color: var(--glass-on-surface-variant); }
 .player-bar-status { flex-basis: 100%; font: var(--type-body-small); order: 10; }
+.player-bar-link-recovery form { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem; }
+.player-bar-link-recovery label { display: grid; flex: 1 1 14rem; min-width: 0; gap: .25rem; }
+.player-bar-link-recovery input { width: 100%; min-width: 0; }
 .queue-track-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-controls); }
 .playlist-tracks > li { flex-wrap: wrap; }
 .dashboard-player-bar .player-extras { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-controls); }

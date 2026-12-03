@@ -309,7 +309,7 @@ describe("再生タブと再生履歴", () => {
     await controller.reset();
     expect(session.playerTabId).toBeNull();
   });
-  it("検索解決の10秒期限をSW再起動後も引き継ぎ、失敗時は履歴を増やさず次へ進む", async () => {
+  it("検索解決の10秒期限をSW再起動後も引き継ぎ、失敗時は履歴を増やさず選択中の曲を維持する", async () => {
     vi.useFakeTimers();
     try {
       data.library[0].track = { id: "sp:pending", title: "曲", artist: "歌手", tags: [] };
@@ -318,7 +318,8 @@ describe("再生タブと再生履歴", () => {
       const controller = setup();
       await controller.initialize();
       await vi.advanceTimersByTimeAsync(2_001);
-      expect(data.player.queueIndex).toBe(1);
+      expect(await controller.view({ peers: {}, onlinePeerIds: new Set(), network: "offline" }))
+        .toMatchObject({ queueIndex: 0, videoLookupFailed: true, preparing: false });
       expect(data.library[0].skips).toBe(0);
       await controller.handleYoutube(7, { type: "yt-resolved", videoId: "abcdefghijk" });
       expect(data.library[0].track.youtubeId).toBeUndefined();

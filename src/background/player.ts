@@ -13,6 +13,7 @@ import type { GlobalAiOffer } from "../shared/global-ai";
 import { createPreviewPlayer } from "./preview-player";
 import { limitQueue, MAX_QUEUE_TRACKS, mutateQueue, shuffleQueue } from "./player-queue";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
+import { localizedMessage as t } from "../shared/localized-message";
 import { parseYouTubeUrl } from "../shared/youtube";
 
 export type QueueSource = PlaySource;
@@ -78,7 +79,7 @@ export function isSkip(position: number, duration: number): boolean {
   return Number.isFinite(position) && Number.isFinite(duration) && duration > 0 && position / duration < 0.8;
 }
 
-export interface PlaybackStatus { playing: boolean; position: number; duration: number; needsGesture: boolean }
+export interface PlaybackStatus { playing: boolean; position: number; duration: number; needsGesture: boolean; unresolvedTrackId?: string }
 export function createPlayerView(data: PlayerData, playback: PlaybackStatus, peers: Record<string, PeerState>, onlinePeerIds: ReadonlySet<string>, network: PlayerView["network"]): PlayerView {
   const track = data.player.queue[data.player.queueIndex];
   const likedBy = track ? Object.values(peers).filter(peer => peer.tracks.some(item => item.rating >= 0.8 && sameTrack(item.track, track))).length : 0;
@@ -87,7 +88,11 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
   const playlist = playlistId === undefined ? smartId && data.smartPlaylistsV1?.items[smartId] : savedPlaylist(data, playlistId);
   return {
     current: track ? { track, liked: data.library.some(entry => entry.liked && sameTrack(entry.track, track)), likedBy } : undefined,
-    ...playback,
+    playing: playback.playing,
+    position: playback.position,
+    duration: playback.duration,
+    needsGesture: playback.needsGesture,
+    videoLookupFailed: !!track && !track.youtubeId && track.id === playback.unresolvedTrackId,
     volume: data.settings.volume,
     muted: data.settings.muted,
     queueIndex: data.player.queueIndex,
@@ -182,7 +187,16 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   function scheduleResolveTimeout() {
     const token = generation;
     resolveTimer = setTimeout(() => {
-      const task = async () => { if (token === generation && resolvingTrackId) await next(false); };
+      const task = async () => {
+        if (token !== generation || !resolvingTrackId) return;
+        playback = { ...playback, playing: false, needsGesture: false, unresolvedTrackId: resolvingTrackId };
+        resolvingTrackId = undefined;
+        resolveDeadline = 0;
+        wantsPlay = false;
+        awaitingPlayback = false;
+        loadedTrack = false;
+        await persistSession();
+      };
       if (dependencies.runSerialized) dependencies.runSerialized(task);
       else void task();
     }, Math.max(0, resolveDeadline - Date.now()));
@@ -801,7 +815,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         ? session.playbackVideoId : data.player.queue[data.player.queueIndex]?.youtubeId;
       if (expired) playback.playing = false;
       wantsPlay = !expired && tabId !== undefined && session.playerWantsPlay === true;
-      loadedTrack = tabId !== undefined;
+      loadedTrack = tabId !== undefined && playback.unresolvedTrackId === undefined;
       awaitingPlayback = wantsPlay;
       if (!expired && tabId !== undefined && typeof session.resolvingTrackId === "string") {
         resolvingTrackId = session.resolvingTrackId;
@@ -857,6 +871,23 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const player = { queue, queueIndex, source, ...(playlistShuffled ? { playlistShuffled: true as const } : {}) };
       await dependencies.save({ player: data.settings.shuffled ? shuffleQueue(player, true) : player });
       await navigate({ origin });
+    },
+    async retryWithYouTubeLink(trackId: string, url: string, origin?: PlaybackOrigin) {
+      const data = await dependencies.getData();
+      const track = data.player.queue[data.player.queueIndex];
+      if (!track || track.id !== trackId || track.id !== playback.unresolvedTrackId
+        || track.youtubeId || track.localAudioId || preview.current) {
+        return { ok: false as const, error: t("playbackLinkTrackChanged") };
+      }
+      const youtubeId = typeof url === "string" ? parseYouTubeUrl(url) : undefined;
+      if (!youtubeId) return { ok: false as const, error: t("playbackLinkInvalid") };
+      const matches = (item: Track) => item.id === trackId && !item.youtubeId && !item.localAudioId;
+      const library = data.library.map(entry => matches(entry.track)
+        ? { ...entry, track: { ...entry.track, youtubeId } } : entry);
+      const queue = data.player.queue.map(item => matches(item) ? { ...item, youtubeId } : item);
+      await dependencies.save({ library, player: { ...data.player, queue } });
+      await navigate({ origin });
+      return { ok: true as const };
     },
     async start(origin?: PlaybackOrigin) {
       await settleDeparture();
@@ -1162,7 +1193,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const previewState = viewing && { current: undefined, preview: { ...viewing.state }, playing: viewing.state.playing,
         position: viewing.state.position, duration: viewing.state.duration, needsGesture: viewing.needsGesture,
         sourceName: undefined, playlistSource: undefined };
-      return { ...state, ...previewState, preparing: !viewing && preparingTab(), queueRevision, output: viewing ? "local" as const : output, panelOpen: embed.available, playerTabOpen: tabId !== undefined, playbackTarget: data.settings.playbackTarget };
+      return { ...state, ...previewState, videoLookupFailed: !viewing && state.videoLookupFailed, preparing: !viewing && preparingTab(), queueRevision, output: viewing ? "local" as const : output, panelOpen: embed.available, playerTabOpen: tabId !== undefined, playbackTarget: data.settings.playbackTarget };
     },
   };
 }

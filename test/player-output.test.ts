@@ -51,6 +51,38 @@ describe("再生先の切り替え", () => {
   function state(videoId = "dummyVid001", position = 12): EmbedEvent {
     return { type: "state", videoId, currentTime: position, duration: 100, paused: false, ended: false };
   }
+  it("keeps the selected song on lookup timeout and retries it with a pasted link", async () => {
+    vi.useFakeTimers();
+    try {
+      const original = { ...data.library[0].track, id: "sp:fixture", youtubeId: undefined };
+      data.library[0].track = original;
+      await controller.panelReady(panel);
+      await controller.play("library");
+      expect(resolveVideo).toHaveBeenCalledWith(original);
+      expect(await controller.view(options)).toMatchObject({ preparing: true });
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await controller.view(options)).toMatchObject({
+        current: { track: original }, queueIndex: 0, queueLength: 2, preparing: false, videoLookupFailed: true,
+      });
+      await expect(controller.retryWithYouTubeLink(original.id, "https://example.com/video"))
+        .resolves.toEqual({ ok: false, error: "有効な YouTube 動画のリンクを入力してください。" });
+      expect(data.library[0].track).toEqual(original);
+      await expect(controller.retryWithYouTubeLink(data.library[1].track.id, "https://youtu.be/dummyVid003"))
+        .resolves.toEqual({ ok: false, error: "選択中の曲が変わりました。" });
+
+      await controller.retryWithYouTubeLink(original.id, "https://youtu.be/dummyVid003");
+      const updated = { ...original, youtubeId: "dummyVid003" };
+      expect(data.library.map(entry => entry.track)).toEqual([updated, data.player.queue[1]]);
+      expect(data.player.queue).toHaveLength(2);
+      expect(data.player.queue[0]).toEqual(updated);
+      expect(await controller.view(options)).toMatchObject({ queueIndex: 0, videoLookupFailed: false });
+      expect(messages.filter(item => item.type === "embed-load")).toEqual([
+        expect.objectContaining({ videoId: "dummyVid003", playing: true }),
+      ]);
+      expect(resolveVideo).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
   it("パネルが開いていればタブを作らず同じ出力に曲切り替えを送る", async () => {
     await controller.panelReady(panel);
     await controller.play("library");

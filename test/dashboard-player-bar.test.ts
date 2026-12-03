@@ -191,3 +191,45 @@ it("measures wrapped bar height and clears the layout reservation when playback 
   expect(container.style.getPropertyValue("--player-bar-height")).toBe("");
   expect(stop).toHaveBeenCalledOnce();
 });
+
+
+it.each([
+  ["ja", "この曲の YouTube 動画が見つかりませんでした。", "YouTube リンクを貼り付ける", "YouTube 動画のリンク", "再生をやり直す", "有効な YouTube 動画のリンクを入力してください。"],
+  ["en-US", "Couldn’t find a YouTube video for this song.", "Paste a YouTube link", "YouTube video link", "Retry playback", "Enter a valid YouTube video link."],
+  ["zh-CN", "找不到这首歌的 YouTube 视频。", "粘贴 YouTube 链接", "YouTube 视频链接", "重试播放", "请输入有效的 YouTube 视频链接。"],
+])("opens a focused recovery field and handles retry in %s", async (language, status, action, label, retry, invalid) => {
+  Object.assign(chrome, { i18n: { getUILanguage: () => language } });
+  const track = data.state.current!.track;
+  track.id = "sp:fixture";
+  delete track.youtubeId;
+  data.state.playing = false;
+  data.state.videoLookupFailed = true;
+  sendMessage.mockImplementation(async message => {
+    if (message.type === "popup-state") return structuredClone(data);
+    if (message.url === "bad input") return { ok: false, error: invalid };
+    track.youtubeId = "dummyVid003";
+    data.state.videoLookupFailed = false;
+    return { ok: true };
+  });
+
+  await mount();
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(status);
+  await click(action);
+  const field = container.querySelector<HTMLInputElement>('input[type="url"]')!;
+  expect(field.labels?.[0].textContent).toBe(label);
+  expect(document.activeElement).toBe(field);
+  const submit = async (value: string) => {
+    field.value = value;
+    await act(async () => { field.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  };
+  expect(field.form!.querySelector('[type="submit"]')?.textContent).toBe(retry);
+  await submit("bad input");
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(invalid);
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe("bad input");
+
+  const url = "https://youtu.be/dummyVid003";
+  await submit(url);
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playback-retry-link", trackId: "sp:fixture", url });
+  expect(field.isConnected).toBe(false);
+});

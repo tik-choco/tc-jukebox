@@ -51,6 +51,7 @@ export interface PlayerView {
   onlinePeers: number;
   network: NetworkStatus;
   needsGesture: boolean;
+  videoLookupFailed?: boolean;
   /** Waiting for YouTube tab search or playback confirmation. */
   preparing?: boolean;
   output?: "embed" | "tab" | "local";
@@ -341,6 +342,7 @@ export type DashboardRequest = { target: "background" } & (
   | SmartPlaylistRequest
   | ({ type: "friend-play"; did: string; trackId: string } & PlaybackRequestContext)
   | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean; submissionId?: string }
+  | { type: "playback-retry-link"; trackId: string; url: string }
   | { type: "library-update"; trackId: string; patch: LibraryPatch }
   | { type: "library-remove"; trackId: string }
   | { type: "enrich"; trackId: string }

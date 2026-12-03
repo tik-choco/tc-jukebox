@@ -2591,6 +2591,11 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     return true;
   }
   const request = message as DashboardRequest;
+  if (request.type === "playback-retry-link") {
+    void run(() => player.retryWithYouTubeLink(request.trackId, request.url, playbackOrigin(sender.tab)))
+      .then(reply, () => reply({ ok: false, error: t("playbackLinkFailed") }));
+    return true;
+  }
   if (request.type === "ai-probe-mistl" || request.type === "ai-models") {
     void dashboardAiModels(request).then(reply, error => reply(aiRpcFailure(error, "AI のモデル一覧を取得できませんでした。")));
     return true;

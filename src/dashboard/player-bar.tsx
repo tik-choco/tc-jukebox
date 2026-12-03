@@ -12,6 +12,43 @@ import type { PlayerView } from "../shared/messages";
 import { PlayerExtras } from "../shared/player-extras";
 import { openDashboardQueue } from "./queue-dialog";
 import type { Track } from "../core/types";
+import { localizedMessage as t } from "../shared/localized-message";
+
+function YouTubeLinkRecovery({ trackId, refresh }: { trackId: string; refresh: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open) input.current?.focus(); }, [open]);
+
+  const submit = async (url: string) => {
+    setPending(true);
+    setError("");
+    try {
+      const reply = await chrome.runtime.sendMessage({ target: "background", type: "playback-retry-link", trackId, url });
+      if (reply?.ok) {
+        setOpen(false);
+        await refresh();
+      } else setError(reply?.error ?? t("playbackLinkFailed"));
+    } catch { setError(t("playbackLinkFailed")); }
+    finally { setPending(false); }
+  };
+
+  return <div class="player-bar-status player-bar-link-recovery">
+    <p role="status">{t("playbackLinkNotFound")}</p>
+    {open ? <form noValidate onSubmit={event => {
+      event.preventDefault();
+      if (!pending && input.current) void submit(input.current.value);
+    }}>
+      <label>{t("playbackLinkLabel")}
+        <input ref={input} type="url" aria-invalid={!!error} aria-describedby={error ? "player-bar-link-error" : undefined} />
+      </label>
+      <button class="filled" type="submit" disabled={pending}>{t("playbackLinkRetry")}</button>
+      <button class="text" type="button" disabled={pending} onClick={() => { setOpen(false); setError(""); }}>{t("commonCancel")}</button>
+    </form> : <button class="text" type="button" onClick={() => setOpen(true)}>{t("playbackLinkOpen")}</button>}
+    {error && <p id="player-bar-link-error" role="alert">{error}</p>}
+  </div>;
+}
 
 type State = Extract<PopupStateResult, { ok: true }>;
 
@@ -129,6 +166,7 @@ export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, hidden
     {onSimilar && !preview && currentTrack && <button class="text player-bar-similar" type="button" aria-label="再生中の曲に似た曲" onClick={() => onSimilar(currentTrack)}><Icon icon={AudioLines} className="player-bar-compact-icon" /><span class="player-bar-button-label">似た曲</span></button>}
     <button class="text player-bar-queue" type="button" aria-label="再生キューを開く" aria-description={`${state.queueLength} 件`} onClick={openDashboardQueue}><Icon icon={ListMusic} className="player-bar-compact-icon" /><span class="player-bar-button-label">キュー (<Odometer value={state.queueLength} />)</span></button>
     <div class="player-bar-destination"><span>再生先　{output}</span>{state.playerTabOpen ? <button type="button" class="text" onClick={() => void send({ target: "background", type: "open-player-tab" })}>プレーヤーのタブを開く</button> : <button type="button" class="text" onClick={onSettings}>再生の設定を開く</button>}</div>
+    {state.videoLookupFailed && currentTrack && <YouTubeLinkRecovery key={currentTrack.id} trackId={currentTrack.id} refresh={refresh.current} />}
     {error && <p class="player-bar-status" role="alert">{error}</p>}
   </section>;
 }
