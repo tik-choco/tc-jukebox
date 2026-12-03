@@ -43,5 +43,44 @@
   },
   "globalPeersEmpty": {
     "message": "共有された曲が見つかると、ここに表示されます。"
+  },
+  "libraryAdd_empty": {
+    "message": "リンクが入力されていません。YouTube または Spotify からリンクをコピーして貼り付けてください。"
+  },
+  "libraryAdd_invalidUrl": {
+    "message": "リンクの形式が正しくありません。共有メニューから https:// で始まるリンクをコピーしてください。"
+  },
+  "libraryAdd_unsupportedSite": {
+    "message": "このサイトのリンクは使えません。YouTube の視聴ページまたは youtu.be のリンク、Spotify の曲・アルバム・プレイリストのリンクを使用してください。例 https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+  },
+  "libraryAdd_youtubeVideo": {
+    "message": "YouTube のリンクに動画 ID がありません。追加したい動画を開き、共有リンクをコピーしてください。"
+  },
+  "libraryAdd_spotifyType": {
+    "message": "この Spotify リンクからは曲を追加できません。曲・アルバム・プレイリストを開き、共有リンクをコピーしてください。"
+  },
+  "libraryAdd_duplicate": {
+    "message": "このリンクの曲はすでにライブラリにあります。"
+  },
+  "libraryAdd_youtubeLookup": {
+    "message": "YouTube から動画情報を取得できませんでした。動画を開けることとネット接続を確認し、もう一度お試しください。"
+  },
+  "libraryAdd_spotifyLookup": {
+    "message": "Spotify から曲情報を取得できませんでした。リンクが公開されていることとネット接続を確認し、もう一度お試しください。"
+  },
+  "libraryAdd_save": {
+    "message": "ライブラリに保存できませんでした。ページを再読み込みして、もう一度お試しください。"
+  },
+  "libraryAdd_connection": {
+    "message": "追加処理の応答を受け取れませんでした。ページを再読み込みし、ライブラリを確認してからもう一度お試しください。"
+  },
+  "libraryAdd_detailsPending": {
+    "message": "ライブラリに追加しましたが、曲の詳しい情報を取得できませんでした。情報は後で取得でき次第、表示されます。"
+  },
+  "libraryAddShowExisting": {
+    "message": "ライブラリで表示"
+  },
+  "libraryAddSuccess": {
+    "message": "曲を追加しました。"
   }
 }

@@ -1,3 +1,4 @@
+import { classifyLibraryUrl, type LibraryAddDetailsFailure, type LibraryAddError, type LibraryAddResult } from "../shared/library-add";
 import { GlobalConnectionNotice, useGlobalConnection } from "../shared/global-connection-notice";
 import { Heart, Music } from "lucide";
 import { Icon } from "../shared/icons";
@@ -144,6 +145,66 @@ function App() {
   const [enriching, setEnriching] = useState<string>();
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
+  const [addError, setAddError] = useState<LibraryAddError | "duplicate">();
+  const [duplicateTrackId, setDuplicateTrackId] = useState<string>();
+  const [shownTrack, setShownTrack] = useState<{ id: string }>();
+  const submission = useRef<{ id: string; url: string; tags: string; detailsFailed?: boolean; tagsEdited?: boolean }>();
+  const addingUrl = useRef(false);
+
+  const reportAddError = (error: LibraryAddError | "duplicate") => {
+    setAddError(error);
+    libraryUrlInput.current?.focus();
+  };
+
+  useEffect(() => {
+    const onDetailsFailure = (message: LibraryAddDetailsFailure) => {
+      const current = submission.current;
+      if (message?.type !== "library-add-details-failed" || !current || current.id !== message.submissionId || current.detailsFailed) return;
+      current.detailsFailed = true;
+      setUrl(current.url);
+      if (!current.tagsEdited) setTags(current.tags);
+      setStatus(undefined);
+      reportAddError("detailsPending");
+    };
+    chrome.runtime.onMessage?.addListener(onDetailsFailure);
+    return () => chrome.runtime.onMessage?.removeListener(onDetailsFailure);
+  }, []);
+
+  async function addLibraryUrl() {
+    if (addingUrl.current) return;
+    setAddError(undefined);
+    setDuplicateTrackId(undefined);
+    const input = classifyLibraryUrl(url);
+    if (input.kind === "error") {
+      reportAddError(input.error);
+      return;
+    }
+    const current = { id: crypto.randomUUID(), url, tags };
+    submission.current = current;
+    addingUrl.current = true;
+    setPending(value => value + 1);
+    setStatus(undefined);
+    try {
+      const reply: LibraryAddResult | undefined = await chrome.runtime.sendMessage({
+        target: "background", type: "library-add", url: input.url, tags: parseTags(tags), submissionId: current.id,
+      });
+      if (submission.current !== current) return;
+      if (!reply) reportAddError("connection");
+      else if (!reply.ok) {
+        if (reply.libraryAddError === "duplicate") setDuplicateTrackId(reply.trackId);
+        reportAddError(reply.libraryAddError ?? "save");
+      } else if (!submission.current.detailsFailed) {
+        setUrl("");
+        if (!submission.current.tagsEdited) setTags("");
+        setStatus({ text: chrome.i18n.getMessage("libraryAddSuccess") });
+      }
+    } catch {
+      if (submission.current === current) reportAddError("connection");
+    } finally {
+      addingUrl.current = false;
+      setPending(value => value - 1);
+    }
+  }
   useEffect(() => {
     if (!chrome.runtime.connect) return;
     let current: chrome.runtime.Port | undefined;
@@ -315,16 +376,33 @@ function App() {
         play={request => void send(request, "再生を開始しました。")} openLibraryAdd={openLibraryAdd} openPrivacy={openPrivacy}
         playRecommendedMix={recommendationEmptyReason ? undefined : () => play("mix")} />}
       {tab === "ライブラリ" && <>
-        <form class="add-form panel" onSubmit={async event => {
+        <form class="add-form panel" noValidate onSubmit={event => {
           event.preventDefault();
-          if (await send({ type: "library-add", url: url.trim(), tags: parseTags(tags) }, "曲を追加しました。")) { setUrl(""); setTags(""); }
+          void addLibraryUrl();
         }}>
-          <label>YouTube / Spotify の URL<input ref={libraryUrlInput} required type="url" value={url} onInput={event => setUrl(event.currentTarget.value)} placeholder="https://www.youtube.com/watch?v=…" /></label>
-          <label>タグ<input value={tags} onInput={event => setTags(event.currentTarget.value)} placeholder="例　チル, ジャズ" /></label>
+          <label>YouTube / Spotify の URL<input ref={libraryUrlInput} required type="url" value={url}
+            aria-describedby={addError ? "library-add-error" : undefined}
+            aria-invalid={addError && addError !== "detailsPending" ? true : undefined}
+            onInput={event => {
+              submission.current = undefined;
+              setUrl(event.currentTarget.value);
+              setAddError(undefined);
+              setDuplicateTrackId(undefined);
+            }} placeholder="https://www.youtube.com/watch?v=…" /></label>
+          {addError && <div class="library-add-feedback">
+            <p id="library-add-error" role="alert" class="status-error">{chrome.i18n.getMessage(`libraryAdd_${addError}`)}</p>
+            {duplicateTrackId && <button type="button" class="text" onClick={() => setShownTrack({ id: duplicateTrackId })}>
+              {chrome.i18n.getMessage("libraryAddShowExisting")}
+            </button>}
+          </div>}
+          <label>タグ<input value={tags} onInput={event => {
+            if (submission.current) submission.current.tagsEdited = true;
+            setTags(event.currentTarget.value);
+          }} placeholder="例　チル, ジャズ" /></label>
           <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">曲を追加</button>
           <p id="library-add-metadata" class="description">手動で追加すると、曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送って曲情報を補完します。</p>
         </form>
-        <LibraryBrowser library={visibleLibrary} mixAction={<button class="motion-press" disabled={!mixAvailable} aria-describedby={mixAvailable ? undefined : "library-mix-help"} onClick={() => play("mix")}>ミックスを再生</button>} help={<>
+        <LibraryBrowser library={visibleLibrary} shownTrack={shownTrack} clearShownTrack={() => setShownTrack(undefined)} mixAction={<button class="motion-press" disabled={!mixAvailable} aria-describedby={mixAvailable ? undefined : "library-mix-help"} onClick={() => play("mix")}>ミックスを再生</button>} help={<>
           {!mixAvailable && <p id="library-mix-help" class="description">曲にいいねを付けると、ミックスを再生できます。</p>}
           {visibleLibrary.length > 0 && <p id="metadata-destinations" class="description">「情報を補完」を押すと、その曲の曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送ります。</p>}
           {consentPending && visibleLibrary.some(entry => !entry.track.localAudioId && entry.metadataPermission !== "manual") && <p id="metadata-help" class="description">手動で追加した曲以外を補完するには<a href="#welcome">はじめに</a>で利用方法を選んでください。</p>}

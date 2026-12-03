@@ -8,6 +8,10 @@ export const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const YOUTUBE_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]);
 const EMBED_HOSTS = new Set(["youtube-nocookie.com", "www.youtube-nocookie.com"]);
 
+export function isYouTubeVideoHost(host: string): boolean {
+  return host === "youtu.be" || YOUTUBE_HOSTS.has(host) || EMBED_HOSTS.has(host);
+}
+
 export function parseYouTubeUrl(input: string): string | undefined {
   try {
     const url = new URL(input.trim());

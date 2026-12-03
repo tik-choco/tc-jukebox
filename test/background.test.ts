@@ -1272,9 +1272,11 @@ it("reuses a merged entry when its former YouTube URL is added again", async () 
   ] });
   vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...imported, title: youtubeTrack.title });
   expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
-  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce(imported);
+  vi.mocked(fetchYouTubeTrack).mockImplementationOnce(async (_id, tags = []) => ({ ...imported, tags }));
 
-  expect(await dashboard({ type: "library-add", url: "https://www.youtube.com/watch?v=dummyVid002" })).toEqual({ ok: true });
+  expect(await dashboard({ type: "library-add", url: "https://www.youtube.com/watch?v=dummyVid002", tags: ["jazz"] }))
+    .toEqual({ ok: false, libraryAddError: "duplicate", trackId: youtubeTrack.id });
+  expect(data.library?.[0].track.tags).toContain("jazz");
 
   expect(data.library).toEqual([expect.objectContaining({ track: expect.objectContaining({ id: youtubeTrack.id }) })]);
 });
@@ -1682,6 +1684,28 @@ it("backs off repeated transient YouTube failures and stops on a definitive no-m
   await vi.advanceTimersByTimeAsync(0);
   expect(resolveYouTubeId).toHaveBeenCalledTimes(3);
   expect(enrichKeyless).not.toHaveBeenCalled();
+});
+
+it("reports a failed dashboard URL lookup without saving a track", async () => {
+  const { dashboard, data } = await startBackground();
+  vi.mocked(fetchYouTubeTrack).mockRejectedValueOnce(new TypeError("network failure"));
+
+  expect(await dashboard({ type: "library-add", url: "https://youtu.be/dummyVid001" }))
+    .toEqual({ ok: false, libraryAddError: "youtubeLookup" });
+  expect(data.library ?? []).toEqual([]);
+});
+
+it("notifies the dashboard when enrichment fails after saving a URL", async () => {
+  const { chrome, dashboard, data } = await startBackground();
+  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce(youtubeTrack);
+  vi.mocked(enrichKeyless).mockRejectedValueOnce(new MetadataError("MusicBrainz", 503));
+
+  expect(await dashboard({ type: "library-add", url: "https://youtu.be/dummyVid001", submissionId: "submission" }))
+    .toEqual({ ok: true });
+  await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+    type: "library-add-details-failed", submissionId: "submission",
+  }));
+  expect(data.library?.[0].track.id).toBe(youtubeTrack.id);
 });
 
 it("adds a Spotify URL through the dashboard without account authorization and then enriches it", async () => {

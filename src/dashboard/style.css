@@ -265,3 +265,9 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
   .sliding-selection { background: Highlight; forced-color-adjust: none; }
   .sliding-selection.pill { display: none; }
 }
+
+.library-add-feedback .status-error { margin: 0; }
+@media (min-width: 961px) {
+  .add-form > label, .add-form > button { grid-row: 1; }
+  .library-add-feedback { grid-column: 1 / -1; }
+}

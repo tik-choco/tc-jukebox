@@ -43,5 +43,44 @@
   },
   "globalPeersEmpty": {
     "message": "Shared tracks will appear here when they’re found."
+  },
+  "libraryAdd_empty": {
+    "message": "No link entered. Copy a link from YouTube or Spotify and paste it here."
+  },
+  "libraryAdd_invalidUrl": {
+    "message": "This link is incomplete or invalid. Copy the full link starting with https:// from the Share menu."
+  },
+  "libraryAdd_unsupportedSite": {
+    "message": "This site isn’t supported. Use a YouTube watch or youtu.be link, or a Spotify track, album, or playlist link. For example, use https://www.youtube.com/watch?v=dQw4w9WgXcQ."
+  },
+  "libraryAdd_youtubeVideo": {
+    "message": "This YouTube link has no video ID. Open the video you want to add and copy its share link."
+  },
+  "libraryAdd_spotifyType": {
+    "message": "This type of Spotify link can’t be added. Open a track, album, or playlist and copy its share link."
+  },
+  "libraryAdd_duplicate": {
+    "message": "The music from this link is already in your library."
+  },
+  "libraryAdd_youtubeLookup": {
+    "message": "Couldn’t get video details from YouTube. Check that the video opens and that you’re online, then try again."
+  },
+  "libraryAdd_spotifyLookup": {
+    "message": "Couldn’t get track details from Spotify. Check that the link is public and that you’re online, then try again."
+  },
+  "libraryAdd_save": {
+    "message": "Couldn’t save to the library. Reload the page and try again."
+  },
+  "libraryAdd_connection": {
+    "message": "Couldn’t confirm the result. Reload the page and check your library before trying again."
+  },
+  "libraryAdd_detailsPending": {
+    "message": "Added to your library. Some details couldn’t load and will fill in when they’re available."
+  },
+  "libraryAddShowExisting": {
+    "message": "Show in Library"
+  },
+  "libraryAddSuccess": {
+    "message": "Added to your library."
   }
 }

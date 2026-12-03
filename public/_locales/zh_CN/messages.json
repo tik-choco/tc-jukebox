@@ -43,5 +43,44 @@
   },
   "globalPeersEmpty": {
     "message": "找到他人分享的歌曲后，歌曲会显示在这里。"
+  },
+  "libraryAdd_empty": {
+    "message": "还没有输入链接。请从 YouTube 或 Spotify 复制链接并粘贴到这里。"
+  },
+  "libraryAdd_invalidUrl": {
+    "message": "链接不完整或格式有误。请从分享菜单复制以 https:// 开头的完整链接。"
+  },
+  "libraryAdd_unsupportedSite": {
+    "message": "不支持此网站。请使用 YouTube 视频观看页或 youtu.be 链接，或者 Spotify 歌曲、专辑或播放列表链接。例如 https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+  },
+  "libraryAdd_youtubeVideo": {
+    "message": "此 YouTube 链接没有视频 ID。请打开要添加的视频并复制分享链接。"
+  },
+  "libraryAdd_spotifyType": {
+    "message": "无法从此类 Spotify 链接添加歌曲。请打开歌曲、专辑或播放列表并复制分享链接。"
+  },
+  "libraryAdd_duplicate": {
+    "message": "此链接中的歌曲已在曲库中。"
+  },
+  "libraryAdd_youtubeLookup": {
+    "message": "无法从 YouTube 获取视频信息。请确认视频可以打开，检查网络连接后重试。"
+  },
+  "libraryAdd_spotifyLookup": {
+    "message": "无法从 Spotify 获取歌曲信息。请确认链接可公开访问，检查网络连接后重试。"
+  },
+  "libraryAdd_save": {
+    "message": "无法保存到曲库。请重新加载页面后重试。"
+  },
+  "libraryAdd_connection": {
+    "message": "未收到添加结果。请重新加载页面并查看曲库，再决定是否重试。"
+  },
+  "libraryAdd_detailsPending": {
+    "message": "已添加到曲库，但部分详情暂时无法获取。获取成功后会自动补全。"
+  },
+  "libraryAddShowExisting": {
+    "message": "在曲库中查看"
+  },
+  "libraryAddSuccess": {
+    "message": "已添加到曲库。"
   }
 }

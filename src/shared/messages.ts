@@ -340,7 +340,7 @@ export type DashboardRequest = { target: "background" } & (
   | PlaylistRequest
   | SmartPlaylistRequest
   | ({ type: "friend-play"; did: string; trackId: string } & PlaybackRequestContext)
-  | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean }
+  | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean; submissionId?: string }
   | { type: "library-update"; trackId: string; patch: LibraryPatch }
   | { type: "library-remove"; trackId: string }
   | { type: "enrich"; trackId: string }

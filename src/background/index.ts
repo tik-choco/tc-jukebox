@@ -1,3 +1,4 @@
+import { classifyLibraryUrl, type LibraryAddDetailsFailure, type LibraryAddResult } from "../shared/library-add";
 import { globalConnectionState } from "../shared/global-connection";
 import { createVisualizerRouter } from "./visualizer";
 import { PeerVersions } from "./peer-versions";
@@ -171,6 +172,7 @@ let metadataDeps: ReturnType<typeof createMetadataDeps> | undefined;
 let metadataPending = Promise.resolve();
 const metadataJobs = new Map<string, Promise<void>>();
 const metadataAttempts = new Map<string, number>();
+const libraryAddSubmissions = new Map<string, string>();
 let metadataBatchRunning: AbortSignal | undefined;
 let metadataBatchRequested = false;
 // "Tag now" waits for the metadata batch: songs become tagging targets only after their info check.
@@ -906,6 +908,7 @@ function cancelMetadata(): void {
   metadataPending = Promise.resolve();
   metadataJobs.clear();
   metadataAttempts.clear();
+  libraryAddSubmissions.clear();
   metadataBatchRunning = undefined;
   metadataBatchRequested = false;
   metadataRetryRequested = false;
@@ -1134,6 +1137,7 @@ function scheduleMetadataBatch(retry = false): void {
           && (entry.metaCheckedAt === undefined || needsYouTubeLookup(entry)));
         const keys = new Set(unchecked.map(entryJobKey));
         for (const key of metadataAttempts.keys()) if (!keys.has(key)) metadataAttempts.delete(key);
+        for (const key of libraryAddSubmissions.keys()) if (!keys.has(key)) libraryAddSubmissions.delete(key);
         const attempt = (entry: LibraryEntry) => metadataAttempts.get(entryJobKey(entry)) ?? -1;
         const now = Date.now();
         const entries = unchecked.filter((entry) => (retryFailed || attempt(entry) === -1)
@@ -1143,7 +1147,14 @@ function scheduleMetadataBatch(retry = false): void {
       });
       for (const entry of entries) {
         if (signal.aborted) break;
-        await enrichEntry(entry, generation, signal).catch(() => {});
+        const key = entryJobKey(entry);
+        const submissionId = libraryAddSubmissions.get(key);
+        libraryAddSubmissions.delete(key);
+        await enrichEntry(entry, generation, signal).catch(() => {
+          if (submissionId && !signal.aborted) {
+            void chrome.runtime.sendMessage({ type: "library-add-details-failed", submissionId } satisfies LibraryAddDetailsFailure).catch(() => {});
+          }
+        });
       }
     }
   })().catch(() => {}).finally(() => {
@@ -1302,24 +1313,29 @@ async function addCurrent(tabId: number): Promise<boolean> {
   const video = await fetchYouTubeTrack(videoId);
   const track = sanitizeTrack(video);
   if (!track) throw new Error("動画の情報を取得できませんでした。");
-  return saveAddedTracks([track], generation, false, video.aiVideoSource);
+  return Boolean(await saveAddedTracks([track], generation, false, video.aiVideoSource));
 }
 
-async function saveAddedTracks(tracks: Track[], generation: number, liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"]): Promise<boolean> {
+async function saveAddedTracks(tracks: Track[], generation: number, liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"], submissionId?: string): Promise<string | undefined> {
   return run(async () => {
     if (generation !== dataGeneration) throw new Error("ライブラリが初期化されました。再度追加してください。");
     const library = addEntries(tracks, liked, aiVideoSource);
-    const alreadyAdded = library.length === local.library.length;
-    await saveManualEntries(library);
-    return alreadyAdded;
+    const added = library.slice(local.library.length);
+    const duplicate = added.length === 0 ? findEntryByKeys(tracks[0], library) : undefined;
+    await saveManualEntries(library, submissionId);
+    return duplicate?.track.id;
   });
 }
 
-async function saveManualEntries(library: LibraryEntry[]): Promise<void> {
+async function saveManualEntries(library: LibraryEntry[], submissionId?: string): Promise<void> {
   // New entries are appended by the add paths. A duplicate keeps its existing permission.
   const entries: LocalLibraryEntry[] = library.map((entry, index) =>
     index < local.library.length ? entry : { ...entry, metadataPermission: "manual" });
+  const added = submissionId ? entries.slice(local.library.length) : [];
   await save({ library: entries });
+  if (submissionId) {
+    for (const entry of added) libraryAddSubmissions.set(entryJobKey(entry), submissionId);
+  }
   scheduleMetadataBatch();
 }
 
@@ -1471,7 +1487,7 @@ async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise
   // The port's sender is captured at connection time. Read the tab's latest URL after SPA navigation.
   const { url } = await chrome.tabs.get(tabId);
   if (!url || !parseSpotifyUrl(url)) throw new Error("追加する Spotify の曲・アルバム・プレイリストのページを開いてください。");
-  return saveAddedTracks(await importSpotifyUrl(url), generation);
+  return Boolean(await saveAddedTracks(await importSpotifyUrl(url), generation));
 }
 
 async function addFromOverlay(port: chrome.runtime.Port, message: OverlayAdd): Promise<void> {
@@ -1867,10 +1883,10 @@ async function globalAiDashboard(message: Extract<GlobalAiDashboardRequest, { pe
 
 type NetworkDashboardRequest = Extract<DashboardRequest, { type: "spotify-connect" | "spotify-import" | "enrich" | "library-add" }>;
 
-async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promise<void> {
+async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promise<void | LibraryAddResult> {
   switch (message.type) {
     case "library-add": {
-      if (!message.url) {
+      if (message.url === undefined) {
         await run(async () => {
           const track = sanitizeTrack(message.track);
           if (!track) throw new Error("追加する曲を確認できませんでした。");
@@ -1878,20 +1894,32 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
         });
         break;
       }
-      const id = parseYouTubeUrl(message.url);
-      if (!id && !parseSpotifyUrl(message.url)) throw new Error("YouTube の動画、または Spotify の曲・アルバム・プレイリストの URL を入力してください。");
+      const input = classifyLibraryUrl(message.url);
+      if (input.kind === "error") return { ok: false, libraryAddError: input.error };
       const generation = await run(async () => dataGeneration);
-      if (!id) {
-        const tracks = await importSpotifyUrl(message.url);
-        const tags = normalizeTags(message.tags ?? []);
-        await saveAddedTracks(tracks.map((track) => ({ ...track, tags: normalizeTags([...track.tags, ...tags]) })), generation, message.liked === true);
-        break;
+      let tracks: Track[];
+      let aiVideoSource: LibraryEntry["aiVideoSource"];
+      try {
+        if (input.kind === "spotify") {
+          const tags = normalizeTags(message.tags ?? []);
+          tracks = (await importSpotifyUrl(input.url))
+            .map(track => ({ ...track, tags: normalizeTags([...track.tags, ...tags]) }));
+        } else {
+          const video = await fetchYouTubeTrack(input.id, message.tags);
+          const track = sanitizeTrack(video);
+          if (!track) return { ok: false, libraryAddError: "youtubeLookup" };
+          tracks = [track];
+          aiVideoSource = video.aiVideoSource;
+        }
+      } catch {
+        return { ok: false, libraryAddError: input.kind === "youtube" ? "youtubeLookup" : "spotifyLookup" };
       }
-      const video = await fetchYouTubeTrack(id, message.tags);
-      const track = sanitizeTrack(video);
-      if (!track) throw new Error("追加する曲を確認できませんでした。");
-      await saveAddedTracks([track], generation, message.liked === true, video.aiVideoSource);
-      break;
+      try {
+        const trackId = await saveAddedTracks(tracks, generation, message.liked === true, aiVideoSource, message.submissionId);
+        return trackId ? { ok: false, libraryAddError: "duplicate", trackId } : { ok: true };
+      } catch {
+        return { ok: false, libraryAddError: "save" };
+      }
     }
     case "spotify-connect":
       await run(async () => { if (!local.consent) throw new Error("はじめにの設定を完了してください。"); });
@@ -2348,7 +2376,7 @@ async function diagnosticRequest(message: NetworkDiagnosticsRequest): Promise<Ne
   return result([...networkDiagnostics.snapshot(), ...(offscreenEntries ?? [])].sort((left, right) => left.time - right.time));
 }
 
-chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | { version: number; count: number }[]) => void) => {
+chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | LibraryAddResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | { version: number; count: number }[]) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),

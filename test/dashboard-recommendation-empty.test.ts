@@ -113,6 +113,45 @@ describe("Recommendations screen", () => {
     expect(document.activeElement).toBe(container.querySelector('.add-form input[type="url"]'));
   });
 
+  it("keeps failed Library input, announces the reason, and shows a duplicate through existing filters", async () => {
+    data = { consent, library: [entry(), entry({ track: song(2) })] };
+    await open();
+    await click("ライブラリ");
+    const form = container.querySelector<HTMLFormElement>(".add-form")!;
+    const input = form.querySelector<HTMLInputElement>('input[type="url"]')!;
+    const alert = () => form.querySelector('[role="alert"]');
+    const submit = () => act(async () => { form.requestSubmit(); });
+    const edit = (value: string) => act(() => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await submit();
+    expect(alert()?.textContent).toBe(messages.libraryAdd_empty.message);
+    expect(document.activeElement).toBe(input);
+
+    edit("a song title");
+    expect(alert()).toBeNull();
+    await submit();
+    expect(alert()?.textContent).toBe(messages.libraryAdd_invalidUrl.message);
+    expect(input.value).toBe("a song title");
+
+    const url = "https://youtu.be/dummyVid001";
+    edit(url);
+    const search = container.querySelector<HTMLInputElement>("#library-search")!;
+    act(() => {
+      search.value = "hidden by search";
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    send.mockResolvedValueOnce({ ok: false, libraryAddError: "duplicate", trackId: song().id });
+    await submit();
+    expect(alert()?.textContent).toBe(messages.libraryAdd_duplicate.message);
+    expect(input.value).toBe(url);
+    expect(document.activeElement).toBe(input);
+    await click(messages.libraryAddShowExisting.message, form);
+    expect([...container.querySelectorAll(".track-list h2")].map(heading => heading.textContent)).toEqual([song().title]);
+  });
+
   it("says matching is in progress and plays the mix from liked songs", async () => {
     data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, library: [entry({ liked: true })] };
     const card = (await open())!;
