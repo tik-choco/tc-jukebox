@@ -13,16 +13,20 @@ Use Chrome 120 or later, Edge 120 or later, or Brave based on Chromium 120 or la
 3. Turn on **Developer mode** and select **Load unpacked**.
 4. Select the extracted folder containing `manifest.json`. TC Jukebox opens its Getting started screen on first install.
 
+#### Play your first song without an account
+
+On the Getting started screen, choose **Off** for GLOBAL and select **Get started**. Select **Add a YouTube or Spotify URL**, paste a YouTube song URL into the field, select **Add track**, then select **Play** next to the track.
+
+**Optional Spotify setup.** To connect a Spotify account in the ZIP version, configure your own Spotify app.
+
 #### Recover from ZIP installation errors
 
 - If **Load unpacked** fails, extract the ZIP and try again. Open the extracted folder in your file manager and select the folder where `manifest.json` is directly inside. If you only see another folder, open it and check there.
 - If the Getting started screen does not open or you closed it, return to the browser’s extensions page. Find **TC Jukebox** and select **Details** → **Extension options** to open it.
 
-To connect a Spotify account in the ZIP version, configure your own Spotify app.
-
 The core features work without creating an account or registering an app in the Spotify Developer Dashboard. Track information is filled in automatically using the Apple iTunes Search API and MusicBrainz.
 
-- GLOBAL is the recommendation room `tc-jukebox`. Users join it by choosing 「受け取るだけ」 (Receive only) or 「匿名で共有」 (Share anonymously) in 「はじめに」 (Getting started). Choosing 「使わない」 (Do not participate) disables GLOBAL recommendations. The signaling namespace is shared with the tik-choco apps.
+- GLOBAL is the recommendation room `tc-jukebox`. Users join it by choosing 「受け取るだけ」 (Receive only) or 「匿名で共有」 (Share anonymously) in 「はじめに」 (Getting started). Choosing **Off** disables GLOBAL recommendations. The signaling namespace is shared with the tik-choco apps.
 - The extension builds a 256-dimensional vector from tags and reduces it to three coordinates (energy, mood, and sound) to use as the position in mistlib. Peers close to each other in this space are 「近くのピア」 (Nearby peers).
 - See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details on the design and recommendation algorithm.
 
