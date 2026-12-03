@@ -6,11 +6,12 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { connect, evaluate, until } from "./ui-cdp.mjs";
 import { captureOverlayFixtures } from "./ui-glass-screenshots.mjs";
-import { capturePlaybackFixtures, fixtureScript } from "./ui-playback-screenshots.mjs";
+import { capturePlaybackFixtures } from "./ui-playback-screenshots.mjs";
 
-const [chromePath, extensionPath = "dist-dev", mode] = process.argv.slice(2);
-if (!chromePath || (mode && !["--overlay-add-results", "--store"].includes(mode))) {
-  throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev] [--overlay-add-results|--store]");
+const [chromePath, extensionPath = "dist-dev", mode, storeLocale = "ja"] = process.argv.slice(2);
+if (!chromePath || (mode && !["--overlay-add-results", "--store"].includes(mode)) ||
+    (mode === "--store" && !["ja", "en"].includes(storeLocale))) {
+  throw new Error("Usage: node scripts/ui-screenshots.mjs <chrome.exe> [dist-dev] [--overlay-add-results|--store [ja|en]]");
 }
 const chrome = await realpath(chromePath);
 const extension = await realpath(extensionPath);
@@ -20,8 +21,11 @@ const profileRoot = await realpath(mode === "--overlay-add-results" ? "." : tmpd
 const profile = await mkdtemp(join(profileRoot, "tc-jukebox-ui-"));
 const browser = spawn(chrome, ["--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging",
   `--user-data-dir=${profile}`, "--no-first-run", "--disable-background-networking",
-  "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"],
-{ stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true });
+  "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND",
+  ...(mode === "--store" ? [`--lang=${storeLocale}`] : []), "about:blank"],
+{ stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true,
+  ...(mode === "--store" ? { env: { ...process.env, LANGUAGE: storeLocale } } : {}),
+});
 const exited = once(browser, "exit");
 void exited.catch(() => {});
 const call = connect(browser);
@@ -54,6 +58,7 @@ async function capture(sessionId, name, scheme, viewportOnly = false, filename =
   const { cssContentSize, cssVisualViewport } = await call("Page.getLayoutMetrics", {}, sessionId);
   const width = Math.ceil(viewportOnly ? cssVisualViewport.clientWidth : cssContentSize.width);
   const height = Math.ceil(viewportOnly ? cssVisualViewport.clientHeight : cssContentSize.height);
+  if (mode === "--store") assert.deepEqual([width, height], [1280, 800]);
   const { data } = await call("Page.captureScreenshot", { format: "png", captureBeyondViewport: !viewportOnly,
     ...(viewportOnly ? {} : { clip: { x: 0, y: 0, width, height, scale: 1 } }),
   }, sessionId);
@@ -166,73 +171,17 @@ async function verifyAccessibility(sessionId, scheme) {
   assert.deepEqual(undersized, [], "Touch buttons must be at least 48px in both dimensions");
 }
 
-async function captureStore(origin, seed) {
-  const scheme = "light";
-  const dashboard = seed.sessionId;
-  const save = (session, name) => capture(session, name, scheme, true, name);
-  const openTab = async (label, selector) => {
-    await run(dashboard, `[...document.querySelectorAll('nav button')].find(button => button.textContent === ${JSON.stringify(label)}).click()`);
-    await until(() => run(dashboard, `document.querySelector('h1')?.textContent === ${JSON.stringify(label)} && !!document.querySelector(${JSON.stringify(selector)})`), label);
-  };
-  await openTab("プレイリスト", ".playlist-select");
-  await save(dashboard, "playlists");
-
-  // Simulate received recommendations in the dashboard only. The background stays offline.
-  const { library } = await run(dashboard, "chrome.storage.local.get('library')");
-  const recommendations = library.map(({ track }, index) => ({
-    track, score: 0.96 - index * 0.07, likedBy: 3 - index, reasons: ["好みに近いタグ"],
-  }));
-  const { targetId } = await call("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
-  try {
-    await screenSize(sessionId, 1280, 800);
-    await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] }, sessionId);
-    await call("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
-      const get = chrome.storage.local.get.bind(chrome.storage.local);
-      chrome.storage.local.get = async keys => {
-        const data = await get(keys);
-        return keys === undefined ? { ...data, consent: { ...data.consent, global: 'receive' },
-          recommendations: ${JSON.stringify(recommendations)} } : data;
-      };
-    })()` }, sessionId);
-    await call("Page.navigate", { url: `${origin}/dashboard.html` }, sessionId);
-    await until(() => run(sessionId, "[...document.querySelectorAll('nav button')].some(button => button.textContent === 'おすすめ')"), "dashboard navigation");
-    await run(sessionId, "[...document.querySelectorAll('nav button')].find(button => button.textContent === 'おすすめ').click()");
-    await until(() => run(sessionId, "document.querySelectorAll('.track-row .reasons').length === 3"), "fixture recommendations");
-    await save(sessionId, "recommendations");
-  } finally {
-    await call("Target.closeTarget", { targetId });
-  }
-
-  const popupData = await run(dashboard, "chrome.runtime.sendMessage({ target: 'background', type: 'popup-state' })");
-  const panel = await openPage(`${origin}/player.html`, 1280, 800, scheme);
-  try {
-    await call("Page.addScriptToEvaluateOnNewDocument", {
-      source: fixtureScript(popupData, false, "", { title: "静かな午後", artist: "架空のアーティスト" }),
-    }, panel.sessionId);
-    await call("Page.reload", {}, panel.sessionId);
-    await until(() => run(panel.sessionId, "document.querySelector('.playback-button--primary')?.getAttribute('aria-pressed') === 'true'"), "side panel playback");
-    await run(panel.sessionId, `Object.assign(document.body.style, {
-      background: 'linear-gradient(135deg, #fff3f9, #bfa4dc)',
-    }); Object.assign(document.querySelector('#app').style, {
-      width: '400px', marginLeft: 'auto', background: 'var(--color-background)',
-    })`);
-    await save(panel.sessionId, "side-panel");
-  } finally {
-    await call("Target.closeTarget", { targetId: panel.targetId });
-  }
-
-  const overlay = await call("Target.createTarget", { url: "about:blank" });
-  const { sessionId: overlaySession } = await call("Target.attachToTarget", { targetId: overlay.targetId, flatten: true });
-  try {
-    await screenSize(overlaySession, 1280, 800);
-    await run(overlaySession, "document.documentElement.style.colorScheme = 'light'; document.body.style.background = 'linear-gradient(135deg, #fff3f9, #bfa4dc)';");
-    await run(overlaySession, fixtureScript(popupData, true, "", { title: "静かな午後", artist: "架空のアーティスト" }));
-    await run(overlaySession, await readFile(join(extension, "overlay.js"), "utf8"));
-    await until(() => run(overlaySession, "globalThis.fixtureRoot?.querySelector('.playback-button--primary')"), "mini player controls");
-    await save(overlaySession, "mini-player");
-  } finally {
-    await call("Target.closeTarget", { targetId: overlay.targetId });
+async function captureStoreDashboard(sessionId) {
+  for (const [label, selector, sample, name] of [
+    ["ライブラリ", ".track-row", "静かな午後", "library-ja"],
+    ["プレイリスト", ".playlist-select", "午後のプレイリスト", "playlists-ja"],
+  ]) {
+    await run(sessionId, `[...document.querySelectorAll('nav button')]
+      .find(button => button.textContent === ${JSON.stringify(label)}).click()`);
+    await until(() => run(sessionId, `document.querySelector('h1')?.textContent === ${JSON.stringify(label)} &&
+      !!document.querySelector(${JSON.stringify(selector)}) &&
+      document.querySelector('main').textContent.includes(${JSON.stringify(sample)})`), label);
+    await capture(sessionId, name, "light", true, name);
   }
 }
 
@@ -243,7 +192,15 @@ async function captureAll() {
   const seed = await openPage(`${origin}/dashboard.html`, 1280, mode === "--store" ? 800 : 900, "light");
   if (mode === "--store") {
     await until(() => run(seed.sessionId, "document.querySelector('h1')?.textContent === 'はじめに'"), "first-run onboarding");
-    await capture(seed.sessionId, "welcome", "light", true, "welcome");
+    const catalog = JSON.parse(await readFile(join(extension, "_locales", storeLocale, "messages.json"), "utf8"));
+    const welcome = JSON.stringify(catalog.onboardingWelcome.message);
+    await until(() => run(seed.sessionId, `document.querySelector('.consent-panel h2')?.textContent === ${welcome}`),
+      `${storeLocale} onboarding text`);
+    await capture(seed.sessionId, "welcome", "light", true, `welcome-${storeLocale}`);
+    if (storeLocale === "en") {
+      await call("Target.closeTarget", { targetId: seed.targetId });
+      return;
+    }
   }
   // This disposable profile records a local-only choice so onboarding doesn't obscure each page.
   const seeded = await run(seed.sessionId, `chrome.runtime.sendMessage({
@@ -279,7 +236,7 @@ async function captureAll() {
     }));
   })()`);
   if (mode === "--store") {
-    await captureStore(origin, seed);
+    await captureStoreDashboard(seed.sessionId);
     await call("Target.closeTarget", { targetId: seed.targetId });
     return;
   }
@@ -378,7 +335,10 @@ try {
   if (mode === "--overlay-add-results") {
     await captureOverlayFixtures({ call, run, capture, screenSize, extension, scheme: "light", addResultsOnly: true });
   } else {
-    await captureAll();
+    await Promise.race([
+      captureAll(),
+      exited.then(([code, signal]) => { throw new Error(`Browser exited before capture completed (${signal ?? code})`); }),
+    ]);
   }
 } finally {
   await call("Browser.close").catch(() => browser.kill());

@@ -12,7 +12,7 @@ afterEach(async () => {
 async function fixture() {
   const root = await mkdtemp(resolve(tmpdir(), "tc-jukebox-check-"));
   roots.push(root);
-  await Promise.all(["public", "dist", "docs", "release"].map((dir) => mkdir(resolve(root, dir))));
+  await Promise.all(["public", "dist", "docs/store", "release"].map((dir) => mkdir(resolve(root, dir), { recursive: true })));
   const manifest = {
     version: "0.1.0", permissions: ["storage"], host_permissions: ["https://example.invalid/*"],
     optional_host_permissions: ["https://*/*"],
@@ -25,7 +25,7 @@ async function fixture() {
     writeFile(resolve(root, "dist/manifest.json"), JSON.stringify(manifest)),
     writeFile(resolve(root, "dist/background.js"), 'const url = "https://example.invalid/data"; fetch(url);'),
     writeFile(resolve(root, "PRIVACY.md"), "Privacy"),
-    writeFile(resolve(root, "docs/STORE_LISTING.md"), "storage stores settings\nhttps://example.invalid/* accesses data\nhttps://*/* supports optional access\n"),
+    writeFile(resolve(root, "docs/store/LISTING.md"), "storage stores settings\nhttps://example.invalid/* accesses data\nhttps://*/* supports optional access\n"),
     writeFile(resolve(root, "release/tc-jukebox-0.1.0.zip"), "fixture archive"),
   ]);
   return root;
@@ -48,7 +48,7 @@ describe("release checks", () => {
     for (const file of ["public/manifest.json", "dist/manifest.json"]) {
       await changeManifest(root, file, manifest => { manifest.content_scripts = content; });
     }
-    const listing = resolve(root, "docs/STORE_LISTING.md");
+    const listing = resolve(root, "docs/store/LISTING.md");
     await writeFile(listing, (await readFile(listing, "utf8")) + "visualizer.js checks ancestorOrigins\n");
     expect((await run(root)).ok).toBe(true);
     await changeManifest(root, "dist/manifest.json", manifest => { manifest.content_scripts[0].matches.push("https://*/*"); });
@@ -69,9 +69,9 @@ describe("release checks", () => {
 
   it("fails every required missing document and warns about unexplained permissions", async () => {
     const root = await fixture();
-    await Promise.all(["PRIVACY.md", "docs/STORE_LISTING.md"].map((file) => rm(resolve(root, file))));
+    await Promise.all(["PRIVACY.md", "docs/store/LISTING.md"].map((file) => rm(resolve(root, file))));
     const result = await run(root);
-    expect(failed(result)).toEqual(["PRIVACY.md", "docs/STORE_LISTING.md"]);
+    expect(failed(result)).toEqual(["PRIVACY.md", "docs/store/LISTING.md"]);
     expect(result.warnings).toHaveLength(3);
   });
 

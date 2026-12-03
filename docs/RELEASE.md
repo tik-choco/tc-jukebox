@@ -27,7 +27,7 @@ Client ID は公開識別子として拡張機能に含まれます。PKCE を�
 ## 初回だけ行う作業
 
 1. Chrome ウェブストアのデベロッパーアカウントを登録し、Google アカウントの 2 段階認証を有効にする。
-2. リポジトリ直下に `PRIVACY.md` を作成し、`docs/STORE_LISTING.md` に掲載情報と権限の用途を記載する。権限の説明には、マニフェストと同じ権限名・ホストパターンを各見出しまたは説明行に含める。
+2. リポジトリ直下に `PRIVACY.md` を作成し、`docs/store/LISTING.md` に掲載情報と権限の用途を記載する。権限の説明には、マニフェストと同じ権限名・ホストパターンを各見出しまたは説明行に含める。
 3. `npm ci`、`just package`、`just release-check` を実行する。[Developer Dashboard](https://chrome.google.com/webstore/devconsole) で「新しいアイテムを追加」から ZIP をアップロードする。初回のアイテム登録は Dashboard で行う。
 4. Dashboard の「ストアの掲載情報」と「プライバシー」で、説明、画像、権限の用途、データ利用の申告、プライバシーポリシー URL を入力する。「配布」で公開範囲を設定し、公開する段階で Dashboard から初回審査へ提出する。
 5. Google Cloud のプロジェクトで Chrome Web Store API を有効にする。OAuth 同意画面を設定し、CWS アイテムを管理する Google アカウントで認証できるようにする。OAuth クライアントの種類に「ウェブ アプリケーション」を選び、承認済みのリダイレクト URI に `https://developers.google.com/oauthplayground` を追加する。

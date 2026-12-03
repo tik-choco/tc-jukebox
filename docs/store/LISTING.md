@@ -2,7 +2,7 @@
 
 最終更新日：2026年12月3日
 
-Developer Dashboard に入力する内容の下書きです。実装やプライバシーポリシー（[PRIVACY.md](../PRIVACY.md)）を変えたときは、ここも合わせて更新してください。
+Developer Dashboard に入力する内容の下書きです。実装やプライバシーポリシー（[PRIVACY.md](../../PRIVACY.md)）を変えたときは、ここも合わせて更新してください。
 
 ## 単一目的 (Single purpose)
 
@@ -10,32 +10,65 @@ Developer Dashboard に入力する内容の下書きです。実装やプライ
 
 > Discover new music by exchanging music-library information with people who have similar taste over peer-to-peer connections, and play it with the official YouTube player.
 
-AI 作曲では、利用者が作った音楽をその場で試聴できます。曲ごとに公開を選ぶと、GLOBAL の参加者がその曲を発見し、試聴できます。フレンド共有、プレイリスト、歌詞、音に合わせたビジュアライザーも、曲を見つけて聴く体験を支えます。
+作曲機能では、利用者が作った音楽をその場で試聴できます。曲ごとに公開を選ぶと、GLOBAL の参加者がその曲を発見し、試聴できます。フレンド共有、プレイリスト、歌詞、音に合わせたビジュアライザーも、曲を見つけて聴く体験を支えます。
 
 ## 説明文
 
-### 短い説明 (132 文字以内)
+### 日本語
+
+**短い説明**
 
 好みの近い人から新しい曲を見つけ、YouTube の公式プレーヤーで再生。ライブラリとプレイリストで曲を整理できます。
 
-### 詳しい説明
+**詳しい説明**
 
-TC Jukebox は、中央サーバーを使わずに音楽の好みを交換して、新しい曲を見つける拡張機能です。
+TC Jukebox は、音楽を見つけて整理し、YouTube の公式プレーヤーで聴ける拡張機能です。
 
-- 好みの近い利用者が匿名で共有した曲から、協調フィルタリングでおすすめを作ります。
-- 共有するかどうかは、インストール後の「はじめに」で選びます（参加しない / 受け取るだけ / 匿名で共有）。選ぶまで GLOBAL には接続しません。
-- 再生は YouTube の公式プレーヤー（裏の YouTube タブ、またはサイドパネル）で行います。
-- ダッシュボードの「再生中」でアートワーク、再生操作、キュー、似た曲を確認できます。同期歌詞は任意です。
-- YouTube・Spotify・YouTube Music・Apple Music・SoundCloud・Amazon Music で聴いた曲を、同意した場合だけライブラリに取り込めます。
-- 招待リンクで承認したフレンドとだけ、曲のライブラリを共有できます。通信は暗号化されます。
-- プレイリスト、フレンドミックス、任意の AI タグ付け、mistvault による暗号化バックアップに対応します。
+- 好みの近い利用者が共有した曲から、おすすめを見つけられます。「はじめに」で「参加しない」「受け取るだけ」「匿名で共有」から選べます。
+- 曲の URL を追加し、ライブラリやプレイリストで整理できます。対応する音楽サイトで聴いた曲の自動取り込みは、同意した場合に有効になります。
+- YouTube タブまたはサイドパネルで再生し、ミニプレーヤーで操作できます。ダッシュボードには再生キューや似た曲が表示されます。同期歌詞は任意で有効にできます。
+- 招待して承認したフレンドと、選んだ曲の情報を暗号化された接続で共有できます。
 
-データは端末内に保存され、運営者がデータを集めることはありません。詳しくはプライバシーポリシーをご覧ください。
+共有や自動取り込みの設定は、いつでも変更できます。
+
+### English
+
+**Short description**
+
+Discover music through peer recommendations, organize playlists, and listen with the official YouTube player.
+
+**Detailed description**
+
+TC Jukebox helps you discover and organize music and listen with the official YouTube player.
+
+- Find recommendations from tracks shared by people with similar tastes. During setup, choose whether to stay disconnected, receive recommendations only, or share anonymously.
+- Add tracks by URL and organize them in your library and playlists. You can opt in to automatically importing tracks you listen to on supported music sites.
+- Listen in a YouTube tab or the side panel, and control playback with the mini player. See your queue and similar tracks in the dashboard. Turn on synced lyrics if you want them.
+- Invite and approve friends to share selected track information with them over encrypted connections.
+
+You can change your sharing and auto-import preferences at any time.
+
+### 简体中文
+
+**简短说明**
+
+通过点对点推荐发现新音乐，整理曲库和播放列表，并使用 YouTube 官方播放器收听。
+
+**详细说明**
+
+TC Jukebox 是一款用于发现、整理音乐并通过 YouTube 官方播放器收听的扩展。
+
+- 根据音乐品味相近的用户分享的曲目发现新歌。初次设置时，可以选择不参与、仅接收推荐或匿名分享。
+- 通过网址添加曲目，并用曲库和播放列表整理音乐。经你同意后，扩展可自动导入你在受支持的音乐网站上收听的曲目。
+- 在 YouTube 标签页或侧边栏收听，并用迷你播放器控制播放。在控制面板中查看播放队列和相似曲目，也可以选择开启同步歌词。
+- 邀请并批准好友后，可通过加密连接向他们分享所选曲目的信息。
+
+你可以随时更改分享和自动导入设置。
 
 ## プライバシーポリシーの URL
 
 https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
-提出前に最新のポリシーを公開 URL に反映し、ログアウトした状態で閲覧できることを確認します。
+取得済みの公開ブランチで、URL の参照先が日本語・英語・簡体字中国語のポリシーを含むことを照合しました。提出前にログアウト状態での表示を確認してください。
 
 ## 権限の説明 (Permission justification)
 
@@ -48,7 +81,7 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 | `identity` | 任意の Spotify 連携で、OAuth（PKCE）のログイン画面を開くため（`chrome.identity.launchWebAuthFlow`）。 |
 | `alarms` | 曲の情報の補完や P2P の再接続などを一定間隔で再開し、スリープタイマーの期限に再生を一時停止するため。 |
 | `sidePanel` | サイドパネルに YouTube の公式埋め込みプレーヤーを表示して再生するため。 |
-| `declarativeNetRequestWithHostAccess` | 拡張機能が開くサイドパネルの YouTube 埋め込みにだけ Referer（本プロジェクトの URL）を付けるため。付けないと埋め込みがエラー 153 で再生できない。他のサイトの通信には触れない。 |
+| `declarativeNetRequestWithHostAccess` | 拡張機能が開くサイドパネルの YouTube 埋め込みにだけ Referer（本プロジェクトの URL）を付けるため。付けないと埋め込みがエラー 153 で再生できない。ルールは拡張機能を起点とする埋め込みサブフレームのリクエストに限る。 |
 | `activeTab` | ツールバーのメニューを開いたとき、そのタブのサイト名を取得して「このサイトでミニプレーヤーを表示」を切り替えるため。 |
 
 ### host_permissions
@@ -57,7 +90,7 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 |---|---|
 | `https://www.youtube.com/*` | 再生用の YouTube タブの操作、ミニプレーヤーの表示、曲に対応する動画の検索。 |
 | `https://www.youtube-nocookie.com/*` | サイドパネルの YouTube 埋め込みに Referer を付ける declarativeNetRequest のルールと、拡張機能内の埋め込み音声の端末内解析のため。 |
-| `https://api.spotify.com/*` | 任意の Spotify 連携で上位曲を取得するため。 |
+| `https://api.spotify.com/*` | 任意の Spotify 連携でアカウントの表示名と上位曲を取得するため。 |
 | `https://accounts.spotify.com/*` | 任意の Spotify 連携のトークン取得・更新のため。 |
 | `https://itunes.apple.com/*` | 追加した曲の正式な曲名・アートワーク・長さ・ジャンルを補うため（iTunes Search API）。 |
 | `https://musicbrainz.org/*` | 追加した曲のアーティストのタグを補うため。 |
@@ -68,19 +101,19 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 | `https://music.amazon.co.jp/*` | Amazon Music で再生中の曲の表示と取り込み（自動取り込みは同意時のみ）。 |
 | `https://music.amazon.com/*` | Amazon Music で再生中の曲の表示と取り込み（自動取り込みは同意時のみ）。 |
 | `https://data.tik-choco.com/*` | P2P の接続相手を見つけるための Nostr リレーの一覧（relays.json）を取得するため。 |
-| `http://localhost/*` | 利用者が指定したローカルの AI（mistl など OpenAI 互換 API）の HTTP 接続と検出のため。ローカルの Nostr リレーとの WebSocket 接続は CSP で許可します。 |
-| `http://127.0.0.1/*` | 同上（ループバックアドレスで指定した場合）。 |
+| `http://localhost/*` | 利用者が指定したローカルの作曲・タグ付けサービスの検出と HTTP 接続のため。 |
+| `http://127.0.0.1/*` | 利用者がループバック IP で指定したローカル音楽サービスの検出と HTTP 接続のため。 |
 
 ### optional_host_permissions
 
 | ホスト | 理由 |
 |---|---|
 | `https://lrclib.net/*` | 歌詞を有効にする操作で、再生中の曲の歌詞を取得するために要求する。 |
-| `https://*/*` | 利用者が指定する OpenAI 互換 HTTPS API のホストは事前に決められない。ブラウザーには設定した個別ホストだけを要求し、モデル一覧と音楽機能のリクエストに使う。 |
+| `https://*/*` | 利用者が指定する作曲・タグ付け用の HTTPS API のホストは事前に決められない。ブラウザーには設定した個別ホストだけを要求し、モデル一覧と音楽機能のリクエストに使う。 |
 
 ## リモートコード
 
-使用しません。すべてのコードは拡張機能のパッケージに含まれます（WASM は同梱の mistlib を `wasm-unsafe-eval` で実行）。`just release-check` で、外部からのスクリプト読み込みや `eval` が無いことを確認します。
+使用しません。実行コードと WebAssembly は拡張機能に同梱しています。
 
 ## データの使用 (Privacy practices)
 
@@ -93,16 +126,16 @@ Developer Dashboard の「プライバシーへの取り組み」に次のとお
 | 個人を特定できる情報 | 該当する | フレンドに表示する名前（利用者が任意に決める）。承認したフレンドにだけ送る。 |
 | 健康に関する情報 | 該当しない | |
 | 財務情報と支払い情報 | 該当しない | |
-| 認証情報 | 該当する | 任意の AI の API キー、Spotify のアクセス・更新トークン。端末内に保存し、それぞれのサービスにだけ送る。 |
+| 認証情報 | 該当する | 任意の作曲・タグ付けサービスの API キー、Spotify のアクセス・更新トークン。端末内に保存し、それぞれのサービスにだけ送る。 |
 | 個人的なコミュニケーション | 該当しない | |
 | 位置情報 | 該当する（IP アドレス） | WebRTC の通信相手や接続先サービスに IP アドレスが伝わる。位置情報 API は使わない。 |
 | ウェブ履歴 | 該当しない | 閲覧履歴は収集しない。対応サイトの再生制御や利用者が選んだ音楽 URL の取り込みでは URL を処理する。 |
 | ユーザーのアクティビティ | 該当する | 同意した場合のみ、対象の音楽サイトで再生中の曲と再生状態を読み取り、ライブラリに追加する。再生回数やいいねは推薦に使う。 |
 | ウェブサイトのコンテンツ | 該当する | 同意した場合のみ、対象の音楽サイトの再生情報から曲名・アーティスト・アルバム・アートワークの URL を読む。 |
 
-### AI 曲の GLOBAL 公開と試聴
+### 作曲した曲の GLOBAL 公開と試聴
 
-AI 曲の GLOBAL 公開は既定オフで、自作の 12 MiB 以下の曲ごとに確認して同意した場合に有効になります。GLOBAL が「匿名で共有」の間、曲名・音声形式・サイズ・長さと音声を匿名の不特定の相手に送信します。公開 ID はセッションごとのランダム値です。プロンプト・モデル名・作成日時・DID・表示名・ハッシュ・端末内の曲 ID は送信項目に含みません。
+作曲した曲の GLOBAL 公開は既定オフで、自作の 12 MiB 以下の曲ごとに確認して同意した場合に有効になります。GLOBAL が「匿名で共有」の間、曲名・音声形式・サイズ・長さと音声を匿名の不特定の相手に送信します。公開 ID はセッションごとのランダム値です。プロンプト・モデル名・作成日時・DID・表示名・ハッシュ・端末内の曲 ID は送信項目に含みません。
 
 相手は録音・保存できるため公開停止後の回収はできません。同じ音声を持つ人や共有済みのフレンドが GLOBAL 上の参加を見分ける可能性があり、WebRTC の相手には IP アドレスが見えます。
 
@@ -110,7 +143,7 @@ AI 曲の GLOBAL 公開は既定オフで、自作の 12 MiB 以下の曲ごと�
 
 ### 歌詞（LRCLIB）
 
-既定はオフです。確認ダイアログで同意し、ブラウザーで許可した場合のみ、歌詞を表示するために再生中の曲の曲名・アーティスト名・アルバム名・長さを LRCLIB（lrclib.net）に送ります。クライアント識別のため、`Lrclib-Client` ヘッダーで拡張機能名・バージョン・プロジェクトの URL も送ります。ライブラリ・好み・再生履歴・名前・DID・リファラー・Cookie は送りません。AI 曲と GLOBAL の試聴は取得対象外です。歌詞のキャッシュは端末内のみ、最大 200 曲・30 日です。設定でオフにするか権限を取り消すと送信を停止し、データの消去でキャッシュと同意の記録を削除します。
+既定はオフです。確認ダイアログで同意し、ブラウザーで許可した場合のみ、歌詞を表示するために再生中の曲の曲名・アーティスト名・アルバム名・長さを LRCLIB（lrclib.net）に送ります。クライアント識別のため、`Lrclib-Client` ヘッダーで拡張機能名・バージョン・プロジェクトの URL も送ります。ライブラリ・好み・再生履歴・名前・DID・リファラー・Cookie は送りません。作曲した曲と GLOBAL の試聴は取得対象外です。歌詞のキャッシュは端末内のみ、最大 200 曲・30 日です。設定でオフにするか権限を取り消すと送信を停止し、データの消去でキャッシュと同意の記録を削除します。
 
 ### 再生・表示と外部サービス
 
@@ -129,26 +162,12 @@ AI 曲の GLOBAL 公開は既定オフで、自作の 12 MiB 以下の曲ごと�
 - 単一目的と関係のない用途でユーザーデータを使用・移転しない。
 - 信用力の判断や貸付の目的でユーザーデータを使用・移転しない。
 
-## スクリーンショットと画像
-
-- ストア用アイコンは 128×128 PNG です。
-- [小さいプロモーションタイル](store/promo-small.png)は 440×280 の PNG です。
-- 1280×800 の掲載画像は「はじめに」、ミニプレーヤー、サイドパネル、おすすめ、プレイリストの順で用意します。新規プロファイルで本番版を使い、架空の曲だけで撮影します。掲載用の撮影は未完了です。
-
-### English short description
-
-Discover music through peer recommendations and play it with the official YouTube player.
-
-### 简体中文短描述
-
-通过点对点推荐发现新音乐，并使用 YouTube 官方播放器播放。
-
 ## 審査メモ
 
 - Spotify アカウント連携は任意で、Development Mode の登録済み利用者だけが使えます。審査担当者は Spotify のログインなしで主な機能を確認できます。
 - 「はじめに」で GLOBAL は「参加しない」、自動取り込みはオフを選びます。ライブラリで公開されている YouTube の音楽動画 URL を手動で追加して再生します。再生・一時停止、ミニプレーヤーとサイドパネルの操作、プレイリスト作成と追加を確認できます。端末間のおすすめを試す場合は「受け取るだけ」に切り替えます。候補が届くまで、おすすめ画面にはその理由と次の操作が表示されます。
 
-- 共有・自動取り込み・AI 送信は、すべて「はじめに」または設定で利用者が選ぶまで行わない。
+- 共有・自動取り込み・作曲・タグ付けサービスへの送信は、すべて「はじめに」または設定で利用者が選ぶまで行わない。
 - 歌詞は別途同意した場合だけ有効になり、ブラウザーには LRCLIB への権限だけを要求する。
 - 中央サーバーは無い。P2P の相手は他の利用者のブラウザー。
 

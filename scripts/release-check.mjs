@@ -68,10 +68,10 @@ export async function runReleaseChecks({ root = projectRoot, write = console.log
   check("リモートコード・eval", jsFiles.length > 0 && remoteCode.length === 0, remoteCode.join(", ") || `${jsFiles.length} JS と ${htmlFiles.length} HTML ファイルの静的検査に合格`);
 
   let listing;
-  for (const document of ["PRIVACY.md", "docs/STORE_LISTING.md"]) {
+  for (const document of ["PRIVACY.md", "docs/store/LISTING.md"]) {
     try {
       const content = await readFile(resolve(root, document), "utf8");
-      if (document === "docs/STORE_LISTING.md") listing = content;
+      if (document === "docs/store/LISTING.md") listing = content;
       check(document, true, "作成済み");
     } catch {
       check(document, false, "未作成または読み取り不可");
@@ -92,7 +92,7 @@ export async function runReleaseChecks({ root = projectRoot, write = console.log
     write(`${group} = ${JSON.stringify(manifest?.[group] ?? [])}`);
     for (const permission of manifest?.[group] ?? []) {
       if (!listing?.split(/\r?\n/).some((line) => line.includes(permission))) {
-        warn(`docs/STORE_LISTING.md に ${permission} の権限説明がありません`);
+        warn(`docs/store/LISTING.md に ${permission} の権限説明がありません`);
       }
     }
   }
