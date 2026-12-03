@@ -6,6 +6,9 @@ import { defaultSettings } from "../src/shared/storage";
 import { emptyFriendState, friendInviteDisplayKey, friendInviteInputKey } from "../src/shared/friends";
 import type { FriendReply } from "../src/shared/friends";
 import type { LocalData } from "../src/shared/storage";
+import ja from "../public/_locales/ja/messages.json";
+import en from "../public/_locales/en/messages.json";
+import zh from "../public/_locales/zh_CN/messages.json";
 
 let container: HTMLDivElement;
 let data: Partial<LocalData>;
@@ -29,7 +32,7 @@ beforeEach(async () => {
   submittedLinks.length = 0;
   sendMessage.mockReset().mockResolvedValue({ ok: true });
   vi.stubGlobal("chrome", {
-    i18n: { getMessage: vi.fn() },
+    i18n: { getMessage: vi.fn(), getUILanguage: () => "ja" },
     runtime: { id: "dummy-extension", sendMessage: (message: { type: string }) => message.type === "popup-state"
       ? Promise.resolve({ ok: true, state: {} }) : sendMessage(message) },
     identity: { getRedirectURL: () => "https://dummy-extension.example.test/spotify" },
@@ -59,11 +62,59 @@ function button(text: string): HTMLButtonElement {
 
 async function click(text: string): Promise<void> { await act(async () => { button(text).click(); }); }
 
-it("shows the friend initialization retry status", async () => {
+const locales = [
+  { locale: "ja", catalog: ja },
+  { locale: "en-US", catalog: en },
+  { locale: "zh_CN", catalog: zh },
+];
+
+it.each(locales)("renders Friends setup, empty, and retry states in $locale", async ({ locale, catalog }) => {
+  vi.spyOn(chrome.i18n, "getUILanguage").mockReturnValue(locale);
+  delete data.consent;
   data.friendStatus = "error";
   await mount();
-  await click("フレンド");
-  expect(container.querySelector('[role="alert"]')?.textContent).toBe("フレンド機能を開始できませんでした。再試行中…");
+  await click(catalog.dashboardFriends.message);
+
+  const panel = container.querySelector(".friends-page")!;
+  const setupHelp = panel.querySelector("#friend-limit")!;
+  const create = button(catalog.friendsCreateInvite.message);
+  const preview = button(catalog.friendsPreviewInvite.message);
+  expect(create.disabled).toBe(true);
+  expect(create.getAttribute("aria-describedby")).toBe(setupHelp.id);
+  expect(preview.getAttribute("aria-describedby")).toBe(setupHelp.id);
+  expect(setupHelp.textContent).toBe(catalog.friendsSetupHelp.message.replace("$1", catalog.onboardingWelcome.message));
+  expect(setupHelp.querySelector("a")?.textContent).toBe(catalog.onboardingWelcome.message);
+  expect(panel.querySelector(".empty")?.textContent).toBe(catalog.friendsEmpty.message);
+  expect(panel.querySelector("#friend-link-help")?.textContent).toBe(catalog.friendsPasteHelp.message);
+  expect(panel.querySelector('[role="alert"]')?.textContent).toBe(catalog.friendsRetrying.message);
+
+  const inviteSection = create.closest("section")!;
+  expect(panel.querySelector(`#${inviteSection.getAttribute("aria-labelledby")}`)?.textContent).toBe(catalog.friendsInviteHeading.message);
+  expect(panel.querySelector("input")?.labels?.[0]?.textContent).toBe(catalog.friendsPasteInvite.message);
+});
+
+it.each(locales)("renders invitation action failures and an empty playlist in $locale", async ({ locale, catalog }) => {
+  vi.spyOn(chrome.i18n, "getUILanguage").mockReturnValue(locale);
+  data.friendState!.friends = [{ did, name: "Listener", addedAt: 1, online: false }];
+  data.friendState!.libraries[did] = { rev: 1, receivedAt: 1, tracks: [] };
+  sendMessage.mockImplementation(async message => message.type === "friend-create-invite"
+    ? { ok: true, inviteId: "missing-invite" }
+    : { ok: false, error: catalog.friendsInvalidInvite.message });
+  await mount();
+  await click(catalog.dashboardFriends.message);
+  expect(container.querySelector('[aria-labelledby="friend-library-heading"] .empty')?.textContent).toBe(catalog.friendsPlaylistEmpty.message);
+
+  await click(catalog.friendsCreateInvite.message);
+  expect(container.querySelector('.friends-page [role="status"]')?.textContent).toBe(catalog.friendsInviteReadError.message);
+  const input = container.querySelector<HTMLInputElement>(".friend-paste-form input")!;
+  await act(async () => {
+    input.value = "invalid-invite";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(container.querySelector(".status-error")?.textContent).toBe(catalog.friendsInvalidInvite.message);
 });
 
 it("confirms the public name and shortened DID before submitting a pasted invitation", async () => {

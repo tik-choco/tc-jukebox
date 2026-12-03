@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { FriendCommand, FriendReply, FriendTrack } from "../shared/friends";
 import { friendInviteDisplayKey, MAX_FRIENDS } from "../shared/friends";
 import { parseInvite, deriveInviteRoom, createInvite, encodeInvite, randomSecret, signFriendProof, requestMac, verifyFriendProof, verifyRequestMac } from "./friend-protocol";
@@ -20,11 +21,11 @@ export abstract class FriendInvites extends FriendRooms {
   protected async execute(command: FriendCommand): Promise<FriendReply> {
     if (command.type === "preview" || command.type === "request") {
       const invite = await parseInvite(command.link, this.now());
-      if (!invite) return { ok: false, error: "招待リンクが壊れているか改ざんされています" };
-      if (invite.did === this.identity.did) return { ok: false, error: "自分の招待リンクは使えません" };
+      if (!invite) return { ok: false, error: t("friendsInvalidInvite") };
+      if (invite.did === this.identity.did) return { ok: false, error: t("friendsOwnInvite") };
       if (command.type === "preview") return { ok: true, invite: { did: invite.did, name: invite.name, exp: invite.exp } };
-      if (typeof command.name !== "string" || !command.name.trim() || [...command.name].length > 40) return { ok: false, error: "名前は 1〜40 文字にしてください" };
-      if (this.saved.friends.length >= MAX_FRIENDS && !this.saved.friends.some(friend => friend.did === invite.did)) return { ok: false, error: "フレンドは最大 50 人です" };
+      if (typeof command.name !== "string" || !command.name.trim() || [...command.name].length > 40) return { ok: false, error: t("friendsInvalidName") };
+      if (this.saved.friends.length >= MAX_FRIENDS && !this.saved.friends.some(friend => friend.did === invite.did)) return { ok: false, error: t("friendsLimitError") };
       if (!this.saved.outgoing.some(item => item.invite.secret === invite.secret)) {
         if (this.saved.outgoing.length >= 50) this.saved.outgoing.shift();
         this.saved.outgoing.push({ invite, name: command.name, priorPairKey: this.saved.friends.find(friend => friend.did === invite.did)?.pairKey, status: "pending" });
@@ -37,7 +38,7 @@ export abstract class FriendInvites extends FriendRooms {
       }
       if (room?.ready) await this.announce(room);
     } else if (command.type === "create") {
-      if (this.saved.invites.length >= 50) return { ok: false, error: "有効な招待は最大 50 件です" };
+      if (this.saved.invites.length >= 50) return { ok: false, error: t("friendsInviteLimit") };
       const invite = await createInvite(this.identity, command.name, this.now());
       const id = crypto.randomUUID();
       this.saved.invites.push({ ...invite, id, createdAt: this.now() });
@@ -54,7 +55,7 @@ export abstract class FriendInvites extends FriendRooms {
       await this.syncRooms();
     } else if (command.type === "approve" || command.type === "reject") {
       const pending = this.pending.find(item => item.id === command.id);
-      if (!pending || !this.rooms.has(pending.room) || !this.inviteForRoom(pending.room)) return { ok: false, error: "申請が見つからないか招待が無効です" };
+      if (!pending || !this.rooms.has(pending.room) || !this.inviteForRoom(pending.room)) return { ok: false, error: t("friendsRequestUnavailable") };
       const room = this.rooms.get(pending.room)!;
       const proof = await signFriendProof(this.identity, room.id, this.peerId);
       if (command.type === "reject") {
@@ -64,7 +65,7 @@ export abstract class FriendInvites extends FriendRooms {
       }
       else {
         const existing = this.saved.friends.find(friend => friend.did === pending.did);
-        if (!existing && this.saved.friends.length >= MAX_FRIENDS) return { ok: false, error: "フレンドは最大 50 人です" };
+        if (!existing && this.saved.friends.length >= MAX_FRIENDS) return { ok: false, error: t("friendsLimitError") };
         const friend = { did: pending.did, name: pending.name, pairKey: existing?.pairKey ?? randomSecret(), addedAt: existing?.addedAt ?? this.now() };
         this.saveFriend(friend);
         this.persist();

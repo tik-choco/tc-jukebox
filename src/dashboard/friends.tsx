@@ -1,3 +1,4 @@
+import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { Heart } from "lucide";
 import { Icon } from "../shared/icons";
 import { MotionIcon, useCopyFeedback } from "../shared/motion-icon";
@@ -38,9 +39,9 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
       localStorage.setItem(key, inviteLink);
       return await send({ type, inputId });
     } catch {
-      setInputError("招待リンクを処理できませんでした。もう一度お試しください。");
+      setInputError(t("friendsInviteProcessError"));
     } finally {
-      try { localStorage.removeItem(key); } catch { setInputError("招待リンクの一時データを消去できませんでした。"); }
+      try { localStorage.removeItem(key); } catch { setInputError(t("friendsInviteCleanupError")); }
     }
   };
   useEffect(() => {
@@ -50,13 +51,17 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
   const library = state.libraries[selected];
   const tracks = [...(library?.tracks ?? [])].sort((a, b) => Number(b.liked) - Number(a.liked) || b.plays - a.plays || a.track.title.localeCompare(b.track.title, "ja"));
   const limit = state.friends.length >= 50;
-  const cannotInvite = consentPending ? <>先に「<a href="#welcome">はじめに</a>」で利用方法を選んでください。</> : limit ? "フレンドは 50 人まで登録できます。" : "";
+  const [setupBefore, setupAfter] = t("friendsSetupHelp").split("$1");
+  const cannotInvite = consentPending ? <>{setupBefore}<a href="#welcome">{t("onboardingWelcome")}</a>{setupAfter}</> : limit ? t("friendsLimit") : "";
+
+  const [playsPrefix, playsSuffix] = t("friendsPlays").split("$1");
+  const [countPrefix, countSuffix] = t("friendsCount").split("$1");
 
   return <div class="friends-page">
-    {status === "error" && <p class="description" role="alert">フレンド機能を開始できませんでした。再試行中…</p>}
+    {status === "error" && <p class="description" role="alert">{t("friendsRetrying")}</p>}
     <section class="panel friend-invitation" aria-labelledby="friend-invite-heading">
-      <h2 id="friend-invite-heading">招待リンク</h2>
-      <p class="description">リンクを相手に渡し、届いた申請を承認すると、お互いのプレイリストが見られます。1 つのリンクを 7 日間、複数人に使えます。</p>
+      <h2 id="friend-invite-heading">{t("friendsInviteHeading")}</h2>
+      <p class="description">{t("friendsInviteDescription")}</p>
       <button class="filled" disabled={pending || limit} aria-describedby={cannotInvite ? "friend-limit" : undefined} onClick={async () => {
         const reply = await send({ type: "friend-create-invite" });
         if (reply?.ok && reply.inviteId) {
@@ -65,28 +70,28 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
             const created = localStorage.getItem(key);
             localStorage.removeItem(key);
             setCreatedInvite(created ? { id: reply.inviteId, link: created } : undefined);
-            setCopyStatus(created ? "" : "リンクを読み込めませんでした。もう一度作成してください。");
-          } catch { setCopyStatus("リンクを読み込めませんでした。もう一度作成してください。"); }
+            setCopyStatus(created ? "" : t("friendsInviteReadError"));
+          } catch { setCopyStatus(t("friendsInviteReadError")); }
         }
-      }}>招待リンクを作成</button>
+      }}>{t("friendsCreateInvite")}</button>
       {cannotInvite && <p class="description" id="friend-limit">{cannotInvite}</p>}
       {copyStatus && !createdInvite && <p class="description" role="status">{copyStatus}</p>}
       {createdInvite && <div class="friend-created-link">
-        <label>作成した招待リンク<input readOnly value={createdInvite.link} onFocus={event => event.currentTarget.select()} /></label>
+        <label>{t("friendsCreatedInvite")}<input readOnly value={createdInvite.link} onFocus={event => event.currentTarget.select()} /></label>
         <CopyInviteButton link={createdInvite.link} onStatus={setCopyStatus} />
         <p class="description" role="status">{copyStatus}</p>
       </div>}
       {state.invites.length > 0 && <ul class="friend-records">{state.invites.map(invite => <li key={invite.id}>
-        <div><strong>{invite.name}</strong><p>期限 {new Date(invite.exp).toLocaleString("ja-JP")}{invite.exp <= Date.now() ? " ・ 期限切れ" : ""}</p></div>
+        <div><strong>{invite.name}</strong><p>{t("friendsInviteExpires").replace("$1", new Date(invite.exp).toLocaleString(localizedLanguage()))}{invite.exp <= Date.now() ? ` ・ ${t("friendsInviteExpired")}` : ""}</p></div>
         <button disabled={pending} onClick={async () => {
           const reply = await send({ type: "friend-revoke-invite", id: invite.id });
           if (reply?.ok) setCreatedInvite(current => current?.id === invite.id ? undefined : current);
-        }}>無効にする</button>
+        }}>{t("friendsRevokeInvite")}</button>
       </li>)}</ul>}
     </section>
 
     <section class="panel friend-invitation" aria-labelledby="friend-paste-heading">
-      <h2 id="friend-paste-heading">招待リンクを受け取ったら</h2>
+      <h2 id="friend-paste-heading">{t("friendsPasteHeading")}</h2>
       <form class="friend-paste-form" onSubmit={async event => {
         event.preventDefault();
         const revision = ++previewRevision.current;
@@ -95,51 +100,51 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
         const reply = await sendInvitation("friend-preview-invite", submittedLink);
         if (previewRevision.current === revision && reply?.ok && reply.invite) setPreview({ ...reply.invite, link: submittedLink, revision });
       }}>
-        <label>招待リンクを貼り付け<input required value={link} onInput={event => { previewRevision.current++; setLink(event.currentTarget.value); setPreview(undefined); }} placeholder="tcjb://friend/v1/…" autoComplete="off" spellcheck={false} /></label>
-        <button disabled={pending || !link.trim()} aria-describedby={consentPending ? "friend-limit" : !link.trim() ? "friend-link-help" : undefined} type="submit">相手を確認</button>
+        <label>{t("friendsPasteInvite")}<input required value={link} onInput={event => { previewRevision.current++; setLink(event.currentTarget.value); setPreview(undefined); }} placeholder="tcjb://friend/v1/…" autoComplete="off" spellcheck={false} /></label>
+        <button disabled={pending || !link.trim()} aria-describedby={consentPending ? "friend-limit" : !link.trim() ? "friend-link-help" : undefined} type="submit">{t("friendsPreviewInvite")}</button>
       </form>
-      {!link.trim() && <p id="friend-link-help" class="description">招待リンクを入力すると相手を確認できます。</p>}
+      {!link.trim() && <p id="friend-link-help" class="description">{t("friendsPasteHelp")}</p>}
       {inputError && <p class="description" role="alert">{inputError}</p>}
       {preview && <div class="friend-confirm">
         <h2>{preview.name}</h2><p class="description">{shortDid(preview.did)}</p>
-        <p class="description">相手が承認すると、お互いのプレイリストを共有します。</p>
+        <p class="description">{t("friendsRequestHelp")}</p>
         <div class="actions"><button class="filled" disabled={pending || limit} aria-describedby={cannotInvite ? "friend-limit" : undefined} onClick={async () => {
           if (previewRevision.current !== preview.revision) return;
           const reply = await sendInvitation("friend-request", preview.link);
           if (reply?.ok && previewRevision.current === preview.revision) { setPreview(undefined); setLink(""); }
-        }}>この人にフレンド申請</button><button disabled={pending} onClick={() => setPreview(undefined)}>キャンセル</button></div>
+        }}>{t("friendsSendRequest")}</button><button disabled={pending} onClick={() => setPreview(undefined)}>{t("commonCancel")}</button></div>
       </div>}
-      {state.outgoing.length > 0 && <ul class="friend-records">{state.outgoing.map(item => <li key={item.did}><div><strong>{item.name}</strong><p>{shortDid(item.did)} ・ {{ pending: "承認待ち", rejected: "申請が拒否されました", expired: "招待の期限が切れました", failed: "申請に失敗しました" }[item.status]}</p></div></li>)}</ul>}
+      {state.outgoing.length > 0 && <ul class="friend-records">{state.outgoing.map(item => <li key={item.did}><div><strong>{item.name}</strong><p>{shortDid(item.did)} ・ {{ pending: t("friendsPending"), rejected: t("friendsRequestRejected"), expired: t("friendsRequestExpired"), failed: t("friendsRequestFailed") }[item.status]}</p></div></li>)}</ul>}
     </section>
 
     {state.pending.length > 0 && <section class="panel friend-invitation" aria-labelledby="friend-pending-heading">
-      <h2 id="friend-pending-heading">承認待ち</h2>
+      <h2 id="friend-pending-heading">{t("friendsPending")}</h2>
       <ul class="friend-records">{state.pending.map(request => <li key={request.id}>
-        <div><strong>{request.name}</strong><p>{shortDid(request.did)}</p><p>受信 {new Date(request.receivedAt).toLocaleString("ja-JP")}</p></div>
-        <div class="actions"><button class="filled" disabled={pending || limit} aria-describedby={cannotInvite ? "friend-limit" : undefined} onClick={() => void send({ type: "friend-approve", id: request.id })}>承認</button><button disabled={pending} onClick={() => void send({ type: "friend-reject", id: request.id })}>拒否</button></div>
+        <div><strong>{request.name}</strong><p>{shortDid(request.did)}</p><p>{t("friendsRequestReceived").replace("$1", new Date(request.receivedAt).toLocaleString(localizedLanguage()))}</p></div>
+        <div class="actions"><button class="filled" disabled={pending || limit} aria-describedby={cannotInvite ? "friend-limit" : undefined} onClick={() => void send({ type: "friend-approve", id: request.id })}>{t("friendsApprove")}</button><button disabled={pending} onClick={() => void send({ type: "friend-reject", id: request.id })}>{t("friendsReject")}</button></div>
       </li>)}</ul>
     </section>}
 
     <section aria-labelledby="friends-heading">
-      <div class="section-toolbar"><h2 id="friends-heading">フレンド <Odometer value={state.friends.length} /> / 50 人</h2></div>
-      <p class="description">低評価の曲と「フレンドにも見せない」にした曲は共有されません。共有されるのは曲情報・いいね・再生回数です。フレンドは共通の接続 ID から GLOBAL の匿名プロフィールを照合できます。</p>
+      <div class="section-toolbar"><h2 id="friends-heading">{countPrefix}<Odometer value={state.friends.length} />{countSuffix}</h2></div>
+      <p class="description">{t("friendsSharingDescription")}</p>
       <div class="friend-list">{state.friends.map(item => <article class={`panel friend-row${selected === item.did ? " selected" : ""}`} key={item.did}>
-        <button class="friend-select" aria-pressed={selected === item.did} onClick={() => setSelected(item.did)}><strong>{item.name}</strong><span>{item.online ? "オンライン" : "オフライン"} ・ <Odometer value={state.libraries[item.did]?.tracks.length ?? 0} suffix=" 曲" /></span><span>{shortDid(item.did)}</span></button>
-        <button class="danger text" disabled={pending} onClick={async () => { if (await confirmDialog({ title: `「${item.name}」さんをフレンドから削除しますか`, confirmLabel: "削除する", danger: true })) void send({ type: "friend-remove", did: item.did }); }}>削除</button>
+        <button class="friend-select" aria-pressed={selected === item.did} onClick={() => setSelected(item.did)}><strong>{item.name}</strong><span>{item.online ? t("dashboardOnline") : t("dashboardOffline")} ・ <Odometer value={state.libraries[item.did]?.tracks.length ?? 0} suffix={t("friendsTrackCountSuffix")} /></span><span>{shortDid(item.did)}</span></button>
+        <button class="danger text" disabled={pending} onClick={async () => { if (await confirmDialog({ title: t("friendsRemoveConfirm").replace("$1", () => item.name), confirmLabel: t("friendsRemoveConfirmLabel"), danger: true })) void send({ type: "friend-remove", did: item.did }); }}>{t("dashboardDelete")}</button>
       </article>)}</div>
-      {!state.friends.length && <p class="empty panel">招待リンクを渡すか、受け取ったリンクを貼り付けてフレンドを登録できます。</p>}
+      {!state.friends.length && <p class="empty panel">{t("friendsEmpty")}</p>}
     </section>
 
     {friend && <section aria-labelledby="friend-library-heading">
-      <div class="section-toolbar"><h2 id="friend-library-heading">{friend.name} さんのプレイリスト</h2><span><Odometer value={tracks.length} suffix=" 曲" /> ・ いいね順</span></div>
-      {library && <p class="description">最終取得 {new Date(library.receivedAt).toLocaleString("ja-JP")}{friend.online ? "" : " ・ オフライン中は最後に取得した内容を表示しています。"}</p>}
+      <div class="section-toolbar"><h2 id="friend-library-heading">{t("friendsPlaylistHeading").replace("$1", () => friend.name)}</h2><span><Odometer value={tracks.length} suffix={t("friendsTrackCountSuffix")} /> ・ {t("friendsLikesOrder")}</span></div>
+      {library && <p class="description">{t("friendsPlaylistUpdated").replace("$1", new Date(library.receivedAt).toLocaleString(localizedLanguage()))}{friend.online ? "" : ` ・ ${t("friendsPlaylistOffline")}`}</p>}
       <div class="track-list friend-library">{tracks.map(item => <div key={item.track.id}>{renderTrack(item.track, <>
-        <p class="description">{item.liked && <><Icon icon={Heart} filled />{" いいね ・ "}</>}再生 <Odometer value={item.plays} suffix=" 回" /></p>
-        <div class="actions"><button disabled={pending} onClick={() => addTrack(item.track)}>ライブラリに追加</button><button disabled={pending} onClick={() => void send({ type: "friend-play", did: friend.did, trackId: item.track.id })}>再生</button></div>
+        <p class="description">{item.liked && <><Icon icon={Heart} filled />{` ${t("friendsLiked")} ・ `}</>}{playsPrefix}<Odometer value={item.plays} suffix={playsSuffix} /></p>
+        <div class="actions"><button disabled={pending} onClick={() => addTrack(item.track)}>{t("friendsAddTrack")}</button><button disabled={pending} onClick={() => void send({ type: "friend-play", did: friend.did, trackId: item.track.id })}>{t("dashboardPlay")}</button></div>
       </>)}</div>)}</div>
-      {!tracks.length && <p class="empty panel">{library ? "共有されている曲はありません。" : "プレイリストは接続・認証後に取得します。"}</p>}
+      {!tracks.length && <p class="empty panel">{library ? t("friendsPlaylistEmpty") : t("friendsPlaylistWaiting")}</p>}
     </section>}
-    {state.removed.length > 0 && <section class="panel friend-invitation"><h2>解除のお知らせ</h2><ul class="friend-records">{state.removed.map(item => <li key={item.did}><div><strong>{item.name} さんからフレンドを解除されました。</strong><p>{new Date(item.at).toLocaleString("ja-JP")}</p></div></li>)}</ul></section>}
+    {state.removed.length > 0 && <section class="panel friend-invitation"><h2>{t("friendsRemovalHeading")}</h2><ul class="friend-records">{state.removed.map(item => <li key={item.did}><div><strong>{t("friendsRemovedBy").replace("$1", () => item.name)}</strong><p>{new Date(item.at).toLocaleString(localizedLanguage())}</p></div></li>)}</ul></section>}
   </div>;
 }
 
@@ -147,9 +152,9 @@ function CopyInviteButton({ link, onStatus }: { link: string; onStatus: (text: s
   const feedback = useCopyFeedback();
   return <button class="icon-label motion-press" onClick={() => void navigator.clipboard.writeText(link).then(() => {
     feedback.show();
-    onStatus("コピーしました。");
+    onStatus(t("friendsCopied"));
   }, () => {
     feedback.reset();
-    onStatus("リンクを選択してコピーしてください。");
-  })}><MotionIcon icon={feedback.icon} />リンクをコピー</button>;
+    onStatus(t("friendsCopyFallback"));
+  })}><MotionIcon icon={feedback.icon} />{t("friendsCopyInvite")}</button>;
 }

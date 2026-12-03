@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 export interface ConfirmOptions {
   title: string;
   description?: string;
@@ -40,7 +41,7 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "text";
-  cancel.textContent = "キャンセル";
+  cancel.textContent = t("commonCancel");
   const confirm = document.createElement("button");
   confirm.type = "button";
   confirm.textContent = options.confirmLabel;

@@ -1943,12 +1943,12 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
 }
 
 async function sendFriendCommand(command: FriendOffscreenCommand): Promise<FriendReply> {
-  if (!local.consent) throw new Error("はじめにの設定を完了してください。");
+  if (!local.consent) throw new Error(t("vaultErrorSetup"));
   const context = await findOffscreen();
   if (!context || context.contextId !== offscreenContext?.contextId) await syncOffscreen();
   const request: FriendOffscreenRequest = { target: "offscreen", type: "friend-command", nodeId: local.nodeId!, command };
   const response: FriendReply | undefined = await chrome.runtime.sendMessage(request);
-  return response ?? { ok: false, error: "フレンド機能を準備しています。少し待ってからお試しください。" };
+  return response ?? { ok: false, error: t("friendsPreparing") };
 }
 
 function friendDisplayName(): string {
@@ -1999,7 +1999,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       const track = state.friends.some(friend => friend.did === message.did)
         ? state.libraries[message.did]?.tracks.find(item => item.track.id === message.trackId)?.track
         : undefined;
-      if (!track) throw new Error("フレンドのプレイリストにその曲が見つかりません。");
+      if (!track) throw new Error(t("friendsTrackMissing"));
       await player.playFriendTrack(track, origin);
       break;
     }

@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { connectVisualizerSource } from "../content/visualizer-source";
 import init from "@tik-choco/mistlib";
 import { MistaiError } from "@tik-choco/mistai";
@@ -119,7 +120,7 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
     friendAttempt++;
     friends = undefined;
     friendFailed = true;
-    rejectFriends(new Error("フレンド機能を開始できませんでした。再試行中…"));
+    rejectFriends(new Error(t("friendsRetrying")));
     notify({ target: "background", type: "friend-status", status: "error" });
     networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "pair", delayMs: Math.min(5_000 * 2 ** Math.min(friendRetryAttempt, 6), 300_000) }));
     friendRetry = setTimeout(() => {
@@ -318,31 +319,31 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
         () => sendResponse({ ok: false, error: "端末内の秘密データを消去できませんでした" }));
       return true;
     }
-    if (message.nodeId !== latest?.nodeId) { sendResponse({ ok: false, error: "接続を準備しています" }); return; }
+    if (message.nodeId !== latest?.nodeId) { sendResponse({ ok: false, error: t("friendsPreparing") }); return; }
     if (message.type === "friend-publish") {
       friendPublication = { rev: message.rev, tracks: message.tracks };
       friends?.publish(message.rev, message.tracks);
       sendResponse({ ok: true });
       return;
     }
-    if (friendFailed) { sendResponse({ ok: false, error: "フレンド機能を開始できませんでした。再試行中…" }); return; }
+    if (friendFailed) { sendResponse({ ok: false, error: t("friendsRetrying") }); return; }
     void deadline(friendReady, 3000).then(async network => {
       const command = message.command;
       let internalCommand: FriendCommand;
       if (command.type === "preview" || command.type === "request") {
         if (!("inputId" in command) || typeof command.inputId !== "string" ||
           !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(command.inputId)) {
-          return { ok: false, error: "招待リンクの入力が不正です" };
+          return { ok: false, error: t("friendsInviteProcessError") };
         }
         const key = friendInviteInputKey(command.inputId);
         const link = localStorage.getItem(key);
         localStorage.removeItem(key);
-        if (!link) return { ok: false, error: "招待リンクが見つかりません。もう一度入力してください" };
+        if (!link) return { ok: false, error: t("friendsInviteInputMissing") };
         internalCommand = command.type === "preview" ? { type: "preview", link }
           : { type: "request", link, name: command.name };
       } else internalCommand = command;
       return network.command(internalCommand);
-    }).then(sendResponse, () => sendResponse({ ok: false, error: "フレンド接続を準備できませんでした" }));
+    }).then(sendResponse, () => sendResponse({ ok: false, error: t("friendsConnectionUnavailable") }));
     return true;
   }
   if (message.type === "ai-cancel") {
