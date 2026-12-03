@@ -119,6 +119,8 @@
   "onboardingChooseLibrary": {
     "message": "请选择音乐库的分享方式。"
   },
+  "onboardingFirstSongHeading": { "message": "添加并播放第一首歌" },
+  "onboardingFirstSongInstructions": { "message": "将 YouTube 歌曲链接粘贴到音乐库的链接输入框中，点击「添加歌曲」，再点击歌曲旁的「播放」。" },
   "onboardingSaved": {
     "message": "已保存同意设置。"
   },

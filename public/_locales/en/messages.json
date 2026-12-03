@@ -119,6 +119,8 @@
   "onboardingChooseLibrary": {
     "message": "Choose how to share your library."
   },
+  "onboardingFirstSongHeading": { "message": "Add and play your first song" },
+  "onboardingFirstSongInstructions": { "message": "Paste a YouTube song URL into the library’s URL field and select Add track. Then select Play next to the song." },
   "onboardingSaved": {
     "message": "Consent preferences saved."
   },

@@ -9,7 +9,7 @@ import type { HomeCard } from "./home-shelves";
 import type { PlaylistSend } from "./playlist-picker";
 import { QueueTrackActions } from "./queue-track-actions";
 
-export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, pending, play, send, openLibraryAdd, openPrivacy, playRecommendedMix }: {
+export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, pending, play, send, openLibraryAdd, openPrivacy, playRecommendedMix, showFirstSong }: {
   library: LocalData["library"];
   mixes: LocalData["mixes"];
   mixTracks: LocalData["mixTracks"];
@@ -22,11 +22,13 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   openLibraryAdd: () => void;
   openPrivacy: () => void;
   playRecommendedMix?: () => void;
+  showFirstSong?: boolean;
 }) {
   const shelves = useMemo(() => homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs }),
     [library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs]);
   if (!shelves.length) return <div class="empty panel home-empty">
-    <p>{t("homeLibraryEmpty")}</p>
+    {showFirstSong && <h2>{t("onboardingFirstSongHeading")}</h2>}
+    <p>{t(showFirstSong ? "onboardingFirstSongInstructions" : "homeLibraryEmpty")}</p>
     <div class="actions">
       <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>
       <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>

@@ -119,6 +119,8 @@
   "onboardingChooseLibrary": {
     "message": "ライブラリの共有方法を選んでください。"
   },
+  "onboardingFirstSongHeading": { "message": "最初の曲を追加して再生" },
+  "onboardingFirstSongInstructions": { "message": "ライブラリの URL 欄に YouTube の曲の URL を貼り付けて「曲を追加」を押します。追加した曲の「再生」を押すと聴けます。" },
   "onboardingSaved": {
     "message": "同意の設定を保存しました。"
   },

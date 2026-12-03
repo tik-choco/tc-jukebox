@@ -114,6 +114,7 @@ function App() {
   const [overlayFocus, setOverlayFocus] = useState(overlayFocusFromHash);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => settingsTabFromHash() ?? "general");
   const [tab, setTab] = useState<Tab | undefined>(() => consumeWelcomeHash() ? "onboardingWelcome" : overlayFocus || settingsTabFromHash() ? "dashboardSettings" : location.hash === "#now-playing" ? "dashboardNowPlaying" : undefined);
+  const [showFirstSong, setShowFirstSong] = useState(false);
   const settingsFocusTarget = useRef<"tab" | "panel">();
   useEffect(() => {
     if (tab !== "dashboardSettings" || !settingsFocusTarget.current) return;
@@ -312,6 +313,7 @@ function App() {
       if (!reply.ok) throw new Error(reply.error);
       setStatus({ text: success });
       if (message.type === "clear-data") {
+        setShowFirstSong(false);
         setTab("onboardingWelcome");
         history.replaceState(history.state, "", location.pathname + location.search);
       }
@@ -375,7 +377,14 @@ function App() {
         void send({ type: "start-playback" }, t("dashboardPlaybackRequested")).finally(() => setStarting(false));
       }}>{starting || playerState?.preparing ? t("dashboardPreparingYouTube") : t("dashboardPlay")}</button><button class="text" type="button" aria-label={t("dashboardOpenQueue")} onClick={openDashboardQueue}>{t("dashboardQueue")}</button></>}<span class="user-name">{data.settings.displayName}</span></header>
       {consentPending && tab && tab !== "onboardingWelcome" && tab !== "dashboardSettings" && <div class="notice panel"><p>{t("dashboardSetupNotice")}</p><button onClick={() => openPage("onboardingWelcome")}>{t("dashboardChoosePreferences")}</button></div>}
-      {tab === "onboardingWelcome" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => { const saved = await send(request, success); if (saved) setTab("dashboardHome"); return saved; }} />}
+      {tab === "onboardingWelcome" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => {
+        const saved = await send(request, success);
+        if (saved) {
+          if (consentPending) setShowFirstSong(true);
+          setTab("dashboardHome");
+        }
+        return saved;
+      }} />}
       <div role="status" aria-live="polite" class={enriching || pending ? "status" : "status snackbar"}>{statusText && <span class="snackbar-message">{statusText}</span>}</div>
       {status?.error && status.text && <div role="alert" class="status-error">{status.text}</div>}
       {(tab === "dashboardLibrary" || tab === "dashboardMixes") && data.aiStatus?.errorCode === MISTL_ORIGIN_NOT_ALLOWED &&
@@ -387,7 +396,7 @@ function App() {
       {deletion.notice}
       {tab === "dashboardNowPlaying" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} />}
       {tab === "dashboardHome" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
-        smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send}
+        smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send} showFirstSong={showFirstSong}
         play={request => void send(request, t("dashboardPlaybackStarted"))} openLibraryAdd={openLibraryAdd} openPrivacy={openPrivacy}
         playRecommendedMix={recommendationEmptyReason ? undefined : () => play("mix")} />}
       {tab === "dashboardLibrary" && <>
