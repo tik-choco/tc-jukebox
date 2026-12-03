@@ -33,6 +33,20 @@ it("keeps popup text in the locale catalogs", () => {
   }
 });
 
+it("keeps the About and Lyrics settings text in the locale catalogs", () => {
+  for (const [file, prefix] of [["dashboard/about.tsx", "about"], ["dashboard/lyrics-settings.tsx", "lyrics"]]) {
+    const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+    expect(source, file).not.toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
+    const keys = Array.from(source.matchAll(new RegExp(`t\\("(${prefix}[A-Z]\\w*)"\\)`, "g")), ([, key]) => key);
+    expect(keys.length, file).toBeGreaterThan(0);
+    for (const key of keys) {
+      expect(messages.en[key]?.message, `en.${key}`).not.toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
+      expect(messages.zh_CN[key]?.message, `zh_CN.${key}`).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}]/u);
+      expect(messages.zh_CN[key].message, `zh_CN.${key}`).not.toBe(messages.ja[key].message);
+    }
+  }
+});
+
 it("has translated messages for every onboarding key", () => {
   const source = readFileSync(new URL("../src/dashboard/onboarding.tsx", import.meta.url), "utf8");
   const keys = new Set(Array.from(source.matchAll(/"(onboarding[A-Z]\w*)"/g), ([, key]) => key));

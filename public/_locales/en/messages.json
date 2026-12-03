@@ -835,5 +835,20 @@
   "friendsConnectionStopped": { "message": "The Friends connection has stopped." },
   "friendsActionFailed": { "message": "Could not complete the Friends action. Try again." },
   "friendsInviteInputMissing": { "message": "Could not find the invite link. Enter it again." },
-  "friendsConnectionUnavailable": { "message": "Could not connect to Friends. Wait a moment and try again." }
+  "friendsConnectionUnavailable": { "message": "Could not connect to Friends. Wait a moment and try again." },
+  "aboutHeading": { "message": "About this extension" },
+  "aboutVersion": { "message": "Version" },
+  "aboutProtocol": { "message": "Protocol" },
+  "aboutBuild": { "message": "Build" },
+  "aboutUnknownVersion": { "message": "Unknown" },
+  "aboutMismatchHelp": { "message": "Devices with different protocols don’t see each other in GLOBAL. If they can’t connect, make sure both use the same version and build." },
+  "aboutSourceLink": { "message": "View the source code on GitHub" },
+  "lyricsHeading": { "message": "Lyrics" },
+  "lyricsSendDescription": { "message": "Synced lyrics are off by default. When you turn them on, the title, artist, album, and length of the playing track are sent to LRCLIB (lrclib.net) to show lyrics. The extension name, version, and project URL are also sent to identify the client." },
+  "lyricsPrivacyDescription": { "message": "Your library, preferences, listening history, name, DID, referrer, and cookies are never sent. Lyrics aren’t fetched for AI songs or GLOBAL previews. Lyrics for up to 200 tracks are kept on this device for 30 days." },
+  "lyricsReconfirm": { "message": "We updated the description of what is sent. To resume fetching lyrics, turn the setting on and agree again." },
+  "lyricsToggle": { "message": "Show lyrics from LRCLIB" },
+  "lyricsOffDescription": { "message": "Turning this off stops sending. “Delete all data” also removes cached lyrics and your consent record." },
+  "lyricsConsentRequired": { "message": "Lyrics are off. You need to agree and allow access to LRCLIB." },
+  "lyricsChangeFailed": { "message": "Couldn’t change the lyrics setting." }
 }

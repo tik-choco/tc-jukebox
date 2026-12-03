@@ -27,3 +27,17 @@ it("falls back to the dev build id outside the bundler and tolerates a missing m
   render(h(AboutSection, {}), container);
   expect(container.querySelector("dd")!.textContent).toBe("不明");
 });
+
+it.each([
+  ["en-US", "About this extension", ["Version", "Protocol", "Build"], "Unknown", "View the source code on GitHub"],
+  ["zh-CN", "关于此扩展程序", ["版本", "协议", "构建"], "未知", "在 GitHub 上查看源代码"],
+] as const)("shows the About section in %s", (locale, heading, labels, unknown, link) => {
+  vi.stubGlobal("chrome", { runtime: {}, i18n: { getUILanguage: () => locale } });
+  const container = document.createElement("div");
+  render(h(AboutSection, {}), container);
+  expect(container.querySelector("h2")!.textContent).toBe(heading);
+  expect([...container.querySelectorAll("dt")].map(node => node.textContent)).toEqual(labels);
+  expect(container.querySelector("dd")!.textContent).toBe(unknown);
+  expect(container.querySelector("a")!.textContent).toBe(link);
+  expect(container.textContent).not.toMatch(/[ぁ-んァ-ヶ]/);
+});

@@ -56,6 +56,31 @@ it("offers renewed consent in settings and waits for confirmation before enablin
     expect(root.textContent).not.toContain("もう一度同意してください");
   } finally { act(() => render(null, root)); }
 });
+it.each([
+  ["en-US", "Lyrics", "Show lyrics from LRCLIB", "turn the setting on and agree again", "Lyrics are off. You need to agree and allow access to LRCLIB."],
+  ["zh-CN", "歌词", "显示 LRCLIB 歌词", "请开启此设置并再次同意", "歌词已关闭。需要你的同意以及连接 LRCLIB 的权限。"],
+] as const)("shows the lyrics settings in %s", async (locale, heading, toggleLabel, reconfirm, declined) => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const request = vi.fn(async () => true);
+  const sendMessage = vi.fn(async (message: { type: string }) => message.type === "lyrics-state"
+    ? { enabled: false, needsReconfirmation: true } : { ok: true });
+  const listener = { addListener: vi.fn(), removeListener: vi.fn() };
+  vi.stubGlobal("chrome", { runtime: { sendMessage }, storage: { onChanged: listener }, permissions: { request },
+    i18n: { getUILanguage: () => locale } });
+  try {
+    await act(async () => render(createElement(LyricsSettings, {}), root));
+    expect(root.querySelector("h2")!.textContent).toBe(heading);
+    expect(root.querySelector("label")!.textContent).toBe(toggleLabel);
+    await vi.waitFor(() => expect(root.textContent).toContain(reconfirm));
+    act(() => root.querySelector<HTMLInputElement>('[role="switch"]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>("dialog button")!.click());
+    await vi.waitFor(() => expect(root.querySelector('[role="status"]')?.textContent).toBe(declined));
+    expect(request).not.toHaveBeenCalled();
+    expect(root.textContent).not.toMatch(/[ぁ-んァ-ヶ]/);
+  } finally { act(() => render(null, root)); }
+});
+
 it("does not request permission after cancel and disables without a new dialog", async () => {
   const f = fixture(true);
   const enabling = setLyricsEnabled(true);

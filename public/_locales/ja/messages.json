@@ -835,5 +835,20 @@
   "friendsConnectionStopped": { "message": "フレンド接続が停止しています" },
   "friendsActionFailed": { "message": "フレンド操作を完了できませんでした" },
   "friendsInviteInputMissing": { "message": "招待リンクが見つかりません。もう一度入力してください" },
-  "friendsConnectionUnavailable": { "message": "フレンド接続を準備できませんでした" }
+  "friendsConnectionUnavailable": { "message": "フレンド接続を準備できませんでした" },
+  "aboutHeading": { "message": "この拡張機能について" },
+  "aboutVersion": { "message": "バージョン" },
+  "aboutProtocol": { "message": "プロトコル" },
+  "aboutBuild": { "message": "ビルド" },
+  "aboutUnknownVersion": { "message": "不明" },
+  "aboutMismatchHelp": { "message": "プロトコルが異なる端末どうしは、GLOBAL でお互いを表示しません。つながらないときは、両方のバージョンとビルドをそろえてください。" },
+  "aboutSourceLink": { "message": "GitHub でソースコードを見る" },
+  "lyricsHeading": { "message": "歌詞" },
+  "lyricsSendDescription": { "message": "同期歌詞は既定でオフです。有効にすると、再生中の曲の曲名・アーティスト名・アルバム名・長さを LRCLIB (lrclib.net) に送り、歌詞を表示します。クライアント識別のため、拡張機能名・バージョン・プロジェクトの URL も送ります。" },
+  "lyricsPrivacyDescription": { "message": "ライブラリ・好み・再生履歴・名前・DID・リファラー・Cookie は送りません。AI 曲と GLOBAL の試聴では取得しません。歌詞はこの端末に最大 200 曲・30 日保存します。" },
+  "lyricsReconfirm": { "message": "送信内容の説明を更新しました。歌詞の取得を再開するには、設定をオンにしてもう一度同意してください。" },
+  "lyricsToggle": { "message": "LRCLIB の歌詞を表示" },
+  "lyricsOffDescription": { "message": "オフにすると送信を停止します。「すべてのデータを消去」で歌詞のキャッシュと同意の記録も消去します。" },
+  "lyricsConsentRequired": { "message": "歌詞はオフです。同意と LRCLIB への接続権限が必要です。" },
+  "lyricsChangeFailed": { "message": "歌詞の設定を変更できませんでした。" }
 }

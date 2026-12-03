@@ -835,5 +835,20 @@
   "friendsConnectionStopped": { "message": "好友连接已停止。" },
   "friendsActionFailed": { "message": "无法完成好友操作。请重试。" },
   "friendsInviteInputMissing": { "message": "找不到邀请链接。请重新输入。" },
-  "friendsConnectionUnavailable": { "message": "无法连接好友功能。请稍候再试。" }
+  "friendsConnectionUnavailable": { "message": "无法连接好友功能。请稍候再试。" },
+  "aboutHeading": { "message": "关于此扩展程序" },
+  "aboutVersion": { "message": "版本" },
+  "aboutProtocol": { "message": "协议" },
+  "aboutBuild": { "message": "构建" },
+  "aboutUnknownVersion": { "message": "未知" },
+  "aboutMismatchHelp": { "message": "协议不同的设备在 GLOBAL 中互相看不到。如果无法连接，请让两台设备使用相同的版本和构建。" },
+  "aboutSourceLink": { "message": "在 GitHub 上查看源代码" },
+  "lyricsHeading": { "message": "歌词" },
+  "lyricsSendDescription": { "message": "同步歌词默认关闭。开启后，会将正在播放歌曲的标题、艺人、专辑和时长发送到 LRCLIB (lrclib.net) 以显示歌词。为识别客户端，还会发送扩展程序名称、版本和项目 URL。" },
+  "lyricsPrivacyDescription": { "message": "不会发送你的音乐库、偏好、播放记录、名称、DID、来源页或 Cookie。AI 歌曲和 GLOBAL 试听不会获取歌词。此设备最多保存 200 首歌曲的歌词，保留 30 天。" },
+  "lyricsReconfirm": { "message": "我们更新了发送内容的说明。要继续获取歌词，请开启此设置并再次同意。" },
+  "lyricsToggle": { "message": "显示 LRCLIB 歌词" },
+  "lyricsOffDescription": { "message": "关闭后将停止发送。“删除所有数据”也会清除歌词缓存和同意记录。" },
+  "lyricsConsentRequired": { "message": "歌词已关闭。需要你的同意以及连接 LRCLIB 的权限。" },
+  "lyricsChangeFailed": { "message": "无法更改歌词设置。" }
 }
