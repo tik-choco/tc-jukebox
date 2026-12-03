@@ -131,7 +131,7 @@
     "message": "はじめに"
   },
   "onboardingIntro": {
-    "message": "ネットワーク機能を利用する前に、使いたい機能を選んでください。後から設定で変更できます。"
+    "message": "どのモードでも自分のライブラリを作れます。GLOBAL の使い方を選んでください。後から「設定」→「プライバシー」で変更できます。"
   },
   "onboardingGlobalHeading": {
     "message": "GLOBAL の音楽おすすめ"
@@ -140,19 +140,19 @@
     "message": "使わない"
   },
   "onboardingOffDescription": {
-    "message": "GLOBAL に接続しません。ピアからのおすすめは使えません。"
+    "message": "GLOBAL に接続せずに、自分のライブラリに曲を追加できます。GLOBAL からのおすすめの受信や、GLOBAL への曲の共有は行いません。"
   },
   "onboardingReceive": {
     "message": "受け取るだけ"
   },
   "onboardingReceiveDescription": {
-    "message": "GLOBAL のピアに共有リストの要求を送り、曲情報を受け取って端末内でおすすめを計算します。自分の曲・好みのベクトル・座標は送りません。"
+    "message": "自分の曲を共有せずに、GLOBAL からのおすすめを受け取れます。 GLOBAL のピアに共有リストの要求を送り、曲情報を受け取って端末内でおすすめを計算します。自分の曲・好みのベクトル・座標は送りません。"
   },
   "onboardingShare": {
     "message": "匿名で共有"
   },
   "onboardingShareDescription": {
-    "message": "送り先は GLOBAL の通信相手です。送るものは共有に設定した曲の曲名・アーティスト・タグ・YouTube/Spotify の ID・アートワークの URL・評価、好みのベクトルと座標です。表示名・DID・再生履歴・日時・閲覧中のページは送りません。"
+    "message": "GLOBAL からのおすすめを受け取り、共有するように設定した曲を匿名で共有できます。 送り先は GLOBAL の通信相手です。送るものは共有に設定した曲の曲名・アーティスト・タグ・YouTube/Spotify の ID・アートワークの URL・評価、好みのベクトルと座標です。表示名・DID・再生履歴・日時・閲覧中のページは送りません。"
   },
   "onboardingShareRisks": {
     "message": "匿名でも音楽の好みから個人の特徴が推測される場合があります。WebRTC では通信相手に IP アドレスが見えます。フレンドは接続 ID を照合して自分の匿名プロフィールを特定できます。受け取るだけの場合も WebRTC の接続に IP アドレスを使用します。"

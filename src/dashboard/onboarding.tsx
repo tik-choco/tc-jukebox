@@ -11,6 +11,7 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
   const [autoImport, setAutoImport] = useState(consent?.autoImport ?? false);
   const [shareLibrary, setShareLibrary] = useState<"all" | "selected" | "">("");
   const helpId = useId();
+  const globalDescriptionId = useId();
   const autoImportId = useId();
   useEffect(() => {
     setGlobal(consent?.global ?? "");
@@ -28,13 +29,13 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
     {!consent && <p>{t("onboardingIntro")}</p>}
     <fieldset disabled={pending}>
       <legend>{t("onboardingGlobalHeading")}</legend>
-      <label class="check"><input type="radio" name={compact ? "quick-global" : "global"} value="off" checked={global === "off"} onChange={() => setGlobal("off")} />{t("onboardingOff")}</label>
-      <p class="description">{t("onboardingOffDescription")}</p>
-      <label class="check"><input type="radio" name={compact ? "quick-global" : "global"} value="receive" checked={global === "receive"} onChange={() => setGlobal("receive")} />{t("onboardingReceive")}</label>
-      <p class="description">{t("onboardingReceiveDescription")}</p>
-      <label class="check"><input type="radio" name={compact ? "quick-global" : "global"} value="share" checked={global === "share"} onChange={() => setGlobal("share")} />{t("onboardingShare")}</label>
-      <p class="description">{t("onboardingShareDescription")}</p>
-      <p class="description">{t("onboardingShareRisks")}</p>
+      <label class="check"><input type="radio" name={compact ? "quick-global" : "global"} value="off" aria-describedby={`${globalDescriptionId}-off`} checked={global === "off"} onChange={() => setGlobal("off")} />{t("onboardingOff")}</label>
+      <p id={`${globalDescriptionId}-off`} class="description">{t("onboardingOffDescription")}</p>
+      <label class="check"><input type="radio" name={compact ? "quick-global" : "global"} value="receive" aria-describedby={`${globalDescriptionId}-receive`} checked={global === "receive"} onChange={() => setGlobal("receive")} />{t("onboardingReceive")}</label>
+      <p id={`${globalDescriptionId}-receive`} class="description">{t("onboardingReceiveDescription")}</p>
+      <label class="check"><input type="radio" name={compact ? "quick-global" : "global"} value="share" aria-describedby={`${globalDescriptionId}-share ${globalDescriptionId}-risks`} checked={global === "share"} onChange={() => setGlobal("share")} />{t("onboardingShare")}</label>
+      <p id={`${globalDescriptionId}-share`} class="description">{t("onboardingShareDescription")}</p>
+      <p id={`${globalDescriptionId}-risks`} class="description">{t("onboardingShareRisks")}</p>
       {needsLibraryChoice && <fieldset><legend>{t("onboardingLibraryHeading")}</legend>
         <label class="check"><input type="radio" name={compact ? "quick-library-share" : "library-share"} checked={shareLibrary === "all"} onChange={() => setShareLibrary("all")} />{t("onboardingLibraryAll")}</label>
         <label class="check"><input type="radio" name={compact ? "quick-library-share" : "library-share"} checked={shareLibrary === "selected"} onChange={() => setShareLibrary("selected")} />{t("onboardingLibrarySelected")}</label>

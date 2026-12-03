@@ -131,7 +131,7 @@
     "message": "Getting started"
   },
   "onboardingIntro": {
-    "message": "Choose which features to use before enabling network features. You can change your choices later in Settings."
+    "message": "You can build a personal library in any mode. Choose how to use GLOBAL. You can change this choice later in Settings → Privacy."
   },
   "onboardingGlobalHeading": {
     "message": "GLOBAL music recommendations"
@@ -140,19 +140,19 @@
     "message": "Off"
   },
   "onboardingOffDescription": {
-    "message": "You won’t connect to GLOBAL or get recommendations from peers."
+    "message": "Add tracks to your personal library with GLOBAL turned off. You won’t receive GLOBAL recommendations or share tracks there."
   },
   "onboardingReceive": {
     "message": "Receive only"
   },
   "onboardingReceiveDescription": {
-    "message": "You’ll request shared track lists from GLOBAL peers and use that track information to calculate recommendations on your device. Your tracks, taste vector, and coordinates won’t be sent."
+    "message": "Get recommendations from GLOBAL without sharing your tracks. You’ll request shared track lists from GLOBAL peers and use that track information to calculate recommendations on your device. Your tracks, taste vector, and coordinates won’t be sent."
   },
   "onboardingShare": {
     "message": "Share anonymously"
   },
   "onboardingShareDescription": {
-    "message": "GLOBAL peers receive the titles, artists, tags, YouTube and Spotify IDs, artwork URLs, and ratings of tracks you choose to share, along with your taste vector and coordinates. Your display name, DID, playback history, timestamps, and the page you’re viewing won’t be sent."
+    "message": "Get recommendations from GLOBAL and anonymously share tracks you mark for sharing. GLOBAL peers receive the titles, artists, tags, YouTube and Spotify IDs, artwork URLs, and ratings of tracks you choose to share, along with your taste vector and coordinates. Your display name, DID, playback history, timestamps, and the page you’re viewing won’t be sent."
   },
   "onboardingShareRisks": {
     "message": "Even when you share anonymously, others may infer personal traits from your music tastes. WebRTC exposes your IP address to peers. Friends can identify your anonymous profile by matching connection IDs. WebRTC also uses your IP address in receive-only mode."

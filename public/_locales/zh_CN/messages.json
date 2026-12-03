@@ -131,7 +131,7 @@
     "message": "开始使用"
   },
   "onboardingIntro": {
-    "message": "使用联网功能前，请选择要启用的功能。稍后可在设置中修改。"
+    "message": "无论选择哪种模式，你都可以建立自己的音乐库。请选择 GLOBAL 的使用方式。之后可在“设置”→“隐私”中更改。"
   },
   "onboardingGlobalHeading": {
     "message": "GLOBAL 音乐推荐"
@@ -140,19 +140,19 @@
     "message": "关闭"
   },
   "onboardingOffDescription": {
-    "message": "你将不会连接到 GLOBAL，也不会收到其他用户的推荐。"
+    "message": "关闭 GLOBAL 后，你仍可向个人音乐库添加歌曲。你不会收到 GLOBAL 的推荐，也不会在其中分享歌曲。"
   },
   "onboardingReceive": {
     "message": "仅接收"
   },
   "onboardingReceiveDescription": {
-    "message": "你将向 GLOBAL 的其他用户请求分享列表，并使用收到的歌曲信息在设备上计算推荐。你的歌曲、音乐偏好向量和坐标不会被发送。"
+    "message": "无需分享自己的歌曲，即可收到 GLOBAL 的推荐。 你将向 GLOBAL 的其他用户请求分享列表，并使用收到的歌曲信息在设备上计算推荐。你的歌曲、音乐偏好向量和坐标不会被发送。"
   },
   "onboardingShare": {
     "message": "匿名分享"
   },
   "onboardingShareDescription": {
-    "message": "GLOBAL 的其他用户会收到你设为分享的歌曲的歌名、艺人、标签、YouTube 和 Spotify ID、封面图片网址和评分，以及你的音乐偏好向量和坐标。你的显示名称、DID、播放记录、时间戳和正在浏览的页面不会被发送。"
+    "message": "你可以收到 GLOBAL 的推荐，并匿名分享你设为分享的歌曲。 GLOBAL 的其他用户会收到你设为分享的歌曲的歌名、艺人、标签、YouTube 和 Spotify ID、封面图片网址和评分，以及你的音乐偏好向量和坐标。你的显示名称、DID、播放记录、时间戳和正在浏览的页面不会被发送。"
   },
   "onboardingShareRisks": {
     "message": "即使匿名分享，他人也可能从你的音乐偏好推测出个人特征。使用 WebRTC 时，通信对端可以看到你的 IP 地址。好友可以通过比对连接 ID 识别你的匿名资料。仅接收模式下，WebRTC 连接也会使用你的 IP 地址。"
