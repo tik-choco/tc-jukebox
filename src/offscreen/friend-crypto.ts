@@ -1,3 +1,4 @@
+import { base64url, fromBase64url } from "@tik-choco/mistvault";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
 import { signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
 import type { PeerDidProof } from "@tik-choco/mistseed/peer";
@@ -8,17 +9,9 @@ export const MAX_FRIEND_PLAINTEXT_BYTES = 48_960;
 const encoder = new TextEncoder();
 const KEY_CONTEXT = "tc-jukebox/friend-key/v1/";
 
-function encode(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 function decode(value: unknown, maxLength: number): Uint8Array<ArrayBuffer> | undefined {
-  if (typeof value !== "string" || !value.length || value.length > maxLength || !/^[A-Za-z0-9_-]+$/.test(value)) return undefined;
-  try {
-    const raw = atob(value.replace(/-/g, "+").replace(/_/g, "/"));
-    const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
-    return encode(bytes) === value ? bytes : undefined;
-  } catch { return undefined; }
+  if (typeof value !== "string" || value.length > maxLength) return undefined;
+  try { return fromBase64url(value); } catch { return undefined; }
 }
 
 function boundPart(value: string): boolean {
@@ -48,7 +41,7 @@ export async function signFriendKeyOffer(identity: DidIdentity, keys: CryptoKeyP
   room: string, from: string): Promise<FriendKeyOffer> {
   if (!validExchangeKey(keys.publicKey, "public") || !validExchangeKey(keys.privateKey, "private") ||
     !boundPart(room) || !boundPart(from)) throw new Error("鍵交換情報が不正です");
-  const publicKey = encode(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
+  const publicKey = base64url(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
   const proof = await signPeerProof(identity, { room, peerId: from, context: await offerContext(publicKey) });
   return { publicKey, proof };
 }
@@ -98,7 +91,7 @@ export async function sealFriendPayload(key: CryptoKey, room: string, from: stri
   if (!validCipherKey(key) || bytes.length > MAX_FRIEND_PLAINTEXT_BYTES) throw new Error("暗号化情報が不正です");
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const box = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: associatedData(room, from), tagLength: 128 }, key, bytes);
-  return { iv: encode(iv), box: encode(new Uint8Array(box)) };
+  return { iv: base64url(iv), box: base64url(new Uint8Array(box)) };
 }
 
 export async function openFriendPayload(key: CryptoKey, room: string, from: string,

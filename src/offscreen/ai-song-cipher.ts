@@ -1,9 +1,9 @@
+import { sha256 as songHash } from "@tik-choco/mistvault";
 import { validateAiAudio } from "../shared/ai-song-response";
 import { decodeSongBytes, encodeSongBytes, SONG_MAX_BYTES, type SongOffer } from "./ai-song-wire";
 
-export async function songHash(bytes: Uint8Array): Promise<string> {
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes))), b => b.toString(16).padStart(2, "0")).join("");
-}
+export { songHash };
+
 export async function encryptSong(bytes: Uint8Array): Promise<{ key: string; box: Uint8Array<ArrayBuffer> }> {
   validateAiAudio(bytes);
   const raw = crypto.getRandomValues(new Uint8Array(32));

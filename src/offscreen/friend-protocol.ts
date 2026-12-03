@@ -1,3 +1,4 @@
+import { base64url, fromBase64url } from "@tik-choco/mistvault";
 import { isEd25519DidKey, signStringWithDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
 import { parseWireDelegation, signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
@@ -32,21 +33,13 @@ export type FriendMessage =
   | { t: "rev"; v: 1; rev: number }
   | { t: "friend-bye"; v: 1 };
 
-function base64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function fromBase64url(value: unknown): Uint8Array | undefined {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return undefined;
-  try {
-    const raw = atob(value.replace(/-/g, "+").replace(/_/g, "/"));
-    const bytes = Uint8Array.from(raw, (char) => char.charCodeAt(0));
-    return base64url(bytes) === value ? bytes : undefined;
-  } catch { return undefined; }
+function decodeBase64url(value: unknown): Uint8Array | undefined {
+  if (typeof value !== "string") return undefined;
+  try { return fromBase64url(value); } catch { return undefined; }
 }
 
 export function validSecret(value: unknown): value is string {
-  return typeof value === "string" && value.length === 43 && fromBase64url(value)?.length === 32;
+  return typeof value === "string" && value.length === 43 && decodeBase64url(value)?.length === 32;
 }
 
 export function randomSecret(): string { return base64url(crypto.getRandomValues(new Uint8Array(32))); }
@@ -80,7 +73,7 @@ export function encodeInvite(invite: FriendInvite): string {
 export async function parseInvite(link: unknown, now = Date.now()): Promise<FriendInvite | undefined> {
   if (typeof link !== "string" || link.length > 2048 || !link.startsWith(INVITE_PREFIX)) return undefined;
   try {
-    const bytes = fromBase64url(link.slice(INVITE_PREFIX.length));
+    const bytes = decodeBase64url(link.slice(INVITE_PREFIX.length));
     if (!bytes) return undefined;
     const obj: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined;
@@ -88,7 +81,7 @@ export async function parseInvite(link: unknown, now = Date.now()): Promise<Frie
     if (Object.keys(m).sort().join(",") !== "did,exp,name,secret,sig,v" || m.v !== 1 ||
       typeof m.did !== "string" || m.did.length > 128 || !isEd25519DidKey(m.did) || !validName(m.name) ||
       !validSecret(m.secret) || !revision(m.exp) || m.exp <= now || m.exp > now + INVITE_LIFETIME_MS ||
-      typeof m.sig !== "string" || m.sig.length !== 86 || fromBase64url(m.sig)?.length !== 64) return undefined;
+      typeof m.sig !== "string" || m.sig.length !== 86 || decodeBase64url(m.sig)?.length !== 64) return undefined;
     const invite: FriendInvite = { v: 1, did: m.did, name: m.name, secret: m.secret, exp: m.exp, sig: m.sig };
     return await verifyStringWithDid(invite.did, await inviteSigningPayload(invite), invite.sig) ? invite : undefined;
   } catch { return undefined; }
@@ -123,7 +116,7 @@ function macPayload(did: string, room: string): Uint8Array<ArrayBuffer> {
 }
 
 async function macKey(secret: string): Promise<CryptoKey> {
-  const bytes = fromBase64url(secret);
+  const bytes = decodeBase64url(secret);
   if (!bytes || bytes.length !== 32) throw new Error("招待情報が不正です");
   return crypto.subtle.importKey("raw", new Uint8Array(bytes), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
@@ -135,7 +128,7 @@ export async function requestMac(secret: string, did: string, room: string): Pro
 export async function verifyRequestMac(secret: string, did: string, room: string, mac: unknown): Promise<boolean> {
   if (!validSecret(mac)) return false;
   try {
-    return await crypto.subtle.verify("HMAC", await macKey(secret), new Uint8Array(fromBase64url(mac)!), macPayload(did, room));
+    return await crypto.subtle.verify("HMAC", await macKey(secret), new Uint8Array(decodeBase64url(mac)!), macPayload(did, room));
   } catch { return false; }
 }
 
@@ -149,7 +142,7 @@ function parseProof(value: unknown): PeerDidProof | undefined {
   if (!value || typeof value !== "object") return undefined;
   const m = value as Record<string, unknown>;
   if (typeof m.did !== "string" || m.did.length > 128 || !isEd25519DidKey(m.did) ||
-    typeof m.didSig !== "string" || m.didSig.length !== 86 || !fromBase64url(m.didSig)) return undefined;
+    typeof m.didSig !== "string" || m.didSig.length !== 86 || !decodeBase64url(m.didSig)) return undefined;
   const delegation = m.delegation === undefined ? undefined : parseWireDelegation(m.delegation);
   if (m.delegation !== undefined && !delegation) return undefined;
   return { did: m.did, didSig: m.didSig, ...(delegation ? { delegation } : {}) };
@@ -167,15 +160,15 @@ function parseKeyOffer(value: unknown): FriendKeyOffer | undefined {
   if (!value || typeof value !== "object") return undefined;
   const m = value as Record<string, unknown>;
   const proof = parseProof(m.proof);
-  const publicKey = typeof m.publicKey === "string" && m.publicKey.length === 87 ? fromBase64url(m.publicKey) : undefined;
+  const publicKey = typeof m.publicKey === "string" && m.publicKey.length === 87 ? decodeBase64url(m.publicKey) : undefined;
   return proof && publicKey?.length === 65 && publicKey[0] === 4
     ? { proof, publicKey: m.publicKey as string } : undefined;
 }
 
 function parseSealed(m: Record<string, unknown>): FriendSealed | undefined {
-  const iv = typeof m.iv === "string" && m.iv.length === 16 ? fromBase64url(m.iv) : undefined;
+  const iv = typeof m.iv === "string" && m.iv.length === 16 ? decodeBase64url(m.iv) : undefined;
   const box = typeof m.box === "string" && m.box.length <= Math.ceil((MAX_FRIEND_PLAINTEXT_BYTES + 16) * 4 / 3)
-    ? fromBase64url(m.box) : undefined;
+    ? decodeBase64url(m.box) : undefined;
   return iv?.length === 12 && box && box.length >= 16 && box.length <= MAX_FRIEND_PLAINTEXT_BYTES + 16
     ? { iv: m.iv as string, box: m.box as string } : undefined;
 }

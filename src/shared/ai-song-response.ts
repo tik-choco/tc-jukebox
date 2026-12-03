@@ -1,3 +1,4 @@
+import { base64ToBytes } from "@tik-choco/mistai";
 import { MAX_AI_SONG_BYTES } from "./ai-songs";
 import type { AiSongMime } from "./ai-songs";
 import type { AiModelInfo } from "./ai-config";
@@ -61,11 +62,8 @@ function decodeAudio(data: string): AiAudio {
   const base64 = data.replace(/[\r\n\t ]/g, "");
   if (base64.length > Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4) throw new Error("音声は 32 MiB 以下にしてください。");
   if (!base64 || base64.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new Error("音声の base64 データが壊れています。");
-  let decoded: string;
-  try { decoded = atob(base64); } catch { throw new Error("音声の base64 データが壊れています。"); }
-  if (decoded.length > MAX_AI_AUDIO_BYTES) throw new Error("音声は 32 MiB 以下にしてください。");
-  const bytes = new Uint8Array(decoded.length);
-  for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
+  let bytes: Uint8Array;
+  try { bytes = base64ToBytes(base64); } catch { throw new Error("音声の base64 データが壊れています。"); }
   return { bytes, mime: validateAiAudio(bytes) };
 }
 
