@@ -8,7 +8,7 @@ import type { HomeCard } from "./home-shelves";
 import type { PlaylistSend } from "./playlist-picker";
 import { QueueTrackActions } from "./queue-track-actions";
 
-export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, pending, play, send, openLibrary }: {
+export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, pending, play, send, openLibraryAdd, openPrivacy, playRecommendedMix }: {
   library: LocalData["library"];
   mixes: LocalData["mixes"];
   mixTracks: LocalData["mixTracks"];
@@ -18,13 +18,19 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   pending: boolean;
   play: (request: HomeCard["play"]) => void;
   send: PlaylistSend;
-  openLibrary: () => void;
+  openLibraryAdd: () => void;
+  openPrivacy: () => void;
+  playRecommendedMix?: () => void;
 }) {
   const shelves = useMemo(() => homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs }),
     [library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs]);
-  if (!shelves.length) return <div class="empty panel">
-    <p>曲を追加すると、ここから再生できます。</p>
-    <button type="button" class="tonal" onClick={openLibrary}>ライブラリを開く</button>
+  if (!shelves.length) return <div class="empty panel home-empty">
+    <p>{chrome.i18n.getMessage("homeLibraryEmpty")}</p>
+    <div class="actions">
+      <button type="button" class="tonal" onClick={openLibraryAdd}>{chrome.i18n.getMessage("homeAddUrl")}</button>
+      <button type="button" onClick={openPrivacy}>{chrome.i18n.getMessage("homeEnableAutoImport")}</button>
+      {playRecommendedMix && <button type="button" disabled={pending} onClick={playRecommendedMix}>{chrome.i18n.getMessage("homePlayRecommendedMix")}</button>}
+    </div>
   </div>;
   return <div class="home-shelves">{shelves.map(shelf => <section class="home-shelf" key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
     <h2 id={`home-${shelf.id}`}>{shelf.title}</h2>

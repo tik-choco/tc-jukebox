@@ -1,0 +1,14 @@
+{
+  "homeLibraryEmpty": {
+    "message": "你的音乐库是空的。"
+  },
+  "homeAddUrl": {
+    "message": "通过 YouTube 或 Spotify 链接添加歌曲"
+  },
+  "homeEnableAutoImport": {
+    "message": "在“设置 → 隐私”中启用自动导入（默认关闭）"
+  },
+  "homePlayRecommendedMix": {
+    "message": "播放推荐混音"
+  }
+}

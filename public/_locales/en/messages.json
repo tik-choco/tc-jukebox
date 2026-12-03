@@ -1,0 +1,14 @@
+{
+  "homeLibraryEmpty": {
+    "message": "Your library is empty."
+  },
+  "homeAddUrl": {
+    "message": "Add a YouTube or Spotify URL"
+  },
+  "homeEnableAutoImport": {
+    "message": "Enable auto-import in Settings → Privacy (off by default)"
+  },
+  "homePlayRecommendedMix": {
+    "message": "Play recommended mix"
+  }
+}

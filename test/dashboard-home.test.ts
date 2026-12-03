@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PROTOCOL_VERSION } from "../src/core/constants";
 import type { AiSong } from "../src/shared/ai-songs";
 import type { LocalData } from "../src/shared/storage";
 import { emptyPlaylists } from "../src/shared/playlists";
 import { homeShelves } from "../src/dashboard/home-shelves";
+import messages from "../public/_locales/ja/messages.json";
 import { song } from "./playlist-fixtures";
 
 const ownId = `ai:${"a".repeat(64)}`;
@@ -44,6 +46,7 @@ let render: typeof import("preact")["render"];
 let container: HTMLDivElement;
 let data: Partial<LocalData>;
 const send = vi.fn();
+const addStorageListener = vi.fn<(listener: Parameters<typeof chrome.storage.onChanged.addListener>[0]) => void>();
 beforeEach(async () => {
   vi.resetModules();
   ({ act } = await import("preact/test-utils"));
@@ -55,9 +58,11 @@ beforeEach(async () => {
   send.mockReset().mockImplementation(async request => request.type === "popup-state"
     ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "tab" } }
     : { ok: true });
+  addStorageListener.mockClear();
   vi.stubGlobal("chrome", {
+    i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message },
     runtime: { sendMessage: send },
-    storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
+    storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: addStorageListener, removeListener: vi.fn() } },
   });
 });
 afterEach(() => {
@@ -80,6 +85,48 @@ it("opens onboarding on a fresh install and Home after consent is saved", async 
   await act(async () => { container.querySelector<HTMLButtonElement>('.consent-panel button[type="submit"]')!.click(); });
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ target: "background", type: "consent-update", global: "off" }));
   await vi.waitFor(() => expect(container.querySelector("h1")?.textContent).toBe("ホーム"));
+});
+
+const consent = { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false } as const;
+
+it("shows the empty-library card, then replaces it with a shelf when the first song arrives", async () => {
+  data = { consent };
+  await mount();
+  const card = container.querySelector(".home-empty")!;
+  expect(card.querySelector("p")?.textContent).toBe(messages.homeLibraryEmpty.message);
+  expect([...card.querySelectorAll("button")].map(button => button.textContent)).toEqual([
+    messages.homeAddUrl.message, messages.homeEnableAutoImport.message,
+  ]);
+  expect(container.querySelector(".home-shelf")).toBeNull();
+
+  data.library = [{ ...library[0], plays: 0, liked: false }];
+  await act(async () => {
+    for (const [listener] of addStorageListener.mock.calls) listener({}, "local");
+  });
+  await vi.waitFor(() => expect(container.querySelector(".home-shelves")).not.toBeNull());
+  expect(container.querySelector(".home-shelf strong")?.textContent).toBe(song().title);
+  expect(container.querySelector(".home-empty")).toBeNull();
+});
+
+it("focuses the Library URL field, opens Privacy and plays available recommendations from the card", async () => {
+  data = {
+    consent: { ...consent, global: "receive" },
+    peersProtocol: PROTOCOL_VERSION,
+    recommendations: [{ track: song(), score: 1, likedBy: 1, reasons: [] }],
+  };
+  await mount();
+  const click = (label: string) => act(async () => {
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!.click();
+  });
+
+  await click(messages.homePlayRecommendedMix.message);
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "mix" }));
+  await click(messages.homeAddUrl.message);
+  expect(document.activeElement).toBe(container.querySelector('.add-form input[type="url"]'));
+  await click("ホーム");
+  await click(messages.homeEnableAutoImport.message);
+  expect(container.querySelector('#settings-tab-privacy')?.getAttribute("aria-selected")).toBe("true");
+  expect(location.hash).toBe("#settings/privacy");
 });
 
 it("opens Home after consent and routes track, AI and collection actions through the existing player", async () => {

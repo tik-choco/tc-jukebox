@@ -1,0 +1,14 @@
+{
+  "homeLibraryEmpty": {
+    "message": "ライブラリは空です。"
+  },
+  "homeAddUrl": {
+    "message": "YouTube / Spotify の URL で曲を追加"
+  },
+  "homeEnableAutoImport": {
+    "message": "設定の「プライバシー」で自動取り込みを有効にする（初期設定はオフ）"
+  },
+  "homePlayRecommendedMix": {
+    "message": "おすすめミックスを再生"
+  }
+}

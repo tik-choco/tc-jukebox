@@ -1,6 +1,7 @@
 {
   "manifest_version": 3,
   "minimum_chrome_version": "120",
+  "default_locale": "ja",
   "name": "TC Jukebox",
   "version": "0.1.0",
   "description": "好みが近いピアと曲を共有し、YouTube で新しい曲を聴けるミニプレーヤー。",

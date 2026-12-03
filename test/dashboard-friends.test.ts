@@ -29,6 +29,7 @@ beforeEach(async () => {
   submittedLinks.length = 0;
   sendMessage.mockReset().mockResolvedValue({ ok: true });
   vi.stubGlobal("chrome", {
+    i18n: { getMessage: vi.fn() },
     runtime: { id: "dummy-extension", sendMessage: (message: { type: string }) => message.type === "popup-state"
       ? Promise.resolve({ ok: true, state: {} }) : sendMessage(message) },
     identity: { getRedirectURL: () => "https://dummy-extension.example.test/spotify" },

@@ -114,6 +114,13 @@ function App() {
     setTab(selected);
     if (location.hash.startsWith("#settings")) history.replaceState(history.state, "", location.pathname + location.search);
   };
+  const libraryUrlInput = useRef<HTMLInputElement>(null);
+  const focusLibraryUrl = useRef(false);
+  useEffect(() => {
+    if (tab !== "ライブラリ" || !focusLibraryUrl.current) return;
+    focusLibraryUrl.current = false;
+    libraryUrlInput.current?.focus();
+  }, [tab]);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (tab !== "再生中") return;
@@ -290,13 +297,19 @@ function App() {
       {tab === "再生中" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} />}
       {tab === "ホーム" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
         smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send}
-        play={request => void send(request, "再生を開始しました。")} openLibrary={() => setTab("ライブラリ")} />}
+        play={request => void send(request, "再生を開始しました。")} openLibraryAdd={() => {
+          focusLibraryUrl.current = true;
+          openPage("ライブラリ");
+        }} openPrivacy={() => {
+          settingsFocusTarget.current = "panel";
+          openSettings("privacy");
+        }} playRecommendedMix={recommendationHelp ? undefined : () => play("mix")} />}
       {tab === "ライブラリ" && <>
         <form class="add-form panel" onSubmit={async event => {
           event.preventDefault();
           if (await send({ type: "library-add", url: url.trim(), tags: parseTags(tags) }, "曲を追加しました。")) { setUrl(""); setTags(""); }
         }}>
-          <label>YouTube / Spotify の URL<input required type="url" value={url} onInput={event => setUrl(event.currentTarget.value)} placeholder="https://www.youtube.com/watch?v=…" /></label>
+          <label>YouTube / Spotify の URL<input ref={libraryUrlInput} required type="url" value={url} onInput={event => setUrl(event.currentTarget.value)} placeholder="https://www.youtube.com/watch?v=…" /></label>
           <label>タグ<input value={tags} onInput={event => setTags(event.currentTarget.value)} placeholder="例　チル, ジャズ" /></label>
           <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">曲を追加</button>
           <p id="library-add-metadata" class="description">手動で追加すると、曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送って曲情報を補完します。</p>
