@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import { similarTracks } from "../core/similar";
 import type { LibraryEntry, Recommendation, Track } from "../core/types";
@@ -23,16 +24,16 @@ export function SimilarTracks({ reference, library, recommendations, pending, se
     };
   }, []);
   return <dialog ref={dialog} class="confirm-dialog glass similar-tracks" aria-labelledby="similar-tracks-title" onCancel={event => { event.preventDefault(); onClose(); }}>
-    <div class="section-toolbar"><h2 id="similar-tracks-title">似た曲</h2><button class="text" type="button" onClick={onClose}>閉じる</button></div>
-    <p class="description">{reference.title} に似た曲 · {items.length} 曲</p>
+    <div class="section-toolbar"><h2 id="similar-tracks-title">{t("dashboardSimilar")}</h2><button class="text" type="button" onClick={onClose}>{t("playlistPickerClose")}</button></div>
+    <p class="description">{reference.title}{t("similarTracksSimilarTracks")}{items.length}{t("friendsTrackCountSuffix")}</p>
     <div class="track-list">{items.map(item => <article key={item.track.id} class="panel track-row">
       <div class="track-content">
         <h3>{item.track.title}</h3><p class="artist">{item.track.artist}</p>
-        <div class="actions"><button class="tonal" type="button" disabled={pending} aria-label={`${item.track.title} を再生`} onClick={() => void send({ type: "play", source: item.source, trackId: item.track.id }, "再生を開始しました。")}>再生</button>
+        <div class="actions"><button class="tonal" type="button" disabled={pending} aria-label={t("homePlayCard", item.track.title)} onClick={() => void send({ type: "play", source: item.source, trackId: item.track.id }, t("dashboardPlaybackStarted"))}>{t("dashboardPlay")}</button>
           <QueueTrackActions track={item.track} pending={pending} send={send} />
         </div>
       </div>
     </article>)}</div>
-    {!items.length && <p class="empty">ライブラリと届いているおすすめに似た曲がありません。</p>}
+    {!items.length && <p class="empty">{t("nowPlayingNoSimilarTracksInYourLibraryOrRecommendations")}</p>}
   </dialog>;
 }

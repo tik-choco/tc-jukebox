@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { AiMessage } from "../shared/ai-config";
 import { hasAiConsent } from "../shared/ai-consent";
 import type { MixDashboardRequest } from "../shared/messages";
@@ -21,12 +22,12 @@ interface MixDeps {
 function getMembers(data: LocalData, requested: string[]): MixMember[] {
   const members: MixMember[] = [{ id: "self", name: data.settings.displayName, library: publicMusicLibrary(data.library) }];
   if (!Array.isArray(requested) || requested.length < 2 || !requested.includes("self") || new Set(requested).size !== requested.length) {
-    throw new Error("自分とフレンドを 1 人以上選んでください。");
+    throw new Error(t("mixesSelectYourselfAndAtLeastOneFriend"));
   }
   for (const id of requested) {
     if (id === "self") continue;
     const friend = data.friendState.friends.find(item => item.did === id);
-    if (!friend) throw new Error("解除されたメンバーを含むため、ミックスを作成できません。");
+    if (!friend) throw new Error(t("mixesCouldNotCreateTheMixBecauseItIncludes"));
     members.push({ id: friend.did, name: friend.name, library: data.friendState.libraries[friend.did]?.tracks ?? [] });
   }
   return members;
@@ -35,8 +36,8 @@ function getMembers(data: LocalData, requested: string[]): MixMember[] {
 function nextMixName(mixes: Mix[]): string {
   const names = new Set(mixes.map(mix => mix.name));
   let number = 1;
-  while (names.has(`フレンドミックス ${number}`)) number++;
-  return `フレンドミックス ${number}`;
+  while (names.has(t("mixesFriendMix1", number))) number++;
+  return t("mixesFriendMix1", number);
 }
 
 export function createMixManager(deps: MixDeps) {
@@ -45,7 +46,7 @@ export function createMixManager(deps: MixDeps) {
 
   function requireMix(id: string): Mix {
     const mix = findMix(id);
-    if (!mix) throw new Error("ミックスが見つかりませんでした。");
+    if (!mix) throw new Error(t("mixesMixNotFound"));
     return mix;
   }
 
@@ -54,13 +55,13 @@ export function createMixManager(deps: MixDeps) {
       const data = getData();
       const previous = request.type === "mix-remake" ? requireMix(request.id) : undefined;
       const count = request.type === "mix-create" ? request.count : data.mixTracks[request.id]?.count;
-      if (count === undefined || !MIX_COUNTS.includes(count)) throw new Error("曲数を 20、30、50 の中から選んでください。");
+      if (count === undefined || !MIX_COUNTS.includes(count)) throw new Error(t("mixesChoose2030Or50Tracks"));
       const members = getMembers(data, request.type === "mix-create" ? request.members : previous!.members);
       return { members, count, previous, generation: getGeneration(), ai: hasAiConsent(data, "mix") };
     });
     const { members, count, previous } = plan;
     const candidates = buildMixCandidates(members);
-    if (!candidates.length) throw new Error("選んだメンバーのライブラリに候補曲がありません。");
+    if (!candidates.length) throw new Error(t("mixesTheSelectedMembersHaveNoEligibleTracksIn"));
     const target = Math.min(count, candidates.length);
     const id = previous?.id ?? crypto.randomUUID();
     const draft: Mix = { id, name: "", createdAt: previous?.createdAt ?? Date.now(), members: members.map(member => member.id), trackKeys: [], ai: false };
@@ -73,12 +74,12 @@ export function createMixManager(deps: MixDeps) {
     ) : undefined;
     const seed = reply?.order ?? [];
     const ordered = selectMixTracks(candidates, members, target, seed);
-    if (!ordered.length) throw new Error("ミックスの候補曲を選べませんでした。");
+    if (!ordered.length) throw new Error(t("mixesCouldNotSelectTracksForThisMix"));
     const trackKeys = ordered.map(candidate => candidate.key);
     const tracks = Object.fromEntries(ordered.map(candidate => [candidate.key, candidate.track]));
 
     await run(async () => {
-      if (!isCurrent()) throw new Error("ミックスまたはメンバーが変更されました。もう一度お試しください。");
+      if (!isCurrent()) throw new Error(t("mixesTheMixOrItsMembersChangedPleaseTry"));
       const data = getData();
       const mix: Mix = {
         ...draft, trackKeys, ai: seed.length > 0,
@@ -99,7 +100,7 @@ export function createMixManager(deps: MixDeps) {
       const { mixes, mixTracks } = getData();
       if (request.type === "mix-rename") {
         const name = cleanMixText(request.name, 40);
-        if (!name) throw new Error("ミックス名を入力してください。");
+        if (!name) throw new Error(t("mixesEnterAMixName"));
         await save({ mixes: mixes.map(item => item === mix ? { ...mix, name } : item) });
       } else {
         const snapshots = { ...mixTracks };

@@ -1,4 +1,4 @@
-import { localizedMessage } from "../shared/localized-message";
+import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { MotionIcon, useCopyFeedback } from "../shared/motion-icon";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { LlmEnvironmentProvider, LlmSettings, Switch } from "@tik-choco/mistai/preact";
@@ -85,15 +85,15 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
   const report = (error: unknown) => {
     setOriginFailure(error instanceof MistlOriginNotAllowedError);
     setNotice(error instanceof MistaiError || error instanceof MistlOriginNotAllowedError
-      ? formatAiError(error) : error instanceof Error ? error.message : localizedMessage("aiErrorCheckSettings"));
+      ? formatAiError(error) : error instanceof Error ? error.message : t("aiErrorCheckSettings"));
   };
   const copy = async (text: string, showCopied: () => void) => {
     try { await navigator.clipboard.writeText(text); showCopied(); onCopied?.(); }
-    catch { setOriginFailure(false); setNotice("コピーできませんでした。文字列を選択してコピーしてください。"); }
+    catch { setOriginFailure(false); setNotice(t("aiSettingsCouldNotCopySelectTheTextAndCopy")); }
   };
   const allowOrigin = async (baseUrl: string) => {
     const allowed = await requestAiOrigin(baseUrl);
-    if (!allowed) setNotice("API への接続権限が許可されませんでした。");
+    if (!allowed) setNotice(t("aiSettingsStorePermissionToConnectToTheAPIWasDenied"));
     return allowed;
   };
 
@@ -106,7 +106,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
   fetchModelsRef.current = async (provider, { signal }) => {
     const snapshot = get();
     signal.throwIfAborted();
-    if (current.current.consentPending) throw new Error("AI の接続先を確認してください。");
+    if (current.current.consentPending) throw new Error(t("aiSettingsCheckTheAIEndpoint"));
     let found: string[];
     try {
       found = await requestModelList({
@@ -121,7 +121,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
       throw error;
     }
     signal.throwIfAborted();
-    if (!unchanged(snapshot)) throw new Error("AI の設定が変更されました。接続先を確認してください。");
+    if (!unchanged(snapshot)) throw new Error(t("aiSettingsAISettingsChangedCheckTheEndpoint"));
     if (!found.length) throw modelFetchError("UPSTREAM_BAD_RESPONSE");
     return found;
   };
@@ -129,7 +129,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     if (current.current.consentPending || isNetworkProviderBaseUrl(provider.baseUrl) || provider.enabled === false) return;
     const baseUrl = normalizeAiBaseUrl(provider.baseUrl);
     if (!baseUrl) {
-      setNotice("HTTPS または localhost / 127.0.0.1 の API URL を入力してください。");
+      setNotice(t("aiSettingsEnterAnHTTPSAPIURLOrOneOn"));
       return;
     }
     if (current.current.busy || saving()) return;
@@ -139,16 +139,16 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     setBusy(true); setNotice(""); setOriginFailure(false);
     try {
       if (!await confirmAiModels(baseUrl, () => allowOrigin(baseUrl))) return;
-      if (!unchanged(snapshot)) throw new Error("AI の設定が変更されました。接続先を確認してください。");
+      if (!unchanged(snapshot)) throw new Error(t("aiSettingsAISettingsChangedCheckTheEndpoint"));
       await modelCatalog.refresh(provider, options);
       const latestProvider = configStore.get()?.providers.find(item => item.id === provider.id);
       if (current.current.consentPending || !latestProvider || latestProvider.baseUrl !== provider.baseUrl || latestProvider.apiKey !== provider.apiKey || latestProvider.enabled === false) return;
       const result = modelCatalog.status(provider);
       if (result?.phase === "error") {
-        setNotice(result.error ?? "モデルを取得できませんでした。接続先を確認してください。");
+        setNotice(result.error ?? t("aiSettingsCouldNotFetchModelsCheckTheEndpoint"));
         setOriginFailure(modelOriginFailure.current);
       }
-      else if (result?.phase === "ok") setNotice(`${latestProvider.models?.length ?? 0} 件のモデルを取得しました。`);
+      else if (result?.phase === "ok") setNotice(t("aiSettingsFetched1Models", latestProvider.models?.length ?? 0));
     } catch (error) { report(error); }
     finally { current.current.busy = false; setBusy(false); }
   };
@@ -156,7 +156,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
 
   const addMistl = () => editConfig(next => {
     if (!next.providers.some(provider => provider.baseUrl === MISTL_BASE_URL)) {
-      const id = createProvider(next, "mistl (この端末)");
+      const id = createProvider(next, t("aiSettingsMistlThisDevice"));
       patchProvider(next, id, { baseUrl: MISTL_BASE_URL });
     }
   });
@@ -167,15 +167,15 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     setBusy(true); setNotice(""); setOriginFailure(false);
     try {
       if (!await confirmAiModels(MISTL_BASE_URL)) return;
-      if (!unchanged(snapshot)) throw new Error("AI の設定が変更されました。接続先を確認してください。");
+      if (!unchanged(snapshot)) throw new Error(t("aiSettingsAISettingsChangedCheckTheEndpoint"));
       const models = await requestModelList({ type: "ai-probe-mistl", consent: true, aiRevision: revision });
-      if (!models.length) throw new Error("この端末の mistl を検出できませんでした。");
+      if (!models.length) throw new Error(t("aiSettingsCouldNotDetectMistlOnThisDevice"));
       if (!unchanged(snapshot)) return;
       editConfig(next => {
-        const id = next.providers.find(provider => provider.baseUrl === MISTL_BASE_URL)?.id ?? createProvider(next, "mistl (この端末)");
+        const id = next.providers.find(provider => provider.baseUrl === MISTL_BASE_URL)?.id ?? createProvider(next, t("aiSettingsMistlThisDevice"));
         patchProvider(next, id, { baseUrl: MISTL_BASE_URL, models, modelsFetchedAt: new Date().toISOString() });
       });
-      setNotice(`mistl を検出しました。${models.length} 件のモデルを取得しました。`);
+      setNotice(t("aiSettingsDetectedMistlAndFetched1Models", models.length));
     } catch (error) { report(error); }
     finally { current.current.busy = false; setBusy(false); }
   };
@@ -228,72 +228,72 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     setHelpRequest(value => value + 1);
   };
   return <section class="panel settings-panel ai-settings">
-    <p id="ai-settings-availability" class="description">{consentPending ? <><a href="#settings/privacy">利用方法を選択</a>すると設定できます。</> : "変更はそのつど保存されます。新しい送信先への送信とモデル一覧の取得は事前に確認します。"}</p>
+    <p id="ai-settings-availability" class="description">{consentPending ? <><a href="#settings/privacy">{t("aiSettingsChooseHowToUseTheExtension")}</a>{t("aiSettingsToConfigureTheseSettings")}</> : t("aiSettingsChangesAreSavedAsYouMakeThemSending")}</p>
     <fieldset class="ai-settings-controls" disabled={disabled} aria-describedby="ai-settings-availability">
       <LlmEnvironmentProvider store={configStore} catalog={catalog} fetchVoices={noFetchVoices} autoFetch={false}>
-        <LlmSettings key={helpRequest} initialTab="connection" title="AI (任意)" locale="ja" tasks={AI_TASKS.filter(task => task.id !== "composition")} localSettings={adapter} configStore={configStore} autoFetch={false} fetchVoices={noFetchVoices}
+        <LlmSettings key={helpRequest} initialTab="connection" title={t("aiSettingsAIOptional")} locale={localizedLanguage()} tasks={AI_TASKS.filter(task => task.id !== "composition")} localSettings={adapter} configStore={configStore} autoFetch={false} fetchVoices={noFetchVoices}
           sharingPanel={<>
-            <p class="hint">モデル提供は未対応です。受信要求の費用上限・レート制限・停止処理を備えてから対応します。</p>
-            <p class="hint">この拡張機能からモデルを提供する通信は開始されません。</p>
+            <p class="hint">{t("aiSettingsModelHostingIsCurrentlyUnavailableItRequiresSpending")}</p>
+            <p class="hint">{t("aiSettingsThisExtensionDoesNotStartConnectionsToHost")}</p>
           </>}
-          messages={{ settings: "AI の設定", "field-saved": "編集中", "settings-tab-connection": "接続", "settings-tab-sharing": "共有" }} extraSections={tab => <div class="ai-settings-extra">
+          messages={{ settings: t("aiSettingsAISettings"), "field-saved": t("aiSettingsEditing"), "settings-tab-connection": t("aiSettingsConnection"), "settings-tab-sharing": t("aiSettingsSharing") }} extraSections={tab => <div class="ai-settings-extra">
             {tab === "connection" && <>
-              <p class="description">API キーはこのブラウザーのプロファイル内に暗号化されずに保存されます。</p>
-              {!view.ai.providers.some(provider => provider.baseUrl === MISTL_BASE_URL) && <button type="button" onClick={addMistl}>この端末の mistl を追加</button>}
-              <button type="button" disabled={saving()} onClick={() => void probeMistl()}>この端末の mistl を検出</button>
-              <section id="mistl-origin" tabIndex={-1} aria-label="mistl のオリジン許可">
-                <h3>mistl のオリジン許可</h3>
-                <p class="hint">mistl v0.3.0-beta.17 以降で、この拡張機能のオリジンを許可してください。</p>
-                <p class="description"><code>{origin}</code> <button class="icon-label motion-press" type="button" onClick={() => void copy(origin, originCopy.show)}><MotionIcon icon={originCopy.icon} />オリジンをコピー</button></p>
-                <p class="description"><code>{originCommand}</code> <button class="icon-label motion-press" type="button" onClick={() => void copy(originCommand, commandCopy.show)}><MotionIcon icon={commandCopy.icon} />コマンドをコピー</button></p>
-                <p class="hint">先に <code>mistl config get ai.api_allowed_origins</code> で今の値を確かめ、残したい値と合わせて設定してください（set は全体を置き換えます）。</p>
+              <p class="description">{t("aiSettingsAPIKeysAreStoredUnencryptedInThisBrowser")}</p>
+              {!view.ai.providers.some(provider => provider.baseUrl === MISTL_BASE_URL) && <button type="button" onClick={addMistl}>{t("aiSettingsAddMistlOnThisDevice")}</button>}
+              <button type="button" disabled={saving()} onClick={() => void probeMistl()}>{t("aiSettingsDetectMistlOnThisDevice")}</button>
+              <section id="mistl-origin" tabIndex={-1} aria-label={t("aiSettingsAllowTheExtensionOriginInMistl")}>
+                <h3>{t("aiSettingsAllowTheExtensionOriginInMistl")}</h3>
+                <p class="hint">{t("aiSettingsAllowThisExtensionSOriginInMistlV0")}</p>
+                <p class="description"><code>{origin}</code> <button class="icon-label motion-press" type="button" onClick={() => void copy(origin, originCopy.show)}><MotionIcon icon={originCopy.icon} />{t("aiSettingsCopyOrigin")}</button></p>
+                <p class="description"><code>{originCommand}</code> <button class="icon-label motion-press" type="button" onClick={() => void copy(originCommand, commandCopy.show)}><MotionIcon icon={commandCopy.icon} />{t("aiSettingsCopyCommand")}</button></p>
+                <p class="hint">{t("aiSettingsFirstUse")}<code>mistl config get ai.api_allowed_origins</code>{t("aiSettingsToCheckTheCurrentValuesThenIncludeAny")}</p>
               </section>
               {view.ai.providers.filter(provider => provider.enabled !== false).map(provider => {
                 const room = isNetworkProviderBaseUrl(provider.baseUrl);
                 const connection = room ? getRoomStatus(provider) : undefined;
-                const roomStatus = connection?.roomStatus === "online" ? `提供者 ${connection.providers.length} 件`
-                  : connection?.roomStatus === "connecting" ? "ルームに接続中…" : connection?.roomStatus === "error" ? "ルームに接続できませんでした。" : "未接続";
+                const roomStatus = connection?.roomStatus === "online" ? t("aiSettings1Providers", connection.providers.length)
+                  : connection?.roomStatus === "connecting" ? t("aiSettingsConnectingToRoom") : connection?.roomStatus === "error" ? t("aiSettingsCouldNotConnectToTheRoom") : t("aiSettingsDisconnected");
                 return <div class="ai-model-discovery" key={provider.id}>
-                  <strong>{provider.label || "接続先"}</strong>
-                  {room ? <span class="hint">{roomStatus}</span> : <button type="button" disabled={saving()} onClick={() => void loadModels(provider)}>モデル一覧を取得</button>}
-                  <label>モデル名を追加<input maxLength={200} value={manual[provider.id] ?? ""} onInput={event => setManual(previous => ({ ...previous, [provider.id]: event.currentTarget.value }))} autoComplete="off" spellcheck={false} /></label>
-                  <button type="button" disabled={!manual[provider.id]?.trim()} onClick={() => addModel(provider, manual[provider.id])}>候補に追加</button>
-                  {room && <button type="button" onClick={() => addModel(provider, AI_ROOM_DEFAULT_MODEL, true)}>提供者にモデルを任せる</button>}
+                  <strong>{provider.label || t("aiSettingsStoreEndpoint")}</strong>
+                  {room ? <span class="hint">{roomStatus}</span> : <button type="button" disabled={saving()} onClick={() => void loadModels(provider)}>{t("aiSettingsFetchModelList")}</button>}
+                  <label>{t("aiSettingsAddModelName")}<input maxLength={200} value={manual[provider.id] ?? ""} onInput={event => setManual(previous => ({ ...previous, [provider.id]: event.currentTarget.value }))} autoComplete="off" spellcheck={false} /></label>
+                  <button type="button" disabled={!manual[provider.id]?.trim()} onClick={() => addModel(provider, manual[provider.id])}>{t("aiSettingsAddToOptions")}</button>
+                  {room && <button type="button" onClick={() => addModel(provider, AI_ROOM_DEFAULT_MODEL, true)}>{t("aiSettingsLetTheProviderChooseTheModel")}</button>}
                 </div>;
               })}
             </>}
             {tab === "tasks" && <>
-              <label>AI 作曲<select aria-label="AI 作曲のモデル" value={compositionRef ? JSON.stringify({ providerId: compositionRef.providerId, model: compositionRef.model }) : ""} onChange={event => {
+              <label>{t("aiSettingsAIComposition")}<select aria-label={t("aiSettingsAICompositionModel")} value={compositionRef ? JSON.stringify({ providerId: compositionRef.providerId, model: compositionRef.model }) : ""} onChange={event => {
                 const local = structuredClone(view.aiLocal);
                 const ref = compositionModels.find(({ provider, model }) => JSON.stringify({ providerId: provider.id, model }) === event.currentTarget.value);
                 local.tasks.composition = { reasoningEffort: local.tasks.composition?.reasoningEffort ?? "none",
                   ...(ref ? { ref: { providerId: ref.provider.id, model: ref.model } } : {}) };
                 adapter.set(local);
               }}>
-                <option value="">既定のモデルを使用</option>
+                <option value="">{t("aiSettingsUseTheDefaultModel")}</option>
                 {compositionModels.map(({ provider, model, metered }) => <option key={JSON.stringify([provider.id, model])} value={JSON.stringify({ providerId: provider.id, model })}>
-                  {provider.label || "接続先"} · {model}{metered ? " · 従量課金" : ""}
+                  {provider.label || t("aiSettingsStoreEndpoint")} · {model}{metered ? t("aiSettingsUsageBasedBilling") : ""}
                 </option>)}
               </select></label>
-              <label class="toggle-row">AI タグ付け<Switch label="AI タグ付け" checked={taggingEnabled} onChange={enabled => void send({ type: "settings-update", settings: { aiTaggingEnabled: enabled } })} /></label>
-              <button type="button" disabled={!taggingEnabled || !canTag || status?.running || status?.tagging?.state === "running"} onClick={() => void send({ type: "ai-tag-now" })}>今すぐタグ付け</button>
+              <label class="toggle-row">{t("aiSettingsAITagging")}<Switch label={t("aiSettingsAITagging")} checked={taggingEnabled} onChange={enabled => void send({ type: "settings-update", settings: { aiTaggingEnabled: enabled } })} /></label>
+              <button type="button" disabled={!taggingEnabled || !canTag || status?.running || status?.tagging?.state === "running"} onClick={() => void send({ type: "ai-tag-now" })}>{t("aiSettingsTagNow")}</button>
             </>}
           </div>} />
       </LlmEnvironmentProvider>
     </fieldset>
     {view.ai.providers.filter(provider => !!provider.apiKey).map(provider => <button type="button" key={provider.id} disabled={pending || busy} onClick={() => {
       editConfig(ai => patchProvider(ai, provider.id, { apiKey: "" }), true);
-    }}>{provider.label || "接続先"}の API キーを削除</button>)}
+    }}>{t("aiSettingsRemoveAPIKey", provider.label || t("aiSettingsStoreEndpoint"))}</button>)}
     <div role="status" aria-live="polite" class="description ai-status">
-      {status?.tagging && <p>{status.tagging.state === "running" ? "タグ付け中…"
-        : status.tagging.state === "empty" ? "タグ付けする曲はありません。"
-        : status.tagging.state === "completed" ? "タグ付けが完了しました。"
-        : status.tagging.state === "failed" ? "タグ付けに失敗しました。" : "タグ付けを中止しました。"}
-        {` 対象 ${status.tagging.total} 件・処理済み ${status.tagging.processed} 件`}</p>}
-      {status?.running && !status.tagging && <p>AI 処理中…</p>}
-      {status?.lastSuccessAt && <p>最後の成功 {new Date(status.lastSuccessAt).toLocaleString("ja-JP")}</p>}
-      {status?.lastFailureAt && <p>最後の失敗 {new Date(status.lastFailureAt).toLocaleString("ja-JP")}{status.error ? `・${formatAiError(aiErrorFromCode(status.errorCode), status.error)}` : ""}{status.errorCode === MISTL_ORIGIN_NOT_ALLOWED && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{localizedMessage("aiErrorOriginHelp")}</a></>}</p>}
-      {notice && <p>{notice}{originFailure && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{localizedMessage("aiErrorOriginHelp")}</a></>}</p>}
+      {status?.tagging && <p>{status.tagging.state === "running" ? t("aiSettingsTagging")
+        : status.tagging.state === "empty" ? t("aiSettingsNoTracksToTag")
+        : status.tagging.state === "completed" ? t("aiSettingsTaggingComplete")
+        : status.tagging.state === "failed" ? t("aiSettingsTaggingFailed") : t("aiSettingsTaggingCanceled")}
+        {t("aiSettings2Of1Processed", status.tagging.total, status.tagging.processed)}</p>}
+      {status?.running && !status.tagging && <p>{t("aiSettingsAIIsProcessing")}</p>}
+      {status?.lastSuccessAt && <p>{t("aiSettingsLastSuccess")}{new Date(status.lastSuccessAt).toLocaleString(localizedLanguage())}</p>}
+      {status?.lastFailureAt && <p>{t("aiSettingsLastFailure")}{new Date(status.lastFailureAt).toLocaleString(localizedLanguage())}{status.error ? t("aiSettings1", formatAiError(aiErrorFromCode(status.errorCode), status.error)) : ""}{status.errorCode === MISTL_ORIGIN_NOT_ALLOWED && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{t("aiErrorOriginHelp")}</a></>}</p>}
+      {notice && <p>{notice}{originFailure && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{t("aiErrorOriginHelp")}</a></>}</p>}
       {saveNotice && <p>{saveNotice}</p>}
     </div>
   </section>;

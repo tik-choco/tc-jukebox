@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { Odometer } from "../shared/odometer";
 import { Check } from "lucide";
 import { Icon } from "../shared/icons";
@@ -10,7 +11,7 @@ import type { LibrarySort, LibraryView } from "./library-view";
 
 const PAGE_SIZE = 40;
 const TAG_PAGE_SIZE = 24;
-const ORIGIN_LABELS: Record<TrackOrigin, string> = { youtube: "YouTube", spotify: "Spotify", ai: "AI 曲" };
+const ORIGIN_LABELS: Record<TrackOrigin, string> = { youtube: "YouTube", spotify: "Spotify", ai: t("smartRulesAITrack") };
 
 function toggle<T>(values: T[], item: T): T[] {
   return values.includes(item) ? values.filter(value => value !== item) : [...values, item];
@@ -67,47 +68,47 @@ export function LibraryBrowser({ library, renderRow, mixAction, help, shownTrack
 
   const hasFilters = Boolean(shownEntry || view.query || liked || excludeDisliked || tags.length || origins.length);
   return <>
-    <section class="panel library-browser" aria-label="ライブラリの検索と絞り込み">
+    <section class="panel library-browser" aria-label={t("libraryBrowserSearchAndFilterLibrary")}>
       <div class="library-fields">
-        <label>曲名・アーティスト・タグを検索<input id="library-search" type="search" value={view.query} maxLength={MAX_LIBRARY_QUERY} onInput={event => {
+        <label>{t("libraryBrowserSearchTracksArtistsAndTags")}<input id="library-search" type="search" value={view.query} maxLength={MAX_LIBRARY_QUERY} onInput={event => {
           clearShownTrack?.();
           const value = event.currentTarget.value;
           setView(previous => ({ ...previous, query: value }));
         }} /></label>
-        <label>並べ替え<select value={activeSort} onChange={event => update({ sort: event.currentTarget.value as LibrarySort })}>
+        <label>{t("libraryBrowserSort")}<select value={activeSort} onChange={event => update({ sort: event.currentTarget.value as LibrarySort })}>
           {Object.entries(LIBRARY_SORTS).filter(([key]) => key !== "lastPlayed" || index.hasLastPlayed)
             .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select></label>
       </div>
       <div class="library-filters">
-        <div class="filter-chip-group" role="group" aria-label="好み">
-          <FilterChip selected={liked} onClick={() => update({ liked: !liked })}>いいね</FilterChip>
-          <FilterChip selected={excludeDisliked} onClick={() => update({ excludeDisliked: !excludeDisliked })}>好みでないを除く</FilterChip>
+        <div class="filter-chip-group" role="group" aria-label={t("libraryBrowserPreference")}>
+          <FilterChip selected={liked} onClick={() => update({ liked: !liked })}>{t("friendsLiked")}</FilterChip>
+          <FilterChip selected={excludeDisliked} onClick={() => update({ excludeDisliked: !excludeDisliked })}>{t("smartRulesExcludeDislikedTracks")}</FilterChip>
         </div>
-        <div class="filter-chip-group" role="group" aria-label="出どころ">
+        <div class="filter-chip-group" role="group" aria-label={t("smartRulesSource")}>
           {TRACK_ORIGINS.map(origin => <FilterChip key={origin} selected={origins.includes(origin)}
             onClick={() => update({ origins: toggle(origins, origin) })}>{ORIGIN_LABELS[origin]}</FilterChip>)}
         </div>
         <button class="text" type="button" disabled={!hasFilters} onClick={() => {
           setQuery("");
           update({ ...DEFAULT_LIBRARY_VIEW, sort: activeSort });
-        }}>絞り込みを解除</button>
+        }}>{t("libraryBrowserClearFilters")}</button>
       </div>
       {!!visibleTags.size && <details class="library-tags">
-        <summary>タグ{tags.length ? `（${tags.length} 件選択）` : ""}</summary>
-        <div class="filter-chip-group" role="group" aria-label="タグ">
+        <summary>{t("dashboardTags")}{tags.length ? t("libraryBrowser1Selected", tags.length) : ""}</summary>
+        <div class="filter-chip-group" role="group" aria-label={t("dashboardTags")}>
           {[...visibleTags].map(([tag, label]) => <FilterChip key={tag} selected={selectedTags.has(tag)}
             onClick={() => update({ tags: selectedTags.has(tag)
               ? tags.filter(raw => normalizeMusicSearch(raw) !== tag) : [...tags, tag] })}>{label}</FilterChip>)}
-          {tagLimit < index.tags.length && <button class="text" type="button" onClick={() => setTagLimit(value => value + TAG_PAGE_SIZE)}>さらにタグを表示</button>}
+          {tagLimit < index.tags.length && <button class="text" type="button" onClick={() => setTagLimit(value => value + TAG_PAGE_SIZE)}>{t("libraryBrowserShowMoreTags")}</button>}
         </div>
       </details>}
     </section>
-    <div class="section-toolbar"><span role="status" aria-live="polite"><Odometer value={results.length} suffix=" 曲" />{results.length !== library.length && <> / 全 <Odometer value={library.length} suffix=" 曲" /></>}</span>{mixAction}</div>
+    <div class="section-toolbar"><span role="status" aria-live="polite"><Odometer value={results.length} suffix={t("friendsTrackCountSuffix")} />{results.length !== library.length && <>{t("libraryBrowserOf")}<Odometer value={library.length} suffix={t("friendsTrackCountSuffix")} /></>}</span>{mixAction}</div>
     {help}
     <div class="track-list" ref={trackList} tabIndex={shownEntry ? -1 : undefined}>{results.slice(0, limit).map(renderRow)}</div>
-    {results.length > limit && <button class="tonal library-more" type="button" onClick={() => setLimit(value => value + PAGE_SIZE)}>さらに表示（残り {results.length - limit} 曲）</button>}
-    {!results.length && <p class="empty panel">{library.length ? "条件に一致する曲がありません。" : <>YouTube / Spotify の URL から曲を追加できます。自動取り込みは「<a href="#settings/privacy">プライバシー</a>」で有効にできます。</>}</p>}
+    {results.length > limit && <button class="tonal library-more" type="button" onClick={() => setLimit(value => value + PAGE_SIZE)}>{t("libraryBrowserShowMore")}{results.length - limit}{t("libraryBrowserRemaining")}</button>}
+    {!results.length && <p class="empty panel">{library.length ? t("libraryBrowserNoTracksMatchTheseFilters") : <>{t("libraryBrowserAddTracksUsingYouTubeOrSpotifyURLsEnable")}<a href="#settings/privacy">{t("dashboardSettingsPrivacy")}</a>{t("libraryBrowserSettings")}</>}</p>}
   </>;
 }
 

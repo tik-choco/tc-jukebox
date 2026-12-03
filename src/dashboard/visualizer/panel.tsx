@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../../shared/localized-message";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { hasKeyboardDialog } from "../../shared/player-keyboard";
 import { reduceMotion, shouldAnimate, type MotionPreference } from "./policy";
@@ -45,7 +46,7 @@ export function VisualizerPanel({ playing, position, supported, sourceKey, track
       }
       if (document.fullscreenElement !== host.current) return;
       event.preventDefault();
-      void document.exitFullscreen().catch(() => setError("全画面表示を終了できませんでした。"));
+      void document.exitFullscreen().catch(() => setError(t("panelCouldNotExitFullscreen")));
     };
     query.addEventListener("change", motionChanged);
     document.addEventListener("visibilitychange", visibilityChanged);
@@ -63,37 +64,37 @@ export function VisualizerPanel({ playing, position, supported, sourceKey, track
     try {
       if (document.fullscreenElement === host.current) await document.exitFullscreen();
       else await host.current?.requestFullscreen();
-    } catch { setError("全画面表示に切り替えられませんでした。"); }
+    } catch { setError(t("panelCouldNotEnterFullscreen")); }
   }
 
-  return <section class="visualizer" aria-label="ビジュアライザー" ref={host} data-audio={availability}>
+  return <section class="visualizer" aria-label={t("nowPlayingVisualizer")} ref={host} data-audio={availability}>
     <div class="visualizer-stage"><canvas ref={canvas} aria-hidden="true" />
       {(typeof __DEV__ === "undefined" || __DEV__) && gameOpen && <BeatLockOverlay signal={frame} active={active} visible={visible} trackKey={trackKey} reducedMotion={gameReducedMotion} reduceFlashes={preferences.reduceFlashes} />}
     </div>
     <div class="visualizer-console glass">
       <div class="visualizer-controls">
-        <label>表示モード<select aria-label="表示モード" value={preferences.mode} onChange={event => update({ mode: event.currentTarget.value as VisualizerMode })}>
+        <label>{t("panelDisplayMode")}<select aria-label={t("panelDisplayMode")} value={preferences.mode} onChange={event => update({ mode: event.currentTarget.value as VisualizerMode })}>
           {Object.entries(visualizerModes).map(([value, name]) => <option value={value} key={value}>{name}</option>)}
         </select></label>
         <div class="visualizer-actions">
-          <button type="button" class="tonal" aria-pressed={paused} onClick={() => setPaused(!paused)}>映像を一時停止</button>
-          {(typeof __DEV__ === "undefined" || __DEV__) && <button type="button" class="tonal" ref={gameToggle} aria-pressed={gameOpen} onClick={() => setGameOpen(!gameOpen)}>ミニゲーム</button>}
-          <button type="button" class="tonal" disabled={document.fullscreenEnabled === false} onClick={() => void toggleFullscreen()}>{fullscreen ? "全画面を終了" : "全画面"}</button>
+          <button type="button" class="tonal" aria-pressed={paused} onClick={() => setPaused(!paused)}>{t("panelPauseVisuals")}</button>
+          {(typeof __DEV__ === "undefined" || __DEV__) && <button type="button" class="tonal" ref={gameToggle} aria-pressed={gameOpen} onClick={() => setGameOpen(!gameOpen)}>{t("panelMiniGame")}</button>}
+          <button type="button" class="tonal" disabled={document.fullscreenEnabled === false} onClick={() => void toggleFullscreen()}>{fullscreen ? t("panelExitFullscreen") : t("panelFullscreen")}</button>
         </div>
       </div>
-      {(typeof __DEV__ === "undefined" || __DEV__) && gameOpen && <p class="visualizer-status beat-lock-help" id="beat-lock-help">押したままなぞって最大8個ロック、離して発射。矢印キーで照準、Spaceを押してロック・離して発射。Escで終了。</p>}
-      {availability === "unavailable" && <p class="visualizer-status" role="status">この再生方法では音声を解析できないため、音に合わせた動きは止めています</p>}
+      {(typeof __DEV__ === "undefined" || __DEV__) && gameOpen && <p class="visualizer-status beat-lock-help" id="beat-lock-help">{t("panelHoldAndDragToLockOntoUpTo")}</p>}
+      {availability === "unavailable" && <p class="visualizer-status" role="status">{t("panelThisPlaybackMethodCannotAnalyzeAudioSoVisuals")}</p>}
       {error && <p class="visualizer-status" role="alert">{error}</p>}
       <details class="visualizer-settings">
-        <summary>表示設定</summary>
+        <summary>{t("panelDisplaySettings")}</summary>
         <div>
-          <label>動きの強さ<input type="range" min="0" max="1" step="0.05" value={preferences.intensity} onChange={event => update({ intensity: event.currentTarget.valueAsNumber })} /></label>
-          <label>グリッチの強さ<input type="range" min="0" max="1" step="0.05" value={preferences.glitch} disabled={reducedMotion} onChange={event => update({ glitch: event.currentTarget.valueAsNumber })} /></label>
-          <label>動き<select value={preferences.motion} onChange={event => update({ motion: event.currentTarget.value as MotionPreference })}>
-            <option value="system">システム設定に合わせる</option><option value="reduced">抑える</option><option value="full">通常</option>
+          <label>{t("panelMotionIntensity")}<input type="range" min="0" max="1" step="0.05" value={preferences.intensity} onChange={event => update({ intensity: event.currentTarget.valueAsNumber })} /></label>
+          <label>{t("panelGlitchIntensity")}<input type="range" min="0" max="1" step="0.05" value={preferences.glitch} disabled={reducedMotion} onChange={event => update({ glitch: event.currentTarget.valueAsNumber })} /></label>
+          <label>{t("panelMotion")}<select value={preferences.motion} onChange={event => update({ motion: event.currentTarget.value as MotionPreference })}>
+            <option value="system">{t("panelMatchSystemSettings")}</option><option value="reduced">{t("panelReduced")}</option><option value="full">{t("panelNormal")}</option>
           </select></label>
-          <label class="visualizer-check"><input type="checkbox" checked={preferences.reduceFlashes} onChange={event => update({ reduceFlashes: event.currentTarget.checked })} />点滅を抑える</label>
-          <label class="visualizer-check"><input type="checkbox" checked={preferences.scanlines} onChange={event => update({ scanlines: event.currentTarget.checked })} />走査線</label>
+          <label class="visualizer-check"><input type="checkbox" checked={preferences.reduceFlashes} onChange={event => update({ reduceFlashes: event.currentTarget.checked })} />{t("panelReduceFlashing")}</label>
+          <label class="visualizer-check"><input type="checkbox" checked={preferences.scanlines} onChange={event => update({ scanlines: event.currentTarget.checked })} />{t("panelScanLines")}</label>
         </div>
       </details>
     </div>

@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../../../shared/localized-message";
 import type { RefObject } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { hasKeyboardDialog } from "../../../shared/player-keyboard";
@@ -30,7 +31,7 @@ export function BeatLockOverlay({ signal, ...options }: Props) {
     if (captured !== undefined && surface.current?.hasPointerCapture(captured)) surface.current.releasePointerCapture(captured);
   };
   useEffect(() => { if (!options.active || !options.visible) cancel(); }, [options.active, options.visible]);
-  return <div class="beat-lock" ref={surface} tabIndex={0} role="group" aria-label="ビートロック" aria-describedby="beat-lock-help" data-reduced-motion={options.reducedMotion}
+  return <div class="beat-lock" ref={surface} tabIndex={0} role="group" aria-label={t("overlayBeatLock")} aria-describedby="beat-lock-help" data-reduced-motion={options.reducedMotion}
     onKeyDown={event => {
       if (!gameKeys.has(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
       if (hasKeyboardDialog(event)) return;
@@ -79,14 +80,14 @@ export function BeatLockOverlay({ signal, ...options }: Props) {
     onLostPointerCapture={() => { if (input.current === "pointer") cancel(); }}>
     <canvas class="beat-lock-canvas" ref={canvas} aria-hidden="true" />
     <div class="beat-lock-hud" aria-hidden="true">
-      <strong>ビートロック</strong>
-      <span>得点 <b class="beat-lock-score">{snapshot.score.toLocaleString()}</b></span>
-      <span>コンボ <b class="beat-lock-combo">{snapshot.combo}</b></span>
-      <span>最高得点 <b class="beat-lock-best">{game.best.toLocaleString()}</b></span>
+      <strong>{t("overlayBeatLock")}</strong>
+      <span>{t("overlayScore")}<b class="beat-lock-score">{snapshot.score.toLocaleString()}</b></span>
+      <span>{t("overlayCombo")}<b class="beat-lock-combo">{snapshot.combo}</b></span>
+      <span>{t("overlayHighScore")}<b class="beat-lock-best">{game.best.toLocaleString()}</b></span>
     </div>
     {(snapshot.result || !options.active) && <div class="beat-lock-footer">
-      {snapshot.result && <p class="beat-lock-result">前の曲の結果　{snapshot.result.score.toLocaleString()} 点</p>}
-      {!options.active && <p class="beat-lock-paused">一時停止中</p>}
+      {snapshot.result && <p class="beat-lock-result">{t("overlayPreviousTrack")}{snapshot.result.score.toLocaleString()}{t("overlayPoints")}</p>}
+      {!options.active && <p class="beat-lock-paused">{t("overlayPaused")}</p>}
     </div>}
     <span class="beat-lock-announcement" aria-live="polite" aria-atomic="true">{game.announcement}</span>
   </div>;

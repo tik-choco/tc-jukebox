@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../../../shared/localized-message";
 import type { RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { createBeatLock } from "./engine";
@@ -10,7 +11,7 @@ async function saveHighScore(score: number, generation: string) {
   const result: DashboardResult | undefined = await chrome.runtime.sendMessage({
     target: "background", type: "beat-lock-save-high-score", score, generation,
   });
-  if (!result?.ok) throw new Error("最高得点を保存できませんでした。");
+  if (!result?.ok) throw new Error(t("useGameCouldNotSaveTheHighScore"));
 }
 
 interface Options {
@@ -31,7 +32,7 @@ function useHighScore(score: number) {
   useEffect(() => {
     let mounted = true;
     void chrome.runtime.sendMessage({ target: "background", type: "beat-lock-high-score" }).then((data: BeatLockScoreResult | undefined) => {
-      if (!data?.ok) throw new Error("最高得点を読み込めませんでした。");
+      if (!data?.ok) throw new Error(t("useGameCouldNotLoadTheHighScore"));
       generation.current = data.generation;
       stored.current = validBeatLockScore(data.score);
       maximum.current = Math.max(maximum.current, stored.current);
@@ -101,7 +102,7 @@ export function useBeatLock(canvas: RefObject<HTMLCanvasElement>, surface: RefOb
         lastAnnouncement = now;
         announcedScore = next.score;
         announcedCombo = next.combo;
-        setAnnouncement(`得点 ${next.score}、コンボ ${next.combo}`);
+        setAnnouncement(t("useGameScore1Combo2", next.score, next.combo));
       }
       if (config.active) schedule();
     };

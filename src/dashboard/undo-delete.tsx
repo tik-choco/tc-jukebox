@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 export const DELETE_UNDO_MS = 8000;
@@ -39,7 +40,7 @@ export function useUndoDelete() {
     if (!entry || entry.committing) return;
     clearTimeout(entry.timer);
     entries.current.delete(key);
-    setMessage(`「${entry.name}」を元に戻しました。`);
+    setMessage(t("undoDeleteRestored1", entry.name));
     refresh();
   };
   useEffect(() => {
@@ -57,8 +58,8 @@ export function useUndoDelete() {
   const notice = <div class="deletion-notices" aria-live="polite">
     {message && !activeRemoval && <p class="snackbar" role="status">{message}</p>}
     {activeRemoval && <div key={activeRemoval.key} class="playlist-undo snackbar" role="status">
-      <span class="snackbar-message">「{activeRemoval.name}」を削除しました。{activeRemoval.committing ? "削除を保存中…" : "8 秒以内に元に戻せます。"}</span>
-      {!activeRemoval.committing && <button class="text" onClick={() => undo(activeRemoval.key)}>元に戻す</button>}
+      <span class="snackbar-message">{t("playlistsDeleted", activeRemoval.name)}{" "}{activeRemoval.committing ? t("undoDeleteSavingDeletion") : t("undoDeleteYouCanUndoThisWithin8Seconds")}</span>
+      {!activeRemoval.committing && <button class="text" onClick={() => undo(activeRemoval.key)}>{t("overlayUndo")}</button>}
     </div>}
   </div>;
   return { hidden, remove, notice };

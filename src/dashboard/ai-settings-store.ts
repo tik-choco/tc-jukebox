@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { emptyLlmConfig, isNetworkProviderBaseUrl, roomIdFromBaseUrl } from "@tik-choco/mistai/llm-config";
 import type { LlmConfigStore, SharedLlmConfigV1 } from "@tik-choco/mistai/llm-config";
@@ -23,9 +24,9 @@ type Options = {
   setNotice: (message: string) => void;
 };
 
-const revisionConflict = "AI の設定が変更されました。現在の設定を確認してください。";
-const permissionDenied = "API への接続権限が許可されませんでした。";
-const saveFailed = "AI の設定を保存できませんでした。";
+const revisionConflict = t("aiSettingsStoreAISettingsChangedReviewTheCurrentSettings");
+const permissionDenied = t("aiSettingsStorePermissionToConnectToTheAPIWasDenied");
+const saveFailed = t("aiSettingsStoreCouldNotSaveAISettings");
 
 async function requestOrigins(origins: string[]): Promise<boolean> {
   return !origins.length || chrome.permissions.request({ origins });
@@ -53,7 +54,7 @@ async function approveChanges(before: Saved, next: Configuration, isCurrent: () 
     try {
       if (await requestOrigins(origins)) return true;
     } catch {
-      setNotice("API への接続権限を確認できませんでした。");
+      setNotice(t("aiSettingsStoreCouldNotCheckPermissionToConnectToThe"));
       return false;
     }
     setNotice(permissionDenied);
@@ -88,9 +89,9 @@ async function approveChanges(before: Saved, next: Configuration, isCurrent: () 
   }
   if (!isCurrent()) throw new Error(revisionConflict);
   if (newHosts.size && !await confirmDialog({
-    title: "API への接続を許可しますか",
-    confirmLabel: "接続を許可する",
-    sections: [{ title: "接続先", items: [...newHosts.values()] }],
+    title: t("aiSettingsStoreAllowAccessToTheAPI"),
+    confirmLabel: t("aiSettingsStoreAllowConnection"),
+    sections: [{ title: t("aiSettingsStoreEndpoint"), items: [...newHosts.values()] }],
     onConfirm: request([...newHosts.keys()]),
   })) return;
   return [...approvals];

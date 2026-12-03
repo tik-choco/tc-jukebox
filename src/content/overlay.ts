@@ -1,3 +1,4 @@
+import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { Check, Heart, ListMusic, Minus, Pause, Play, Plus, SkipBack, SkipForward, Users, X, type IconNode } from "lucide";
 import { createIcon } from "../shared/icons";
 import uiCss from "../shared/ui.css?raw";
@@ -16,7 +17,7 @@ import { openPlaylistPicker } from "../shared/playlist-picker";
 import { createSnackbar } from "../shared/snackbar";
 import { pagePlaybackVideoKey, playlistPageTrackId } from "../shared/playlist-page";
 import { localPageArtwork } from "../shared/page-artwork";
-import { AI_SONG_LABEL, playerTrackArtist } from "../shared/ai-songs";
+import { playerTrackArtist } from "../shared/ai-songs";
 import { createArtworkLighting } from "../shared/artwork-lighting";
 import { createPlaybackModes } from "../shared/player-controls";
 import { isYoutubeAd } from "./playback";
@@ -42,6 +43,7 @@ host.style.setProperty("visibility", "hidden", "important");
 // Theme attributes and generated colors live on an element inside the closed shadow root, so the page cannot read or rewrite them through the host.
 const themeRoot = document.createElement("div");
 themeRoot.className = "theme-root";
+themeRoot.lang = localizedLanguage();
 const theme = installTheme(themeRoot, false);
 void theme.ready.then(() => { if (!stopped) host.style.removeProperty("visibility"); });
 host.dataset.tcJukeboxPlayer = Math.random().toString(36).slice(2);
@@ -284,7 +286,7 @@ function togglePlayback(): void {
     if (!media) { refreshPagePlayback(); return; }
     if (mediaPlaying(media)) media.pause();
     else void media.play().catch(() => {
-      if (previewMedia() === media) showResult("ページの曲を再生できませんでした。");
+      if (previewMedia() === media) showResult(t("overlayCouldNotPlayTheTrackOnThisPage"));
     });
     refreshPagePlayback();
     return;
@@ -296,19 +298,20 @@ function togglePlayback(): void {
 function sendPageCommand(cmd: "play" | "pause" | "seek" | "focus", value?: number): void {
   if (!preview || !page?.remote || !page.pageTarget || pageKey(page) !== pageKey(latestPage)) return;
   if (!send({ type: "page-command", pageTarget: page.pageTarget, cmd, ...(value === undefined ? {} : { value }) })) {
-    showResult("再生元のタブを操作できませんでした。");
+    showResult(t("overlayCouldNotControlTheSourceTab"));
   }
 }
 
 const player = element("section", "player glass");
 const updateLighting = createArtworkLighting(player, lifecycle.signal);
 player.hidden = true;
-player.setAttribute("aria-label", "TC Jukebox ミニプレーヤー");
+player.setAttribute("aria-label", t("overlayTCJukeboxMiniPlayer"));
 const header = element("div", "header");
 const heading = element("h2");
 heading.append(createBrandLogo("mark", themeRoot));
-header.append(heading, button("最小化", () => setMinimized(true), Minus));
-const headerClose = button("このタブで閉じる", hideOverlay, X, "close");
+const minimizeButton = button(t("overlayMinimize"), () => setMinimized(true), Minus);
+header.append(heading, minimizeButton);
+const headerClose = button(t("overlayCloseInThisTab"), hideOverlay, X, "close");
 header.append(headerClose);
 const body = element("div", "body");
 const track = element("div", "track");
@@ -325,40 +328,40 @@ const artist = element("div", "artist");
 const mixSource = element("div", "mix-source");
 const likes = element("div", "likes");
 details.append(pageLabel, title, artist, mixSource, likes);
-const heart = button("いいね", () => {
+const heart = button(t("friendsLiked"), () => {
   if (preview) addPage(!page?.liked);
   else command("like");
 }, Heart, "heart");
 track.append(art, details, heart);
 const pageRow = element("div", "page-row");
 const pageSummary = element("span");
-const rowAdd = button("追加", () => addPage(), Plus);
-const rowHeart = button("いいね", () => addPage(!page?.liked), Heart, "text icon-label");
-rowHeart.append("いいね");
+const rowAdd = button(t("overlayAdd"), () => addPage(), Plus);
+const rowHeart = button(t("friendsLiked"), () => addPage(!page?.liked), Heart, "text icon-label");
+rowHeart.append(t("friendsLiked"));
 pageRow.append(pageSummary, rowAdd, rowHeart);
-const pageAdd = button("この曲を追加", () => addPage(), Plus, "add page-add");
+const pageAdd = button(t("popupAddTrack"), () => addPage(), Plus, "add page-add");
 const playlistPickerOptions = { notify: showResult, nameInAddResult: true, addTimeoutMs, animate: (node: HTMLElement) => animateElement(node,
   [{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }]) };
-const playlistAdd = button("この曲をプレイリストに追加", () => {
+const playlistAdd = button(t("overlayAddThisTrackToAPlaylist"), () => {
   if (preview && (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage))) return;
   const target = preview && page?.trackId ? { page: true as const, trackId: page.trackId, ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}) }
     : state?.current ? [state.current.track] : undefined;
   if (target) void openPlaylistPicker(themeRoot, target, playlistPickerOptions);
 }, Plus, "playlist-add icon-label");
-const pagePlaylistAdd = button("ページの曲をプレイリストに追加", () => {
+const pagePlaylistAdd = button(t("overlayAddThePageSTrackToAPlaylist"), () => {
   if (!pageForCurrentUrl(page) || pageKey(page) !== pageKey(latestPage)) return;
   if (page?.trackId) void openPlaylistPicker(themeRoot, { page: true, trackId: page.trackId, ...(page.pageTarget ? { pageTarget: page.pageTarget } : {}) }, playlistPickerOptions);
 }, Plus, "page-playlist-add icon-label");
-const urlPlaylistAdd = button("この曲をプレイリストに追加", () => {
+const urlPlaylistAdd = button(t("overlayAddThisTrackToAPlaylist"), () => {
   const trackId = playlistPageTrackId(location.href);
   if (trackId) void openPlaylistPicker(themeRoot, { page: true, trackId }, playlistPickerOptions);
 }, Plus, "url-playlist-add icon-label");
-playlistAdd.append("この曲をプレイリストに追加");
-pagePlaylistAdd.append("ページの曲をプレイリストに追加");
+playlistAdd.append(t("overlayAddThisTrackToAPlaylist"));
+pagePlaylistAdd.append(t("overlayAddThePageSTrackToAPlaylist"));
 const progress = element("div", "progress");
 progress.tabIndex = 0;
 progress.setAttribute("role", "slider");
-progress.setAttribute("aria-label", "再生位置");
+progress.setAttribute("aria-label", t("overlayPlaybackPosition"));
 progress.setAttribute("aria-valuemin", "0");
 const rail = element("div", "rail");
 const fill = element("div", "fill");
@@ -390,10 +393,10 @@ progress.addEventListener("keydown", event => {
 }, { signal: lifecycle.signal });
 const controls = element("div", "controls");
 controls.setAttribute("role", "group");
-controls.setAttribute("aria-label", "TC Jukebox の再生操作");
-const toggle = button("再生", togglePlayback, Play, "toggle filled playback-button playback-button--primary");
-const previous = button("前へ", () => command("prev"), SkipBack, "tonal playback-button");
-const next = button("次へ", () => command("next"), SkipForward, "tonal playback-button");
+controls.setAttribute("aria-label", t("overlayTCJukeboxPlaybackControls"));
+const toggle = button(t("dashboardPlay"), togglePlayback, Play, "toggle filled playback-button playback-button--primary");
+const previous = button(t("popupPrevious"), () => command("prev"), SkipBack, "tonal playback-button");
+const next = button(t("popupNext"), () => command("next"), SkipForward, "tonal playback-button");
 controls.append(previous, toggle, next);
 const volumeControl = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { collapsible: true });
 controls.append(volumeControl.element);
@@ -409,34 +412,34 @@ function requestPlayback(): void {
   playbackRequested = true;
   render();
   void chrome.runtime.sendMessage({ target: "background", type: "start-playback", playbackTarget: state?.playbackTarget }).then(reply => {
-    if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : "再生を開始できませんでした。");
-  }).catch(() => showResult("再生を開始できませんでした。")).finally(() => {
+    if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : t("overlayCouldNotStartPlayback"));
+  }).catch(() => showResult(t("overlayCouldNotStartPlayback"))).finally(() => {
     playbackRequested = false;
     render();
   });
 }
-const openPlayerTab = button("プレーヤーのタブを開く", () => {
+const openPlayerTab = button(t("popupOpenPlayerTab"), () => {
   void chrome.runtime.sendMessage({ target: "background", type: "open-player-tab" }).then(reply => {
-    if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : "プレーヤーのタブを開けませんでした。");
-  }).catch(() => showResult("プレーヤーのタブを開けませんでした。"));
+    if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : t("overlayCouldNotOpenThePlayerTab"));
+  }).catch(() => showResult(t("overlayCouldNotOpenThePlayerTab")));
 }, undefined, "open-tab");
-const openSourceTab = button("再生元のタブを開く", () => sendPageCommand("focus"), undefined, "open-tab source-tab");
-const empty = button("ダッシュボードで曲を追加", () => send({ type: "open-dashboard" }), undefined, "empty");
+const openSourceTab = button(t("popupOpenSourceTab"), () => sendPageCommand("focus"), undefined, "open-tab source-tab");
+const empty = button(t("overlayAddTracksInTheDashboard"), () => send({ type: "open-dashboard" }), undefined, "empty");
 const addFeedback = element("div", "notice add-result");
 const result = element("span");
-const retry = button("再試行", () => {
+const retry = button(t("globalConnectionRetry"), () => {
   if (retryAdd && sameAddTarget(retryAdd)) requestAdd(retryAdd.message, retryAdd.key, retryAdd.fromPage);
 });
 addFeedback.append(result, retry);
 addFeedback.hidden = true;
 const completion = createSnackbar();
-const add = button("この曲を追加", () => {
+const add = button(t("popupAddTrack"), () => {
   discardNavigatedPage();
   if (usesPageAdd() && latestPage && !latestPage.remote) { addPage(); return; }
   requestAdd({ type: parseSpotifyUrl(location.href) ? "add-page-url" : "add-current" }, urlAddKey(), false);
 }, Plus, "add");
-const consentNotice = element("p", "consent-notice", "ネットワーク機能を使う前に設定してください。");
-const welcome = button("はじめに", () => send({ type: "open-dashboard", welcome: true }));
+const consentNotice = element("p", "consent-notice", t("overlayCompleteSetupBeforeUsingNetworkFeatures"));
+const welcome = button(t("popupGettingStarted"), () => send({ type: "open-dashboard", welcome: true }));
 consentNotice.append(welcome);
 consentNotice.hidden = true;
 body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, progressTime, controls, notice, openSourceTab, openPlayerTab, empty, add, urlPlaylistAdd, addFeedback);
@@ -445,18 +448,18 @@ const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
 const peerInfo = element("span", "peer-info");
 peerInfo.append(createIcon(Users), peers);
-footer.append(peerInfo, button("ダッシュボードを開く", () => send({ type: "open-dashboard" }), ListMusic));
+footer.append(peerInfo, button(t("popupOpenDashboard"), () => send({ type: "open-dashboard" }), ListMusic));
 const pill = element("div", "pill");
-const pillToggle = button("再生", togglePlayback, Play, "filled playback-button playback-button--primary");
+const pillToggle = button(t("dashboardPlay"), togglePlayback, Play, "filled playback-button playback-button--primary");
 pillToggle.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
 const pillTitle = element("button", "pill-title");
 pillTitle.type = "button";
-pillTitle.setAttribute("aria-label", "ミニプレーヤーを展開");
+pillTitle.setAttribute("aria-label", t("overlayExpandMiniPlayer"));
 const pillTrackTitle = element("span");
 pillTrackTitle.id = "minimized-track-title";
 pillTitle.append(pillTrackTitle);
 pillToggle.setAttribute("aria-describedby", pillTrackTitle.id);
-const pillClose = button("このタブで閉じる", hideOverlay, X, "pill-close");
+const pillClose = button(t("overlayCloseInThisTab"), hideOverlay, X, "pill-close");
 pillClose.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
 const pillVolume = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { iconOnly: true });
 pill.append(pillToggle, pillTitle, pillVolume.element, pillClose);
@@ -479,9 +482,9 @@ const closeToast = element("div", "close-toast glass snackbar");
 closeToast.hidden = true;
 closeToast.setAttribute("role", "status");
 closeToast.setAttribute("aria-live", "polite");
-const closeMessage = "ミニプレーヤーを閉じました。拡張機能のアイコンから再表示・サイト別設定ができます。";
+const closeMessage = t("overlayMiniPlayerClosedUseTheExtensionIconTo");
 const toastText = element("span", "snackbar-message", closeMessage);
-const undoButton = button("元に戻す", undoOverlayHide);
+const undoButton = button(t("overlayUndo"), undoOverlayHide);
 closeToast.append(toastText, undoButton);
 themeRoot.append(player, dragShield, closeToast, completion.element);
 document.documentElement.append(host);
@@ -522,7 +525,7 @@ function requestVisibility(message: OverlayVisibilityRequest): void {
   if (!send(message)) failVisibility();
 }
 
-function failVisibility(error = "ミニプレーヤーの表示設定を変更できませんでした。"): void {
+function failVisibility(error = t("overlayCouldNotChangeMiniPlayerVisibility")): void {
   if (!pendingVisibility) return;
   const { type } = pendingVisibility;
   pendingVisibility = undefined;
@@ -697,7 +700,7 @@ function setMinimized(minimized: boolean): void {
   flipPlayer(first, right, bottom);
   if (!minimized) {
     for (const content of [header, body, footer]) animateElement(content, [{ opacity: 0 }, { opacity: 1 }], motion.fade, motion.stagger);
-    header.querySelector<HTMLButtonElement>('[aria-label="最小化"]')?.focus({ preventScroll: true });
+    minimizeButton.focus({ preventScroll: true });
   } else pillTitle.focus({ preventScroll: true });
   saveUi();
 }
@@ -776,7 +779,7 @@ function finishAdd(ok: boolean, alreadyAdded = false): void {
     else retryAdd = target;
   }
   render();
-  showResult(ok ? alreadyAdded ? "✓ 追加済みです" : "✓ 追加しました" : "追加できませんでした");
+  showResult(ok ? alreadyAdded ? t("overlayAlreadyAdded") : t("overlayAdded") : t("playlistPickerAddTimedOut"));
 }
 
 const likeTargets = new WeakMap<HTMLButtonElement, string | undefined>();
@@ -784,7 +787,7 @@ function paintLike(control: HTMLButtonElement, liked: boolean, target: string | 
   const changed = target && likeTargets.get(control) === target && control.getAttribute("aria-pressed") === String(!liked);
   likeTargets.set(control, target);
   control.setAttribute("aria-pressed", String(liked));
-  control.setAttribute("aria-label", liked ? "いいねを解除" : "いいね");
+  control.setAttribute("aria-label", liked ? t("popupUnlike") : t("friendsLiked"));
   control.firstElementChild?.setAttribute("fill", liked ? "currentColor" : "none");
   if (changed && visible && !player.hidden && !ui?.minimized) animateLike(control, liked);
 }
@@ -817,16 +820,16 @@ function render(): void {
   if (wasPagePreview !== preview) seekUntil = 0;
   track.hidden = !current && !preview && !globalPreview;
   controls.hidden = !current && !globalPreview && !preview;
-  controls.setAttribute("aria-label", preview ? "ページの再生操作" : "TC Jukebox の再生操作");
+  controls.setAttribute("aria-label", preview ? t("overlayPagePlaybackControls") : t("overlayTCJukeboxPlaybackControls"));
   previous.hidden = next.hidden = preview;
   volumeControl.element.hidden = pillVolume.element.hidden = playbackModes.element.hidden = preview;
   empty.hidden = !!current || preview || !!globalPreview;
   notice.classList.toggle("motion-tide", preparing || globalPreview?.loading === true);
   notice.hidden = !preparing && (!state.needsGesture || preview) && !globalPreview;
   openPlayerTab.hidden = !state.playerTabOpen;
-  notice.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? globalPreview.loading ? "試聴の音声を取得しています…" : "試聴中は前後の曲へ移動できません。" : state.output === "local" ? "▶ 再生を押してください" : state.output === "embed" ? "サイドパネルの ▶ 再生を押してください"
-    : "プレーヤーのタブを開いて ▶ 再生を押してください";
-  const displayed = globalPreview ? { title: globalPreview.title, artist: "近くの人の AI 曲 (試聴)", artwork: undefined } : preview ? visiblePage : current?.track;
+  notice.textContent = preparing ? t("dashboardPreparingYouTube") : globalPreview ? globalPreview.loading ? t("popupPreviewLoading") : t("overlaySkippingTracksIsUnavailableDuringPreviews") : state.output === "local" ? t("overlayPressPlay") : state.output === "embed" ? t("overlayPressPlayInTheSidePanel")
+    : t("overlayOpenThePlayerTabAndPressPlay");
+  const displayed = globalPreview ? { title: globalPreview.title, artist: t("popupPreviewHint"), artwork: undefined } : preview ? visiblePage : current?.track;
   const trackKey = JSON.stringify([globalPreview ? undefined : preview ? pageKey(visiblePage) : current?.track.id,
     displayed?.title, displayed?.artist, displayed?.artwork]);
   const trackChanged = displayedTrack !== trackKey;
@@ -855,18 +858,18 @@ function render(): void {
   pagePlaylistAdd.hidden = !visiblePage?.trackId || preview;
   for (const addButton of [pageAdd, rowAdd]) {
     const added = !!visiblePage?.inLibrary || !!visiblePage && addedKey === pageKey(visiblePage);
-    setButtonLabel(addButton, added ? "追加済み" : addButton === pageAdd ? "この曲を追加" : "追加", added ? Check : Plus);
+    setButtonLabel(addButton, added ? t("popupAlreadyAdded") : addButton === pageAdd ? t("popupAddTrack") : t("overlayAdd"), added ? Check : Plus);
     addButton.disabled = added || !!pendingAdd;
   }
   paintLike(rowHeart, !!visiblePage?.liked, visiblePage?.pageTarget, !pageRow.hidden);
   rowHeart.disabled = !!pendingAdd;
-  setOdometer(likes, current?.likedBy || 0, value => `${value}人のピアがいいね`);
+  setOdometer(likes, current?.likedBy || 0, value => t("overlay1PeerLikes", value));
   likes.hidden = preview || !current?.likedBy;
   const liked = preview ? visiblePage?.liked : current?.liked;
   heart.hidden = !!globalPreview;
   heart.disabled = preview && !!pendingAdd;
   previous.disabled = next.disabled = preview || !!globalPreview || preparing || playbackRequested;
-  if (Boolean(heart.textContent) !== preview) heart.replaceChildren(createIcon(Heart), ...(preview ? ["いいね"] : []));
+  if (Boolean(heart.textContent) !== preview) heart.replaceChildren(createIcon(Heart), ...(preview ? [t("friendsLiked")] : []));
   heart.classList.toggle("icon-label", preview);
   paintLike(heart, !!liked, preview ? visiblePage?.pageTarget : current?.track.id, !heart.hidden);
   const artwork = preview && visiblePage?.remote ? localPageArtwork(visiblePage.thumbnail)
@@ -918,31 +921,31 @@ function render(): void {
     progress.tabIndex = 0;
     updateExtensionProgress();
   }
-  pillTrackTitle.textContent = preparing ? "YouTube を準備しています…" : globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? "音声を取得しています…" : "近くの人の AI 曲 (試聴)"}` : preview && visiblePage?.remote
-    ? `${visiblePage.title} · 別のタブの ${visiblePage.site}` : displayed && "localAudioId" in displayed && displayed.localAudioId
-    ? `${displayed.title} · ${AI_SONG_LABEL}` : displayed?.title || "ダッシュボードで曲を追加";
+  pillTrackTitle.textContent = preparing ? t("dashboardPreparingYouTube") : globalPreview ? `${globalPreview.title} · ${globalPreview.loading ? t("overlayFetchingAudio") : t("popupPreviewHint")}` : preview && visiblePage?.remote
+    ? t("overlay12InAnotherTab", visiblePage.title, visiblePage.site) : displayed && "localAudioId" in displayed && displayed.localAudioId
+    ? `${displayed.title} · ${playerTrackArtist(displayed)}` : displayed?.title || t("overlayAddTracksInTheDashboard");
   peerInfo.hidden = state.showDeveloperInfo !== true;
-  if (state.network === "online") setOdometer(peers, state.nearbyPeers, value => `近くのピア：${value}人`);
-  else peers.textContent = state.network === "connecting" ? "接続中…" : "オフライン";
+  if (state.network === "online") setOdometer(peers, state.nearbyPeers, value => t("overlayNearbyPeers1", value));
+  else peers.textContent = state.network === "connecting" ? t("dashboardConnecting") : t("dashboardOffline");
   const spotify = parseSpotifyUrl(location.href);
   const urlTrackId = playlistPageTrackId(location.href);
   // The page song's own buttons (preview or row) already add this page; don't repeat them for the URL.
   const pageButtonsShown = !!visiblePage && !visiblePage.remote && usesPageAdd();
   urlPlaylistAdd.hidden = isPlayerTab || !urlTrackId || pageButtonsShown || !visiblePage?.remote && visiblePage?.trackId === urlTrackId;
-  setButtonLabel(urlPlaylistAdd, visiblePage?.remote ? "このページの曲をプレイリストに追加" : "この曲をプレイリストに追加", Plus);
+  setButtonLabel(urlPlaylistAdd, visiblePage?.remote ? t("overlayAddThisPageSTrackToAPlaylist") : t("overlayAddThisTrackToAPlaylist"), Plus);
   add.hidden = isPlayerTab || (!isWatchPage() && !spotify) || pageButtonsShown;
   const added = pageButtonsShown && visiblePage ? !!visiblePage.inLibrary || addedKey === pageKey(visiblePage)
     : addedKey === urlAddKey() || libraryUrlKey === urlAddKey() && urlInLibrary;
   add.disabled = !!pendingAdd || usesPageAdd() && !!latestPage && pageKey(page) !== pageKey(latestPage);
-  const addLabel = added ? "追加済み" : spotify?.type === "album" ? "このアルバムを追加"
-    : spotify?.type === "playlist" ? "このプレイリストを追加" : visiblePage?.remote ? "このページの曲を追加" : "この曲を追加";
+  const addLabel = added ? t("popupAlreadyAdded") : spotify?.type === "album" ? t("overlayAddThisAlbum")
+    : spotify?.type === "playlist" ? t("overlayAddThisPlaylist") : visiblePage?.remote ? t("overlayAddThisPageSTrack") : t("popupAddTrack");
   setButtonLabel(add, addLabel, added ? Check : Plus);
   add.disabled ||= added;
   const feedback = pendingAdd ?? retryAdd;
   const firstFeedbackHidden = addFeedback.hidden;
   addFeedback.hidden = !feedback || !sameAddTarget(feedback);
   retry.hidden = !retryAdd;
-  result.textContent = addFeedback.hidden ? "" : pendingAdd ? "追加しています…" : "追加できませんでした";
+  result.textContent = addFeedback.hidden ? "" : pendingAdd ? t("overlayAdding") : t("playlistPickerAddTimedOut");
   if (feedback && !addFeedback.hidden) {
     const anchor = feedback.fromPage ? preview ? pageAdd : pageRow : add;
     if (anchor.nextElementSibling !== addFeedback) anchor.after(addFeedback);
@@ -1231,7 +1234,7 @@ function receive(message: OverlayOutbound): void {
       finishAdd(message.ok, message.ok && message.alreadyAdded);
       return;
     }
-    showResult(message.ok ? message.alreadyAdded ? "✓ 追加済みです" : "✓ 追加しました" : message.error);
+    showResult(message.ok ? message.alreadyAdded ? t("overlayAlreadyAdded") : t("overlayAdded") : message.error);
     return;
   }
   if (message.type !== "state" || !message.state) return;
@@ -1370,7 +1373,7 @@ function updateProgress(position: number, duration = state?.duration || 0): void
 }
 
 function updatePlaybackIndicator(playing: boolean): void {
-  const label = playing ? "一時停止" : "再生";
+  const label = playing ? t("popupPause") : t("dashboardPlay");
   for (const control of [toggle, pillToggle]) {
     if (displayedPlaying !== playing) {
       const previous = control.firstElementChild as SVGSVGElement | null;
@@ -1426,7 +1429,8 @@ function formatPageTime(seconds: number): string {
 }
 
 function pagePlaybackLabel(value: NonNullable<OverlayState["page"]>, playing: boolean): string {
-  return `${value.remote ? "別のタブの " : ""}${value.site} で${playing ? "再生中" : "一時停止中"}`;
+  const site = value.remote ? t("overlaySiteInAnotherTab", value.site) : value.site;
+  return t(playing ? "overlayPlayingOnSite" : "overlayPausedOnSite", site);
 }
 
 // Source-side operations are independent of whether the overlay is visible,

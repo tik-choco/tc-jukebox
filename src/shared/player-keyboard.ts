@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import type { PlayerView } from "./messages";
 import type { PlayerControlCommand } from "./player-controls";
 
@@ -6,11 +7,11 @@ export function showPlayerShortcuts() {
   const previous = document.activeElement;
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-dialog glass player-shortcuts";
-  dialog.setAttribute("aria-label", "キーボード操作");
+  dialog.setAttribute("aria-label", t("playerKeyboardKeyboardShortcuts"));
   const heading = document.createElement("h2");
-  heading.textContent = "キーボード操作";
+  heading.textContent = t("playerKeyboardKeyboardShortcuts");
   const list = document.createElement("dl");
-  for (const [key, action] of [["Space / k", "再生・一時停止"], ["Shift+N / Shift+P", "次の曲・前の曲"], ["← / →", "5 秒戻る・進む"], ["↑ / ↓", "音量を上げる・下げる"], ["m", "ミュート"], ["?", "この一覧を開く"]]) {
+  for (const [key, action] of [["Space / k", t("commandPlaybackToggle")], ["Shift+N / Shift+P", t("playerKeyboardNextOrPreviousTrack")], ["← / →", t("playerKeyboardSeekBackOrForward5Seconds")], ["↑ / ↓", t("playerKeyboardRaiseOrLowerVolume")], ["m", t("playerKeyboardMute")], ["?", t("playerKeyboardOpenThisList")]]) {
     const term = document.createElement("dt");
     const description = document.createElement("dd");
     term.textContent = key;
@@ -20,7 +21,7 @@ export function showPlayerShortcuts() {
   const close = document.createElement("button");
   close.type = "button";
   close.className = "text";
-  close.textContent = "閉じる";
+  close.textContent = t("playlistPickerClose");
   const finish = () => { dialog.close(); dialog.remove(); if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   close.addEventListener("click", finish);
   dialog.addEventListener("cancel", event => { event.preventDefault(); finish(); });

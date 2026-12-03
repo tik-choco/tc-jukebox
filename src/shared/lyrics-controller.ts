@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import type { PlayerView } from "./messages";
 import { isAiSongTrack } from "./ai-songs";
 import { confirmLyricsUse } from "./lyrics-consent";
@@ -12,7 +13,7 @@ export function createLyrics(onSeek: (time: number) => void) {
   const enable = document.createElement("button");
   enable.type = "button";
   enable.className = "tonal lyrics-enable";
-  enable.textContent = "歌詞を有効にする";
+  enable.textContent = t("lyricsControllerEnableLyrics");
   enable.hidden = true;
   element.append(view.element, enable);
   let state: PlayerView | undefined;
@@ -23,12 +24,12 @@ export function createLyrics(onSeek: (time: number) => void) {
   async function load() {
     const token = ++revision;
     enable.hidden = true;
-    view.show(undefined, "歌詞を確認しています…");
+    view.show(undefined, t("lyricsControllerCheckingForLyrics"));
     const track = state?.current?.track;
     const excluded = state?.preview || (track && isAiSongTrack(track));
     if (!track || excluded) {
       view.show(undefined, excluded
-        ? "AI 曲と試聴では歌詞を取得しません。" : "曲を選ぶと歌詞を表示できます。");
+        ? t("lyricsControllerLyricsAreUnavailableForAITracksAndPreviews") : t("lyricsControllerChooseATrackToSeeLyrics"));
       return;
     }
     try {
@@ -36,21 +37,21 @@ export function createLyrics(onSeek: (time: number) => void) {
       if (destroyed || token !== revision) return;
       if (!consent?.enabled) {
         view.show(undefined, consent?.needsReconfirmation === true
-          ? "送信内容の説明を更新しました。歌詞の取得を再開するには、もう一度同意してください。"
-          : "歌詞はオフです。有効にすると再生中の曲の情報を LRCLIB に送信します。");
-        enable.textContent = consent?.needsReconfirmation === true ? "送信内容を確認する" : "歌詞を有効にする";
+          ? t("lyricsControllerTheDescriptionOfDataSharingHasChangedAgree")
+          : t("lyricsControllerLyricsAreOffEnablingThemSendsInformationAbout"));
+        enable.textContent = consent?.needsReconfirmation === true ? t("lyricsControllerReviewDataToBeSent") : t("lyricsControllerEnableLyrics");
         enable.hidden = false;
         return;
       }
-      enable.textContent = "歌詞を有効にする";
+      enable.textContent = t("lyricsControllerEnableLyrics");
       const result = await request({ type: "lyrics-get" });
       if (destroyed || token !== revision) return;
       view.show(result?.status === "ready" ? result.lyrics : undefined,
-        result?.status === "disabled" ? "歌詞はオフです。" : "歌詞が見つかりません");
+        result?.status === "disabled" ? t("lyricsControllerLyricsAreOff") : t("lyricsControllerNoLyricsFound"));
       enable.hidden = result?.status !== "disabled";
       view.update(state?.position ?? 0);
     } catch {
-      if (!destroyed && token === revision) view.show(undefined, "歌詞を取得できませんでした。");
+      if (!destroyed && token === revision) view.show(undefined, t("lyricsControllerCouldNotFetchLyrics"));
     }
   }
   enable.addEventListener("click", async () => {
@@ -59,9 +60,9 @@ export function createLyrics(onSeek: (time: number) => void) {
       if (await confirmLyricsUse()) {
         const result = await request({ type: "lyrics-consent", enabled: true, confirmed: true });
         if (result?.ok) await load();
-        else view.show(undefined, "歌詞を有効にできませんでした。権限の許可を確認してください。");
+        else view.show(undefined, t("lyricsControllerCouldNotEnableLyricsCheckTheBrowserPermissions"));
       }
-    } catch { view.show(undefined, "歌詞を有効にできませんでした。"); }
+    } catch { view.show(undefined, t("lyricsControllerCouldNotEnableLyrics")); }
     finally { enable.disabled = false; }
   });
   const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {

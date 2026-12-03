@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { EMBED_ORIGIN, embedCommand, embedListening, embedUrl, parseEmbedMessage } from "../shared/yt-embed";
 import type { EmbedEvent, EmbedInfo } from "../shared/yt-embed";
 import { DEFAULT_VOLUME, isVolume } from "../shared/volume";
@@ -149,7 +150,7 @@ export function createPanelEmbed(container: HTMLElement, report: (generation: nu
         reportedVideoId = videoId;
         frameGeneration = generation;
         frame = document.createElement("iframe");
-        frame.title = "YouTube 動画プレーヤー";
+        frame.title = t("embedYouTubeVideoPlayer");
         frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
         frame.allowFullscreen = true;
         frame.referrerPolicy = "strict-origin-when-cross-origin";

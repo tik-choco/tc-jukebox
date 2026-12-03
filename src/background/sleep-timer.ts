@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { isSleepTimerValue, type SleepTimerValue, type SleepTimerView } from "../shared/sleep-timer";
 
 export const SLEEP_ALARM = "player-sleep-timer";
@@ -43,7 +44,7 @@ export function createSleepTimer(dependencies: { pause(): Promise<void>; changed
       else await chrome.alarms.clear(SLEEP_ALARM);
     },
     async set(value: SleepTimerValue) {
-      if (!isSleepTimerValue(value)) throw new Error("スリープタイマーの時間を確認してください。");
+      if (!isSleepTimerValue(value)) throw new Error(t("sleepTimerCheckTheSleepTimerDuration"));
       if (value === null) return cancel();
       await chrome.alarms.clear(SLEEP_ALARM);
       state = value === "track-end" ? { trackEnd: true } : { deadline: Date.now() + value * 60_000 };

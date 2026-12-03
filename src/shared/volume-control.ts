@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import type { PlayerCommand } from "./messages";
 import { Volume1, Volume2, VolumeX } from "lucide";
 import { bindSliderMotion } from "./motion";
@@ -71,7 +72,7 @@ export function createVolumeControl(
   const element = document.createElement("div");
   element.className = `volume-control${options.collapsible ? " volume-collapsible" : ""}`;
   element.setAttribute("role", "group");
-  element.setAttribute("aria-label", "音量調整");
+  element.setAttribute("aria-label", t("volumeControlVolumeControls"));
   const mute = document.createElement("button");
   mute.type = "button";
   mute.className = "volume-mute text";
@@ -82,7 +83,7 @@ export function createVolumeControl(
   slider.min = "0";
   slider.max = "100";
   slider.step = "1";
-  slider.setAttribute("aria-label", "音量");
+  slider.setAttribute("aria-label", t("volumeControlVolume"));
   element.append(mute);
   if (!options.iconOnly) {
     const range = document.createElement("span");
@@ -119,7 +120,7 @@ export function createVolumeControl(
     slider.value = String(volume);
     slider.style.setProperty("--volume-progress", `${volume}%`);
     slider.setAttribute("aria-valuetext", `${volume}%`);
-    mute.title = muted ? "ミュートを解除" : "ミュート";
+    mute.title = muted ? t("volumeControlUnmute") : t("playerKeyboardMute");
     mute.setAttribute("aria-label", mute.title);
     mute.setAttribute("aria-pressed", String(muted));
     const iconState = muted || volume === 0 ? "muted" : "audible";

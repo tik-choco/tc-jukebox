@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import type { Track } from "../core/types";
 
 export const MAX_AI_SONG_BYTES = 32 * 1024 * 1024;
@@ -103,7 +104,9 @@ export function aiSongTrack(song: AiSong): Track {
 }
 
 export function playerTrackArtist(track: Pick<Track, "artist" | "localAudioId">): string {
-  return track.localAudioId && !track.artist.startsWith("フレンドの AI 曲 (") ? AI_SONG_LABEL : track.artist;
+  if (!track.localAudioId) return track.artist;
+  const friend = /^フレンドの AI 曲 \((.*)さん\)$/.exec(track.artist);
+  return friend ? t("aiSongsRowFriendSAITrack1", friend[1]) : t("dashboardAiTrack");
 }
 
 export function isAiSongTrack(track: Pick<Track, "id" | "localAudioId">): boolean {

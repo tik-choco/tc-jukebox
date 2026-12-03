@@ -1,9 +1,10 @@
+import { localizedMessage as t } from "./localized-message";
 import type { Settings } from "./storage";
 
 export const VAULT_SETTING_FIELDS = [
-  { key: "overlayEnabled", label: "ミニプレーヤーの表示" },
-  { key: "overlayHiddenSites", label: "ミニプレーヤーの非表示サイト" },
-  { key: "showDeveloperInfo", label: "開発者情報の表示" },
+  { key: "overlayEnabled", label: t("vaultSettingsFieldsShowMiniPlayer") },
+  { key: "overlayHiddenSites", label: t("vaultSettingsFieldsSitesWithMiniPlayerHidden") },
+  { key: "showDeveloperInfo", label: t("vaultSettingsFieldsShowDeveloperInformation") },
 ] as const;
 
 export type VaultSettings = Pick<Settings, typeof VAULT_SETTING_FIELDS[number]["key"]>;

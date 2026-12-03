@@ -1,21 +1,22 @@
+import { localizedMessage as t } from "./localized-message";
 import { currentLyricIndex, MAX_LYRIC_CHARACTERS, MAX_LYRIC_LINES, parseLrc } from "./lrc";
 import type { LyricLine } from "./lrc";
 
 export function createLyricsView(onSeek: (time: number) => void) {
   const element = document.createElement("section");
   element.className = "lyrics-view";
-  element.setAttribute("aria-label", "歌詞");
+  element.setAttribute("aria-label", t("lyricsHeading"));
   const resume = document.createElement("button");
   resume.type = "button";
   resume.className = "tonal lyrics-resume";
-  resume.textContent = "現在の行へ";
+  resume.textContent = t("lyricsViewJumpToCurrentLine");
   resume.hidden = true;
   const content = document.createElement("div");
   content.className = "lyrics-content";
   content.tabIndex = 0;
   const attribution = document.createElement("p");
   attribution.className = "lyrics-attribution";
-  attribution.textContent = "歌詞: LRCLIB";
+  attribution.textContent = t("lyricsViewLyricsLRCLIB");
   attribution.hidden = true;
   element.append(resume, content, attribution);
   let lines: LyricLine[] = [];
@@ -44,7 +45,7 @@ export function createLyricsView(onSeek: (time: number) => void) {
   resume.addEventListener("click", () => { following = true; resume.hidden = true; scrollToCurrent(); });
   return {
     element,
-    show(data: { syncedLyrics?: string; plainLyrics?: string } | undefined, message = "歌詞が見つかりません") {
+    show(data: { syncedLyrics?: string; plainLyrics?: string } | undefined, message = t("lyricsControllerNoLyricsFound")) {
       lines = data?.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
       current = -1;
       following = true;

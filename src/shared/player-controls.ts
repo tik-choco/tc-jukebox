@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import type { PlayerCommand, PlayerView } from "./messages";
 import { Repeat, Repeat1, Shuffle } from "lucide";
 import { createIcon } from "./icons";
@@ -17,10 +18,10 @@ export function createPlaybackModes(command: PlayerControlCommand) {
   return { element, update(state: PlayerView) {
     const mode = state.repeat ?? "off";
     repeat.replaceChildren(createIcon(mode === "one" ? Repeat1 : Repeat));
-    repeat.setAttribute("aria-label", `リピート ${mode === "off" ? "オフ" : mode === "all" ? "全体" : "1 曲"}`);
+    repeat.setAttribute("aria-label", t("playerControlsRepeat1", mode === "off" ? t("playerControlsOff") : mode === "all" ? t("playerControlsAll") : t("playerControlsOneTrack")));
     repeat.setAttribute("aria-pressed", String(mode !== "off"));
     if (!shuffle.firstChild) shuffle.append(createIcon(Shuffle));
-    shuffle.setAttribute("aria-label", "シャッフル");
+    shuffle.setAttribute("aria-label", t("playerControlsShuffle"));
     shuffle.setAttribute("aria-pressed", String(!!state.shuffled));
     repeat.disabled = shuffle.disabled = !!state.preview;
   } };
@@ -32,11 +33,11 @@ export function createSleepControl(send: (value: SleepTimerValue) => void) {
   const label = document.createElement("label");
   const labelText = document.createElement("span");
   labelText.className = "sleep-control-label";
-  labelText.textContent = "スリープタイマー";
+  labelText.textContent = t("playerControlsSleepTimer");
   label.append(labelText);
   const select = document.createElement("select");
-  select.setAttribute("aria-label", "スリープタイマー");
-  for (const [value, text] of [["", "オフ"], ...SLEEP_MINUTES.map(n => [String(n), `${n} 分後`]), ["track-end", "今の曲の終わり"]]) {
+  select.setAttribute("aria-label", t("playerControlsSleepTimer"));
+  for (const [value, text] of [["", t("playerControlsOff")], ...SLEEP_MINUTES.map(n => [String(n), t("playerControlsAfter1Min", n)]), ["track-end", t("playerControlsEndOfCurrentTrack")]]) {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = text;
@@ -44,7 +45,7 @@ export function createSleepControl(send: (value: SleepTimerValue) => void) {
   }
   const active = document.createElement("option");
   active.value = "active";
-  active.textContent = "タイマー実行中";
+  active.textContent = t("playerControlsTimerRunning");
   active.disabled = true;
   active.hidden = true;
   select.append(active);
@@ -58,13 +59,13 @@ export function createSleepControl(send: (value: SleepTimerValue) => void) {
   const cancel = document.createElement("button");
   cancel.type = "button";
   cancel.className = "text";
-  cancel.textContent = "取り消す";
+  cancel.textContent = t("playerControlsCancel");
   cancel.addEventListener("click", () => send(null));
   element.append(label, remaining, cancel);
   let timer: PlayerView["sleepTimer"];
   function tick() {
-    const text = timer?.trackEnd ? "今の曲の終わりに停止" : timer?.deadline
-      ? `残り ${Math.max(0, Math.ceil((timer.deadline - Date.now()) / 60_000))} 分` : "";
+    const text = timer?.trackEnd ? t("playerControlsStopAfterTheCurrentTrack") : timer?.deadline
+      ? t("playerControls1MinLeft", Math.max(0, Math.ceil((timer.deadline - Date.now()) / 60_000))) : "";
     if (remaining.textContent !== text) remaining.textContent = text;
     cancel.hidden = !timer;
   }

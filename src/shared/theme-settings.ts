@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import { isThemeColor, THEME_PRESETS } from "./theme-colors";
 
 export type ThemeAppearance = "system" | "light" | "dark";
@@ -27,7 +28,7 @@ export function parseCustomTheme(value: unknown): CustomTheme {
     || typeof value.name !== "string" || !value.name.trim() || value.name.trim().length > 40
     || /[\u0000-\u001f\u007f]/.test(value.name)
     || !isThemeColor(value.accent) || !isThemeColor(value.surface)) {
-    throw new Error("テーマの名前は40文字以内、色は #rrggbb で指定してください。");
+    throw new Error(t("themeSettingsUseAThemeNameOfUpTo40"));
   }
   return { id: value.id, name: value.name.trim(), accent: value.accent.toLowerCase(), surface: value.surface.toLowerCase() };
 }

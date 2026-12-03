@@ -13,6 +13,9 @@ export function localizedLanguage(): "ja" | "en" | "zh-CN" {
 
 const catalogs = { ja, en, "zh-CN": zhCN };
 
-export function localizedMessage(key: keyof typeof ja): string {
-  return catalogs[localizedLanguage()][key].message;
+export function localizedMessage(key: keyof typeof ja, ...values: (string | number)[]): string {
+  const message = catalogs[localizedLanguage()][key].message;
+  return values.length
+    ? message.replace(/\$(\d+)/g, (placeholder, index) => String(values[Number(index) - 1] ?? placeholder))
+    : message;
 }

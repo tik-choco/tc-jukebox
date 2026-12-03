@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import type { Track } from "../core/types";
 import { ArrowDown, ArrowUp, X, type IconNode } from "lucide";
 import { createIcon } from "./icons";
@@ -6,12 +7,12 @@ import type { QueueRequest } from "./messages";
 export function createQueueEditor(options: { request: (request: QueueRequest) => void }) {
   const element = document.createElement("section");
   element.className = "queue-editor";
-  element.setAttribute("aria-label", "再生キュー");
+  element.setAttribute("aria-label", t("queueDialogPlaybackQueue"));
   const heading = document.createElement("h2");
   const clear = document.createElement("button");
   clear.type = "button";
   clear.className = "text";
-  clear.textContent = "現在の曲を残して消去";
+  clear.textContent = t("queueEditorClearExceptCurrentTrack");
   clear.addEventListener("click", () => options.request({ type: "queue-clear", revision }));
   const list = document.createElement("ol");
   list.className = "queue";
@@ -26,7 +27,7 @@ export function createQueueEditor(options: { request: (request: QueueRequest) =>
     if (nextSignature === signature) return;
     signature = nextSignature;
     dragging = undefined;
-    heading.textContent = `再生キュー (${tracks.length}/500)`;
+    heading.textContent = t("queueEditorPlaybackQueue1500", tracks.length);
     clear.disabled = tracks.length === 0 || tracks.length === 1 && queueIndex >= 0;
     const focused = list.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined;
     const focusIndex = movedFocus === undefined ? focused?.dataset.index : String(movedFocus);
@@ -52,12 +53,12 @@ export function createQueueEditor(options: { request: (request: QueueRequest) =>
         row.append(node);
         return node;
       };
-      const select = button(`${track.title} — ${track.artist}`, "select", `${track.title} を再生`, () => options.request({ type: "queue-select", index, revision: nextRevision }));
+      const select = button(`${track.title} — ${track.artist}`, "select", t("homePlayCard", track.title), () => options.request({ type: "queue-select", index, revision: nextRevision }));
       select.setAttribute("aria-current", String(index === queueIndex));
       const move = (to: number) => { movedFocus = to; options.request({ type: "queue-move", from: index, to, revision: nextRevision }); };
-      button(ArrowUp, "up", `${track.title} を上へ`, () => move(index - 1)).disabled = index === 0;
-      button(ArrowDown, "down", `${track.title} を下へ`, () => move(index + 1)).disabled = index === tracks.length - 1;
-      button(X, "remove", `${track.title} をキューから削除`, () => options.request({ type: "queue-remove", index, revision: nextRevision }));
+      button(ArrowUp, "up", t("queueEditorMove1Up", track.title), () => move(index - 1)).disabled = index === 0;
+      button(ArrowDown, "down", t("queueEditorMove1Down", track.title), () => move(index + 1)).disabled = index === tracks.length - 1;
+      button(X, "remove", t("queueEditorRemove1FromQueue", track.title), () => options.request({ type: "queue-remove", index, revision: nextRevision }));
       return row;
     }));
     if (focusIndex !== undefined && focusAction) {

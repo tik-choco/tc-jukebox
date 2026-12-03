@@ -136,7 +136,7 @@ it.each(Object.entries({ en, zh_CN: zhCN }))("shows a song generation timeout in
   await mount();
   await prompt("曲");
   sendMessage.mockResolvedValueOnce({ ok: false, code: "REQUEST_TIMEOUT", error: "作曲がタイムアウトしました。" });
-  await click("作曲する");
+  await click(catalog.aiSongsCompose.message);
   const status = container.querySelector('[role="status"]')?.textContent;
   expect(status).toBe(catalog.aiError_REQUEST_TIMEOUT.message);
   expect(status).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}]/u);

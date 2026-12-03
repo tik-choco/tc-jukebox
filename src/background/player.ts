@@ -99,7 +99,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
     queueLength: data.player.queue.length,
     repeat: data.settings.repeat ?? "off",
     shuffled: data.settings.shuffled === true,
-    sourceName: playlist ? (playlist.name || "無題のプレイリスト")
+    sourceName: playlist ? (playlist.name || t("playlistPickerUntitled"))
       : data.player.source.startsWith("mix:") ? data.mixes?.find(mix => mix.id === data.player.source.slice(4))?.name : undefined,
     ...(playlist ? { playlistSource: true } : {}),
     nearbyPeers: Object.values(peers).filter(peer => peer.nearby && onlinePeerIds.has(peer.id)).length,
@@ -295,7 +295,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         if (result?.ok === true) result = await chrome.runtime.sendMessage(message);
       }
     }
-    if (result?.ok !== true) throw new Error("ローカル音声を再生できませんでした。");
+    if (result?.ok !== true) throw new Error(t("playerCouldNotPlayLocalAudio"));
   }
   async function sendCommand(cmd: "play" | "pause" | "seek", value?: number) {
     if (output === "local") { await localCommand({ target: "offscreen", type: "local-audio", generation, cmd, value }); return; }
@@ -342,7 +342,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
           return media.every(element => element.paused);
         } }).catch(() => undefined);
         if (!result?.some(frame => frame.result === true) && await chrome.tabs.get(previousId).catch(() => undefined)) {
-          throw new Error("YouTube タブの停止を確認できませんでした。");
+          throw new Error(t("playerCouldNotConfirmThatPlaybackInTheYouTube"));
         }
       }
       postTab({ type: "yt-observe", active: false });
@@ -358,7 +358,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     catch {
       // Missing tabs are already stopped. Any other failure must not start a second output.
       if (await chrome.tabs.get(previousId).catch(() => undefined)) {
-        throw new Error("YouTube タブの停止を確認できませんでした。");
+        throw new Error(t("playerCouldNotConfirmThatPlaybackInTheYouTube"));
       }
     }
     const port = ports.get(previousId);
@@ -524,7 +524,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         adoptedTab = false;
         firstTabPlay = true;
       }
-      if (tabId === undefined) throw new Error("YouTube タブを開けませんでした。");
+      if (tabId === undefined) throw new Error(t("playerCouldNotOpenTheYouTubeTab"));
       if (wantsPlay && !resolvingTrackId) {
         const first = firstTabPlay;
         firstTabPlay = false;
@@ -633,7 +633,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     get panelAvailable() { return embed.available; },
     preview,
     async prepareGlobalPreview(offer: GlobalAiOffer) {
-      if (preview.current?.state.loading) throw new Error("試聴の音声を取得中です。");
+      if (preview.current?.state.loading) throw new Error(t("playerFetchingPreviewAudio"));
       await preview.stop();
       const keepCompletion = completedGeneration === generation;
       const token = ++generation;
@@ -856,17 +856,17 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const requested = trackId ? fullQueue.findIndex(track => track.id === trackId) : index;
       const offset = Math.max(0, requested - MAX_QUEUE_TRACKS + 1);
       const queue = fullQueue.slice(offset, offset + MAX_QUEUE_TRACKS);
-      if (!queue.length) throw new Error("再生できる曲がありません。ライブラリに曲を追加してください。");
+      if (!queue.length) throw new Error(t("playerThereAreNoPlayableTracksAddTracksTo"));
       const playlist = playlistSourceId(source) !== undefined || source.startsWith("smart-playlist:");
       if (playlist && (!Number.isInteger(index) || index < 0 || index >= queue.length
         || (trackId !== undefined && (typeof trackId !== "string" || !trackId || trackId.length > 200))
         || (shuffle !== undefined && typeof shuffle !== "boolean") || (shuffle && (trackId !== undefined || index !== 0)))) {
-        throw new Error("プレイリストの再生位置が不正です。");
+        throw new Error(t("playerInvalidPlaylistPosition"));
       }
       const playlistShuffled = playlist && shuffle === true;
       if (playlistShuffled) shufflePlaylist(queue);
       const found = trackId ? queue.findIndex(track => track.id === trackId) : index - offset;
-      if (trackId && found < 0) throw new Error("再生する曲が見つかりません。");
+      if (trackId && found < 0) throw new Error(t("playerCouldNotFindTheTrackToPlay"));
       const queueIndex = Math.max(0, Math.min(found, queue.length - 1));
       const player = { queue, queueIndex, source, ...(playlistShuffled ? { playlistShuffled: true as const } : {}) };
       await dependencies.save({ player: data.settings.shuffled ? shuffleQueue(player, true) : player });
@@ -905,7 +905,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       await this.command("toggle", undefined, origin);
     },
     async openTab() {
-      if (tabId === undefined) throw new Error("プレーヤーのタブが開いていません。");
+      if (tabId === undefined) throw new Error(t("playerThePlayerTabIsClosed"));
       await tabStart.stay();
       const tab = await chrome.tabs.update(tabId, { active: true });
       if (tab?.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
@@ -916,7 +916,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     },
     async playLocalTrack(track: Track) {
       if (!track.localAudioId || !/^ai:[a-f0-9]{64}$/.test(track.localAudioId) || track.id !== track.localAudioId) {
-        throw new Error("ローカル曲の識別子が不正です。");
+        throw new Error(t("playerInvalidLocalTrackID"));
       }
       await dependencies.save({ player: { queue: [track], queueIndex: 0, source: "library" } });
       await navigate();
@@ -940,7 +940,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     },
     async command(cmd: PlayerCommand, value?: number, origin?: PlaybackOrigin) {
       if (!["toggle", "next", "prev", "like", "seek", "select", "volume", "mute", "repeat", "shuffle"].includes(cmd)) {
-        throw new Error("再生コマンドが不正です。");
+        throw new Error(t("playerInvalidPlaybackCommand"));
       }
       if (["toggle", "next", "prev", "seek", "select"].includes(cmd)) await settleDeparture();
       if (cmd === "toggle" && preparingTab()) return;
@@ -948,19 +948,19 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const data = await dependencies.getData();
       if (cmd === "repeat") {
         const modes = ["off", "all", "one"] as const;
-        if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 2)) throw new Error("リピート設定が不正です。");
+        if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 2)) throw new Error(t("playerInvalidRepeatSetting"));
         const repeat = modes[value ?? (modes.indexOf(data.settings.repeat ?? "off") + 1) % 3];
         await dependencies.save({ settings: { ...data.settings, repeat } });
         return;
       }
       if (cmd === "shuffle") {
-        if (value !== undefined && value !== 0 && value !== 1) throw new Error("シャッフル設定が不正です。");
+        if (value !== undefined && value !== 0 && value !== 1) throw new Error(t("playerInvalidShuffleSetting"));
         const shuffled = value === undefined ? !data.settings.shuffled : value === 1;
         await dependencies.save({ settings: { ...data.settings, shuffled }, player: shuffleQueue(data.player, shuffled) });
         return;
       }
       if (cmd === "volume") {
-        if (!isVolume(value)) throw new Error("音量は 0〜100 の範囲で指定してください。");
+        if (!isVolume(value)) throw new Error(t("playerSetTheVolumeBetween0And100"));
         return updateAudio(data.settings, { volume: value, muted: data.settings.muted });
       }
       if (cmd === "mute") return updateAudio(data.settings, { volume: data.settings.volume, muted: !data.settings.muted });
@@ -970,7 +970,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         return;
       }
       if (cmd === "select") {
-        if (value === undefined || !Number.isInteger(value) || value < 0 || value >= data.player.queue.length) throw new Error("曲の位置が不正です。");
+        if (value === undefined || !Number.isInteger(value) || value < 0 || value >= data.player.queue.length) throw new Error(t("playerInvalidTrackPosition"));
         if (value !== data.player.queueIndex) await record(false);
         await dependencies.save({ player: selectQueueIndex(data.player, value) });
         return navigate();
@@ -982,7 +982,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         return navigate();
       }
       if (cmd === "seek") {
-        if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("再生位置が不正です。");
+        if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(t("playerInvalidPlaybackPosition"));
         if (typeof value === "number" && Number.isFinite(value)) {
           const position = Math.max(0, playback.duration > 0 ? Math.min(value, playback.duration) : value);
           if (output === "local" || output === "embed" && embed.available) {
@@ -1064,7 +1064,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     async queue(request: QueueRequest, origin?: PlaybackOrigin): Promise<Extract<QueueResult, { ok: true }>> {
       const data = await dependencies.getData();
       if (request.type === "queue-state") return { ok: true as const, queue: data.player.queue, queueIndex: data.player.queueIndex, revision: queueRevision };
-      if (request.type !== "queue-add" && request.revision !== queueRevision) throw new Error("キューの操作が不正です。");
+      if (request.type !== "queue-add" && request.revision !== queueRevision) throw new Error(t("playerQueueInvalidQueueOperation"));
       if (request.type === "queue-select") {
         await this.command("select", request.index, origin);
         return this.queue({ type: "queue-state" });
@@ -1074,7 +1074,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         for (const track of request.tracks) {
           if (track.localAudioId && !data.aiSongs?.items[track.localAudioId]
             && !data.library.some(entry => entry.track.localAudioId === track.localAudioId)) {
-            throw new Error("ライブラリに保存した AI 曲を選んでください。");
+            throw new Error(t("playerChooseAnAITrackSavedInYourLibrary"));
           }
         }
       }

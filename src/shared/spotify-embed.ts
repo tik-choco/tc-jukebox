@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import { diagnosticFetch } from "./diagnostic-fetch";
 import { sanitizeTrack } from "../core/protocol";
 import type { Track } from "../core/types";
@@ -8,7 +9,7 @@ export interface SpotifyUrl {
 }
 
 const SPOTIFY_ID = /^[A-Za-z0-9]{22}$/;
-const STRUCTURE_ERROR = "Spotify の公開ページから曲情報を読み取れませんでした。ページの構造が変更されたか、公開されていない可能性があります。";
+const STRUCTURE_ERROR = t("spotifyEmbedCouldNotReadTrackDetailsFromThePublic");
 
 export function parseSpotifyUrl(input: string): SpotifyUrl | undefined {
   try {
@@ -85,13 +86,13 @@ export function parseSpotifyEmbed(html: string): Track[] {
 
 export async function importSpotifyUrl(input: string, fetchImpl: typeof fetch = fetch): Promise<Track[]> {
   const url = parseSpotifyUrl(input);
-  if (!url) throw new Error("Spotify の曲・アルバム・プレイリストの URL を入力してください。");
+  if (!url) throw new Error(t("spotifyEmbedEnterASpotifyTrackAlbumOrPlaylistURL"));
   let response: Response;
   try {
     response = await diagnosticFetch(`https://open.spotify.com/embed/${url.type}/${url.id}`, { signal: AbortSignal.timeout(10000) }, fetchImpl);
   } catch {
-    throw new Error("Spotify の公開ページに接続できませんでした。時間をおいてお試しください。");
+    throw new Error(t("spotifyEmbedCouldNotConnectToThePublicSpotifyPage"));
   }
-  if (!response.ok) throw new Error(`Spotify の公開ページを取得できませんでした（${response.status}）。公開設定と URL を確認してください。`);
+  if (!response.ok) throw new Error(t("spotifyEmbedCouldNotLoadThePublicSpotifyPage1", response.status));
   return parseSpotifyEmbed(await response.text());
 }

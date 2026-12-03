@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { DashboardResult, PlayerView } from "../shared/messages";
 import { normalizeTag } from "../core/features";
 import { isAiSongTrack } from "../shared/ai-songs";
@@ -28,8 +29,8 @@ export function createLyricsService(options: { storage: Pick<chrome.storage.Stor
     cancel();
     const consentGeneration = generation;
     if (request.enabled !== false && (request.enabled !== true || request.confirmed !== true
-      || !await options.permissions.contains({ origins: [LYRICS_ORIGIN] }))) return { ok: false, error: "歌詞への同意とアクセス許可が必要です。" };
-    if (consentGeneration !== generation) return { ok: false, error: "歌詞の設定が変更されました。" };
+      || !await options.permissions.contains({ origins: [LYRICS_ORIGIN] }))) return { ok: false, error: t("lyricsConsentAndAccessPermissionAreRequiredForLyrics") };
+    if (consentGeneration !== generation) return { ok: false, error: t("lyricsLyricsSettingsChanged") };
     await options.storage.set({ lyricsConsent: { version: LYRICS_CONSENT_VERSION, decidedAt: now(), enabled: request.enabled } });
     return { ok: true };
   }

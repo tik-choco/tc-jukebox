@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { createQueueEditor } from "../shared/queue-editor";
 import type { QueueRequest, QueueResult } from "../shared/messages";
 
@@ -7,7 +8,7 @@ export function openDashboardQueue() {
   const previous = document.activeElement;
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-dialog glass dashboard-queue";
-  dialog.setAttribute("aria-label", "再生キュー");
+  dialog.setAttribute("aria-label", t("queueDialogPlaybackQueue"));
   const status = document.createElement("p");
   status.setAttribute("role", "alert");
   let active = true;
@@ -16,26 +17,26 @@ export function openDashboardQueue() {
     const request = ++sequence;
     const result: QueueResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "queue-state" });
     if (!active || request !== sequence) return;
-    if (!result?.ok) throw new Error(result && !result.ok ? result.error : "キューを取得できませんでした。");
+    if (!result?.ok) throw new Error(result && !result.ok ? result.error : t("nowPlayingCouldNotLoadTheQueue"));
     editor.update(result.queue, result.queueIndex, result.revision);
   };
-  const reload = () => { void load().catch(error => { if (active) status.textContent = error instanceof Error ? error.message : "キューを取得できませんでした。"; }); };
+  const reload = () => { void load().catch(error => { if (active) status.textContent = error instanceof Error ? error.message : t("nowPlayingCouldNotLoadTheQueue"); }); };
   const send = async (request: QueueRequest) => {
     status.textContent = "";
     try {
       const result = await chrome.runtime.sendMessage({ target: "background", ...request });
       if (!result?.ok) {
         reload();
-        throw new Error(result?.error ?? "キュー操作に失敗しました。");
+        throw new Error(result?.error ?? t("queueDialogQueueOperationFailed"));
       }
       await load();
-    } catch (error) { if (active) status.textContent = error instanceof Error ? error.message : "キュー操作に失敗しました。"; }
+    } catch (error) { if (active) status.textContent = error instanceof Error ? error.message : t("queueDialogQueueOperationFailed"); }
   };
   const editor = createQueueEditor({ request: request => { void send(request); } });
   const close = document.createElement("button");
   close.type = "button";
   close.className = "text";
-  close.textContent = "閉じる";
+  close.textContent = t("playlistPickerClose");
   const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
     if (area === "local" && changes.player) reload();
   };

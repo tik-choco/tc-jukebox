@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { useEffect, useState } from "preact/hooks";
 
 export function PeerVersionCounts() {
@@ -15,5 +16,5 @@ export function PeerVersionCounts() {
     return () => { active = false; clearInterval(timer); };
   }, []);
   const total = counts.reduce((sum, item) => sum + item.count, 0);
-  return <p class="description" aria-live="polite">版の違うピア {total} 人{total > 0 && ` (${counts.map(item => `v${item.version}: ${item.count} 人`).join("、")})`}</p>;
+  return <p class="description" aria-live="polite">{t("peerVersionsPeersOnOtherVersions")}{total}{t("peerVersionsPeers")}{total > 0 && ` (${counts.map(item => t("peerVersionsV12Peers", item.version, item.count)).join("、")})`}</p>;
 }

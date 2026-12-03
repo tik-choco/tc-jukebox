@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { MotionIcon, useCopyFeedback } from "../shared/motion-icon";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { diagnosticBrowserVersion, exportNetworkDiagnostics, NETWORK_DIAGNOSTICS_KEY } from "../shared/network-diagnostics";
@@ -28,7 +29,7 @@ function NetworkDiagnosticsControls() {
 
   useEffect(() => {
     let active = true;
-    const refresh = () => { void request("snapshot").catch(() => { if (active) setNotice("ネットワークログを取得できませんでした。"); }); };
+    const refresh = () => { void request("snapshot").catch(() => { if (active) setNotice(t("networkDiagnosticsCouldNotLoadNetworkLogs")); }); };
     const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "local" || !(NETWORK_DIAGNOSTICS_KEY in changes || "settings" in changes)) return;
       // Remove the displayed copy immediately when recording or developer mode is disabled.
@@ -48,7 +49,7 @@ function NetworkDiagnosticsControls() {
     setBusy(true);
     setNotice("");
     try { await action(); }
-    catch { setNotice("操作できませんでした。もう一度お試しください。"); }
+    catch { setNotice(t("networkDiagnosticsTheOperationFailedPleaseTryAgain")); }
     finally { setBusy(false); }
   };
   const exportText = async () => {
@@ -62,28 +63,28 @@ function NetworkDiagnosticsControls() {
   const rows = snapshot.entries.filter(entry => (!kind || entry.kind === kind) && (!level || entry.level === level));
 
   return <section class="panel settings-panel network-diagnostics" aria-labelledby="network-diagnostics-heading">
-    <h2 id="network-diagnostics-heading">ネットワークログ</h2>
+    <h2 id="network-diagnostics-heading">{t("networkDiagnosticsNetworkLogs")}</h2>
     <label class="toggle-row"><input type="checkbox" role="switch" checked={snapshot.enabled} disabled={busy}
       onChange={event => {
         const enabled = event.currentTarget.checked;
         event.currentTarget.checked = snapshot.enabled;
         if (!enabled) setSnapshot(previous => ({ ...previous, enabled: false, entries: [] }));
         void run(async () => { await request("configure", enabled); });
-      }} />この端末でネットワークログを記録する</label>
-    <p class="description">このスイッチはほかの端末と同期しません。開発者向けの情報と、このスイッチが両方オンの間だけ記録します。ログは端末内のメモリに置き、オフにすると消去します。</p>
+      }} />{t("networkDiagnosticsRecordNetworkLogsOnThisDevice")}</label>
+    <p class="description">{t("networkDiagnosticsThisSettingStaysOnThisDeviceLogsAre")}</p>
     {snapshot.enabled && <>
       <div class="network-diagnostics-filters">
-        <label>種類<select value={kind} onChange={event => setKind(event.currentTarget.value)}>
-          <option value="">すべて</option><option value="p2p">P2P</option><option value="wire">ワイヤ</option><option value="status">接続状態</option><option value="http">HTTP</option><option value="ai">AI</option>
+        <label>{t("networkDiagnosticsType")}<select value={kind} onChange={event => setKind(event.currentTarget.value)}>
+          <option value="">{t("networkDiagnosticsAll")}</option><option value="p2p">P2P</option><option value="wire">{t("networkDiagnosticsWire")}</option><option value="status">{t("networkDiagnosticsConnectionStatus")}</option><option value="http">HTTP</option><option value="ai">AI</option>
         </select></label>
-        <label>重要度<select value={level} onChange={event => setLevel(event.currentTarget.value)}>
-          <option value="">すべて</option><option value="info">情報</option><option value="warn">警告</option><option value="error">エラー</option>
+        <label>{t("networkDiagnosticsSeverity")}<select value={level} onChange={event => setLevel(event.currentTarget.value)}>
+          <option value="">{t("networkDiagnosticsAll")}</option><option value="info">{t("networkDiagnosticsInfo")}</option><option value="warn">{t("networkDiagnosticsWarning")}</option><option value="error">{t("vaultErrorStatus")}</option>
         </select></label>
       </div>
-      <p class="description" id="network-diagnostics-export-help">コピー・保存するログでは、トークン・API キー・曲名・DID・生のピア ID・クエリ・IP アドレスなどを伏せています。外部への自動送信はありません。</p>
+      <p class="description" id="network-diagnostics-export-help">{t("networkDiagnosticsCopiedAndExportedLogsRedactTokensAPIKeys")}</p>
       <div class="actions" aria-describedby="network-diagnostics-export-help">
-        <button type="button" disabled={busy} onClick={() => void run(async () => { await request("snapshot"); })}>更新</button>
-        <button class="icon-label motion-press" type="button" disabled={busy} onClick={() => void run(async () => { await navigator.clipboard.writeText(await exportText()); copyFeedback.show(); setNotice("ネットワークログをコピーしました。"); })}><MotionIcon icon={copyFeedback.icon} />コピー</button>
+        <button type="button" disabled={busy} onClick={() => void run(async () => { await request("snapshot"); })}>{t("networkDiagnosticsRefresh")}</button>
+        <button class="icon-label motion-press" type="button" disabled={busy} onClick={() => void run(async () => { await navigator.clipboard.writeText(await exportText()); copyFeedback.show(); setNotice(t("networkDiagnosticsNetworkLogsCopied")); })}><MotionIcon icon={copyFeedback.icon} />{t("networkDiagnosticsCopy")}</button>
         <button type="button" disabled={busy} onClick={() => void run(async () => {
           const url = URL.createObjectURL(new Blob([await exportText()], { type: "application/json" }));
           const link = document.createElement("a");
@@ -91,16 +92,16 @@ function NetworkDiagnosticsControls() {
           link.download = "tc-jukebox-network-log.json";
           link.click();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
-          setNotice("ネットワークログをファイルに保存しました。");
-        })}>ファイルに保存</button>
-        <button type="button" disabled={busy} onClick={() => void run(async () => { await request("clear"); setNotice("ネットワークログを消去しました。"); })}>消去</button>
+          setNotice(t("networkDiagnosticsNetworkLogsSavedToAFile"));
+        })}>{t("networkDiagnosticsSaveToFile")}</button>
+        <button type="button" disabled={busy} onClick={() => void run(async () => { await request("clear"); setNotice(t("networkDiagnosticsNetworkLogsCleared")); })}>{t("networkDiagnosticsClear")}</button>
       </div>
-      <p class="description">{rows.length} / {snapshot.entries.length} 件 · 接続状態 {snapshot.network}</p>
-      <div class="network-diagnostics-table" tabIndex={0} role="region" aria-label="ネットワークログの一覧">
-        <table><thead><tr><th scope="col">時刻</th><th scope="col">発生元</th><th scope="col">種類 / 重要度</th><th scope="col">内容</th></tr></thead>
+      <p class="description">{rows.length} / {snapshot.entries.length}{t("networkDiagnosticsEntriesConnection")}{snapshot.network}</p>
+      <div class="network-diagnostics-table" tabIndex={0} role="region" aria-label={t("networkDiagnosticsNetworkLogEntries")}>
+        <table><thead><tr><th scope="col">{t("networkDiagnosticsTime")}</th><th scope="col">{t("networkDiagnosticsOrigin")}</th><th scope="col">{t("networkDiagnosticsTypeSeverity")}</th><th scope="col">{t("networkDiagnosticsMessage")}</th></tr></thead>
           <tbody>{rows.map((entry, index) => <LogRow key={`${entry.time}-${entry.source}-${index}`} entry={entry} />)}</tbody>
         </table>
-        {!rows.length && <p class="description">該当するログはありません。「更新」で最新のログを取得できます。</p>}
+        {!rows.length && <p class="description">{t("networkDiagnosticsNoMatchingLogsSelectRefreshToLoadThe")}</p>}
       </div>
     </>}
     {notice && <p role="status" class="description">{notice}</p>}

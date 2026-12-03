@@ -83,7 +83,7 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
         <p class="description" role="status">{copyStatus}</p>
       </div>}
       {state.invites.length > 0 && <ul class="friend-records">{state.invites.map(invite => <li key={invite.id}>
-        <div><strong>{invite.name}</strong><p>{t("friendsInviteExpires").replace("$1", new Date(invite.exp).toLocaleString(localizedLanguage()))}{invite.exp <= Date.now() ? ` ・ ${t("friendsInviteExpired")}` : ""}</p></div>
+        <div><strong>{invite.name}</strong><p>{t("friendsInviteExpires").replace("$1", new Date(invite.exp).toLocaleString(localizedLanguage()))}{invite.exp <= Date.now() ? t("friends1", t("friendsInviteExpired")) : ""}</p></div>
         <button disabled={pending} onClick={async () => {
           const reply = await send({ type: "friend-revoke-invite", id: invite.id });
           if (reply?.ok) setCreatedInvite(current => current?.id === invite.id ? undefined : current);
@@ -115,7 +115,7 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
           if (reply?.ok && previewRevision.current === preview.revision) { setPreview(undefined); setLink(""); }
         }}>{t("friendsSendRequest")}</button><button disabled={pending} onClick={() => setPreview(undefined)}>{t("commonCancel")}</button></div>
       </div>}
-      {state.outgoing.length > 0 && <ul class="friend-records">{state.outgoing.map(item => <li key={item.did}><div><strong>{item.name}</strong><p>{shortDid(item.did)} ・ {{ pending: t("friendsPending"), rejected: t("friendsRequestRejected"), expired: t("friendsRequestExpired"), failed: t("friendsRequestFailed") }[item.status]}</p></div></li>)}</ul>}
+      {state.outgoing.length > 0 && <ul class="friend-records">{state.outgoing.map(item => <li key={item.did}><div><strong>{item.name}</strong><p>{shortDid(item.did)}{t("dashboardReasonSeparator")}{{ pending: t("friendsPending"), rejected: t("friendsRequestRejected"), expired: t("friendsRequestExpired"), failed: t("friendsRequestFailed") }[item.status]}</p></div></li>)}</ul>}
     </section>
 
     {state.pending.length > 0 && <section class="panel friend-invitation" aria-labelledby="friend-pending-heading">
@@ -130,17 +130,17 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
       <div class="section-toolbar"><h2 id="friends-heading">{countPrefix}<Odometer value={state.friends.length} />{countSuffix}</h2></div>
       <p class="description">{t("friendsSharingDescription")}</p>
       <div class="friend-list">{state.friends.map(item => <article class={`panel friend-row${selected === item.did ? " selected" : ""}`} key={item.did}>
-        <button class="friend-select" aria-pressed={selected === item.did} onClick={() => setSelected(item.did)}><strong>{item.name}</strong><span>{item.online ? t("dashboardOnline") : t("dashboardOffline")} ・ <Odometer value={state.libraries[item.did]?.tracks.length ?? 0} suffix={t("friendsTrackCountSuffix")} /></span><span>{shortDid(item.did)}</span></button>
+        <button class="friend-select" aria-pressed={selected === item.did} onClick={() => setSelected(item.did)}><strong>{item.name}</strong><span>{item.online ? t("dashboardOnline") : t("dashboardOffline")}{t("dashboardReasonSeparator")}<Odometer value={state.libraries[item.did]?.tracks.length ?? 0} suffix={t("friendsTrackCountSuffix")} /></span><span>{shortDid(item.did)}</span></button>
         <button class="danger text" disabled={pending} onClick={async () => { if (await confirmDialog({ title: t("friendsRemoveConfirm").replace("$1", () => item.name), confirmLabel: t("friendsRemoveConfirmLabel"), danger: true })) void send({ type: "friend-remove", did: item.did }); }}>{t("dashboardDelete")}</button>
       </article>)}</div>
       {!state.friends.length && <p class="empty panel">{t("friendsEmpty")}</p>}
     </section>
 
     {friend && <section aria-labelledby="friend-library-heading">
-      <div class="section-toolbar"><h2 id="friend-library-heading">{t("friendsPlaylistHeading").replace("$1", () => friend.name)}</h2><span><Odometer value={tracks.length} suffix={t("friendsTrackCountSuffix")} /> ・ {t("friendsLikesOrder")}</span></div>
-      {library && <p class="description">{t("friendsPlaylistUpdated").replace("$1", new Date(library.receivedAt).toLocaleString(localizedLanguage()))}{friend.online ? "" : ` ・ ${t("friendsPlaylistOffline")}`}</p>}
+      <div class="section-toolbar"><h2 id="friend-library-heading">{t("friendsPlaylistHeading").replace("$1", () => friend.name)}</h2><span><Odometer value={tracks.length} suffix={t("friendsTrackCountSuffix")} />{t("dashboardReasonSeparator")}{t("friendsLikesOrder")}</span></div>
+      {library && <p class="description">{t("friendsPlaylistUpdated").replace("$1", new Date(library.receivedAt).toLocaleString(localizedLanguage()))}{friend.online ? "" : t("friends1", t("friendsPlaylistOffline"))}</p>}
       <div class="track-list friend-library">{tracks.map(item => <div key={item.track.id}>{renderTrack(item.track, <>
-        <p class="description">{item.liked && <><Icon icon={Heart} filled />{` ${t("friendsLiked")} ・ `}</>}{playsPrefix}<Odometer value={item.plays} suffix={playsSuffix} /></p>
+        <p class="description">{item.liked && <><Icon icon={Heart} filled />{t("friends12", t("friendsLiked"))}</>}{playsPrefix}<Odometer value={item.plays} suffix={playsSuffix} /></p>
         <div class="actions"><button disabled={pending} onClick={() => addTrack(item.track)}>{t("friendsAddTrack")}</button><button disabled={pending} onClick={() => void send({ type: "friend-play", did: friend.did, trackId: item.track.id })}>{t("dashboardPlay")}</button></div>
       </>)}</div>)}</div>
       {!tracks.length && <p class="empty panel">{library ? t("friendsPlaylistEmpty") : t("friendsPlaylistWaiting")}</p>}

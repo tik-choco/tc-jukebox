@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import ts from "typescript";
 
 const locales = ["ja", "en", "zh_CN"];
 const messages = Object.fromEntries(locales.map(locale => [
@@ -65,4 +66,76 @@ it("has translated messages for every onboarding key", () => {
     expect(chinese, `zh_CN.${key}`).not.toBe(japanese);
     expect(chinese, `zh_CN.${key}`).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}]/u);
   }
+});
+
+
+// Existing text outside the translated UI includes search vocabulary, request
+// prompts, stored metadata, and service errors. Keep the allowance per file so
+// new UI files and all translated screens start with zero hard-coded text.
+const existingJapanese = {
+  "background/ai-queue.ts": 9,
+  "background/ai-songs.ts": 15,
+  "background/clear-data.ts": 1,
+  "background/embed-referrer.ts": 1,
+  "background/index.ts": 50,
+  "core/features.ts": 25,
+  "core/lexicon.ts": 3,
+  "core/recommender.ts": 4,
+  "core/tag-vocabulary-data.ts": 112,
+  "offscreen/ai-composition-sse.ts": 2,
+  "offscreen/ai-composition-transport.ts": 4,
+  "offscreen/ai-composition.ts": 38,
+  "offscreen/ai-song-cipher.ts": 2,
+  "offscreen/ai-song-context.ts": 2,
+  "offscreen/ai-song-delivery.ts": 1,
+  "offscreen/ai-song-friends.ts": 1,
+  "offscreen/ai-song-revisions.ts": 1,
+  "offscreen/ai-song-rpc.ts": 8,
+  "offscreen/ai-song-sharing.ts": 4,
+  "offscreen/ai-song-store.ts": 4,
+  "offscreen/ai-song-wire.ts": 1,
+  "offscreen/friend-crypto.ts": 5,
+  "offscreen/friend-invites.ts": 1,
+  "offscreen/friend-network.ts": 1,
+  "offscreen/friend-protocol.ts": 5,
+  "offscreen/global-ai-preview.ts": 2,
+  "offscreen/global-ai-songs.ts": 2,
+  "offscreen/host.ts": 1,
+  "offscreen/local-audio.ts": 4,
+  "offscreen/offscreen.ts": 8,
+  "shared/ai-song-prompt.ts": 13,
+  "shared/ai-song-response.ts": 7,
+  "shared/ai-songs.ts": 7,
+  "shared/ai-tagging.ts": 9,
+  "shared/friend-recommendations.ts": 2,
+  "shared/metadata.ts": 3,
+  "shared/storage.ts": 2,
+  "shared/theme-colors.ts": 2,
+  "shared/youtube.ts": 3
+};
+
+it("rejects hard-coded Japanese in translated screens and new Japanese literals elsewhere", () => {
+  const root = new URL("../src/", import.meta.url);
+  const japanese = /[\u3040-\u30ff\u4e00-\u9fff]/u;
+  const failures = [];
+
+  for (const file of readdirSync(root, { recursive: true }).sort()) {
+    if (!/\.tsx?$/.test(file) || file.split(/[\\/]/).includes("_locales")) continue;
+    const source = ts.createSourceFile(file, readFileSync(new URL(file, root), "utf8"), ts.ScriptTarget.Latest);
+    const lines = [];
+    const visit = node => {
+      // AST text includes strings, template fragments, JSX text and identifiers,
+      // while comments and trivia are excluded.
+      if (node !== source && typeof node.text === "string" && japanese.test(node.text)) {
+        lines.push(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    if (lines.length > (existingJapanese[file] ?? 0)) {
+      failures.push(`${file}: ${lines.join(", ")}`);
+    }
+  }
+
+  expect(failures).toEqual([]);
 });

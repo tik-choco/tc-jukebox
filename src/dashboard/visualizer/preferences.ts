@@ -1,7 +1,8 @@
+import { localizedMessage as t } from "../../shared/localized-message";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { MotionPreference } from "./policy";
 
-export const visualizerModes = { ball: "ノイズの球", spray: "スプレー", spectrum: "スペクトル" } as const;
+export const visualizerModes = { ball: t("preferencesNoiseSphere"), spray: t("preferencesSpray"), spectrum: t("preferencesSpectrum") } as const;
 export type VisualizerMode = keyof typeof visualizerModes;
 
 interface Preferences {

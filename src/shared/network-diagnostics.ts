@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "./localized-message";
 import { MESSAGES_JA } from "@tik-choco/mistai";
 import type { ProtocolMessage } from "@tik-choco/mistai";
 import { DID_HELLO_TYPE } from "@tik-choco/mistai/identity";
@@ -105,15 +106,15 @@ export function sanitizeDiagnosticCode(value: unknown): string {
 }
 
 const safeErrors: Readonly<Record<string, string>> = {
-  AbortError: "処理が中断されました。",
-  TimeoutError: "接続がタイムアウトしました。",
-  NetworkError: "ネットワーク接続に失敗しました。",
-  NotAllowedError: "操作が許可されませんでした。",
-  SecurityError: "ブラウザーが操作を制限しました。",
-  InvalidStateError: "現在の接続状態では操作できませんでした。",
-  NotSupportedError: "ブラウザーが操作に対応していません。",
-  OperationError: "接続操作に失敗しました。",
-  TypeError: "接続の要求または応答を処理できませんでした。",
+  AbortError: t("networkDiagnosticsOperationInterrupted"),
+  TimeoutError: t("networkDiagnosticsConnectionTimedOut"),
+  NetworkError: t("networkDiagnosticsNetworkConnectionFailed"),
+  NotAllowedError: t("networkDiagnosticsOperationDenied"),
+  SecurityError: t("networkDiagnosticsTheBrowserRestrictedThisOperation"),
+  InvalidStateError: t("networkDiagnosticsTheCurrentConnectionStatePreventedThisOperation"),
+  NotSupportedError: t("networkDiagnosticsTheBrowserDoesNotSupportThisOperation"),
+  OperationError: t("networkDiagnosticsConnectionOperationFailed"),
+  TypeError: t("networkDiagnosticsCouldNotProcessTheConnectionRequestOrResponse"),
 };
 
 // Allow only approved diagnostic values. Free-form errors, URLs and payloads never enter the buffer.
@@ -153,7 +154,7 @@ function sanitizeDetails(kind: Kind, input: Record<string, unknown>, peerSalt: (
     const name = input.error instanceof Error ? input.error.name : "";
     const known = Object.hasOwn(safeErrors, name);
     details.errorType = known ? name : "Error";
-    details.message = known ? safeErrors[name] : "接続処理に失敗しました。";
+    details.message = known ? safeErrors[name] : t("networkDiagnosticsConnectionFailed");
   }
   return details;
 }

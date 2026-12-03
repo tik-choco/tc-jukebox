@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LibraryEntry } from "../core/types";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
@@ -19,23 +20,23 @@ export function SmartPlaylistEditor({ playlist, pending, send, close }: {
     event.preventDefault();
     const message = playlist ? { type: "smart-playlist-update" as const, id: playlist.id, name, definition }
       : { type: "smart-playlist-create" as const, name, definition };
-    if (await send(message, "スマートプレイリストを保存しました。")) close();
+    if (await send(message, t("smartPlaylistsSmartPlaylistSaved"))) close();
   }}>
-    <h2>スマートプレイリストの条件</h2>
-    <p class="description">条件に合う曲をライブラリから自動で選びます。公開範囲は自分だけです。</p>
-    <label>プレイリスト名<input required autoFocus maxLength={80} value={name} disabled={pending} onInput={event => setName(event.currentTarget.value)} /></label>
-    <label>条件の組み合わせ<select disabled={pending} value={definition.mode} onChange={event => setDefinition({ ...definition, mode: event.currentTarget.value as SmartDefinition["mode"] })}>
-      <option value="and">全て満たす (AND)</option><option value="or">どれかを満たす (OR)</option>
+    <h2>{t("smartPlaylistsSmartPlaylistRules")}</h2>
+    <p class="description">{t("smartPlaylistsTracksMatchingTheRulesAreSelectedAutomaticallyFrom")}</p>
+    <label>{t("playlistPickerPlaylistName")}<input required autoFocus maxLength={80} value={name} disabled={pending} onInput={event => setName(event.currentTarget.value)} /></label>
+    <label>{t("smartPlaylistsMatchRules")}<select disabled={pending} value={definition.mode} onChange={event => setDefinition({ ...definition, mode: event.currentTarget.value as SmartDefinition["mode"] })}>
+      <option value="and">{t("smartPlaylistsMatchAllAND")}</option><option value="or">{t("smartPlaylistsMatchAnyOR")}</option>
     </select></label>
     <SmartRules rules={definition.rules} pending={pending} change={rules => setDefinition({ ...definition, rules })} />
     <div class="smart-sort-limit">
-      <label>並び順<select disabled={pending} value={definition.sort} onChange={event => setDefinition({ ...definition, sort: event.currentTarget.value as SmartDefinition["sort"] })}>
-        <option value="added-desc">追加日が新しい順</option><option value="added-asc">追加日が古い順</option>
-        <option value="plays-desc">再生回数が多い順</option><option value="plays-asc">再生回数が少ない順</option><option value="random">ランダム</option>
+      <label>{t("smartPlaylistsSortOrder")}<select disabled={pending} value={definition.sort} onChange={event => setDefinition({ ...definition, sort: event.currentTarget.value as SmartDefinition["sort"] })}>
+        <option value="added-desc">{t("smartPlaylistsRecentlyAddedFirst")}</option><option value="added-asc">{t("smartPlaylistsOldestAddedFirst")}</option>
+        <option value="plays-desc">{t("smartPlaylistsMostPlayedFirst")}</option><option value="plays-asc">{t("smartPlaylistsLeastPlayedFirst")}</option><option value="random">{t("smartPlaylistsRandom")}</option>
       </select></label>
-      <label>最大曲数<input required disabled={pending} type="number" min={1} max={500} value={definition.limit} onInput={event => setDefinition({ ...definition, limit: Number(event.currentTarget.value) })} /></label>
+      <label>{t("smartPlaylistsMaximumTracks")}<input required disabled={pending} type="number" min={1} max={500} value={definition.limit} onInput={event => setDefinition({ ...definition, limit: Number(event.currentTarget.value) })} /></label>
     </div>
-    <div class="actions"><button class="filled" disabled={pending}>条件を保存</button><button type="button" disabled={pending} onClick={close}>キャンセル</button></div>
+    <div class="actions"><button class="filled" disabled={pending}>{t("smartPlaylistsSaveRules")}</button><button type="button" disabled={pending} onClick={close}>{t("commonCancel")}</button></div>
   </form>;
 }
 
@@ -47,22 +48,22 @@ export function SmartPlaylistDetail({ playlist, library, pending, send, back, de
   const [visible, setVisible] = useState(50);
   const tracks = useMemo(() => resolveSmartPlaylist(playlist, library), [playlist, library]);
   return <section class="playlist-detail smart-playlist-detail">
-    <button class="text" onClick={back}>一覧に戻る</button>
-    <h2>{playlist.name || "無題のプレイリスト"}<span class="smart-label">スマート</span></h2>
-    <p class="description">{tracks.length} 曲 ・ 自分だけ</p>
+    <button class="text" onClick={back}>{t("playlistsBackToList")}</button>
+    <h2>{playlist.name || t("playlistPickerUntitled")}<span class="smart-label">{t("homeSmartPlaylist")}</span></h2>
+    <p class="description">{tracks.length}{t("smartPlaylistsTracksPrivate")}</p>
     <div class="actions">
-      <button class="filled" disabled={pending || !tracks.length} onClick={() => void send({ type: "play", source: `smart-playlist:${playlist.id}` }, "スマートプレイリストの再生を開始しました。")}>プレイリストを再生</button>
-      <button disabled={pending} onClick={() => setEditing(true)}>条件を編集</button>
-      <button class="text danger" disabled={pending} onClick={() => void send({ type: "smart-playlist-delete", id: playlist.id }, "スマートプレイリストを削除しました。", result => deleted(result.smartPlaylist ?? playlist, result.deletedAt))}>プレイリストを削除</button>
+      <button class="filled" disabled={pending || !tracks.length} onClick={() => void send({ type: "play", source: `smart-playlist:${playlist.id}` }, t("smartPlaylistsSmartPlaylistPlaybackStarted"))}>{t("playlistsPlayPlaylist")}</button>
+      <button disabled={pending} onClick={() => setEditing(true)}>{t("smartPlaylistsEditRules")}</button>
+      <button class="text danger" disabled={pending} onClick={() => void send({ type: "smart-playlist-delete", id: playlist.id }, t("smartPlaylistsSmartPlaylistDeleted"), result => deleted(result.smartPlaylist ?? playlist, result.deletedAt))}>{t("playlistsDeletePlaylist")}</button>
     </div>
     {editing && <SmartPlaylistEditor key={playlist.updatedAt} playlist={playlist} pending={pending} send={send} close={() => setEditing(false)} />}
-    {!tracks.length && <p class="empty panel">条件に合う曲がありません。</p>}
+    {!tracks.length && <p class="empty panel">{t("smartPlaylistsNoTracksMatchTheseRules")}</p>}
     <ol class="playlist-tracks">{tracks.slice(0, visible).map(track => <li class="panel" key={track.id}>
       <span class="playlist-track-title">{track.title}<span class="description">{track.artist}</span></span>
-      <button disabled={pending} onClick={() => void send({ type: "play", source: `smart-playlist:${playlist.id}`, trackId: track.id }, "再生を開始しました。")}>この曲から再生</button>
+      <button disabled={pending} onClick={() => void send({ type: "play", source: `smart-playlist:${playlist.id}`, trackId: track.id }, t("dashboardPlaybackStarted"))}>{t("playlistsPlayFromThisTrack")}</button>
       <QueueTrackActions track={track} pending={pending} send={send} />
     </li>)}</ol>
-    {visible < tracks.length && <button onClick={() => setVisible(value => value + 50)}>さらに表示</button>}
+    {visible < tracks.length && <button onClick={() => setVisible(value => value + 50)}>{t("smartPlaylistsShowMore")}</button>}
   </section>;
 }
 
@@ -77,9 +78,9 @@ export function SmartPlaylistUndo({ store, entry, pending, send, dismissed }: {
   }, [entry, pending]);
   if (!entry) return null;
   const deletedAt = entry.deletedAt ?? store?.deleted[entry.playlist.id];
-  return <div class="playlist-undo snackbar" role="status" aria-live="polite"><span class="snackbar-message">「{entry.playlist.name || "無題のプレイリスト"}」を削除しました。</span>
+  return <div class="playlist-undo snackbar" role="status" aria-live="polite"><span class="snackbar-message">{t("playlistsDeleted", entry.playlist.name || t("playlistPickerUntitled"))}</span>
     <button class="text" disabled={pending || deletedAt === undefined} onClick={async () => {
-      if (deletedAt !== undefined && await send({ type: "smart-playlist-restore", playlist: entry.playlist, deletedAt }, "スマートプレイリストを元に戻しました。")) dismissed();
-    }}>元に戻す</button>
+      if (deletedAt !== undefined && await send({ type: "smart-playlist-restore", playlist: entry.playlist, deletedAt }, t("smartPlaylistsSmartPlaylistRestored"))) dismissed();
+    }}>{t("overlayUndo")}</button>
   </div>;
 }

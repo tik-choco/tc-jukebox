@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { Settings } from "../shared/storage";
 
 /** The same saved playback choice exposed by the popup. */
@@ -6,7 +7,7 @@ export function createPlaybackTarget(notify: (message: string) => void) {
   section.className = "playback-setting";
   const label = document.createElement("span");
   label.id = "playback-target-label";
-  label.textContent = "再生のしかた";
+  label.textContent = t("dashboardPlaybackMethod");
   const group = document.createElement("div");
   group.className = "segmented";
   group.setAttribute("role", "group");
@@ -23,11 +24,11 @@ export function createPlaybackTarget(notify: (message: string) => void) {
   function reflect(target: unknown) {
     for (const [value, button] of buttons) button.setAttribute("aria-pressed", String(value === (target === "panel" ? "panel" : "tab")));
   }
-  for (const [value, text] of [["tab", "YouTube タブ"], ["panel", "サイドパネル"]] as const) {
+  for (const [value, text] of [["tab", t("playerBarYouTubeTab")], ["panel", t("dashboardPlaybackPanel")]] as const) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = text;
-    if (value === "tab") button.setAttribute("aria-label", "裏の YouTube タブ (ミニプレーヤーから操作)");
+    if (value === "tab") button.setAttribute("aria-label", t("dashboardPlaybackTab"));
     button.addEventListener("click", async () => {
       if (pending) return;
       pending = true;
@@ -35,12 +36,12 @@ export function createPlaybackTarget(notify: (message: string) => void) {
       for (const control of buttons.values()) control.disabled = true;
       try {
         const reply = await chrome.runtime.sendMessage({ target: "background", type: "settings-update", settings: { playbackTarget: value } });
-        if (!reply?.ok) throw new Error(reply?.error ?? "応答がありませんでした。");
+        if (!reply?.ok) throw new Error(reply?.error ?? t("popupNoReply"));
         reflect(value);
         errorMessage.textContent = "";
         errorMessage.hidden = true;
       } catch (error) {
-        showError(error instanceof Error ? error.message : "再生方法を保存できませんでした。");
+        showError(error instanceof Error ? error.message : t("playbackTargetCouldNotSaveThePlaybackMethod"));
       } finally {
         pending = false;
         group.removeAttribute("aria-busy");
@@ -53,11 +54,11 @@ export function createPlaybackTarget(notify: (message: string) => void) {
   }
   const hint = document.createElement("p");
   hint.className = "description";
-  hint.textContent = "どちらの再生方法も、閲覧中のサイトを YouTube に伝えません。";
+  hint.textContent = t("dashboardPlaybackPrivacy");
   section.append(label, group, hint, errorMessage);
   reflect(undefined);
   void chrome.storage.local.get<{ settings?: Partial<Settings> }>("settings").then(data => reflect(data.settings?.playbackTarget)).catch(() => {
-    notify("再生方法を読み込めませんでした。サイドパネルを開き直してください。");
+    notify(t("playbackTargetCouldNotLoadThePlaybackMethodReopenThe"));
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.settings) {

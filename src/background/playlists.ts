@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { PlaylistMutationResult, PlaylistRequest } from "../shared/messages";
 import type { Playlist } from "../shared/playlists";
 import { MAX_PLAYLISTS, PLAYLIST_TOMBSTONE_TTL, prunePlaylistTombstones } from "../shared/playlists";
@@ -23,11 +24,11 @@ export function createPlaylistManager({ run, getData, save }: PlaylistDeps) {
       const deleted = { ...store.deleted };
       const requirePlaylist = (value: unknown): Playlist => {
         const id = playlistText(value, 200);
-        if (!Object.hasOwn(items, id)) throw new Error("プレイリストが見つかりませんでした。");
+        if (!Object.hasOwn(items, id)) throw new Error(t("playlistsPlaylistNotFound"));
         return items[id];
       };
       const ensureCapacity = () => {
-        if (Object.keys(items).length >= MAX_PLAYLISTS) throw new Error("プレイリストは最大 200 件です。");
+        if (Object.keys(items).length >= MAX_PLAYLISTS) throw new Error(t("playlistsYouCanHaveUpTo200Playlists"));
       };
       const create = (name: string, tracks: unknown, description?: string, checkDuplicates = true): Playlist => {
         ensureCapacity();
@@ -50,10 +51,10 @@ export function createPlaylistManager({ run, getData, save }: PlaylistDeps) {
         case "playlist-save-mix": {
           const mixId = playlistText(request.mixId, 200);
           const mix = data.mixes.find(item => item.id === mixId);
-          if (!mix) throw new Error("ミックスが見つかりませんでした。");
+          if (!mix) throw new Error(t("mixesMixNotFound"));
           const tracks = mix.trackKeys.map(key => {
             const track = data.mixTracks[mixId]?.tracks[key];
-            if (!track) throw new Error("ミックスの曲情報が見つかりませんでした。");
+            if (!track) throw new Error(t("playlistsCouldNotFindTrackDetailsForThisMix"));
             return playlistTrackSnapshot(track);
           });
           playlist = create(mix.name, tracks, mix.description);
@@ -61,20 +62,20 @@ export function createPlaylistManager({ run, getData, save }: PlaylistDeps) {
         }
         case "playlist-duplicate": {
           const original = requirePlaylist(request.id);
-          playlist = create(`${original.name.slice(0, 75)} のコピー`, original.tracks.map(playlistTrackSnapshot), original.description, false);
+          playlist = create(t("appearanceSettingsCopyOf1", original.name.slice(0, 75)), original.tracks.map(playlistTrackSnapshot), original.description, false);
           break;
         }
         case "playlist-restore": {
           ensureCapacity();
           const restored = request.playlist;
-          if (!restored || typeof restored !== "object" || Array.isArray(restored)) throw new Error("プレイリストが不正です。");
+          if (!restored || typeof restored !== "object" || Array.isArray(restored)) throw new Error(t("playlistsInvalidPlaylist"));
           const id = playlistText(restored.id, 200);
           if (!Object.hasOwn(deleted, id) || deleted[id] !== request.deletedAt
             || !Number.isFinite(request.deletedAt) || Date.now() - request.deletedAt >= PLAYLIST_TOMBSTONE_TTL
-            || Object.hasOwn(items, id)) throw new Error("削除を元に戻せませんでした。");
+            || Object.hasOwn(items, id)) throw new Error(t("playlistsCouldNotUndoDeletion"));
           if (!Number.isFinite(restored.createdAt) || restored.createdAt < 0 || !Number.isFinite(restored.updatedAt)
             || restored.updatedAt < restored.createdAt || restored.updatedAt > request.deletedAt
-            || (restored.visibility !== undefined && restored.visibility !== "private")) throw new Error("プレイリストが不正です。");
+            || (restored.visibility !== undefined && restored.visibility !== "private")) throw new Error(t("playlistsInvalidPlaylist"));
           playlist = {
             id, name: playlistText(restored.name, 80), tracks: playlistTracks(restored.tracks, [], data.library, false),
             createdAt: restored.createdAt, updatedAt: Math.max(Date.now(), request.deletedAt + 1), visibility: "private",
@@ -99,13 +100,13 @@ export function createPlaylistManager({ run, getData, save }: PlaylistDeps) {
             break;
           }
           if (request.type === "playlist-update") {
-            if (request.name === undefined && request.description === undefined) throw new Error("変更する名前または説明を指定してください。");
+            if (request.name === undefined && request.description === undefined) throw new Error(t("playlistsEnterANameOrDescriptionToChange"));
             if (request.name !== undefined) playlist.name = playlistText(request.name, 80);
             if (request.description !== undefined) playlist.description = playlistText(request.description, 300);
           }
           if (request.type === "playlist-add") {
             const tracks = playlistTracks(request.tracks, playlist.tracks, data.library);
-            if (!tracks.length) throw new Error("追加する曲を指定してください。");
+            if (!tracks.length) throw new Error(t("playlistsChooseTracksToAdd"));
             playlist.tracks.push(...tracks);
           }
           if (request.type === "playlist-remove") playlist.tracks.splice(playlistIndex(request.index, playlist.tracks.length), 1);
@@ -118,7 +119,7 @@ export function createPlaylistManager({ run, getData, save }: PlaylistDeps) {
           break;
         }
         default:
-          throw new Error("プレイリスト操作が不正です。");
+          throw new Error(t("playlistsInvalidPlaylistOperation"));
       }
       await save({ playlists: { items, deleted, prunedBefore: store.prunedBefore ?? 0 } });
       return { ok: true, id: playlist.id, ...(deletedAt !== undefined ? { deletedAt, playlist: deletedPlaylist } : {}) };

@@ -1,14 +1,15 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import type { LibraryEntry } from "../core/types";
 import { resolveTag } from "../core/tag-vocabulary";
 import { normalizeMusicSearch, TRACK_ORIGINS, trackOrigin, type TrackOrigin } from "../shared/music-search";
 
 export const LIBRARY_SORTS = {
-  newest: "追加日（新しい順）",
-  oldest: "追加日（古い順）",
-  title: "曲名",
-  artist: "アーティスト",
-  plays: "再生回数",
-  lastPlayed: "最後に聴いた日",
+  newest: t("libraryViewDateAddedNewestFirst"),
+  oldest: t("libraryViewDateAddedOldestFirst"),
+  title: t("aiSongsRowTrackTitle"),
+  artist: t("libraryViewArtist"),
+  plays: t("libraryViewPlayCount"),
+  lastPlayed: t("libraryViewLastPlayed"),
 } as const;
 export type LibrarySort = keyof typeof LIBRARY_SORTS;
 export interface LibraryView {
