@@ -13,7 +13,6 @@ import { readLocal, type LocalData } from "../shared/storage";
 import { resolveAiTarget } from "../shared/ai-config";
 import type { AiModelInfo, AiSettings } from "../shared/ai-config";
 import { resolveModel } from "@tik-choco/mistai/llm-config";
-import { formatMistaiError, MESSAGES_JA } from "@tik-choco/mistai";
 import { aiErrorFromCode, formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
 import { AiSongRow } from "./ai-songs-row";
 import type { GlobalAiOffer } from "../shared/global-ai";
@@ -135,7 +134,8 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
           return false;
         }
         setStructure(reply?.structure);
-        throw new Error(formatAiError(aiErrorFromCode(reply?.code), reply?.error || undefined));
+        setMessage(formatAiError(aiErrorFromCode(reply?.code), reply?.error || undefined));
+        return false;
       }
       if (reply.models) {
         setModels(reply.models);
@@ -148,8 +148,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       else if (request.type === "ai-song-visibility") setMessage(request.visibility === "friends" ? "フレンドへの共有を有効にしました。" : "フレンドへの共有を停止しました。");
       return true;
     } catch (error) {
-      if (expectedGeneration === undefined || expectedGeneration === generation.current) setMessage(formatMistaiError(undefined, MESSAGES_JA,
-        error instanceof Error ? error.message : "処理に失敗しました。"));
+      if (expectedGeneration === undefined || expectedGeneration === generation.current) setMessage(formatAiError(error));
       return false;
     }
   };

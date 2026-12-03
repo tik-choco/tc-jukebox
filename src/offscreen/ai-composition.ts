@@ -289,14 +289,14 @@ export function createAiComposition(deps: CompositionDeps) {
         }));
       }
       if (error instanceof AiSongResponseError) throw error;
-      if (controller.signal.aborted) throw timedOut ? new Error(timeoutMessage) : cancelled();
+      if (controller.signal.aborted) throw timedOut ? new MistaiError("REQUEST_TIMEOUT", timeoutMessage) : cancelled();
       if (error instanceof MistlOriginNotAllowedError || error instanceof AiConsentRequiredError) throw error;
       if (error instanceof CompositionRequestError) throw new Error(compositionRequestMessage(error));
       if (error instanceof MistaiError) {
         if (error.code === "REQUEST_TOO_LARGE") throw new Error("音声は 32 MiB 以下にしてください。");
         throw new MistaiError(error.code, formatAiError(error, "AI の作曲応答を取得できませんでした。"));
       }
-      if (errorKind === "timeout") throw new Error("作曲がタイムアウトしました。");
+      if (errorKind === "timeout") throw new MistaiError("REQUEST_TIMEOUT", "作曲がタイムアウトしました。");
       if (errorKind === "aborted") throw cancelled();
       if (error instanceof Error && (errorKind === "audio-validation"
         || [PERMISSION_REQUIRED, MUSIC_JOB_FAILED].includes(error.message))) {

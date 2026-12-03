@@ -13,6 +13,8 @@ import type { LocalData } from "../src/shared/storage";
 import type { AiSong } from "../src/shared/ai-songs";
 import { emptyFriendState } from "../src/shared/friends";
 import { emptyPlaylists } from "../src/shared/playlists";
+import en from "../public/_locales/en/messages.json";
+import zhCN from "../public/_locales/zh_CN/messages.json";
 
 let container: HTMLDivElement;
 const sendMessage = vi.fn();
@@ -127,6 +129,17 @@ it.each(["作曲モデルを取得", "作曲する"])("links to the mistl origin
   expect(status?.textContent).toContain(`mistl の ai.api_allowed_origins に chrome-extension://${extensionId} を追加してください`);
   expect(status?.querySelector("a")?.getAttribute("href")).toBe("#settings/ai/mistl-origin");
   expect(status?.textContent).not.toContain("untrusted upstream text");
+});
+
+it.each(Object.entries({ en, zh_CN: zhCN }))("shows a song generation timeout in %s", async (locale, catalog) => {
+  Object.assign(chrome, { i18n: { getUILanguage: () => locale } });
+  await mount();
+  await prompt("曲");
+  sendMessage.mockResolvedValueOnce({ ok: false, code: "REQUEST_TIMEOUT", error: "作曲がタイムアウトしました。" });
+  await click("作曲する");
+  const status = container.querySelector('[role="status"]')?.textContent;
+  expect(status).toBe(catalog.aiError_REQUEST_TIMEOUT.message);
+  expect(status).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}]/u);
 });
 
 it("preserves cached music kind and metered metadata before discovery", async () => {
