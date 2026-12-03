@@ -351,12 +351,12 @@ function App() {
         <BrandLogo variant="wordmark" />
         <BrandLogo variant="mark" />
       </a>
-      <nav class="motion-nav" aria-label="メインメニュー"><SlidingSelection selected={tab} selector='[aria-current="page"]' variant="pill" />{["はじめに" as const, ...tabs].map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => openPage(name)}>{name}</button>)}</nav>
+      <nav class="motion-nav" aria-label="メインメニュー"><SlidingSelection selected={tab} selector='[aria-current="page"]' variant="pill" />{["はじめに" as const, ...tabs].map(name => <button type="button" key={name} class={tab === name ? "nav-item active" : "nav-item"} aria-current={tab === name ? "page" : undefined} onClick={() => openPage(name)}>{name === "はじめに" ? localizedMessage("onboardingWelcome") : name}</button>)}</nav>
       <div class="sidebar-summary" aria-live="polite"><span class={`connection-dot ${data.network}`} aria-hidden="true" />{data.network === "online" ? (data.settings.showDeveloperInfo ? <Odometer value={peers.filter(peer => peer.nearby && data.onlinePeerIds.includes(peer.id)).length} prefix="近くのピア " suffix=" 人" /> : "オンライン") : data.network === "connecting" ? "接続中…" : data.network === "error" ? "接続エラー" : "オフライン"}</div>
       {tab === "ピア" && data.settings.showDeveloperInfo && <PeerVersionCounts />}
     </aside>
     <main>
-      <header class="page-header"><h1 ref={heading} tabIndex={tab === "再生中" ? -1 : undefined}>{tab ?? "TC Jukebox"}</h1>{tab !== "再生中" && <><button class="tonal" disabled={pending > 0 || starting || playerState?.preparing} onClick={() => {
+      <header class="page-header"><h1 ref={heading} tabIndex={tab === "再生中" ? -1 : undefined}>{tab === "はじめに" ? localizedMessage("onboardingWelcome") : tab ?? "TC Jukebox"}</h1>{tab !== "再生中" && <><button class="tonal" disabled={pending > 0 || starting || playerState?.preparing} onClick={() => {
         setStarting(data.settings.playbackTarget === "tab" && !playerState?.playing && !playerState?.preview && !playerState?.current?.track.localAudioId);
         void send({ type: "start-playback" }, "再生をリクエストしました。").finally(() => setStarting(false));
       }}>{starting || playerState?.preparing ? "YouTube を準備しています…" : "再生"}</button><button class="text" type="button" aria-label="再生キューを開く" onClick={openDashboardQueue}>キュー</button></>}<span class="user-name">{data.settings.displayName}</span></header>

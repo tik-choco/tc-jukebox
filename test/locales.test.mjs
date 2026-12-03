@@ -32,3 +32,23 @@ it("keeps popup text in the locale catalogs", () => {
     }
   }
 });
+
+it("has translated messages for every onboarding key", () => {
+  const source = readFileSync(new URL("../src/dashboard/onboarding.tsx", import.meta.url), "utf8");
+  const keys = new Set(Array.from(source.matchAll(/"(onboarding[A-Z]\w*)"/g), ([, key]) => key));
+
+  expect(keys.size).toBeGreaterThan(0);
+  for (const key of keys) {
+    for (const locale of locales) {
+      expect(messages[locale][key]?.message, `${locale}.${key}`).toBeTruthy();
+    }
+
+    const japanese = messages.ja[key].message;
+    const english = messages.en[key].message;
+    const chinese = messages.zh_CN[key].message;
+    expect(english, `en.${key}`).not.toBe(japanese);
+    expect(english, `en.${key}`).not.toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
+    expect(chinese, `zh_CN.${key}`).not.toBe(japanese);
+    expect(chinese, `zh_CN.${key}`).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}]/u);
+  }
+});
