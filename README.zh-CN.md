@@ -15,7 +15,7 @@ TC Jukebox 是一款适用于 Chrome、Edge、Brave 等 Chromium 系浏览器的
 
 #### 无需账号即可播放第一首歌
 
-在入门页面将 GLOBAL 设为**关闭**，然后点击**开始**。点击**通过 YouTube 或 Spotify 链接添加歌曲**，将 YouTube 歌曲链接粘贴到输入框，点击**添加并播放**。
+在入门页面将 GLOBAL 设为**关闭**，然后点击**开始**。将 YouTube 歌曲链接粘贴到首页的链接输入框，点击**添加并播放**。
 
 **可选：设置 Spotify**。如需在 ZIP 版中关联 Spotify 账号，请配置自己的 Spotify 应用。
 

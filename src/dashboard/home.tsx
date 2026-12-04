@@ -1,3 +1,4 @@
+import type { VNode } from "preact";
 import { localizedMessage as t } from "../shared/localized-message";
 import { Music, Play } from "lucide";
 import { Icon } from "../shared/icons";
@@ -10,7 +11,7 @@ import type { HomeCard } from "./home-shelves";
 import type { PlaylistSend } from "./playlist-picker";
 import { QueueTrackActions } from "./queue-track-actions";
 
-export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations, pending, play, send, openLibraryAdd, openPrivacy, showFirstSong, consent, enableAutoImport }: {
+export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations, pending, play, send, addForm, openLibraryAdd, openPrivacy, showFirstSong, consent, enableAutoImport }: {
   library: LocalData["library"];
   mixes: LocalData["mixes"];
   mixTracks: LocalData["mixTracks"];
@@ -21,6 +22,7 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   pending: boolean;
   play: (request: HomeCard["play"]) => void;
   send: PlaylistSend;
+  addForm?: VNode;
   openLibraryAdd: () => void;
   openPrivacy: () => void;
   showFirstSong?: boolean;
@@ -33,9 +35,10 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   if (!shelves.length) return <div class="empty panel home-empty">
     {showFirstSong && <h2>{t("onboardingFirstSongHeading")}</h2>}
     <p>{t(showFirstSong ? "onboardingFirstSongInstructions" : "homeLibraryEmpty")}</p>
+    {addForm}
     {offerAutoImport && <p id="home-auto-import-description" class="description">{t("homeAutoImportDescription")}</p>}
     <div class="actions">
-      <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>
+      {!addForm && <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>}
       {offerAutoImport
         ? <button type="button" disabled={pending} aria-describedby="home-auto-import-description" onClick={enableAutoImport}>{t("homeTurnOnAutoImport")}</button>
         : <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>}

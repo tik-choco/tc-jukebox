@@ -368,6 +368,42 @@ function App() {
   const playlistAction = (track: Track) => <><QueueTrackActions track={track} pending={pending > 0} send={send} /><PlaylistPicker track={track} library={data.library} playlists={data.playlists} pending={pending > 0} send={send} /></>;
   const statusText = enriching ? t("dashboardUpdatingMetadata") : pending ? t("dashboardWorking") : status?.error ? undefined : status?.text;
 
+  const libraryAddForm = (
+    <form class={tab === "dashboardHome" ? "add-form" : "add-form panel"} noValidate onSubmit={event => {
+      event.preventDefault();
+      void addLibraryUrl();
+    }}>
+      <label>{t("dashboardTrackUrl")}<input ref={libraryUrlInput} required type="url" value={url}
+        aria-describedby={addError ? "library-add-error" : undefined}
+        aria-invalid={addError && addError !== "detailsPending" ? true : undefined}
+        onInput={event => {
+          submission.current = undefined;
+          setUrl(event.currentTarget.value);
+          setAddError(undefined);
+          setDuplicateTrackId(undefined);
+        }} placeholder="https://www.youtube.com/watch?v=…" /></label>
+      {addError && <div class="library-add-feedback">
+        <p id="library-add-error" role="alert" class="status-error">{chrome.i18n.getMessage(`libraryAdd_${addError}`)}</p>
+        {duplicateTrackId && <button type="button" class="text" onClick={() => {
+          if (tab === "dashboardHome") openPage("dashboardLibrary");
+          setShownTrack({ id: duplicateTrackId });
+        }}>
+          {chrome.i18n.getMessage("libraryAddShowExisting")}
+        </button>}
+      </div>}
+      <label>{t("dashboardTags")}<input value={tags} onInput={event => {
+        if (submission.current) submission.current.tagsEdited = true;
+        setTags(event.currentTarget.value);
+      }} placeholder={t("dashboardTagsExample")} /></label>
+      <div class="actions library-add-actions">
+        <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">{t("dashboardAddTrack")}</button>
+        {data.library.length === 0 && <button class="tonal" disabled={pending > 0 || firstSongInput?.kind !== "youtube"}
+          type="button" aria-describedby="library-add-metadata" onClick={() => void addLibraryUrl(true)}>{t("dashboardAddAndPlay")}</button>}
+      </div>
+      <p id="library-add-metadata" class="description">{t("dashboardManualMetadata")}</p>
+    </form>
+  );
+
   return <div class="app-shell">
     <aside class="sidebar glass">
       <a class="brand" href="dashboard.html" aria-label={t("dashboardBrandHome")}>
@@ -405,40 +441,12 @@ function App() {
       {tab === "dashboardHome" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
         smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send} showFirstSong={showFirstSong}
         play={request => void send(request, t("dashboardPlaybackStarted"))} openLibraryAdd={openLibraryAdd} openPrivacy={openPrivacy}
+        addForm={!consentPending && data.library.length === 0 ? libraryAddForm : undefined}
         recommendations={recommendationEmptyReason ? defaults.recommendations : data.recommendations} consent={data.consent}
         enableAutoImport={data.consent ? () => void send({ type: "consent-update", global: data.consent!.global, autoImport: true, allSites: false },
           t("homeAutoImportEnabled")) : undefined} />}
       {tab === "dashboardLibrary" && <>
-        <form class="add-form panel" noValidate onSubmit={event => {
-          event.preventDefault();
-          void addLibraryUrl();
-        }}>
-          <label>{t("dashboardTrackUrl")}<input ref={libraryUrlInput} required type="url" value={url}
-            aria-describedby={addError ? "library-add-error" : undefined}
-            aria-invalid={addError && addError !== "detailsPending" ? true : undefined}
-            onInput={event => {
-              submission.current = undefined;
-              setUrl(event.currentTarget.value);
-              setAddError(undefined);
-              setDuplicateTrackId(undefined);
-            }} placeholder="https://www.youtube.com/watch?v=…" /></label>
-          {addError && <div class="library-add-feedback">
-            <p id="library-add-error" role="alert" class="status-error">{chrome.i18n.getMessage(`libraryAdd_${addError}`)}</p>
-            {duplicateTrackId && <button type="button" class="text" onClick={() => setShownTrack({ id: duplicateTrackId })}>
-              {chrome.i18n.getMessage("libraryAddShowExisting")}
-            </button>}
-          </div>}
-          <label>{t("dashboardTags")}<input value={tags} onInput={event => {
-            if (submission.current) submission.current.tagsEdited = true;
-            setTags(event.currentTarget.value);
-          }} placeholder={t("dashboardTagsExample")} /></label>
-          <div class="actions library-add-actions">
-            <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">{t("dashboardAddTrack")}</button>
-            {data.library.length === 0 && <button class="tonal" disabled={pending > 0 || firstSongInput?.kind !== "youtube"}
-              type="button" aria-describedby="library-add-metadata" onClick={() => void addLibraryUrl(true)}>{t("dashboardAddAndPlay")}</button>}
-          </div>
-          <p id="library-add-metadata" class="description">{t("dashboardManualMetadata")}</p>
-        </form>
+        {libraryAddForm}
         <LibraryBrowser library={visibleLibrary} shownTrack={shownTrack} clearShownTrack={() => setShownTrack(undefined)} mixAction={<button class="motion-press" disabled={!mixAvailable} aria-describedby={mixAvailable ? undefined : "library-mix-help"} onClick={() => play("mix")}>{t("dashboardPlayMix")}</button>} help={<>
           {!mixAvailable && <p id="library-mix-help" class="description">{t("dashboardMixHelp")}</p>}
           {visibleLibrary.length > 0 && <p id="metadata-destinations" class="description">{t("dashboardMetadataDestinations")}</p>}

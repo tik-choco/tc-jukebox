@@ -135,7 +135,7 @@
     "message": "Choose how to share your library."
   },
   "onboardingFirstSongHeading": { "message": "Add and play your first song" },
-  "onboardingFirstSongInstructions": { "message": "Paste a YouTube song URL into the library’s URL field and select Add and Play." },
+  "onboardingFirstSongInstructions": { "message": "Paste a YouTube song URL into the URL field and select Add and Play." },
   "onboardingSaved": {
     "message": "Consent preferences saved."
   },

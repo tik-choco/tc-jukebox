@@ -9,17 +9,17 @@ import type { LocalData } from "../src/shared/storage";
 const languages = [
   {
     global: "off", language: "ja", messages: ja, heading: "最初の曲を追加して再生",
-    instructions: "ライブラリの URL 欄に YouTube の曲の URL を貼り付けて「追加して再生」を押します。", addAndPlay: "追加して再生",
+    instructions: "URL 欄に YouTube の曲の URL を貼り付けて「追加して再生」を押します。", addAndPlay: "追加して再生",
     videoLinkHelp: "再生したい YouTube 動画を開き、「共有」からその動画のリンクをコピーして、ここに貼り付けてください。",
   },
   {
     global: "receive", language: "en", messages: en, heading: "Add and play your first song",
-    instructions: "Paste a YouTube song URL into the library’s URL field and select Add and Play.", addAndPlay: "Add and Play",
+    instructions: "Paste a YouTube song URL into the URL field and select Add and Play.", addAndPlay: "Add and Play",
     videoLinkHelp: "Open the YouTube video you want to play, choose Share, and copy the video link. Paste it here.",
   },
   {
     global: "share", language: "zh_CN", messages: zhCN, heading: "添加并播放第一首歌",
-    instructions: "将 YouTube 歌曲链接粘贴到音乐库的链接输入框中，点击「添加并播放」。", addAndPlay: "添加并播放",
+    instructions: "将 YouTube 歌曲链接粘贴到链接输入框中，点击「添加并播放」。", addAndPlay: "添加并播放",
     videoLinkHelp: "打开想播放的 YouTube 视频，点击「分享」，复制该视频的链接并粘贴到这里。",
   },
 ] as const;
@@ -100,12 +100,10 @@ it.each([
 
     const walkthrough = [...container.querySelectorAll("h2")].find(node => node.textContent === heading)?.parentElement;
     expect(walkthrough?.querySelector("p")?.textContent).toBe(instructions);
-    const action = walkthrough!.querySelector("button")!;
-    expect(action.textContent).toBe(messages.homeAddUrl.message);
     expect([...walkthrough!.querySelectorAll("button")].map(button => button.textContent)).toContain(messages.homeTurnOnAutoImport.message);
     expect(walkthrough!.textContent).toContain(messages.homeAutoImportDescription.message);
-    await act(async () => { action.click(); });
-    const input = container.querySelector<HTMLInputElement>('.add-form input[type="url"]')!;
+    const input = walkthrough!.querySelector<HTMLInputElement>('.add-form input[type="url"]')!;
+    input.focus();
     expect(input).toBe(document.activeElement);
     const enterUrl = async (value: string) => {
       await act(async () => {
@@ -152,7 +150,7 @@ it.each([
     if (mode === "failure") {
       expect(container.querySelector("#library-add-error")?.textContent).toBe(messages.libraryAdd_save.message);
     } else {
-      expect(container.querySelector(".track-list")?.textContent).toContain(track.title);
+      expect(container.querySelector(".home-shelves")?.textContent).toContain(track.title);
     }
   } finally {
     render(null, container);

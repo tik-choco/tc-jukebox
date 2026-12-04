@@ -15,7 +15,7 @@ Use Chrome 120 or later, Edge 120 or later, or Brave based on Chromium 120 or la
 
 #### Play your first song without an account
 
-On the Getting started screen, choose **Off** for GLOBAL and select **Get started**. Select **Add a YouTube or Spotify URL**, paste a YouTube song URL into the field, select **Add and Play**.
+On the Getting started screen, choose **Off** for GLOBAL and select **Get started**. Paste a YouTube song URL into the URL field on Home and select **Add and Play**.
 
 **Optional Spotify setup.** To connect a Spotify account in the ZIP version, configure your own Spotify app.
 

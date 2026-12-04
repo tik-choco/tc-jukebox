@@ -128,13 +128,38 @@ it.each([
   await vi.waitFor(() => expect(container.querySelector('main [role="alert"]')?.textContent).toBe(catalogMessages.dashboardNoResponse.message));
 });
 
-it("shows the empty-library card, then replaces it with a shelf when the first song arrives", async () => {
+it("adds and plays the first song directly from empty Home after onboarding", async () => {
   data = { consent };
   await mount();
   const card = container.querySelector(".home-empty")!;
   expect(card.querySelector("p")?.textContent).toBe(messages.homeLibraryEmpty.message);
-  expect([...card.querySelectorAll("button")].map(button => button.textContent)).toEqual([
-    messages.homeAddUrl.message, messages.homeTurnOnAutoImport.message,
+  const input = card.querySelector<HTMLInputElement>('input[type="url"]')!;
+  expect(input.labels?.[0].textContent).toBe(messages.dashboardTrackUrl.message);
+  input.focus();
+  expect(document.activeElement).toBe(input);
+  const play = [...card.querySelectorAll<HTMLButtonElement>("button")]
+    .find(button => button.textContent === messages.dashboardAddAndPlay.message)!;
+  expect(play.disabled).toBe(true);
+
+  const enterUrl = (value: string) => act(() => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await enterUrl("https://www.youtube.com/@artist");
+  expect(card.querySelector("#library-add-error")?.textContent).toBe(messages.libraryAdd_youtubeVideo.message);
+  expect(input.getAttribute("aria-describedby")).toBe("library-add-error");
+  expect(send.mock.calls.filter(([request]) => request.type === "library-add" || request.type === "play")).toEqual([]);
+
+  const youtubeId = "dQw4w9WgXcQ";
+  const url = `https://www.youtube.com/watch?v=${youtubeId}`;
+  await enterUrl(url);
+  expect(card.querySelector("#library-add-error")).toBeNull();
+  play.focus();
+  expect(document.activeElement).toBe(play);
+  await act(async () => { play.click(); });
+  expect(send.mock.calls.filter(([request]) => request.type === "library-add" || request.type === "play")).toEqual([
+    [expect.objectContaining({ type: "library-add", url })],
+    [expect.objectContaining({ type: "play", source: "library", trackId: `yt:${youtubeId}` })],
   ]);
   expect(container.querySelector(".home-shelf")).toBeNull();
 
@@ -195,16 +220,13 @@ it("hides stored recommendations on Home while GLOBAL is off", async () => {
   expect(container.querySelector("#home-recommendations")).toBeNull();
 });
 
-it("focuses the Library URL field and opens Privacy from the empty card", async () => {
+it("opens Privacy from the empty card", async () => {
   data = { consent: { ...consent, autoImport: true } };
   await mount();
   const click = (label: string) => act(async () => {
     [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!.click();
   });
 
-  await click(messages.homeAddUrl.message);
-  expect(document.activeElement).toBe(container.querySelector('.add-form input[type="url"]'));
-  await click("ホーム");
   await click(messages.homeEnableAutoImport.message);
   expect(container.querySelector('#settings-tab-privacy')?.getAttribute("aria-selected")).toBe("true");
   expect(location.hash).toBe("#settings/privacy");
