@@ -720,6 +720,7 @@
   "dashboardDislike": { "message": "Dislike" },
   "dashboardShared": { "message": "Shared anonymously" },
   "dashboardShare": { "message": "Share anonymously" },
+  "dashboardTurnOffSharing": { "message": "Turn off sharing" },
   "dashboardEnriching": { "message": "Updating…" },
   "dashboardEnrich": { "message": "Fill in track info" },
   "dashboardDeletedTrack": { "message": "Track deleted." },

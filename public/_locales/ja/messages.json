@@ -720,6 +720,7 @@
   "dashboardDislike": { "message": "好みでない" },
   "dashboardShared": { "message": "匿名で共有中" },
   "dashboardShare": { "message": "匿名で共有" },
+  "dashboardTurnOffSharing": { "message": "共有をオフ" },
   "dashboardEnriching": { "message": "補完中…" },
   "dashboardEnrich": { "message": "情報を補完" },
   "dashboardDeletedTrack": { "message": "曲を削除しました。" },

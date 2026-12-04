@@ -720,6 +720,7 @@
   "dashboardDislike": { "message": "不喜欢" },
   "dashboardShared": { "message": "已匿名共享" },
   "dashboardShare": { "message": "匿名共享" },
+  "dashboardTurnOffSharing": { "message": "关闭共享" },
   "dashboardEnriching": { "message": "正在补全…" },
   "dashboardEnrich": { "message": "补全歌曲信息" },
   "dashboardDeletedTrack": { "message": "已删除歌曲。" },

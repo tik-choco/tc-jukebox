@@ -30,6 +30,7 @@ import type { DashboardRequest, DashboardResult, LibraryPatch, PlaylistMutationR
 import { defaultSettings, normalizeOverlaySite, readLocal } from "../shared/storage";
 import type { LocalData, Settings } from "../shared/storage";
 import { ConsentPanel } from "./onboarding";
+import { hasRestrictedSpotifyMetadata } from "../shared/spotify-metadata";
 import { SpotifySettings } from "../shared/spotify-settings";
 import { AiSettingsPanel } from "./ai-settings";
 import { formatAiError, MistlOriginNotAllowedError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED } from "../shared/ai-errors";
@@ -455,7 +456,16 @@ function App() {
         </>} renderRow={entry => <TrackRow key={entry.track.id} track={entry.track} source={entry.source}>
           {playlistAction(entry.track)}
           <button class="text" type="button" onClick={() => setSimilar(entry.track)}>{t("dashboardSimilar")}</button>
-          <div class="actions"><button class="tonal" onClick={() => play("library", entry.track.id)}>{t("dashboardPlay")}</button><button class={entry.liked ? "selected icon-label motion-press" : "icon-label motion-press"} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}><MotionIcon icon={Heart} filled={entry.liked} like identity={entry.track.id} />{t("dashboardLike")}</button><button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>{t("dashboardDislike")}</button>{!entry.track.localAudioId && <button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? t("dashboardShared") : t("dashboardShare")}</button>}{!entry.track.localAudioId && <button aria-describedby={consentPending && entry.metadataPermission !== "manual" ? "metadata-destinations metadata-help" : "metadata-destinations"} disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void enrich(entry.track.id)}>{enriching === entry.track.id ? t("dashboardEnriching") : t("dashboardEnrich")}</button>}<button class="danger text" onClick={() => deletion.remove(`library:${entry.track.id}`, entry.track.title, () => send({ type: "library-remove", trackId: entry.track.id }, t("dashboardDeletedTrack")))}>{t("dashboardDelete")}</button></div>
+          <div class="actions">
+            <button class="tonal" onClick={() => play("library", entry.track.id)}>{t("dashboardPlay")}</button>
+            <button class={entry.liked ? "selected icon-label motion-press" : "icon-label motion-press"} aria-pressed={entry.liked} onClick={() => update(entry.track.id, { liked: !entry.liked, disliked: false })}><MotionIcon icon={Heart} filled={entry.liked} like identity={entry.track.id} />{t("dashboardLike")}</button>
+            <button class={entry.disliked ? "selected" : ""} aria-pressed={entry.disliked} onClick={() => update(entry.track.id, { disliked: !entry.disliked, liked: false })}>{t("dashboardDislike")}</button>
+            {!entry.track.localAudioId && (hasRestrictedSpotifyMetadata(entry)
+              ? entry.shared && <button type="button" onClick={() => update(entry.track.id, { shared: false })}>{t("dashboardTurnOffSharing")}</button>
+              : <button class={entry.shared ? "selected" : ""} aria-pressed={entry.shared} onClick={() => update(entry.track.id, { shared: !entry.shared })}>{entry.shared ? t("dashboardShared") : t("dashboardShare")}</button>)}
+            {!entry.track.localAudioId && <button aria-describedby={consentPending && entry.metadataPermission !== "manual" ? "metadata-destinations metadata-help" : "metadata-destinations"} disabled={pending > 0 || (consentPending && entry.metadataPermission !== "manual")} onClick={() => void enrich(entry.track.id)}>{enriching === entry.track.id ? t("dashboardEnriching") : t("dashboardEnrich")}</button>}
+            <button class="danger text" onClick={() => deletion.remove(`library:${entry.track.id}`, entry.track.title, () => send({ type: "library-remove", trackId: entry.track.id }, t("dashboardDeletedTrack")))}>{t("dashboardDelete")}</button>
+          </div>
           {!entry.track.localAudioId && <label class="friend-visibility toggle-row"><input type="checkbox" role="switch" checked={entry.friendHidden === true} onChange={event => update(entry.track.id, { friendHidden: event.currentTarget.checked })} />{t("dashboardHideFromFriends")}</label>}
           <label class="tag-editor"><span>{t("dashboardTags")}</span><input key={entry.track.tags.join(",")} defaultValue={entry.track.tags.join(", ")} aria-label={t("dashboardTrackTags").replace("$1", () => entry.track.title)} onBlur={event => { const next = parseTags(event.currentTarget.value); if (next.join(",") !== entry.track.tags.join(",")) update(entry.track.id, { tags: next }); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
         </TrackRow>} />
