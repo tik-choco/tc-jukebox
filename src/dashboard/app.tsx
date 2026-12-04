@@ -343,7 +343,7 @@ function App() {
   const mixAvailable = visibleLibrary.some(entry => entry.liked);
   const globalConnection = useGlobalConnection(data.consent, data.network, data.globalConnectingSince);
   const showGlobalConnection = globalConnection === "connecting" || globalConnection === "failed-or-stalled";
-  const recommendationEmptyReason = getRecommendationEmptyReason({ consent: data.consent, library: visibleLibrary, recommendations: data.recommendations });
+  const recommendationEmptyReason = getRecommendationEmptyReason({ consent: data.consent, library: visibleLibrary, recommendations: data.recommendations, onlinePeerIds: data.onlinePeerIds });
   const retryGlobalConnection = () => void send({ type: "global-rejoin" }, "");
   const openLibraryAdd = () => {
     focusLibraryUrl.current = true;

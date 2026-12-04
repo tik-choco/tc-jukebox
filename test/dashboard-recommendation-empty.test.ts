@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION } from "../src/core/constants";
+import { tasteProfile } from "../src/core/features";
+import { anonymousPeerName } from "../src/shared/storage";
 import type { LibraryEntry } from "../src/core/types";
 import type { LocalData } from "../src/shared/storage";
 import { getRecommendationEmptyReason } from "../src/dashboard/recommendation-empty";
@@ -14,34 +16,40 @@ const off = { ...consent, global: "off" } as const;
 const entry = (patch: Partial<LibraryEntry> = {}): LibraryEntry => ({
   track: song(), addedAt: 1, plays: 0, liked: false, disliked: false, skips: 0, shared: false, ...patch });
 const untagged = entry({ track: { ...song(), tags: [] } });
+const peerId = "dummy-peer";
+const peers = { [peerId]: { id: peerId, name: anonymousPeerName(peerId), profile: tasteProfile([]), tracks: [], lastSeen: 1, nearby: false } };
 const recommendations = [{ track: song(2), score: 1, likedBy: 1, reasons: [] }];
 
 describe("getRecommendationEmptyReason", () => {
   it("returns globalOff when GLOBAL is off or not chosen yet", () => {
-    expect(getRecommendationEmptyReason({ consent: off, library: [entry({ liked: true })], recommendations: [] })).toBe("globalOff");
-    expect(getRecommendationEmptyReason({ library: [entry({ liked: true })], recommendations: [] })).toBe("globalOff");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent: off, library: [entry({ liked: true })], recommendations: [] })).toBe("globalOff");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], library: [entry({ liked: true })], recommendations: [] })).toBe("globalOff");
   });
 
   it("returns noTaste for an empty library or one with no likes and no tags", () => {
-    expect(getRecommendationEmptyReason({ consent, library: [], recommendations: [] })).toBe("noTaste");
-    expect(getRecommendationEmptyReason({ consent, library: [untagged], recommendations: [] })).toBe("noTaste");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent, library: [], recommendations: [] })).toBe("noTaste");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent, library: [untagged], recommendations: [] })).toBe("noTaste");
   });
 
-  it("returns noPeers when there are likes or tags but nothing has arrived", () => {
-    expect(getRecommendationEmptyReason({ consent, library: [{ ...untagged, liked: true }], recommendations: [] })).toBe("noPeers");
-    expect(getRecommendationEmptyReason({ consent, library: [entry()], recommendations: [] })).toBe("noPeers");
-    expect(getRecommendationEmptyReason({ consent: { ...consent, global: "share" }, library: [entry()], recommendations: [] })).toBe("noPeers");
+  it("returns noPeers when there are likes or tags and no peers are connected", () => {
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent, library: [{ ...untagged, liked: true }], recommendations: [] })).toBe("noPeers");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent, library: [entry()], recommendations: [] })).toBe("noPeers");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent: { ...consent, global: "share" }, library: [entry()], recommendations: [] })).toBe("noPeers");
+  });
+
+  it("returns noRecommendations when a peer is connected and the list is empty", () => {
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [peerId], consent, library: [entry()], recommendations: [] })).toBe("noRecommendations");
   });
 
   it("checks globalOff before noTaste before noPeers", () => {
-    expect(getRecommendationEmptyReason({ consent: off, library: [], recommendations: [] })).toBe("globalOff");
-    expect(getRecommendationEmptyReason({ consent: off, library: [], recommendations })).toBe("globalOff");
-    expect(getRecommendationEmptyReason({ consent, library: [], recommendations: [] })).toBe("noTaste");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent: off, library: [], recommendations: [] })).toBe("globalOff");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent: off, library: [], recommendations })).toBe("globalOff");
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent, library: [], recommendations: [] })).toBe("noTaste");
   });
 
   it("returns no reason when recommendations are available", () => {
-    expect(getRecommendationEmptyReason({ consent, library: [], recommendations })).toBeUndefined();
-    expect(getRecommendationEmptyReason({ consent, library: [entry({ liked: true })], recommendations })).toBeUndefined();
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent, library: [], recommendations })).toBeUndefined();
+    expect(getRecommendationEmptyReason({ onlinePeerIds: [], consent, library: [entry({ liked: true })], recommendations })).toBeUndefined();
   });
 });
 
@@ -102,7 +110,8 @@ describe("Recommendations screen", () => {
     ] as const)("renders $reason with $actions", async ({ reason, state, message, actions }) => {
       // Extension messages can fall back to Japanese even when the browser UI uses another locale.
       getUILanguage.mockReturnValue(locale);
-      data = { consent: state.consent, library: [...(state.library ?? [])], network: "online", peersProtocol: PROTOCOL_VERSION };
+      data = { consent: state.consent, library: [...(state.library ?? [])], network: "online",
+        peersProtocol: PROTOCOL_VERSION, peers, onlinePeerIds: [], recommendations: [] };
       const card = (await open(catalog.dashboardRecommendations.message))!;
       expect(card.dataset.reason).toBe(reason);
       const explanation = card.querySelector("p")?.textContent;
@@ -119,11 +128,13 @@ describe("Recommendations screen", () => {
         expect(container.querySelector(".recommendation-empty")?.getAttribute("data-reason")).toBe("globalOff");
       }
     });
-    it("explains the connected empty state without a peer count and opens Library", async () => {
+    it("explains that recommendations are unavailable with a connected peer and opens Library", async () => {
       getUILanguage.mockReturnValue(locale);
-      data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, library: [entry()], recommendations: [] };
+      data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, peers, onlinePeerIds: [peerId], library: [entry()], recommendations: [] };
       const card = (await open(catalog.dashboardRecommendations.message))!;
+      expect(card.dataset.reason).toBe("noRecommendations");
       expect(card.querySelector("p")?.textContent).toBe(connectedCopy);
+      expect(card.textContent).not.toContain(catalog.recsNoPeers.message);
       expect(labels(card)).toEqual([catalog.recsOpenLibrary.message]);
       await click(catalog.recsOpenLibrary.message, card);
       expect(container.querySelector("h1")?.textContent).toBe(catalog.dashboardLibrary.message);

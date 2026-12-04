@@ -57,6 +57,9 @@
     "message": "There aren’t any liked or tagged tracks to base recommendations on yet. Add a track using a YouTube URL, then like it or give it a tag."
   },
   "recsNoPeers": {
+    "message": "You’re connected to GLOBAL. Waiting for other peers to connect."
+  },
+  "recsNoRecommendations": {
     "message": "You’re connected to GLOBAL. No recommendations are available yet."
   },
   "recsOpenLibrary": {

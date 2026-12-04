@@ -3,16 +3,16 @@ import { GlobalConnectionNotice } from "../shared/global-connection-notice";
 import type { LocalData } from "../shared/storage";
 import { localizedMessage as t } from "../shared/localized-message";
 
-export type RecommendationEmptyReason = "globalOff" | "noTaste" | "noPeers";
+export type RecommendationEmptyReason = "globalOff" | "noTaste" | "noPeers" | "noRecommendations";
 
 /** Why the Recommendations screen has nothing to show; undefined when there are recommendations. */
 export function getRecommendationEmptyReason(
-  state: Pick<LocalData, "consent" | "library" | "recommendations">,
+  state: Pick<LocalData, "consent" | "library" | "recommendations" | "onlinePeerIds">,
 ): RecommendationEmptyReason | undefined {
   if (!state.consent || state.consent.global === "off") return "globalOff";
   if (state.recommendations.length) return undefined;
   if (!state.library.some(entry => entry.liked || entry.track.tags.length > 0)) return "noTaste";
-  return "noPeers";
+  return state.onlinePeerIds.length ? "noRecommendations" : "noPeers";
 }
 
 export function RecommendationEmpty({ reason, pending, connection, retryConnection, openPrivacy, openLibrary, openLibraryAdd, playMix }: {
@@ -41,9 +41,9 @@ export function RecommendationEmpty({ reason, pending, connection, retryConnecti
         <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>
       </div>
     </>}
-    {reason === "noPeers" && <>
+    {(reason === "noPeers" || reason === "noRecommendations") && <>
       {connection === "connected"
-        ? <p>{t("recsNoPeers")}</p>
+        ? <p>{t(reason === "noPeers" ? "recsNoPeers" : "recsNoRecommendations")}</p>
         : <GlobalConnectionNotice state={connection} pending={pending} onRetry={retryConnection} />}
       <div class="actions">{playMix
         ? <button type="button" class="tonal" disabled={pending} onClick={playMix}>{t("homePlayRecommendedMix")}</button>

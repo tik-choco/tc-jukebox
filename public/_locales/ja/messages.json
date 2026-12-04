@@ -57,6 +57,9 @@
     "message": "おすすめを探すには、いいねやタグの付いた曲が必要です。YouTube の URL で曲を追加し、いいねやタグを付けてください。"
   },
   "recsNoPeers": {
+    "message": "GLOBAL に接続済みです。ほかのピアが接続するまでお待ちください。"
+  },
+  "recsNoRecommendations": {
     "message": "GLOBAL に接続済みです。おすすめはまだありません。"
   },
   "recsOpenLibrary": {

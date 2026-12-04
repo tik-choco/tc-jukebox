@@ -57,6 +57,9 @@
     "message": "还没有可用于推荐的已点赞或带标签的歌曲。请用 YouTube 链接添加一首歌，然后为它点赞或添加标签。"
   },
   "recsNoPeers": {
+    "message": "已连接到 GLOBAL，正在等待其他节点连接。"
+  },
+  "recsNoRecommendations": {
     "message": "已连接到 GLOBAL，目前还没有推荐。"
   },
   "recsOpenLibrary": {
