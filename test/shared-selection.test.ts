@@ -59,3 +59,33 @@ it("breaks representative ties by track ID and admits a track that moves up a pl
   const changed = selectSharedEntries([...library.slice(0, 150), promoted]);
   expect(changed.map(item => item.track.id)).toEqual([...library.slice(0, 149), promoted].map(item => item.track.id));
 });
+
+it("retains close incumbents after a library-wide play shift and admits clear upgrades", () => {
+  const [entry] = sharedLibraryFixture(2, "mixed").filter(item => item.track.youtubeId);
+  const library = Array.from({ length: 170 }, (_, index) => ({
+    ...entry, track: { ...entry.track, id: `dummy-${index}` },
+    liked: true, disliked: false, shared: true, plays: index < 150 ? 0 : 2, skips: 0, addedAt: 170 - index,
+  }));
+  const ids = (entries: LibraryEntry[]) => entries.map(item => item.track.id);
+  const previousIds = ids(selectSharedEntries(library));
+  const shifted = library.map((item, index) => ({ ...item, plays: item.plays + (index < 150 ? 1 : 2) }));
+  const replacements = (entries: LibraryEntry[]) => ids(entries).filter(id => !previousIds.includes(id)).length;
+  expect(replacements(selectSharedEntries(shifted))).toBe(20);
+  const retained = selectSharedEntries(shifted, previousIds);
+  expect(retained).toHaveLength(150);
+  expect(replacements(retained)).toBe(0);
+  expect(selectSharedEntries(shifted.slice().reverse(), previousIds)).toEqual(retained);
+
+  const promoted = { ...shifted[150], plays: 10 };
+  const withPromotion = shifted.map(item => item.track.id === promoted.track.id ? promoted : item);
+  const updated = selectSharedEntries(withPromotion, previousIds);
+  expect(updated).toHaveLength(150);
+  expect(replacements(updated)).toBe(1);
+  expect(updated).toContain(promoted);
+
+  const unsharedId = updated[0].track.id;
+  const withUnshared = withPromotion.map(item => item.track.id === unsharedId ? { ...item, shared: false } : item);
+  const afterUnsharing = selectSharedEntries(withUnshared, ids(updated));
+  expect(afterUnsharing).toHaveLength(150);
+  expect(ids(afterUnsharing)).not.toContain(unsharedId);
+});

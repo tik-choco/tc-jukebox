@@ -99,7 +99,7 @@ export interface LocalData {
   onlinePeerIds: string[];
   network: NetworkStatus;
   globalConnectingSince?: number;
-  publishRevision?: { digest: string; rev: number };
+  publishRevision?: { digest: string; rev: number; trackIds?: string[] };
   friendPublishRevision?: { digest: string; rev: number };
   friendState: FriendState;
   mixes: Mix[];

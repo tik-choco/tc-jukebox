@@ -7,6 +7,8 @@ const PLAY_BAND = 3;
 const SKIP_BAND = 2;
 const CENTROID_STEPS = 200;
 const POSITION_ERROR_WEIGHT = 0.25;
+const RETENTION_ERROR_MARGIN = 1e-6;
+const RETENTION_PRIORITY_MARGIN = 0.25; // One play band adds 0.24 to priority.
 
 /** Small playback changes within these bands leave the representative set unchanged. */
 function selectionEntry(entry: LibraryEntry, minimumPlays: number): LibraryEntry {
@@ -19,11 +21,14 @@ function compareId(a: LibraryEntry, b: LibraryEntry): number {
 }
 
 /** Choose a deterministic approximation of the full profile using only permitted tracks. */
-export function selectSharedEntries(library: readonly LibraryEntry[]): LibraryEntry[] {
+export function selectSharedEntries(
+  library: readonly LibraryEntry[], previousIds: readonly string[] = [],
+): LibraryEntry[] {
   const publicLibrary = publicMusicLibrary(library).sort(compareId);
   const eligible = publicLibrary.filter(entry => entry.shared && !entry.disliked && entryRating(entry) > 0
     && (entry.track.youtubeId || entry.track.spotifyId));
   if (eligible.length <= MAX_SHARED_TRACKS) return eligible;
+  const previous = new Set(previousIds);
 
   // Anchor the play bands to the library so a uniform count change moves no track between bands.
   const minimumPlays = publicLibrary.reduce((minimum, entry) => Math.min(minimum, entry.plays), Infinity);
@@ -43,7 +48,8 @@ export function selectSharedEntries(library: readonly LibraryEntry[]): LibraryEn
     }
   }
   if (positiveWeight === 0) {
-    return eligible.slice().sort((a, b) => b.addedAt - a.addedAt || compareId(a, b)).slice(0, MAX_SHARED_TRACKS).sort(compareId);
+    return eligible.sort((a, b) => Number(previous.has(b.track.id)) - Number(previous.has(a.track.id))
+      || b.addedAt - a.addedAt || compareId(a, b)).slice(0, MAX_SHARED_TRACKS).sort(compareId);
   }
   // Quantizing the selection target prevents tiny aggregate changes from cascading through the greedy search.
   for (let i = 0; i < target.length; i++) target[i] = Math.round(target[i] / positiveWeight * CENTROID_STEPS) / CENTROID_STEPS;
@@ -62,7 +68,7 @@ export function selectSharedEntries(library: readonly LibraryEntry[]): LibraryEn
     // weight·(vector − target) is never materialized per candidate: |v − t|² = |v|² − 2v·t + |t|² over the sparse axes.
     const vectorDot = sparse.reduce((sum, axis) => sum + axis.value * (axis.value - 2 * target[axis.index]), 0);
     const pointDelta = position.map((value, index) => weight * (point[index] - value));
-    return { entry, weight, sparse, pointDelta,
+    return { entry, weight, sparse, pointDelta, retained: previous.has(entry.track.id),
       squared: weight * weight * (vectorDot + targetSquared),
       pointSquared: pointDelta.reduce((sum, value) => sum + value * value, 0),
       priority: entryWeight(stable) };
@@ -78,6 +84,8 @@ export function selectSharedEntries(library: readonly LibraryEntry[]): LibraryEn
     const targetDot = residual.reduce((sum, value, index) => sum + value * target[index], 0);
     let bestIndex = 0;
     let bestError = Infinity;
+    let retainedIndex = -1;
+    let retainedError = Infinity;
     for (let index = 0; index < candidates.length; index++) {
       const candidate = candidates[index];
       if (candidate.weight === 0) continue;
@@ -86,7 +94,16 @@ export function selectSharedEntries(library: readonly LibraryEntry[]): LibraryEn
       const error = (squared + 2 * dot + candidate.squared
         + POSITION_ERROR_WEIGHT * (pointSquared + 2 * pointDot + candidate.pointSquared)) / (totalWeight + candidate.weight) ** 2;
       if (error < bestError - 1e-12) { bestError = error; bestIndex = index; }
+      if (candidate.retained && error < retainedError - 1e-12) {
+        retainedError = error;
+        retainedIndex = index;
+      }
     }
+    const best = candidates[bestIndex];
+    const retained = candidates[retainedIndex];
+    if (retained && !best.retained && retainedError <= bestError + RETENTION_ERROR_MARGIN
+      && Number(retained.entry.liked) >= Number(best.entry.liked)
+      && retained.priority >= best.priority - RETENTION_PRIORITY_MARGIN) bestIndex = retainedIndex;
     const [candidate] = candidates.splice(bestIndex, 1);
     selected.push(candidate.entry);
     totalWeight += candidate.weight;

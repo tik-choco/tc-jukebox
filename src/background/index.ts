@@ -774,16 +774,21 @@ async function publish(force = false): Promise<void> {
   }
   const share = local.consent.global === "share";
   const publicLibrary = share ? publicMusicLibrary(local.library) : [];
-  const tracks = share ? selectSharedEntries(publicLibrary)
+  let revision = local.publishRevision;
+  const selected = share ? selectSharedEntries(publicLibrary, revision?.trackIds) : [];
+  const tracks = selected
     .map((entry) => {
       const { durationSec: _duration, ...track } = toWireTrack(entry.track);
       return { track, rating: entryRating(entry) };
-    }) : [];
-  let revision = local.publishRevision;
+    });
   if (share) {
     const digest = await trackDigest(JSON.stringify(tracks));
     if (revision?.digest !== digest) {
-      revision = { digest, rev: Math.max(Date.now(), (revision?.rev ?? 0) + 1) };
+      revision = { digest, rev: Math.max(Date.now(), (revision?.rev ?? 0) + 1),
+        trackIds: selected.map(entry => entry.track.id) };
+      await save({ publishRevision: revision });
+    } else if (!revision.trackIds) {
+      revision = { ...revision, trackIds: selected.map(entry => entry.track.id) };
       await save({ publishRevision: revision });
     }
   }
