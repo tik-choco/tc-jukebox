@@ -295,6 +295,8 @@ export interface LibraryPatch {
   shared?: boolean;
   friendHidden?: boolean;
   tags?: string[];
+  /** Tags newly entered in the editor, excluding the values it displayed. */
+  addedTags?: string[];
 }
 
 export type FriendDashboardRequest =

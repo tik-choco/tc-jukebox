@@ -17,6 +17,8 @@ export interface Track {
 /** 自分のライブラリ内の 1 曲。再生・スキップ・いいねを記録する。 */
 export interface LibraryEntry {
   track: Track;
+  /** Tags entered by this listener. Missing provenance means no tags are eligible for GLOBAL. */
+  listenerTags?: string[];
   /** 補完や統合前の識別キー。ローカル照合専用で、最大 16 件保持する。 */
   aliasKeys?: string[];
   /** Video ID from a YouTube link explicitly supplied by the user. */

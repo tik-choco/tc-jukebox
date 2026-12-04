@@ -838,7 +838,10 @@ async function publish(): Promise<void> {
     await chrome.storage.session.set({ nodeId: local.nodeId });
   }
   const share = local.consent.global === "share";
-  const publicLibrary = share ? publicMusicLibrary(local.library) : [];
+  const publicLibrary = share ? publicMusicLibrary(local.library).map(entry => ({
+    ...entry,
+    track: { ...entry.track, tags: entry.track.tags.filter(tag => entry.listenerTags?.includes(tag)) },
+  })) : [];
   let revision = local.publishRevision;
   const selected = share ? selectSharedEntries(publicLibrary, revision?.trackIds) : [];
   const tracks = selected
@@ -1036,7 +1039,7 @@ async function applyMetadata(
   const current = findCurrentEntry(entry);
   if (!current) return;
   const tags = enriched.tags.filter((tag) => !entry.track.tags.includes(tag));
-  // Shared tracks carry the first 12 tags. Leave room for the verified tags without dropping local tags.
+  // Keep suggested tags near the front without dropping local tags.
   const aiTags = ai && "tags" in ai ? ai.tags : undefined;
   const mergedTags = aiTags ? [...current.track.tags.slice(0, 12 - aiTags.length), ...aiTags, ...current.track.tags]
     : [...current.track.tags, ...tags];
@@ -1111,6 +1114,8 @@ async function applyMetadata(
     updated.source = first.source;
     if (!track.youtubeId) track.id = first.track.id;
     track.tags = normalizeTags([...mergedTags, ...duplicates.flatMap((item) => item.track.tags)], Infinity);
+    const listenerTags = new Set([current, ...duplicates].flatMap(item => item.listenerTags ?? []));
+    if (listenerTags.size) updated.listenerTags = track.tags.filter(tag => listenerTags.has(tag));
   }
   updated.aliasKeys = mergeAliasKeys(
     current.aliasKeys ?? [], trackKeys(current.track),
@@ -1307,7 +1312,15 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   if (recalculate) scheduleRecommendations();
 }
 
-function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"], userYouTubeId?: string): LibraryEntry[] {
+interface LibraryAddOptions {
+  liked?: boolean;
+  aiVideoSource?: LibraryEntry["aiVideoSource"];
+  userYouTubeId?: string;
+  listenerTags?: string[];
+  submissionId?: string;
+}
+
+function addEntries(tracks: Track[], { liked = false, aiVideoSource, userYouTubeId, listenerTags = [] }: LibraryAddOptions): LibraryEntry[] {
   const library = [...local.library];
   const index = new Map<string, number>();
   const indexLibrary = () => {
@@ -1317,17 +1330,20 @@ function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry
     });
   };
   indexLibrary();
-  for (const track of tracks) {
+  for (const incoming of tracks) {
+    const track = listenerTags.length ? { ...incoming, tags: normalizeTags([...listenerTags, ...incoming.tags]) } : incoming;
     const at = trackKeys(track).map((key) => index.get(key)).find((value) => value !== undefined);
     if (at !== undefined) {
       const entry = library[at];
-      const tags = normalizeTags([...entry.track.tags, ...track.tags]);
+      const knownTags = new Set([...(entry.listenerTags ?? []), ...listenerTags]);
+      const tags = normalizeTags([...entry.track.tags, ...track.tags], Math.max(24, entry.track.tags.length));
       const spotifyId = entry.track.spotifyId ?? track.spotifyId;
       const youtubeId = entry.track.youtubeId ?? track.youtubeId;
       const nextTrack = { ...entry.track, tags, spotifyId, youtubeId, id: youtubeId ? `yt:${youtubeId}` : entry.track.id,
         ...(track.album && !entry.track.album ? { album: track.album } : {}) };
       const aliasKeys = mergeAliasKeys(entry.aliasKeys ?? [], trackKeys(entry.track), trackKeys(track), trackKeys(nextTrack));
       library[at] = { ...entry, track: nextTrack, aliasKeys, liked: liked || entry.liked, disliked: entry.disliked && !liked,
+        ...(knownTags.size ? { listenerTags: tags.filter(tag => knownTags.has(tag)) } : {}),
         ...(userYouTubeId && userYouTubeId === youtubeId ? { userYouTubeId } : {}) };
       const nextKeys = entryKeys(library[at]);
       if (entryKeys(entry).some((key) => !nextKeys.includes(key))) indexLibrary();
@@ -1335,6 +1351,7 @@ function addEntries(tracks: Track[], liked = false, aiVideoSource?: LibraryEntry
     } else {
       for (const key of trackKeys(track)) if (!index.has(key)) index.set(key, library.length);
       library.push({ track, aliasKeys: mergeAliasKeys(trackKeys(track)), liked, disliked: false, shared: local.settings.shareByDefault, plays: 0, skips: 0, addedAt: Date.now(),
+        ...(listenerTags.length ? { listenerTags } : {}),
         ...(userYouTubeId && userYouTubeId === track.youtubeId ? { userYouTubeId } : {}),
         ...(aiVideoSource ? { aiTitleFallback: true, aiVideoSource: { ...aiVideoSource, durationSec: track.durationSec } } : {}) });
     }
@@ -1354,16 +1371,16 @@ async function addCurrent(tabId: number): Promise<boolean> {
   const video = await fetchYouTubeTrack(videoId);
   const track = sanitizeTrack(video);
   if (!track) throw new Error("動画の情報を取得できませんでした。");
-  return Boolean(await saveAddedTracks([track], generation, false, video.aiVideoSource, undefined, videoId));
+  return Boolean(await saveAddedTracks([track], generation, { aiVideoSource: video.aiVideoSource, userYouTubeId: videoId }));
 }
 
-async function saveAddedTracks(tracks: Track[], generation: number, liked = false, aiVideoSource?: LibraryEntry["aiVideoSource"], submissionId?: string, userYouTubeId?: string): Promise<string | undefined> {
+async function saveAddedTracks(tracks: Track[], generation: number, options: LibraryAddOptions = {}): Promise<string | undefined> {
   return run(async () => {
     if (generation !== dataGeneration) throw new Error("ライブラリが初期化されました。再度追加してください。");
-    const library = addEntries(tracks, liked, aiVideoSource, userYouTubeId);
+    const library = addEntries(tracks, options);
     const added = library.slice(local.library.length);
     const duplicate = added.length === 0 ? findEntryByKeys(tracks[0], library) : undefined;
-    await saveManualEntries(library, submissionId);
+    await saveManualEntries(library, options.submissionId);
     return duplicate?.track.id;
   });
 }
@@ -1443,7 +1460,7 @@ async function recordListened(track: Track, source: string, eventId?: string, ai
       ...(track.album && !existing.track.album ? { album: track.album } : {}),
       artwork: existing.track.artwork ?? track.artwork,
       durationSec: existing.track.durationSec ?? track.durationSec,
-      tags: normalizeTags([...existing.track.tags, ...track.tags]),
+      tags: normalizeTags([...existing.track.tags, ...track.tags], Math.max(24, existing.track.tags.length)),
     };
     const videoSource = existing.aiVideoSource ?? aiVideoSource;
     const sameVideo = track.youtubeId && track.youtubeId === existing.track.youtubeId;
@@ -1923,7 +1940,7 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
         await run(async () => {
           const track = sanitizeTrack(message.track);
           if (!track) throw new Error("追加する曲を確認できませんでした。");
-          await saveManualEntries(addEntries([track], message.liked === true));
+          await saveManualEntries(addEntries([track], { liked: message.liked === true }));
         });
         break;
       }
@@ -1934,11 +1951,9 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       let aiVideoSource: LibraryEntry["aiVideoSource"];
       try {
         if (input.kind === "spotify") {
-          const tags = normalizeTags(message.tags ?? []);
-          tracks = (await resolveSpotifyUrl(input.url))
-            .map(track => ({ ...track, tags: normalizeTags([...track.tags, ...tags]) }));
+          tracks = await resolveSpotifyUrl(input.url);
         } else {
-          const video = await fetchYouTubeTrack(input.id, message.tags);
+          const video = await fetchYouTubeTrack(input.id);
           const track = sanitizeTrack(video);
           if (!track) return { ok: false, libraryAddError: "youtubeLookup" };
           tracks = [track];
@@ -1948,8 +1963,10 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
         return { ok: false, libraryAddError: input.kind === "youtube" ? "youtubeLookup" : "spotifyLookup" };
       }
       try {
-        const trackId = await saveAddedTracks(tracks, generation, message.liked === true, aiVideoSource, message.submissionId,
-          input.kind === "youtube" ? input.id : undefined);
+        const trackId = await saveAddedTracks(tracks, generation, {
+          liked: message.liked === true, aiVideoSource, submissionId: message.submissionId,
+          listenerTags: normalizeTags(message.tags ?? []), userYouTubeId: input.kind === "youtube" ? input.id : undefined,
+        });
         return trackId ? { ok: false, libraryAddError: "duplicate", trackId } : { ok: true };
       } catch {
         return { ok: false, libraryAddError: "save" };
@@ -1964,7 +1981,7 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       const { result, generation } = await spotifyCall(importTopTracks);
       await run(async () => {
         verifySpotifyGeneration(generation);
-        await saveManualEntries(addEntries(result, true));
+        await saveManualEntries(addEntries(result, { liked: true }));
       });
       break;
     }
@@ -2006,14 +2023,20 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       const library = local.library.map((entry) => {
         if (entry.track.id !== trackId) return entry;
         const disliked = patch.liked === true ? false : patch.disliked ?? entry.disliked;
-        return {
+        const updated = {
           ...entry,
           liked: disliked ? false : patch.liked ?? entry.liked,
           disliked,
           shared: !isAiSongTrack(entry.track) && (patch.shared ?? entry.shared),
           ...(typeof patch.friendHidden === "boolean" ? { friendHidden: patch.friendHidden } : {}),
-          track: patch.tags ? { ...entry.track, tags: normalizeTags(patch.tags) } : entry.track,
         };
+        if (patch.tags) {
+          const tags = normalizeTags(patch.tags);
+          const listenerTags = new Set([...(entry.listenerTags ?? []), ...normalizeTags(patch.addedTags ?? [])]);
+          updated.track = { ...entry.track, tags };
+          updated.listenerTags = tags.filter(tag => listenerTags.has(tag));
+        }
+        return updated;
       });
       await save({ library });
       break;

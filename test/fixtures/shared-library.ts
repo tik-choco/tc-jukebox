@@ -20,10 +20,12 @@ export function sharedLibraryFixture(count: number, mode: "mixed" | "shift"): Li
     const artist = ["Yoru Ensemble", "Harbor Lights", "Redwood Collective", "夜の空", "North Studio", "Velvet Transit"][random(6)] + " " + (1 + random(23));
     const title = ["Evening Session", "Blue Hours", "星の軸", "Morning Shore", "Autumn Echo", "Night Train"][random(6)] + " " + (index + 1);
     const youtubeId = index % 23 !== 0 ? "dummy" + (index + 1).toString(36).padStart(6, "0") : undefined;
+    const tags = [...new Set([main, secondary, mood])];
     return {
       track: { id: youtubeId ? "yt:" + youtubeId : "manual:" + index, title, artist, youtubeId,
-        tags: [...new Set([main, secondary, mood])],
+        tags,
         artwork: youtubeId && "https://i.ytimg.com/vi/" + youtubeId + "/hqdefault.jpg", durationSec: 160 + random(200) },
+      listenerTags: tags,
       addedAt: 1764388700000 + index, liked: random(10) < 3, disliked: random(31) === 0,
       plays: random(16), skips: random(7), shared: index % 9 !== 0,
     };

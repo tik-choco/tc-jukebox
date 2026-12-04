@@ -22,7 +22,7 @@ import { openDashboardQueue } from "./queue-dialog";
 import { useUndoDelete } from "./undo-delete";
 import { render, type VNode } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { normalizeTags, tasteProfile, trackPosition } from "../core/features";
+import { normalizeTag, normalizeTags, tasteProfile, trackPosition } from "../core/features";
 import { peerSimilarities } from "../core/recommender";
 import { RecommendationEmpty, getRecommendationEmptyReason } from "./recommendation-empty";
 import type { LibraryEntry, PeerState, Track, Vec3 } from "../core/types";
@@ -365,6 +365,13 @@ function App() {
   };
   const play = (source: "library" | "recommendations" | "mix", trackId?: string) => void send({ type: "play", source, trackId }, t("dashboardPlaybackStarted"));
   const update = (trackId: string, patch: LibraryPatch) => void send({ type: "library-update", trackId, patch });
+  const updateTags = (entry: LibraryEntry, value: string) => {
+    const tags = parseTags(value);
+    const previous = entry.track.tags;
+    if (tags.join(",") === previous.join(",")) return;
+    const displayed = new Set(previous.map(normalizeTag));
+    update(entry.track.id, { tags, addedTags: tags.filter(tag => !displayed.has(tag)) });
+  };
   const addTrack = (track: Track, liked = false) => void send({ type: "library-add", track, liked }, t("dashboardAddedToLibrary"));
   const playlistAction = (track: Track) => <><QueueTrackActions track={track} pending={pending > 0} send={send} /><PlaylistPicker track={track} library={data.library} playlists={data.playlists} pending={pending > 0} send={send} /></>;
   const statusText = enriching ? t("dashboardUpdatingMetadata") : pending ? t("dashboardWorking") : status?.error ? undefined : status?.text;
@@ -467,7 +474,7 @@ function App() {
             <button class="danger text" onClick={() => deletion.remove(`library:${entry.track.id}`, entry.track.title, () => send({ type: "library-remove", trackId: entry.track.id }, t("dashboardDeletedTrack")))}>{t("dashboardDelete")}</button>
           </div>
           {!entry.track.localAudioId && <label class="friend-visibility toggle-row"><input type="checkbox" role="switch" checked={entry.friendHidden === true} onChange={event => update(entry.track.id, { friendHidden: event.currentTarget.checked })} />{t("dashboardHideFromFriends")}</label>}
-          <label class="tag-editor"><span>{t("dashboardTags")}</span><input key={entry.track.tags.join(",")} defaultValue={entry.track.tags.join(", ")} aria-label={t("dashboardTrackTags").replace("$1", () => entry.track.title)} onBlur={event => { const next = parseTags(event.currentTarget.value); if (next.join(",") !== entry.track.tags.join(",")) update(entry.track.id, { tags: next }); }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
+          <label class="tag-editor"><span>{t("dashboardTags")}</span><input key={entry.track.tags.join(",")} defaultValue={entry.track.tags.join(", ")} aria-label={t("dashboardTrackTags").replace("$1", () => entry.track.title)} onBlur={event => updateTags(entry, event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
         </TrackRow>} />
       </>}
 

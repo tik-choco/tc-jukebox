@@ -61,17 +61,22 @@ describe("background vault revisions", () => {
 
   it("keeps local-only metadata while applying changed portable fields", async () => {
     const { bridge, get } = fixture();
+    get().library[0].track.tags = ["rock", "study", "jazz"];
+    get().library[0].listenerTags = ["rock", "study"];
     const snapshot = await bridge.handle({ target: "background", type: "vault-snapshot" });
     if (!("state" in snapshot)) throw new Error("Expected snapshot");
     expect(snapshot.state.library[0]).not.toHaveProperty("metadataPermission");
+    expect(snapshot.state.library[0]).not.toHaveProperty("listenerTags");
     const remote = structuredClone(snapshot.state);
     remote.library[0].liked = true;
     remote.library[0].updatedAt = 30;
+    remote.library[0].track.tags = ["jazz", "study", "metal"];
     delete remote.library[0].friendHidden;
     await bridge.handle({ target: "background", type: "vault-apply", state: mergeVaultData(snapshot.state, remote), revision: snapshot.revision });
     expect(get().library[0]).toMatchObject({ liked: true, updatedAt: 30, source: "YouTube", metaCheckedAt: 15,
       aiNameLookup: { artist: "Example", title: "Dummy", failures: 1, retryAt: 25 }, metadataPermission: "manual" });
     expect(get().library[0].friendHidden).toBeUndefined();
+    expect(get().library[0].listenerTags).toEqual(["study"]);
   });
 
   it("preserves edits made after snapshot even against newer remote clocks", async () => {

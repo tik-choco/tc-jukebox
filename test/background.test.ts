@@ -1187,11 +1187,14 @@ it("merges keyless enrichment into the latest library entry without reverting co
   vi.mocked(enrichKeyless).mockReturnValueOnce(response.promise);
   const enrich = dashboard({ type: "enrich", trackId: youtubeTrack.id });
   await vi.waitFor(() => expect(enrichKeyless).toHaveBeenCalledOnce());
-  expect(await dashboard({ type: "library-update", trackId: youtubeTrack.id, patch: { liked: true, tags: ["jazz"] } })).toEqual({ ok: true });
+  expect(await dashboard({
+    type: "library-update", trackId: youtubeTrack.id, patch: { liked: true, tags: ["jazz"], addedTags: ["jazz"] },
+  })).toEqual({ ok: true });
   response.resolve({ ...youtubeTrack, tags: ["rock", "pop"], durationSec: 123 });
   expect(await enrich).toEqual({ ok: true });
   expect(data.library).toEqual([{
     ...libraryEntry, metadataPermission: "explicit", liked: true, metaCheckedAt: Date.now(), updatedAt: expect.any(Number), aliasKeys: ["yt:dummyVid001", "ta:artist|track"],
+    listenerTags: ["jazz"],
     track: { ...youtubeTrack, tags: ["jazz", "pop"], durationSec: 123 },
   }]);
 });
@@ -1201,7 +1204,7 @@ it("merges official titles across YouTube IDs and keeps the existing video, hist
     ...youtubeTrack, id: "yt:abcdefghijk", youtubeId: "abcdefghijk",
     spotifyId: "0123456789012345678901", title: "Track alternate spelling", tags: ["jazz"],
   };
-  const existing = { ...libraryEntry, disliked: true, plays: 2, skips: 3, lastPlayedAt: 15, source: "YouTube" };
+  const existing = { ...libraryEntry, listenerTags: ["rock"], disliked: true, plays: 2, skips: 3, lastPlayedAt: 15, source: "YouTube" };
   const importedEntry = {
     ...libraryEntry, track: imported, liked: true, shared: true, plays: 4, skips: 1, addedAt: 10, lastPlayedAt: 20, source: "Spotify",
   };
@@ -1266,11 +1269,12 @@ it("reuses a merged entry when its former YouTube URL is added again", async () 
   ] });
   vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...imported, title: youtubeTrack.title });
   expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
-  vi.mocked(fetchYouTubeTrack).mockImplementationOnce(async (_id, tags = []) => ({ ...imported, tags }));
+  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce(imported);
 
   expect(await dashboard({ type: "library-add", url: "https://www.youtube.com/watch?v=dummyVid002", tags: ["jazz"] }))
     .toEqual({ ok: false, libraryAddError: "duplicate", trackId: youtubeTrack.id });
   expect(data.library?.[0].track.tags).toContain("jazz");
+  expect(data.library?.[0].listenerTags).toEqual(["jazz"]);
 
   expect(data.library).toEqual([expect.objectContaining({ track: expect.objectContaining({ id: youtubeTrack.id }) })]);
 });
@@ -1629,6 +1633,7 @@ it("adds a Spotify URL through the Web API when connected", async () => {
   expect(data.library?.[0].track).toMatchObject({
     id: `sp:${spotifyId}`, spotifyId, title: "Track", artist: "Artist", durationSec: 180, tags: ["pop"],
   });
+  expect(data.library?.[0].listenerTags).toEqual(["pop"]);
 });
 
 it("does not fetch or save a pasted Spotify link while disconnected", async () => {
@@ -2928,7 +2933,7 @@ it("leaves a private AI song out of GLOBAL tracks and taste profile and the ordi
   const friendState = emptyFriendState();
   friendState.friends.push({ did, name: "試験フレンド", addedAt: 1, online: false });
   const part = "0".repeat(64);
-  const first = { ...libraryEntry, shared: true, liked: true };
+  const first = { ...libraryEntry, listenerTags: youtubeTrack.tags, shared: true, liked: true };
   const track = aiSongTrack({ id: `ai:${part}`, partId: `f:${part}`, title: "非公開の試験曲",
     prompt: "試験データ", model: "dummy-music", mime: "audio/mpeg", bytes: 10, createdAt: 1, updatedAt: 1, visibility: "private" });
   const { chrome } = await startBackground({ friendState, library: [
@@ -3419,6 +3424,68 @@ it("passes only an empty public profile and list to receive mode", async () => {
   expect(await dashboard({ type: "consent-update", global: "receive", autoImport: false, allSites: false })).toEqual({ ok: true });
   const publishes = chrome.runtime.sendMessage.mock.calls.map(([message]) => message).filter(message => message.type === "publish");
   expect(publishes.at(-1)).toMatchObject({ global: "receive", tracks: [], profile: tasteProfile([]) });
+});
+
+it("shares listener tags while using MusicBrainz tags in local recommendations", async () => {
+  const metadata = await vi.importActual<typeof import("../src/shared/metadata")>("../src/shared/metadata");
+  vi.mocked(enrichKeyless).mockImplementation(metadata.enrichKeyless);
+  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce({ ...youtubeTrack, tags: [] });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    switch (new URL(url).hostname) {
+      case "itunes.apple.com":
+        return Response.json({ results: [{ trackName: "Track", artistName: "Artist", primaryGenreName: "Pop" }] });
+      case "musicbrainz.org":
+        return Response.json({ artists: [{ tags: [{ name: "Jazz", count: 2 }, { name: "Study", count: 1 }] }] });
+      default:
+        throw new Error("Unexpected fixture lookup");
+    }
+  }));
+  const candidate: Track = { id: "yt:dummyVid003", youtubeId: "dummyVid003", title: "Jazz song", artist: "Other artist", tags: ["jazz"] };
+  const legacy: LibraryEntry = { ...libraryEntry, shared: true, track: {
+    id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Legacy song", artist: "Legacy artist", tags: ["ambient", "rock"],
+  } };
+  const { chrome, data, dashboard } = await startBackground({
+    library: [legacy], peersProtocol: PROTOCOL_VERSION, peers: { "fixture-peer": {
+      id: "fixture-peer", name: "Peer", tracks: [{ track: candidate, rating: 1 }], nearby: false, lastSeen: Date.now(),
+      profile: tasteProfile([{ ...libraryEntry, track: candidate, liked: true }]),
+    } },
+  });
+  expect(await dashboard({ type: "library-add", url: "https://youtu.be/dummyVid001", tags: ["作業用"], liked: true }))
+    .toEqual({ ok: true });
+  await vi.waitFor(() => expect(data.library?.[1].metaCheckedAt).toEqual(expect.any(Number)));
+  expect(data.library?.[0]).toEqual(legacy);
+  const enriched = data.library![1];
+  expect(enriched).toMatchObject({ listenerTags: ["study"], track: { tags: ["study", "pop", "jazz"] } });
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(data.recommendations).toEqual([expect.objectContaining({
+    track: candidate, reasons: expect.arrayContaining(["タグ: jazz"]),
+  })]);
+
+  const published = chrome.runtime.sendMessage.mock.calls.map(([message]) => message).reverse().find(message => message.type === "publish");
+  expect(published.profile).toEqual(tasteProfile([{ ...enriched, track: { ...enriched.track, tags: ["study"] } }]));
+  const messages: string[] = [];
+  const sender = new ProtocolHost({ sendMessage: (_to, payload) => messages.push(payload), updatePosition: () => {} }, () => {});
+  sender.publish(published);
+  sender.receive("dummy-receiver", JSON.stringify({ t: "list-req", v: PROTOCOL_VERSION }));
+  expect(JSON.parse(messages.at(-1)!).tracks.map(({ track }: { track: Track }) => [track.id, track.tags])).toEqual([
+    [youtubeTrack.id, ["study"]], [legacy.track.id, []],
+  ]);
+});
+
+it("shares newly added editor tags and stops sharing them when removed", async () => {
+  const legacy = { ...libraryEntry, shared: true, track: { ...youtubeTrack, tags: ["jazz", "rock"] } };
+  const { chrome, data, dashboard } = await startBackground({ library: [legacy] });
+  const publishedTags = () => chrome.runtime.sendMessage.mock.calls.map(([message]) => message).reverse()
+    .find(message => message.type === "publish")?.tracks[0].track.tags;
+  expect(publishedTags()).toEqual([]);
+  const edit = (tags: string[], addedTags: string[]) => dashboard({
+    type: "library-update", trackId: legacy.track.id, patch: { tags, addedTags },
+  });
+  expect(await edit(["jazz", "rock", "study"], ["study"])).toEqual({ ok: true });
+  await vi.waitFor(() => expect(publishedTags()).toEqual(["study"]));
+  expect(await edit(["jazz", "rock"], [])).toEqual({ ok: true });
+  await vi.waitFor(() => expect(publishedTags()).toEqual([]));
+  expect(data.library?.[0].track).toEqual(legacy.track);
 });
 
 it("keeps the shared list and revision across a later startup with a reordered library", async () => {

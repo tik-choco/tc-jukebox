@@ -105,6 +105,26 @@ it("opens onboarding on a fresh install and Home after consent is saved", async 
 
 const consent = { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false } as const;
 
+it("marks only newly typed library tags as listener additions", async () => {
+  const track = { ...song(), tags: ["jazz", "rock"] };
+  data = { consent, library: [{ ...library[0], track }] };
+  await mount();
+  const libraryTab = [...container.querySelectorAll<HTMLButtonElement>("nav button")]
+    .find(button => button.textContent === messages.dashboardLibrary.message)!;
+  await act(async () => { libraryTab.click(); });
+  const input = container.querySelector<HTMLInputElement>(".tag-editor input")!;
+  expect(input.value).toBe("jazz, rock");
+  await act(async () => {
+    input.focus();
+    input.value = "Rock, Jazz, 作業用";
+    input.blur();
+  });
+  expect(send).toHaveBeenCalledWith({
+    target: "background", type: "library-update", trackId: track.id,
+    patch: { tags: ["rock", "jazz", "study"], addedTags: ["study"] },
+  });
+});
+
 it.each([
   { uiLanguage: "en-US", lang: "en", catalogMessages: english },
   { uiLanguage: "zh-CN", lang: "zh-CN", catalogMessages: simplifiedChinese },

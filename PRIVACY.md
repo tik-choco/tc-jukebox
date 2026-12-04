@@ -42,10 +42,10 @@ TC Jukebox（以下「本拡張機能」）は、好みの近い利用者どう�
 - **参加しない**: GLOBAL ルームには接続しません。
 - **受け取るだけ**: GLOBAL ルームに接続して共有リストを要求し、利用者が AI 曲の「試聴」を押した場合はその音声の断片を要求します。
 - **匿名で共有**: 次の情報を GLOBAL ルームの他の利用者に送ります。
-  - 送るもの: 「匿名で共有」にした曲の曲名・アーティスト・タグ・YouTube ID・アートワークの URL・評価、好みのベクトルと座標、共有リストの版番号と曲数。
+  - 送るもの: 「匿名で共有」にした曲の曲名・アーティスト・利用者が追加したと確認できるタグ・YouTube ID・アートワークの URL・評価、好みのベクトルと座標、共有リストの版番号と曲数。
   - 送らないもの: 表示名・DID・再生履歴・再生日時・取り込み元・閲覧中のページ・Spotify ID。
 
-共有リストは、YouTube ID があり、低評価や評価値 0 に該当しない通常の曲から最大 150 曲を選びます。Spotify 由来の曲は、利用者がその曲の YouTube 動画のリンクを追加した場合に共有対象になります。受信側が曲一覧から計算する好みがライブラリ全体の好みに近くなるように選びます。好みのベクトルと座標は AI 曲を除くライブラリから計算し、曲ごとの共有設定は一覧への掲載に適用します。
+共有リストは、YouTube ID があり、低評価や評価値 0 に該当しない通常の曲から最大 150 曲を選びます。Spotify 由来の曲は、利用者がその曲の YouTube 動画のリンクを追加した場合に共有対象になります。受信側が曲一覧から計算する好みがライブラリ全体の好みに近くなるように選びます。好みのベクトルと座標は AI 曲を除くライブラリから計算し、タグは利用者が追加したと確認できるものだけを使います。曲ごとの共有設定は一覧への掲載に適用します。
 
 AI 曲の「GLOBAL に公開 (匿名)」は曲ごとの確認と同意で有効になります。既定はオフで、自作の 12 MiB 以下の曲が対象です。GLOBAL が「匿名で共有」の間、曲名・音声形式・サイズ・長さと音声を相手に送り、通信のためにセッションごとのランダムな公開 ID を使います。プロンプト・モデル名・作成日時・DID・表示名・音声のハッシュ・端末内の AI 曲 ID は送信項目に含みません。
 
@@ -76,7 +76,7 @@ AI 曲の「GLOBAL に公開 (匿名)」は曲ごとの確認と同意で有効�
 手動で追加した曲と、同意後に自動取り込みで追加した曲について、曲名とアーティスト名を次のサービスに送り、正式な曲名・アートワーク・長さ・ジャンル・タグを補います。それより前からライブラリにある曲は、利用者が「情報を補完」を押したときだけ送ります。
 
 - Apple の iTunes Search API（itunes.apple.com）からアートワークを取得します。
-- MusicBrainz（musicbrainz.org）から取得するアーティストのタグには [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/) が適用されます。取得したタグは曲のタグに追加され、その曲を共有すると P2P で送られる場合があります。
+- MusicBrainz（musicbrainz.org）から取得するアーティストのタグには [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/) が適用されます。取得したタグは端末上のおすすめに使われ、承認したフレンドへの曲の共有に含まれる場合があります。
 - YouTube oEmbed（www.youtube.com。追加した動画の URL からタイトルとチャンネル情報を取得するため）
 
 ### 3.4 再生
@@ -163,7 +163,7 @@ TC Jukebox helps you discover, organize, and play music. Your browser stores you
 
 - **Local playback controls.** Current track details and playback state pass between the source tab, mini player and popup. Auto-import requires consent and pauses reporting when an ad is detected. Loading artwork exposes the image request and IP address to the image host. Audio analysis and the Beat Lock high score stay on the device.
 - **Play and import.** The official YouTube player receives normal playback requests. The sidebar sends the project URL as the embed referrer. With auto-import enabled, the extension reads current song metadata and playback state on supported music sites. Added tracks can send titles and artists to iTunes and MusicBrainz for metadata. YouTube oEmbed receives the added video URL to look up its title and channel. Importing Spotify track, album, or playlist URLs requires signing in with Spotify via OAuth. The Spotify Web API receives the ID from the URL and an access token. The extension also uses the API to import top tracks. Access and refresh tokens are used with Spotify’s services and cleared from the device on sign-out.
-- **Data sources.** The extension gets artwork from Apple’s iTunes Search API. MusicBrainz artist tags are licensed under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). The extension adds them to track tags, which may be sent to peers when you share the track.
+- **Data sources.** The extension gets artwork from Apple’s iTunes Search API. MusicBrainz artist tags are licensed under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). They help personalize recommendations on your device and may be included when sharing tracks with approved friends. GLOBAL song lists and the shared taste profile use only tags known to have been added by you.
 - **Recommendations and friends.** GLOBAL is disconnected until you choose a mode. Receive-only mode requests lists and fetches audio only when you select a preview. Anonymous sharing sends eligible track metadata and ratings, a taste vector and coordinates, and list revision and size. Spotify-derived tracks are eligible only after you add a YouTube video link for the track. Peers receive the YouTube video ID. Spotify IDs, display names, durable friend identifiers, and play timestamps are excluded from GLOBAL lists. Approved friends can receive your display name, public identifier, and the permitted part of your music library, including likes and play counts, over encrypted connections. Relays help peers connect, and peers can see your IP address. Friends may be able to link your public sharing to your friend identity.
 - **Optional creation and sharing.** If you configure a provider and consent, the selected service or peer room receives data needed for the music task, such as titles, artists, tags, member display names and tags for friend mixes, or your composition prompt. A configured API key is used only with its API. The extension does not provide AI models to other users and does not accept AI requests from rooms. Sharing generated songs with friends sends the title and encrypted audio. Publishing an eligible self-created song in GLOBAL requires separate per-song consent and sends the title, format, size, duration, audio and a random session identifier. Preview catalogs and audio received from GLOBAL are kept in session memory. Ending sharing cannot erase copies already made by recipients.
 - **Optional lyrics and backup.** If you enable lyrics and grant site permission, LRCLIB receives the current track title, artist, album, duration, and a header identifying the extension, version and project. Requests omit cookies and referrers. The local lyrics cache holds up to 200 tracks for 30 days. An enabled vault encrypts library data, selected preferences and generated songs before syncing to the vault you configure. Friend keys, provider credentials, consent records for provider requests and caches are excluded.
@@ -177,7 +177,7 @@ TC Jukebox 用于发现、整理和播放音乐。浏览器在本机保存曲库
 
 - **本机播放控制。** 当前曲目信息和播放状态在来源标签页、迷你播放器与弹出窗口之间传递。自动导入需要同意，并在检测到广告时暂停报告。加载封面时，图片服务会收到图片请求和 IP 地址。音频分析和节拍游戏最高分保留在本机。
 - **播放与导入。** YouTube 官方播放器接收正常播放请求。侧栏播放器会以项目网址作为嵌入请求的来源。启用自动导入后，扩展会读取受支持的音乐网站提供的当前曲目信息和播放状态。新增曲目的名称和艺人可能会发送给 iTunes 和 MusicBrainz，用于补充曲目信息。YouTube oEmbed 会收到你添加的视频 URL，用于查询标题和频道。导入 Spotify 曲目、专辑或播放列表链接前，须通过 OAuth 登录 Spotify。Spotify Web API 会收到链接中的 ID 和访问令牌。扩展也通过该 API 导入常听曲目。访问令牌和刷新令牌仅用于 Spotify 服务，退出登录会删除本机的令牌。
-- **数据来源。** 封面来自 Apple 的 iTunes Search API。MusicBrainz 提供的艺人标签采用 [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/) 许可。扩展会将这些标签添加到曲目标签中，分享曲目时可能会通过点对点连接发送这些标签。
+- **数据来源。** 封面来自 Apple 的 iTunes Search API。MusicBrainz 提供的艺人标签采用 [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/) 许可。这些标签用于设备上的个性化推荐，也可能随曲目分享给已批准的好友。GLOBAL 歌曲列表和共享的音乐偏好仅使用可以确认由你添加的标签。
 - **推荐与好友。** 选择模式前不会连接 GLOBAL。仅接收模式会请求分享列表，点击试听时才获取音频。匿名分享模式会发送符合条件的曲目信息和评分、音乐偏好向量及坐标、列表版本和曲目数量。来自 Spotify 的曲目须由你添加对应的 YouTube 视频链接，才有资格共享。其他参与者会收到 YouTube 视频 ID。GLOBAL 列表不包含 Spotify ID、显示名称、长期好友标识或播放时间。已批准的好友可通过加密连接收到你的显示名称、公开标识，以及你允许分享的曲库、点赞和播放次数。中继协助建立连接，通信对端可看到你的 IP 地址。好友可能将匿名分享记录与你的好友身份关联。
 - **可选的创作与分享。** 完成服务设置并同意后，指定服务或点对点房间会收到完成音乐任务所需的信息，例如曲名、艺人、标签、好友混音所用的显示名称和标签，或作曲提示词。配置的 API 密钥仅用于对应接口。扩展不会向其他用户提供 AI 模型，也不会接受来自房间的 AI 请求。向好友分享生成的曲目时，会发送曲名和加密音频。在 GLOBAL 发布符合条件的自创曲目须逐首同意，发布内容包括曲名、格式、大小、时长、音频和随机会话标识。从 GLOBAL 接收的试听目录和音频仅保留在会话内存中。停止分享后无法收回接收者已保存的副本。
 - **可选的歌词与备份。** 启用歌词并授权后，扩展会向 LRCLIB 发送当前曲名、艺人、专辑、时长及标识扩展名称、版本和项目网址的请求头。请求不包含 Cookie 或来源网址。歌词在本机最多缓存 200 首，有效期为 30 天。开启保管库后，扩展会在本机加密曲库、部分偏好和生成的歌曲，再同步至你配置的保管库。好友密钥、服务凭据、服务请求的同意记录和缓存不参与同步。

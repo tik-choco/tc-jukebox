@@ -19,6 +19,8 @@ function preserveLocalLibraryFields(current: readonly LocalLibraryEntry[], incom
       && existing.track.title === entry.track.title && existing.track.artist === entry.track.artist;
     return { ...localFields, ...entry, ...(sameMetadata && existing.metadataPermission
       ? { metadataPermission: existing.metadataPermission } : {}),
+      ...(sameMetadata && existing.listenerTags
+        ? { listenerTags: existing.listenerTags.filter(tag => entry.track.tags.includes(tag)) } : {}),
       ...(sameMetadata && existing.track.album ? { track: { ...entry.track, album: existing.track.album } } : {}) };
   });
 }

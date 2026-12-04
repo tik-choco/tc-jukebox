@@ -173,7 +173,7 @@
     "message": "Share anonymously"
   },
   "onboardingShareDescription": {
-    "message": "Get recommendations from GLOBAL and anonymously share tracks you mark for sharing. GLOBAL peers receive the titles, artists, tags, YouTube and Spotify IDs, artwork URLs, and ratings of tracks you choose to share, along with your taste vector and coordinates. Your display name, DID, playback history, timestamps, and the page you’re viewing won’t be sent."
+    "message": "Get recommendations and share selected tracks anonymously. GLOBAL peers receive titles, artists, tags you add, YouTube IDs, artwork URLs, ratings, and your taste vector and coordinates. Your display name, DID, playback history, timestamps, and current page stay private."
   },
   "onboardingShareRisks": {
     "message": "Even when you share anonymously, others may infer personal traits from your music tastes. WebRTC exposes your IP address to peers. Friends can identify your anonymous profile by matching connection IDs. WebRTC also uses your IP address in receive-only mode."
