@@ -13,16 +13,17 @@ Use Chrome 120 or later, Edge 120 or later, or Brave based on Chromium 120 or la
 3. Turn on **Developer mode** and select **Load unpacked**.
 4. Select the extracted folder containing `manifest.json`. TC Jukebox opens its Getting started screen on first install.
 
-#### Play your first song without an account
+### 30-second first-play checklist
 
-On the Getting started screen, choose **Off** for GLOBAL and select **Get started**. Paste a YouTube song URL into the URL field on Home and select **Add and Play**.
+1. Open **Getting started**. If the dashboard didn’t open or you closed it, return to the browser’s extensions page and select **Details** → **Extension options** for **TC Jukebox**.
+2. Choose **Off** for GLOBAL, leave **Automatically import tracks you listen to** switched off, and select **Get started**.
+3. On **Home**, paste a YouTube song link into **YouTube / Spotify URL** and select **Add and Play**. No account is needed.
 
 **Optional Spotify setup.** To connect a Spotify account in the ZIP version, configure your own Spotify app.
 
-#### Recover from ZIP installation errors
+### Recover from ZIP installation errors
 
 - If **Load unpacked** fails, extract the ZIP and try again. Open the extracted folder in your file manager and select the folder where `manifest.json` is directly inside. If you only see another folder, open it and check there.
-- If the Getting started screen does not open or you closed it, return to the browser’s extensions page. Find **TC Jukebox** and select **Details** → **Extension options** to open it.
 
 The core features work without creating an account or registering an app in the Spotify Developer Dashboard. Track information is filled in automatically using the Apple iTunes Search API and MusicBrainz.
 
