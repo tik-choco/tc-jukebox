@@ -74,7 +74,14 @@ export interface SpotifyAuth {
 
 export type LocalLibraryEntry = LibraryEntry & { metadataPermission?: "manual" | "auto" | "explicit" };
 
+export interface HomeVisit {
+  lastSeenAt: number;
+  seenRecommendationIds: string[];
+  friendTrackIds: string[];
+}
+
 export interface LocalData {
+  homeVisit?: HomeVisit;
   beatLockHighScore?: number;
   library: LocalLibraryEntry[];
   libraryDeleted?: Record<string, number>;

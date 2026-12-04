@@ -2,16 +2,17 @@ import type { VNode } from "preact";
 import { localizedMessage as t } from "../shared/localized-message";
 import { Music, Play } from "lucide";
 import { Icon } from "../shared/icons";
-import { useMemo } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { sanitizeArtwork } from "../core/protocol";
-import type { LocalData } from "../shared/storage";
+import { writeLocal, type LocalData } from "../shared/storage";
+import { countNewHomeTracks } from "./home-visit";
 import type { Consent } from "../shared/consent";
 import { homeShelves } from "./home-shelves";
 import type { HomeCard } from "./home-shelves";
 import type { PlaylistSend } from "./playlist-picker";
 import { QueueTrackActions } from "./queue-track-actions";
 
-export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations, pending, play, send, addForm, openLibraryAdd, openPrivacy, showFirstSong, consent, enableAutoImport }: {
+export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations, previousVisit, friendLibraries, pending, play, send, addForm, openLibraryAdd, openPrivacy, showFirstSong, consent, enableAutoImport }: {
   library: LocalData["library"];
   mixes: LocalData["mixes"];
   mixTracks: LocalData["mixTracks"];
@@ -19,6 +20,8 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   smartPlaylistsV1?: LocalData["smartPlaylistsV1"];
   aiSongs?: LocalData["aiSongs"];
   recommendations: LocalData["recommendations"];
+  previousVisit?: LocalData["homeVisit"];
+  friendLibraries: LocalData["friendState"]["libraries"];
   pending: boolean;
   play: (request: HomeCard["play"]) => void;
   send: PlaylistSend;
@@ -29,10 +32,24 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   consent?: Consent;
   enableAutoImport?: () => void;
 }) {
+  const [newCount, setNewCount] = useState<number>();
+  useEffect(() => {
+    if (!consent || newCount !== undefined) return;
+    setNewCount(countNewHomeTracks(previousVisit, recommendations, friendLibraries));
+    void writeLocal({ homeVisit: {
+      lastSeenAt: Date.now(),
+      seenRecommendationIds: [...new Set([
+        ...(previousVisit?.seenRecommendationIds ?? []),
+        ...recommendations.map(({ track }) => track.id),
+      ])],
+      friendTrackIds: [...new Set(Object.values(friendLibraries).flatMap(({ tracks }) => tracks.map(({ track }) => track.id)))],
+    } }).catch(() => {});
+  }, [consent, newCount, previousVisit, recommendations, friendLibraries]);
+  const visitLabel = !!newCount && <p class="description">{t("homeNewSinceLastVisit", newCount)}</p>;
   const shelves = useMemo(() => homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations }),
     [library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations]);
   const offerAutoImport = !!enableAutoImport && consent?.autoImport === false;
-  if (!shelves.length) return <div class="empty panel home-empty">
+  if (!shelves.length) return <>{visitLabel}<div class="empty panel home-empty">
     {showFirstSong && <h2>{t("onboardingFirstSongHeading")}</h2>}
     <p>{t(showFirstSong ? "onboardingFirstSongInstructions" : "homeLibraryEmpty")}</p>
     {addForm}
@@ -43,8 +60,8 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
         ? <button type="button" disabled={pending} aria-describedby="home-auto-import-description" onClick={enableAutoImport}>{t("homeTurnOnAutoImport")}</button>
         : <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>}
     </div>
-  </div>;
-  return <div class="home-shelves">{shelves.map(shelf => <section class="home-shelf" key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
+  </div></>;
+  return <>{visitLabel}<div class="home-shelves">{shelves.map(shelf => <section class="home-shelf" key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
     <h2 id={`home-${shelf.id}`}>{shelf.title}</h2>
     <div class="home-shelf-list" role="group" aria-labelledby={`home-${shelf.id}`}>
       {shelf.cards.map(card => <article class="panel home-card" key={card.id}>
@@ -55,7 +72,7 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
         {card.tracks.length > 0 && <QueueTrackActions tracks={card.tracks} title={card.title} pending={pending} send={send} />}
       </article>)}
     </div>
-  </section>)}</div>;
+  </section>)}</div></>;
 }
 
 function HomeArtwork({ artwork }: { artwork?: string }) {

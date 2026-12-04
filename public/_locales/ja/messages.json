@@ -794,6 +794,7 @@
   "homeCollectionSubtitle": { "message": "$1 ・ $2" },
   "homeSmartPlaylist": { "message": "スマート" },
   "homeRecommendedForYou": { "message": "あなたへのおすすめ" },
+  "homeNewSinceLastVisit": { "message": "前回の訪問から $1 曲追加されました" },
   "homeRecent": { "message": "最近追加した曲" },
   "homeMostPlayed": { "message": "よく聴く曲" },
   "homeCollections": { "message": "最近のミックス・プレイリスト" },

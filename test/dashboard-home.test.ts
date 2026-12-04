@@ -77,7 +77,7 @@ beforeEach(async () => {
   vi.stubGlobal("chrome", {
     i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message, getUILanguage: () => "ja" },
     runtime: { sendMessage: send },
-    storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: addStorageListener, removeListener: vi.fn() } },
+    storage: { local: { get: async () => structuredClone(data), set: async (patch: Partial<LocalData>) => { Object.assign(data, patch); } }, onChanged: { addListener: addStorageListener, removeListener: vi.fn() } },
   });
 });
 afterEach(() => {
@@ -211,6 +211,24 @@ it("plays a recommendation from Home with one click", async () => {
     container.querySelector<HTMLButtonElement>('section[aria-labelledby="home-recommendations"] .home-play')!.click();
   });
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "recommendations", trackId: song().id }));
+});
+
+it("shows the returning listener's count and saves the current Home visit", async () => {
+  data = {
+    consent: { ...consent, global: "receive" },
+    peersProtocol: PROTOCOL_VERSION,
+    homeVisit: { lastSeenAt: 1, seenRecommendationIds: [song(1).id], friendTrackIds: [] },
+    recommendations: [1, 2].map(id => ({ track: song(id), score: 1, likedBy: 1, reasons: [] })),
+  };
+  await mount();
+  expect(container.querySelector("main")?.textContent).toContain(messages.homeNewSinceLastVisit.message.replace("$1", "1"));
+  expect(data.homeVisit?.lastSeenAt).toBeGreaterThan(1);
+  expect(data.homeVisit?.seenRecommendationIds).toEqual([song(1).id, song(2).id]);
+
+  await act(async () => {
+    for (const [listener] of addStorageListener.mock.calls) listener({}, "local");
+  });
+  expect(container.querySelector("main")?.textContent).toContain(messages.homeNewSinceLastVisit.message.replace("$1", "1"));
 });
 
 it("hides stored recommendations on Home while GLOBAL is off", async () => {

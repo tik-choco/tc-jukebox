@@ -443,6 +443,7 @@ function App() {
         play={request => void send(request, t("dashboardPlaybackStarted"))} openLibraryAdd={openLibraryAdd} openPrivacy={openPrivacy}
         addForm={!consentPending && data.library.length === 0 ? libraryAddForm : undefined}
         recommendations={recommendationEmptyReason ? defaults.recommendations : data.recommendations} consent={data.consent}
+        previousVisit={data.homeVisit} friendLibraries={data.friendState.libraries}
         enableAutoImport={data.consent ? () => void send({ type: "consent-update", global: data.consent!.global, autoImport: true, allSites: false },
           t("homeAutoImportEnabled")) : undefined} />}
       {tab === "dashboardLibrary" && <>

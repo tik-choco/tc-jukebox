@@ -794,6 +794,7 @@
   "homeCollectionSubtitle": { "message": "$1 · $2" },
   "homeSmartPlaylist": { "message": "Smart playlist" },
   "homeRecommendedForYou": { "message": "Recommended for you" },
+  "homeNewSinceLastVisit": { "message": "$1 new since your last visit" },
   "homeRecent": { "message": "Recently added" },
   "homeMostPlayed": { "message": "Most played" },
   "homeCollections": { "message": "Recent mixes and playlists" },
