@@ -1,9 +1,5 @@
 import { mistSignalingConfig } from "@tik-choco/mistseed/signaling";
 import { diagnosticFetch } from "../shared/diagnostic-fetch";
-declare const __RELAY_MODE__: string | undefined;
-/** "library" only in #23 comparison builds (scripts/build.mjs --relay-library). */
-export const RELAY_MODE: "library" | "extension" =
-  typeof __RELAY_MODE__ === "string" && __RELAY_MODE__ === "library" ? "library" : "extension";
 export const RELAY_LIST_URL = "https://data.tik-choco.com/server/relays.json";
 export const FALLBACK_RELAYS = [
   "wss://nostr.fediverse.jp",
@@ -20,12 +16,13 @@ function isAllowedRelay(url: URL): boolean {
 }
 
 /**
- * リレー URL の配列から有効な wss:// またはループバック (localhost / 127.0.0.1) の ws:// URL を抽出し、重複を除去して最大 16 件を返す。
+ * 有効な wss:// とループバック ws:// を重複なく抽出し、ループバックを優先して最大 16 件を返す。
  */
 export function filterRelays(list: unknown): string[] {
   if (!Array.isArray(list)) return [];
   const seen = new Set<string>();
-  const result: string[] = [];
+  const loopback: string[] = [];
+  const remote: string[] = [];
   for (const item of list) {
     if (typeof item !== "string") continue;
     let url: URL;
@@ -38,11 +35,13 @@ export function filterRelays(list: unknown): string[] {
     // 末尾スラッシュの有無による差異を同一リレーとして扱う
     const key = url.href.replace(/\/+$/, "");
     if (seen.has(key)) continue;
+    const group = LOOPBACK_HOSTS.has(url.hostname) ? loopback : remote;
+    if (group.length === MAX_RELAYS) continue;
     seen.add(key);
-    result.push(item);
-    if (result.length >= MAX_RELAYS) break;
+    group.push(item);
+    if (loopback.length === MAX_RELAYS) return loopback;
   }
-  return result;
+  return [...loopback, ...remote].slice(0, MAX_RELAYS);
 }
 
 /**
@@ -70,15 +69,8 @@ export async function resolveRelays(
   }
 }
 
-export async function resolveRelaySignaling(
-  relayMode = RELAY_MODE,
-  fetchImpl: typeof fetch = fetch,
-) {
+export async function resolveRelaySignaling(fetchImpl: typeof fetch = fetch) {
   const { signaling } = mistSignalingConfig();
-  const relays = await resolveRelays(fetchImpl);
-  return {
-    ...signaling,
-    mode: relayMode === "library" ? signaling.mode : "nostr" as const,
-    nostr: { ...signaling.nostr, relays },
-  };
+  signaling.nostr.relays = await resolveRelays(fetchImpl);
+  return signaling;
 }

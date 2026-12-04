@@ -221,7 +221,7 @@ async function start(message: PublishMessage): Promise<void> {
       if (!configured) {
         const signaling = await resolveRelaySignaling();
         if (closing) return;
-        networkDiagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: signaling.mode === "nostr_auto" ? "nostr-auto" : "nostr", count: signaling.nostr.relays.length }));
+        networkDiagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: "nostr-auto", count: signaling.nostr.relays.length }));
         // A fresh key prevents session restore from retaining a GLOBAL transport identity.
         configureNode({ app: "tc-jukebox", nodeIdKey: `tc-jukebox:node-id:${crypto.randomUUID()}`, config: {
           signaling,

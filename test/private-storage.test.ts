@@ -96,7 +96,7 @@ it("消去開始時に DID・フレンド・保管庫の保持済み保存ハン
     },
   }));
   vi.doMock("../src/offscreen/relays", () => ({
-    resolveRelaySignaling: async () => ({ mode: "nostr", nostr: { relays: [] } }),
+    resolveRelaySignaling: async () => ({ mode: "nostr_auto", nostr: { relays: [] } }),
   }));
   let receive!: (message: unknown, sender: unknown, reply: (value: unknown) => void) => void;
   vi.stubGlobal("chrome", { runtime: { id: "dummy", getURL: (path: string) => path,

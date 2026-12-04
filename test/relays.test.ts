@@ -5,9 +5,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("ライブラリ既定モードでも fetch 失敗時は有効な内蔵リレーを使う", async () => {
+it("fetch 失敗時は nostr_auto に内蔵リレーを渡す", async () => {
   const fakeFetch = vi.fn<typeof fetch>().mockRejectedValue(new Error("network error"));
-  const signaling = await resolveRelaySignaling("library", fakeFetch);
+  const signaling = await resolveRelaySignaling(fakeFetch);
   expect(signaling.mode).toBe("nostr_auto");
   const { relays } = signaling.nostr;
   expect(relays.length).toBeGreaterThan(0);
@@ -72,6 +72,12 @@ describe("filterRelays", () => {
     expect(result).toHaveLength(16);
     expect(result[0]).toBe("wss://relay-0.example.com");
     expect(result[15]).toBe("wss://relay-15.example.com");
+  });
+
+  it("一覧の後ろにあるループバックも 16 件の上限内に残す", () => {
+    const publicRelays = Array.from({ length: 16 }, (_, i) => `wss://relay-${i}.example.com`);
+    const loopback = "ws://localhost:7777";
+    expect(filterRelays([...publicRelays, loopback])).toEqual([loopback, ...publicRelays.slice(0, 15)]);
   });
 });
 

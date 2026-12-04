@@ -26,7 +26,6 @@ afterEach(() => {
   vi.doUnmock("@tik-choco/mistlib");
   vi.doUnmock("@tik-choco/mistlib-web");
   vi.doUnmock("@tik-choco/mistseed");
-  vi.doUnmock("../src/offscreen/relays");
   vi.doUnmock("../src/offscreen/friend-network");
   vi.doUnmock("../src/offscreen/vault-runtime");
 });
@@ -648,7 +647,7 @@ describe("offscreen の接続管理", () => {
   });
 });
 
-async function browserEntry(lockAvailable: boolean, vaultEnabled = false, relayMode: "extension" | "library" = "extension") {
+async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
   vi.resetModules();
   const disableVault = vi.fn();
   vi.doMock("../src/offscreen/vault-runtime", () => ({ createVaultRuntime: () => ({
@@ -691,13 +690,8 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false, relayM
     },
     acquireRoom: rooms.acquire, subscribeRoom: rooms.subscribe,
   }));
-  const fetchRelays = vi.fn<typeof fetch>();
-  if (relayMode === "library") fetchRelays.mockRejectedValue(new Error("network error"));
-  else fetchRelays.mockResolvedValue(Response.json(["wss://dummy.example"]));
-  vi.doMock("../src/offscreen/relays", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("../src/offscreen/relays")>();
-    return { resolveRelaySignaling: () => actual.resolveRelaySignaling(relayMode, fetchRelays) };
-  });
+  const fetchRelays = vi.fn<typeof fetch>().mockResolvedValue(Response.json(["wss://dummy.example"]));
+  vi.stubGlobal("fetch", fetchRelays);
   type BrowserSender = { id: string; url?: string; tab?: object };
   let listener: (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender, sendResponse: (value: unknown) => void) => void = () => {};
   const respond = vi.fn();
@@ -990,20 +984,27 @@ describe("offscreen のブラウザー入口", () => {
     expect(browser.identity).toHaveBeenCalledTimes(9);
   });
 
-  it("シグナリングの共通名前空間を保ち CSP のリレーだけを渡す", async () => {
+  it("通常版で共通名前空間と nostr_auto を使い、許可されたループバックを先頭に渡す", async () => {
     const browser = await browserEntry(true);
-    browser.receive(published, { id: "extension-id" });
+    browser.fetchRelays.mockResolvedValueOnce(Response.json([
+      "wss://dummy.example", "ws://insecure.example", "ws://localhost:7777",
+    ]));
+    browser.receive({ ...published, diagnosticsEnabled: true }, { id: "extension-id" });
     await vi.waitFor(() => expect(browser.configure).toHaveBeenCalledTimes(1));
     const { signaling } = browser.configure.mock.calls[0][0].config;
-    expect(signaling).toEqual({ mode: "nostr", nostr: {
-      relays: ["wss://dummy.example"], discoveryKind: 25049, messageKind: 25050,
+    expect(signaling).toEqual({ mode: "nostr_auto", nostr: {
+      relays: ["ws://localhost:7777", "wss://dummy.example"], discoveryKind: 25049, messageKind: 25050,
       ttlSeconds: 600, inviteSalt: "tik-choco-v1", inviteCode: "tik-choco-public-v1",
     } });
+    expect(browser.networkDiagnostics.snapshot()).toContainEqual(expect.objectContaining({
+      kind: "p2p", details: { event: "signaling-start", reason: "nostr-auto", count: 2 },
+    }));
     browser.close();
   });
 
-  it("ライブラリ既定モードでリレー一覧の取得に失敗すると内蔵リレーを渡す", async () => {
-    const browser = await browserEntry(true, false, "library");
+  it("リレー一覧の取得に失敗すると nostr_auto に内蔵リレーを渡す", async () => {
+    const browser = await browserEntry(true);
+    browser.fetchRelays.mockRejectedValueOnce(new Error("network error"));
     browser.receive(published, { id: "extension-id" });
     await vi.waitFor(() => expect(browser.configure).toHaveBeenCalledTimes(1));
     const { signaling } = browser.configure.mock.calls[0][0].config;

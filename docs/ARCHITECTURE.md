@@ -40,7 +40,7 @@ AI の送信直前にはタスクで解決した接続先とモデルを `aiCons
 ```
 
 - MV3 の service worker では WebRTC が使えないため、WASM の初期化と mistseed の単一ノードは offscreen document に置く。Web Locks で多重起動を防ぎ、GLOBAL と AI の参加と購読はそれぞれ `acquireRoom` と `subscribeRoom` で管理する。
-- シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間をそのまま使う (招待用の値は誰でも知っている公開値で、資格情報ではない。具体的な値は mistseed の定義に従う)。モードは明示的に `nostr` とし、`relays.json` の `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` だけを渡す。CSP の WebSocket 許可範囲も同じで、取得失敗時は既定の 3 件を使う。
+- シグナリングは mistseed の `mistSignalingConfig()` が返す tik-choco 共通の公開名前空間と `nostr_auto` モードを使う (招待用の値は公開値で、資格情報ではない)。拡張機能は CSP で許可する `wss://` とループバック (`localhost` / `127.0.0.1`) の `ws://` を `relays.json` から選び、ループバックを先頭にして渡す。mistlib はループバックへ先に接続し、どれにも接続できない場合に公開リレーを試す。一覧を取得できない場合は内蔵の 3 件を使う。
 - 通信上のピア ID は mistseed の `currentNodeId()` が生成し、ページメモリと `sessionStorage` に保持する。`nodeIdKey` は offscreen document ごとに生成する。拡張機能内メッセージの `nodeId` は `chrome.storage.session` にある別の照合用 ID で、旧版の永続 `nodeId` は移行時に削除する。
 - `popup.html` はツールバーのアイコンから開く Preact のメニューで、再生操作とクイック設定を扱う。`dashboard.html` はメニューから開き、ホーム・ライブラリ・おすすめ・フレンド・ミックス・プレイリスト・ピア・好みマップ・設定を扱う。すでに開いているダッシュボードは再利用する。
 
