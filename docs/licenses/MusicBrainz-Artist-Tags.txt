@@ -1,0 +1,4 @@
+Artist tags sourced from MusicBrainz (https://musicbrainz.org/).
+Credit: MusicBrainz contributors and the MetaBrainz Foundation.
+License: Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported
+https://creativecommons.org/licenses/by-nc-sa/3.0/
