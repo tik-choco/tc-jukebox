@@ -1,7 +1,8 @@
 import { localizedMessage as t } from "./localized-message";
 import { diagnosticFetch } from "./diagnostic-fetch";
-import { sanitizeArtwork } from "../core/protocol";
+import { sanitizeArtwork, sanitizeTrack } from "../core/protocol";
 import type { Track } from "../core/types";
+import { parseSpotifyUrl } from "./spotify-url";
 import type { SpotifyAuth } from "./storage";
 
 const ACCOUNTS = "https://accounts.spotify.com";
@@ -178,4 +179,50 @@ export async function importTopTracks(token: string): Promise<Track[]> {
       tags: [],
     };
   });
+}
+
+type SpotifyTrackPage<T> = { items: T[]; next?: string | null };
+
+export async function importSpotifyUrl(input: string, token: string): Promise<Track[]> {
+  const url = parseSpotifyUrl(input);
+  if (!url) throw new Error(t("spotifyEmbedEnterASpotifyTrackAlbumOrPlaylistURL"));
+  type Item = Partial<SpotifyTrack>;
+  let items: (Item | null)[];
+  let albumArtwork: string | undefined;
+  if (url.type === "track") {
+    items = [await get<Item>(`/tracks/${url.id}`, token)];
+  } else {
+    const path = url.type === "album" ? `/albums/${url.id}/tracks` : `/playlists/${url.id}/tracks`;
+    items = [];
+    if (url.type === "album") {
+      const album = await get<{ images?: { url: string }[]; tracks: SpotifyTrackPage<Item> }>(`/albums/${url.id}`, token);
+      albumArtwork = album.images?.[0]?.url;
+      items.push(...album.tracks.items);
+      if (!album.tracks.next || !items.length) return spotifyUrlTracks(items, albumArtwork);
+    }
+    for (let offset = items.length; offset < 100;) {
+      const page = await get<SpotifyTrackPage<Item | { track: Item | null }>>(
+        `${path}?limit=${Math.min(50, 100 - offset)}&offset=${offset}`, token,
+      );
+      items.push(...page.items.map(item => item && "track" in item ? item.track : item));
+      if (!page.next || !page.items.length) break;
+      offset += page.items.length;
+    }
+  }
+  return spotifyUrlTracks(items, albumArtwork);
+}
+
+function spotifyUrlTracks(items: (Partial<SpotifyTrack> | null)[], albumArtwork?: string): Track[] {
+  const tracks = new Map<string, Track>();
+  for (const item of items.slice(0, 100)) {
+    if (!item) continue;
+    const track = sanitizeTrack({
+      spotifyId: item.id, title: item.name, artist: item.artists?.map(artist => artist.name).join(", "),
+      durationSec: typeof item.duration_ms === "number" ? item.duration_ms / 1000 : undefined,
+      artwork: item.album?.images?.[0]?.url ?? albumArtwork,
+    });
+    if (track?.artist && !tracks.has(track.id)) tracks.set(track.id, track);
+  }
+  if (!tracks.size) throw new Error(t("spotifyCouldNotGetInformationFromSpotify1", 404));
+  return [...tracks.values()];
 }

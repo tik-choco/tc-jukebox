@@ -6,7 +6,7 @@ import { formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
 import { aiErrorFromCode, formatAiError, redactMistaiError } from "../shared/ai-errors";
 import { requestAiHttp } from "../shared/ai-http";
 import {
-  aiBatches, aiCacheKey, buildTaggingMessages, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
+  aiBatches, aiCacheKey, buildTaggingMessages, canSendTrackToAi, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
   resolveAiTags, buildNameMessages, AI_BATCH_SIZE,
 } from "../shared/ai-tagging";
 import type { AiTagResult } from "../shared/ai-tagging";
@@ -245,7 +245,7 @@ export function createAiQueue(deps: QueueDeps) {
     if (!settings || !hasAiConsent(data(), "name")) return;
     const tagging = resolveAiTarget(data().settings, "tagging");
     const combined = !!tagging && hasAiConsent(data(), "tagging") && combinedNames(tagging);
-    const pendingName = (entry: LibraryEntry) => !isAiSongTrack(entry.track) && entry.metaCheckedAt !== undefined
+    const pendingName = (entry: LibraryEntry) => canSendTrackToAi(entry) && entry.metaCheckedAt !== undefined
       && deps.metadataAllowed(entry) && entry.aiTitleFallback && entry.aiNameCheckedAt === undefined && !entry.aiNameLookup
       && !(combined && needsAiTagging(entry));
     const entries = await deps.run(async () => isCurrent() ? data().library.filter(pendingName) : []);

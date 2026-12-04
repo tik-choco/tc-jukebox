@@ -1609,23 +1609,36 @@ it("notifies the dashboard when enrichment fails after saving a URL", async () =
   expect(data.library?.[0].track.id).toBe(youtubeTrack.id);
 });
 
-it("adds a Spotify URL through the dashboard without account authorization and then enriches it", async () => {
+it("adds a Spotify URL through the Web API when connected", async () => {
   const spotifyId = "0123456789012345678901";
-  const entity = { type: "track", name: "Track", artists: [{ name: "Artist" }], duration: 180_000, uri: `spotify:track:${spotifyId}` };
-  const html = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
-    props: { pageProps: { state: { data: { entity } } } },
-  })}</script>`;
-  const fetch = vi.fn(async () => new Response(html));
+  const fetch = vi.fn(async () => Response.json({
+    id: spotifyId, name: "Track", artists: [{ name: "Artist" }], duration_ms: 180_000,
+  }));
   vi.stubGlobal("fetch", fetch);
-  const { dashboard, data } = await startBackground();
+  const { dashboard, data } = await startBackground({
+    settings: { ...defaultSettings, spotifyClientId: "client" },
+    spotifyAuth: { ...auth, expiresAt: Date.now() + 60_000 },
+  });
   expect(await dashboard({
     type: "library-add", url: `https://open.spotify.com/intl-ja/track/${spotifyId}`, tags: ["ポップ"],
   })).toEqual({ ok: true });
-  expect(fetch).toHaveBeenCalledExactlyOnceWith(`https://open.spotify.com/embed/track/${spotifyId}`, expect.any(Object));
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(`https://api.spotify.com/v1/tracks/${spotifyId}`, expect.objectContaining({
+    headers: { Authorization: "Bearer access" },
+  }));
   await vi.waitFor(() => expect(data.library?.[0].metaCheckedAt).toEqual(expect.any(Number)));
   expect(data.library?.[0].track).toMatchObject({
     id: `sp:${spotifyId}`, spotifyId, title: "Track", artist: "Artist", durationSec: 180, tags: ["pop"],
   });
+});
+
+it("does not fetch or save a pasted Spotify link while disconnected", async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { dashboard, data } = await startBackground();
+  expect(await dashboard({ type: "library-add", url: `https://open.spotify.com/track/${dummySpotifyTrackId}` }))
+    .toEqual({ ok: false, libraryAddError: "spotifyLookup" });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(data.library ?? []).toEqual([]);
 });
 
 it("rejects now-playing messages from other extensions, unrelated hosts and with blank metadata", async () => {
@@ -2361,16 +2374,22 @@ it("reuses the manually added Apple Music entry after enrichment changes its ide
 it.each([
   ["track", dummySpotifyTrackId], ["album", "DummySpotifyAlbumId001"], ["playlist", "DummySpotifyListId0001"],
 ])("imports the live Spotify %s page through the overlay without any playback", async (type, id) => {
-  const { chrome, data, overlayTab } = await startBackground();
+  const { chrome, data, overlayTab } = await startBackground({
+    settings: { ...defaultSettings, spotifyClientId: "client" },
+    spotifyAuth: { ...auth, expiresAt: Date.now() + 60_000 },
+  });
   const overlay = overlayTab();
   chrome.tabs.get.mockResolvedValue({ url: `https://open.spotify.com/intl-ja/${type}/${id}` });
-  const track = { name: "Page Track", artists: [{ name: "Page Artist" }], uri: `spotify:track:${dummySpotifyTrackId}` };
-  const entity = type === "track" ? { type, ...track } : { type, trackList: [track] };
-  const html = `<script id="__NEXT_DATA__">${JSON.stringify({ props: { pageProps: { state: { data: { entity } } } } })}</script>`;
-  const fetch = vi.fn(async () => new Response(html));
+  const track = { id: dummySpotifyTrackId, name: "Page Track", artists: [{ name: "Page Artist" }] };
+  const payload = type === "track" ? track
+    : type === "album" ? { tracks: { items: [track] } } : { items: [{ track }] };
+  const fetch = vi.fn(async () => Response.json(payload));
   vi.stubGlobal("fetch", fetch);
   expect(await overlay.add({ type: "add-page-url" })).toEqual({ type: "overlay-result", ok: true });
-  expect(fetch).toHaveBeenCalledExactlyOnceWith(`https://open.spotify.com/embed/${type}/${id}`, expect.any(Object));
+  const path = type === "playlist" ? `playlists/${id}/tracks?limit=50&offset=0` : `${type}s/${id}`;
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(`https://api.spotify.com/v1/${path}`, expect.objectContaining({
+    headers: { Authorization: "Bearer access" },
+  }));
   expect(data.library).toEqual([expect.objectContaining({ track: expect.objectContaining({ spotifyId: dummySpotifyTrackId }) })]);
 });
 

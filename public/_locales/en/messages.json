@@ -93,7 +93,7 @@
     "message": "Couldn’t get video details from YouTube. Check that the video opens and that you’re online, then try again."
   },
   "libraryAdd_spotifyLookup": {
-    "message": "Couldn’t get track details from Spotify. Check that the link is public and that you’re online, then try again."
+    "message": "Couldn’t get track details from Spotify. Connect Spotify in Settings, check that you can open the link, and try again."
   },
   "libraryAdd_save": {
     "message": "Couldn’t save to the library. Reload the page and try again."

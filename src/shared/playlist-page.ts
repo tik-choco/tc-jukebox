@@ -1,4 +1,4 @@
-import { parseSpotifyUrl } from "./spotify-embed";
+import { parseSpotifyUrl } from "./spotify-url";
 import { parseYouTubeUrl } from "./youtube";
 
 /** Browser-local media association (including YouTube Music and Shorts).

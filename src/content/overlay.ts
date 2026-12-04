@@ -10,7 +10,7 @@ import { fixedRem } from "../shared/fixed-rem";
 import { sanitizeArtwork } from "../core/protocol";
 import type { OverlayInbound, OverlayOutbound, OverlayState, OverlayVisibilityRequest, PlayerView,
   PageMediaCommand, PageMediaReply, PageMediaState } from "../shared/messages";
-import { parseSpotifyUrl } from "../shared/spotify-embed";
+import { parseSpotifyUrl } from "../shared/spotify-url";
 import type { OverlayUi } from "../shared/storage";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import { openPlaylistPicker } from "../shared/playlist-picker";

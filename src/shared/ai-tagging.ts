@@ -21,8 +21,13 @@ export class InvalidAiResponseError extends Error {
   }
 }
 
+export function canSendTrackToAi({ track, aliasKeys, source }: LibraryEntry): boolean {
+  return !isAiSongTrack(track) && !track.id.startsWith("sp:") && !track.spotifyId
+    && !aliasKeys?.some(key => key.startsWith("sp:")) && source !== "Spotify";
+}
+
 export function needsAiTagging(entry: LibraryEntry): boolean {
-  if (isAiSongTrack(entry.track) || entry.aiCheckedAt !== undefined) return false;
+  if (!canSendTrackToAi(entry) || entry.aiCheckedAt !== undefined) return false;
   const tags = normalizeTags(entry.track.tags).filter(tag => typeof tag === "string");
   return tags.length < 3 || !tags.some(tag => resolveTag(tag).direct.length > 0);
 }
@@ -41,7 +46,7 @@ export function aiBatches(entries: readonly LibraryEntry[]): LibraryEntry[][] {
 }
 
 function assertAiBatch(entries: readonly LibraryEntry[]): void {
-  if (!entries.length || entries.length > AI_BATCH_SIZE || entries.some(({ track }) => isAiSongTrack(track))) {
+  if (!entries.length || entries.length > AI_BATCH_SIZE || entries.some(entry => !canSendTrackToAi(entry))) {
     throw new Error("AI バッチは外部サービスの曲を 1〜10 曲指定してください。");
   }
 }

@@ -29,9 +29,9 @@ import { AiConsentRequiredError, aiRpcFailure } from "../shared/ai-errors";
 import { listAiModels } from "../shared/ai-http";
 import { isYouTubeMusicMetadata } from "../shared/listening";
 import { createMetadataDeps, enrichKeyless, MetadataError } from "../shared/metadata";
-import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError } from "../shared/spotify";
+import { connectSpotify, importSpotifyUrl, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError } from "../shared/spotify";
 import { resolveSpotifyClientId } from "../shared/spotify-config";
-import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
+import { parseSpotifyUrl } from "../shared/spotify-url";
 import { anonymousPeerName, anonymousShareMigration, defaultSettings, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
 import type { LocalData, LocalLibraryEntry, Settings, SpotifyAuth } from "../shared/storage";
 import { changesVaultData, preparePersistencePatch } from "../shared/persistence";
@@ -1444,7 +1444,7 @@ async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise
   // The port's sender is captured at connection time. Read the tab's latest URL after SPA navigation.
   const { url } = await chrome.tabs.get(tabId);
   if (!url || !parseSpotifyUrl(url)) throw new Error("追加する Spotify の曲・アルバム・プレイリストのページを開いてください。");
-  return Boolean(await saveAddedTracks(await importSpotifyUrl(url), generation));
+  return Boolean(await saveAddedTracks(await resolveSpotifyUrl(url), generation));
 }
 
 async function addFromOverlay(port: chrome.runtime.Port, message: OverlayAdd): Promise<void> {
@@ -1571,6 +1571,12 @@ async function spotifyCall<T>(call: (token: string) => Promise<T>): Promise<{ re
     const updated = await refreshSpotifyAuth(clientId, generation, current);
     return { result: await call(updated.accessToken), generation };
   }
+}
+
+async function resolveSpotifyUrl(url: string): Promise<Track[]> {
+  const { result, generation } = await spotifyCall(token => importSpotifyUrl(url, token));
+  verifySpotifyGeneration(generation);
+  return result;
 }
 
 async function spotifyConnect(): Promise<void> {
@@ -1849,7 +1855,7 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       try {
         if (input.kind === "spotify") {
           const tags = normalizeTags(message.tags ?? []);
-          tracks = (await importSpotifyUrl(input.url))
+          tracks = (await resolveSpotifyUrl(input.url))
             .map(track => ({ ...track, tags: normalizeTags([...track.tags, ...tags]) }));
         } else {
           const video = await fetchYouTubeTrack(input.id, message.tags);
@@ -2236,7 +2242,7 @@ async function preparePlaylistPageTrack(sender: chrome.runtime.MessageSender, tr
   });
   let track = plan.track;
   if (!track && plan.url) {
-    track = trackId.startsWith("sp:") ? (await importSpotifyUrl(plan.url)).find(item => item.spotifyId === trackId.slice(3))
+    track = trackId.startsWith("sp:") ? (await resolveSpotifyUrl(plan.url)).find(item => item.spotifyId === trackId.slice(3))
       : sanitizeTrack(await fetchYouTubeTrack(trackId.slice(3)));
   }
   if (!track) throw new Error("このページの曲情報を取得できませんでした。");

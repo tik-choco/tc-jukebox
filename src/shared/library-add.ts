@@ -1,4 +1,4 @@
-import { parseSpotifyUrl } from "./spotify-embed";
+import { parseSpotifyUrl } from "./spotify-url";
 import { isYouTubeVideoHost, parseYouTubeUrl } from "./youtube";
 
 export type LibraryUrlError = "empty" | "invalidUrl" | "unsupportedSite" | "youtubeVideo" | "spotifyType";

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LibraryEntry } from "../src/core/types";
 import { normalizeTag } from "../src/core/features";
 import { TAG_CANONICAL_NAMES } from "../src/core/tag-vocabulary";
-import { aiBatches, aiCacheKey, AI_RESPONSE_LIMIT, buildTaggingMessages, extractAiJson, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest, resolveAiTags } from "../src/shared/ai-tagging";
+import { aiBatches, aiCacheKey, AI_RESPONSE_LIMIT, buildNameMessages, buildTaggingMessages, extractAiJson, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest, resolveAiTags } from "../src/shared/ai-tagging";
 import { LEGACY_GENRE_POSITIONS } from "./fixtures/legacy-genre-positions";
 
 function entry(tags: string[] = [], fields: Partial<LibraryEntry> = {}): LibraryEntry {
@@ -99,6 +99,19 @@ describe("AI work selection", () => {
     expect(aiCacheKey({ ...song, title: "Dummy Song (Official MV)" })).toBe("ta:dummy artist|dummy song");
     expect(aiCacheKey({ ...song, artist: "" })).toBeUndefined();
   });
+  it("excludes Spotify tracks and tracks resolved to YouTube from request payloads", () => {
+    const spotifyId = "DummySpotifyTrackId002";
+    const youtube = entry();
+    const spotify = entry([], { track: { ...youtube.track, id: `sp:${spotifyId}`, youtubeId: undefined } });
+    const resolved = entry([], { track: { ...youtube.track, spotifyId } });
+    const merged = entry([], { aliasKeys: [`sp:${spotifyId}`] });
+    expect(aiBatches([spotify, youtube, resolved, merged])).toEqual([[youtube]]);
+    for (const item of [spotify, resolved, merged]) {
+      expect(() => buildTaggingMessages([youtube, item])).toThrow();
+      expect(() => buildNameMessages([youtube, item])).toThrow();
+    }
+  });
+
   it("sends only song metadata and a title-fallback flag", () => {
     const messages = buildTaggingMessages([entry([], { aiTitleFallback: true }), entry(["rock"])]);
     expect(messages[0].content).toContain('"j-pop"');

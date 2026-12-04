@@ -93,7 +93,7 @@
     "message": "无法从 YouTube 获取视频信息。请确认视频可以打开，检查网络连接后重试。"
   },
   "libraryAdd_spotifyLookup": {
-    "message": "无法从 Spotify 获取歌曲信息。请确认链接可公开访问，检查网络连接后重试。"
+    "message": "无法从 Spotify 获取歌曲信息。请在设置中连接 Spotify，确认链接可以打开后重试。"
   },
   "libraryAdd_save": {
     "message": "无法保存到曲库。请重新加载页面后重试。"
