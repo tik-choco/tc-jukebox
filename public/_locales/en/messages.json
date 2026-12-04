@@ -32,6 +32,15 @@
   "homeAddUrl": {
     "message": "Add a YouTube or Spotify URL"
   },
+  "homeTurnOnAutoImport": {
+    "message": "Turn on auto-import"
+  },
+  "homeAutoImportDescription": {
+    "message": "No URL needed: songs you play on YouTube and other supported sites can be added to your library automatically. Only the current track’s details, such as title and artist, are read, and a track is added after you listen to it for a total of 30 seconds. You can turn this off anytime in Settings → Privacy."
+  },
+  "homeAutoImportEnabled": {
+    "message": "Auto-import is on. Songs you play on supported sites will be added to your library."
+  },
   "homeEnableAutoImport": {
     "message": "Enable auto-import in Settings → Privacy (off by default)"
   },

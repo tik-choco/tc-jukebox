@@ -4,12 +4,13 @@ import { Icon } from "../shared/icons";
 import { useMemo } from "preact/hooks";
 import { sanitizeArtwork } from "../core/protocol";
 import type { LocalData } from "../shared/storage";
+import type { Consent } from "../shared/consent";
 import { homeShelves } from "./home-shelves";
 import type { HomeCard } from "./home-shelves";
 import type { PlaylistSend } from "./playlist-picker";
 import { QueueTrackActions } from "./queue-track-actions";
 
-export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, pending, play, send, openLibraryAdd, openPrivacy, playRecommendedMix, showFirstSong }: {
+export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, pending, play, send, openLibraryAdd, openPrivacy, playRecommendedMix, showFirstSong, consent, enableAutoImport }: {
   library: LocalData["library"];
   mixes: LocalData["mixes"];
   mixTracks: LocalData["mixTracks"];
@@ -23,15 +24,21 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   openPrivacy: () => void;
   playRecommendedMix?: () => void;
   showFirstSong?: boolean;
+  consent?: Consent;
+  enableAutoImport?: () => void;
 }) {
   const shelves = useMemo(() => homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs }),
     [library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs]);
+  const offerAutoImport = !!enableAutoImport && consent?.autoImport === false;
   if (!shelves.length) return <div class="empty panel home-empty">
     {showFirstSong && <h2>{t("onboardingFirstSongHeading")}</h2>}
     <p>{t(showFirstSong ? "onboardingFirstSongInstructions" : "homeLibraryEmpty")}</p>
+    {offerAutoImport && <p id="home-auto-import-description" class="description">{t("homeAutoImportDescription")}</p>}
     <div class="actions">
       <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>
-      <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>
+      {offerAutoImport
+        ? <button type="button" disabled={pending} aria-describedby="home-auto-import-description" onClick={enableAutoImport}>{t("homeTurnOnAutoImport")}</button>
+        : <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>}
       {playRecommendedMix && <button type="button" disabled={pending} onClick={playRecommendedMix}>{t("homePlayRecommendedMix")}</button>}
     </div>
   </div>;

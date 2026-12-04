@@ -32,6 +32,15 @@
   "homeAddUrl": {
     "message": "通过 YouTube 或 Spotify 链接添加歌曲"
   },
+  "homeTurnOnAutoImport": {
+    "message": "开启自动导入"
+  },
+  "homeAutoImportDescription": {
+    "message": "无需粘贴链接：在 YouTube 等支持的网站上播放的歌曲可以自动添加到音乐库。仅读取当前歌曲的歌名、艺人等信息，同一首歌累计收听 30 秒后添加。可随时在“设置 → 隐私”中关闭。"
+  },
+  "homeAutoImportEnabled": {
+    "message": "已开启自动导入。在支持的网站上播放的歌曲将添加到音乐库。"
+  },
   "homeEnableAutoImport": {
     "message": "在“设置 → 隐私”中启用自动导入（默认关闭）"
   },

@@ -87,6 +87,8 @@ it.each([
     expect(walkthrough?.querySelector("p")?.textContent).toBe(instructions);
     const action = walkthrough!.querySelector("button")!;
     expect(action.textContent).toBe(messages.homeAddUrl.message);
+    expect([...walkthrough!.querySelectorAll("button")].map(button => button.textContent)).toContain(messages.homeTurnOnAutoImport.message);
+    expect(walkthrough!.textContent).toContain(messages.homeAutoImportDescription.message);
     await act(async () => { action.click(); });
     const input = container.querySelector<HTMLInputElement>('.add-form input[type="url"]')!;
     expect(input).toBe(document.activeElement);

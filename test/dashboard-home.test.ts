@@ -121,7 +121,7 @@ it("shows the empty-library card, then replaces it with a shelf when the first s
   const card = container.querySelector(".home-empty")!;
   expect(card.querySelector("p")?.textContent).toBe(messages.homeLibraryEmpty.message);
   expect([...card.querySelectorAll("button")].map(button => button.textContent)).toEqual([
-    messages.homeAddUrl.message, messages.homeEnableAutoImport.message,
+    messages.homeAddUrl.message, messages.homeTurnOnAutoImport.message,
   ]);
   expect(container.querySelector(".home-shelf")).toBeNull();
 
@@ -134,9 +134,36 @@ it("shows the empty-library card, then replaces it with a shelf when the first s
   expect(container.querySelector(".home-empty")).toBeNull();
 });
 
+it.each([
+  { language: "ja", uiLanguage: "ja", catalogMessages: messages },
+  { language: "en", uiLanguage: "en-US", catalogMessages: english },
+  { language: "zh_CN", uiLanguage: "zh-CN", catalogMessages: simplifiedChinese },
+])("offers to turn on auto-import from the empty library card in $language", async ({ uiLanguage, catalogMessages }) => {
+  vi.spyOn(chrome.i18n, "getUILanguage").mockReturnValue(uiLanguage);
+  data = { consent: { ...consent, global: "receive" } };
+  await mount();
+  const card = container.querySelector(".home-empty")!;
+  const button = [...card.querySelectorAll<HTMLButtonElement>("button")]
+    .find(node => node.textContent === catalogMessages.homeTurnOnAutoImport.message)!;
+  const description = card.querySelector(`#${button.getAttribute("aria-describedby")}`);
+  expect(description?.textContent).toBe(catalogMessages.homeAutoImportDescription.message);
+
+  await act(async () => { button.click(); });
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "consent-update", global: "receive", autoImport: true, allSites: false });
+  await vi.waitFor(() => expect(container.querySelector('main [role="status"]')?.textContent).toBe(catalogMessages.homeAutoImportEnabled.message));
+  expect(location.hash).not.toBe("#settings/privacy");
+
+  data = { consent: { ...consent, global: "receive", autoImport: true } };
+  await act(async () => {
+    for (const [listener] of addStorageListener.mock.calls) listener({}, "local");
+  });
+  await vi.waitFor(() => expect(container.querySelector(".home-empty")?.textContent).not.toContain(catalogMessages.homeTurnOnAutoImport.message));
+  expect(container.querySelector(".home-empty")?.textContent).not.toContain(catalogMessages.homeAutoImportDescription.message);
+});
+
 it("focuses the Library URL field, opens Privacy and plays available recommendations from the card", async () => {
   data = {
-    consent: { ...consent, global: "receive" },
+    consent: { ...consent, global: "receive", autoImport: true },
     peersProtocol: PROTOCOL_VERSION,
     recommendations: [{ track: song(), score: 1, likedBy: 1, reasons: [] }],
   };

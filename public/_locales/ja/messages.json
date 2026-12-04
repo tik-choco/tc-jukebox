@@ -32,6 +32,15 @@
   "homeAddUrl": {
     "message": "YouTube / Spotify の URL で曲を追加"
   },
+  "homeTurnOnAutoImport": {
+    "message": "自動取り込みをオンにする"
+  },
+  "homeAutoImportDescription": {
+    "message": "URL を貼り付けなくても、YouTube などの対応サイトで聴いた曲を自動でライブラリに追加できます。読み取るのは曲名・アーティストなど再生中の曲の情報だけで、同じ曲を累計 30 秒聴くと追加します。設定の「プライバシー」でいつでもオフにできます。"
+  },
+  "homeAutoImportEnabled": {
+    "message": "自動取り込みをオンにしました。対応サイトで再生した曲がライブラリに追加されます。"
+  },
   "homeEnableAutoImport": {
     "message": "設定の「プライバシー」で自動取り込みを有効にする（初期設定はオフ）"
   },
