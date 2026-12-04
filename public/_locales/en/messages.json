@@ -93,7 +93,7 @@
     "message": "This site isn’t supported. Use a YouTube watch or youtu.be link, or a Spotify track, album, or playlist link. For example, use https://www.youtube.com/watch?v=dQw4w9WgXcQ."
   },
   "libraryAdd_youtubeVideo": {
-    "message": "This YouTube link has no video ID. Open the video you want to add and copy its share link."
+    "message": "Open the YouTube video you want to play, choose Share, and copy the video link. Paste it here."
   },
   "libraryAdd_spotifyType": {
     "message": "This type of Spotify link can’t be added. Open a track, album, or playlist and copy its share link."

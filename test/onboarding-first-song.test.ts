@@ -10,14 +10,17 @@ const languages = [
   {
     global: "off", language: "ja", messages: ja, heading: "最初の曲を追加して再生",
     instructions: "ライブラリの URL 欄に YouTube の曲の URL を貼り付けて「追加して再生」を押します。", addAndPlay: "追加して再生",
+    videoLinkHelp: "再生したい YouTube 動画を開き、「共有」からその動画のリンクをコピーして、ここに貼り付けてください。",
   },
   {
     global: "receive", language: "en", messages: en, heading: "Add and play your first song",
     instructions: "Paste a YouTube song URL into the library’s URL field and select Add and Play.", addAndPlay: "Add and Play",
+    videoLinkHelp: "Open the YouTube video you want to play, choose Share, and copy the video link. Paste it here.",
   },
   {
     global: "share", language: "zh_CN", messages: zhCN, heading: "添加并播放第一首歌",
     instructions: "将 YouTube 歌曲链接粘贴到音乐库的链接输入框中，点击「添加并播放」。", addAndPlay: "添加并播放",
+    videoLinkHelp: "打开想播放的 YouTube 视频，点击「分享」，复制该视频的链接并粘贴到这里。",
   },
 ] as const;
 
@@ -25,7 +28,7 @@ it.each([
   ...languages.map(locale => ({ ...locale, mode: "play" })),
   { ...languages[0], mode: "add" },
   { ...languages[0], mode: "failure" },
-])("guides a first launch in $language with GLOBAL $global ($mode)", async ({ global, language, messages, heading, instructions, addAndPlay, mode }) => {
+])("guides a first launch in $language with GLOBAL $global ($mode)", async ({ global, language, messages, heading, instructions, addAndPlay, videoLinkHelp, mode }) => {
   vi.resetModules();
   const { act } = await import("preact/test-utils");
   const { render } = await import("preact");
@@ -104,12 +107,31 @@ it.each([
     await act(async () => { action.click(); });
     const input = container.querySelector<HTMLInputElement>('.add-form input[type="url"]')!;
     expect(input).toBe(document.activeElement);
-    await act(async () => {
-      input.value = url;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    const enterUrl = async (value: string) => {
+      await act(async () => {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
     const playButton = [...container.querySelectorAll<HTMLButtonElement>(".add-form button")]
       .find(button => button.textContent === addAndPlay);
+    if (mode === "play") {
+      for (const unusableUrl of [
+        "https://www.youtube.com/@artist",
+        "https://www.youtube.com/results?search_query=song",
+      ]) {
+        await enterUrl(unusableUrl);
+        expect(container.querySelector("#library-add-error")?.textContent).toBe(videoLinkHelp);
+        expect(input.getAttribute("aria-describedby")).toBe("library-add-error");
+        expect(input.value).toBe(unusableUrl);
+        expect(input.disabled).toBe(false);
+        expect(input.readOnly).toBe(false);
+        expect(input).toBe(document.activeElement);
+        expect(playButton?.disabled).toBe(true);
+      }
+    }
+    await enterUrl(url);
+    expect(container.querySelector("#library-add-error")).toBeNull();
     expect(playButton?.disabled).toBe(false);
     if (mode === "add") await submit('.add-form button[type="submit"]');
     else await act(async () => { playButton!.click(); });

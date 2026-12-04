@@ -160,7 +160,10 @@ function App() {
   const [enriching, setEnriching] = useState<string>();
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
-  const [addError, setAddError] = useState<LibraryAddError | "duplicate">();
+  const [submittedAddError, setAddError] = useState<LibraryAddError | "duplicate">();
+  const firstSongInput = data.library.length === 0 ? classifyLibraryUrl(url) : undefined;
+  const addError = submittedAddError ??
+    (firstSongInput?.kind === "error" && firstSongInput.error === "youtubeVideo" ? "youtubeVideo" : undefined);
   const [duplicateTrackId, setDuplicateTrackId] = useState<string>();
   const [shownTrack, setShownTrack] = useState<{ id: string }>();
   const submission = useRef<{ id: string; url: string; tags: string; detailsFailed?: boolean; tagsEdited?: boolean }>();
@@ -430,7 +433,7 @@ function App() {
           }} placeholder={t("dashboardTagsExample")} /></label>
           <div class="actions library-add-actions">
             <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">{t("dashboardAddTrack")}</button>
-            {data.library.length === 0 && <button class="tonal" disabled={pending > 0 || classifyLibraryUrl(url).kind !== "youtube"}
+            {data.library.length === 0 && <button class="tonal" disabled={pending > 0 || firstSongInput?.kind !== "youtube"}
               type="button" aria-describedby="library-add-metadata" onClick={() => void addLibraryUrl(true)}>{t("dashboardAddAndPlay")}</button>}
           </div>
           <p id="library-add-metadata" class="description">{t("dashboardManualMetadata")}</p>

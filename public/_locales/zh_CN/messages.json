@@ -93,7 +93,7 @@
     "message": "不支持此网站。请使用 YouTube 视频观看页或 youtu.be 链接，或者 Spotify 歌曲、专辑或播放列表链接。例如 https://www.youtube.com/watch?v=dQw4w9WgXcQ"
   },
   "libraryAdd_youtubeVideo": {
-    "message": "此 YouTube 链接没有视频 ID。请打开要添加的视频并复制分享链接。"
+    "message": "打开想播放的 YouTube 视频，点击「分享」，复制该视频的链接并粘贴到这里。"
   },
   "libraryAdd_spotifyType": {
     "message": "无法从此类 Spotify 链接添加歌曲。请打开歌曲、专辑或播放列表并复制分享链接。"

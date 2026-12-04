@@ -93,7 +93,7 @@
     "message": "このサイトのリンクは使えません。YouTube の視聴ページまたは youtu.be のリンク、Spotify の曲・アルバム・プレイリストのリンクを使用してください。例 https://www.youtube.com/watch?v=dQw4w9WgXcQ"
   },
   "libraryAdd_youtubeVideo": {
-    "message": "YouTube のリンクに動画 ID がありません。追加したい動画を開き、共有リンクをコピーしてください。"
+    "message": "再生したい YouTube 動画を開き、「共有」からその動画のリンクをコピーして、ここに貼り付けてください。"
   },
   "libraryAdd_spotifyType": {
     "message": "この Spotify リンクからは曲を追加できません。曲・アルバム・プレイリストを開き、共有リンクをコピーしてください。"
