@@ -395,7 +395,7 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 | offscreen | AI | `composition-progress` は段階が変わったときの段階、割合、受信バイト数、提供者のハッシュ。`composition-error` は固定の失敗種別、取得できたエラーコードと HTTP ステータス、組み込みエラーの名前。 |
 | background / offscreen | HTTP | 既知サービスのホストと固定のパス種別、メソッド、HTTP ステータス、レスポンスヘッダーまでの所要時間、失敗の種類。 |
 
-P2P イベントは mistlib-web の公開 `EVENT_*` 定数で識別する。AI ルームではデコードに失敗したときも、上限内の JSON から既知の種別を記録し、未知の種別は `unknown` に置き換える。共有ノード上の OAI トンネル・音声など、テキスト AI の担当外にある有効なメッセージは `ignored`（情報）として扱う。DID hello も mistai の公開検証を通った場合に `ignored` とする。版違いと形式不正はそれぞれ拒否理由を記録する。受信した `llm_error` は mistai と mistl の既知の固定コードを記録し、未知のコードは `other` に置き換える。テキスト要求の失敗では、background の `aiStatus` に mistai の固定コードと日本語の定訳を保存する。ワイヤのサイズは UTF-8 のバイト数で記録する。
+P2P イベントは mistlib-web の公開 `EVENT_*` 定数で識別する。offscreen は mistlib より先に `RTCPeerConnection` を包み、各接続が初めて `connected` になったときに `getStats()` の選択済み候補ペアから `peer-path` を 1 件記録する。内容は直接か中継か（`connection`）、自端末と相手の候補種別（`host` / `srflx` / `prflx` / `relay`）、接続までの時間だけで、アドレス・ポート・候補 ID は写さない。共有ノードの接続はルームをまたぐため、ルームは付けない。AI ルームではデコードに失敗したときも、上限内の JSON から既知の種別を記録し、未知の種別は `unknown` に置き換える。共有ノード上の OAI トンネル・音声など、テキスト AI の担当外にある有効なメッセージは `ignored`（情報）として扱う。DID hello も mistai の公開検証を通った場合に `ignored` とする。版違いと形式不正はそれぞれ拒否理由を記録する。受信した `llm_error` は mistai と mistl の既知の固定コードを記録し、未知のコードは `other` に置き換える。テキスト要求の失敗では、background の `aiStatus` に mistai の固定コードと日本語の定訳を保存する。ワイヤのサイズは UTF-8 のバイト数で記録する。
 
 mistseed の共有ノードが出す参加・送信失敗のデバッグ出力には、ビルド時に固定メッセージだけを残す。
 

@@ -29,8 +29,11 @@ import { createPreviewAudio } from "./preview-audio";
 import { createVaultParts } from "./vault-parts";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticsRequest } from "../shared/network-diagnostics";
+import { observePeerPaths } from "./peer-path";
 
 networkDiagnostics.setSource("offscreen");
+// Must run before mistlib opens its first peer connection.
+observePeerPaths();
 
 const localAudio = createLocalAudio(event => { void chrome.runtime.sendMessage(event).catch(() => {}); });
 
