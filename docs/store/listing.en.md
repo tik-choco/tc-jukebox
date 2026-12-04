@@ -54,11 +54,11 @@ The policy is available in Japanese, English, and Simplified Chinese.
 |---|---|
 | `https://www.youtube.com/*` | Controls the YouTube tab used for playback and shows the mini player. |
 | `https://www.youtube-nocookie.com/*` | Used by the declarativeNetRequest rule that adds a Referer to the side panel YouTube embed, and for on-device analysis of embedded audio inside the extension. |
-| `https://api.spotify.com/*` | Fetches the account display name and top tracks for the optional Spotify connection. |
+| `https://api.spotify.com/*` | After Spotify sign-in, fetches the account display name, top tracks, and track details for imported Spotify track, album, and playlist URLs. |
 | `https://accounts.spotify.com/*` | Obtains and refreshes tokens for the optional Spotify connection. |
 | `https://itunes.apple.com/*` | Fills in the official title, artwork, duration, and genre of added tracks (iTunes Search API). |
 | `https://musicbrainz.org/*` | Fills in artist tags for added tracks. |
-| `https://open.spotify.com/*` | Shows and imports the track playing on Spotify (auto-import only with consent), and imports Spotify track, album, and playlist URLs (public embed pages). |
+| `https://open.spotify.com/*` | Shows and imports the track playing on Spotify (auto-import only with consent) and identifies track, album, and playlist pages for mini-player imports. |
 | `https://music.youtube.com/*` | Shows and imports the track playing on YouTube Music (auto-import only with consent). |
 | `https://music.apple.com/*` | Shows and imports the track playing on Apple Music (auto-import only with consent). |
 | `https://soundcloud.com/*` | Shows and imports the track playing on SoundCloud (auto-import only with consent). |

@@ -91,11 +91,11 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 |---|---|
 | `https://www.youtube.com/*` | 再生用の YouTube タブの操作、ミニプレーヤーの表示。 |
 | `https://www.youtube-nocookie.com/*` | サイドパネルの YouTube 埋め込みに Referer を付ける declarativeNetRequest のルールと、拡張機能内の埋め込み音声の端末内解析のため。 |
-| `https://api.spotify.com/*` | 任意の Spotify 連携でアカウントの表示名と上位曲を取得するため。 |
+| `https://api.spotify.com/*` | Spotify ログイン後に、アカウントの表示名や上位曲を取得し、曲・アルバム・プレイリストの URL から曲情報を取り込むため。 |
 | `https://accounts.spotify.com/*` | 任意の Spotify 連携のトークン取得・更新のため。 |
 | `https://itunes.apple.com/*` | 追加した曲の正式な曲名・アートワーク・長さ・ジャンルを補うため（iTunes Search API）。 |
 | `https://musicbrainz.org/*` | 追加した曲のアーティストのタグを補うため。 |
-| `https://open.spotify.com/*` | Spotify で再生中の曲の表示と取り込み（自動取り込みは同意時のみ）、Spotify の曲・アルバム・プレイリスト URL の取り込み（公開埋め込みページ）。 |
+| `https://open.spotify.com/*` | Spotify で再生中の曲を表示・取り込みし（自動取り込みは同意時のみ）、ミニプレーヤーで取り込む曲・アルバム・プレイリストのページを識別するため。 |
 | `https://music.youtube.com/*` | YouTube Music で再生中の曲の表示と取り込み（自動取り込みは同意時のみ）。 |
 | `https://music.apple.com/*` | Apple Music で再生中の曲の表示と取り込み（自動取り込みは同意時のみ）。 |
 | `https://soundcloud.com/*` | SoundCloud で再生中の曲の表示と取り込み（自動取り込みは同意時のみ）。 |
@@ -149,7 +149,7 @@ Developer Dashboard の「プライバシーへの取り組み」に次のとお
 ### 再生・表示と外部サービス
 
 - 対応サイトで再生中の曲と再生状態をミニプレーヤーやポップアップに表示し、操作を再生元タブに中継します。ライブラリへの自動追加は同意した場合に限ります。広告の検出は自動取り込みの報告を止めるために使います。
-- 曲の情報補完では、曲名・アーティスト名を iTunes Search API に、アーティスト名を MusicBrainz に送ります。YouTube に追加した動画の URL を送ってタイトルとチャンネル情報を取得し、Spotify の URL は公開埋め込みページから読み取ります。アートワークは表示時に画像の配信元から読み込みます。
+- 曲の情報補完では、曲名・アーティスト名を iTunes Search API に、アーティスト名を MusicBrainz に送ります。YouTube に追加した動画の URL を送ってタイトルとチャンネル情報を取得し、Spotify の URL を取り込むときは、ログイン後に URL の ID をアクセストークンとともに Spotify Web API に送り、曲情報を取得します。アートワークは表示時に画像の配信元から読み込みます。
 - 任意の作曲やタグ付けなどでは、利用者が選んだルームの提供者、ローカルサービス、または許可した HTTPS API に、そのタスクに必要な曲情報やプロンプトを送ります。モデル・接続先・送信内容はプライバシーポリシーに記載しています。
 - ビジュアライザーと「ビートロック」は再生音声を端末内で解析します。ビートロックの最高得点はこの端末に保存します。
 
