@@ -138,7 +138,7 @@ it("saves a mix as a playlist and closes the picker with Escape", async () => {
 
 it.each(["ライブラリ", "おすすめ", "フレンド", "ミックス"])("adds tracks to either queue position from %s", async tab => {
   await mount();
-  if (tab !== "ライブラリ") await click(tab);
+  await click(tab);
   await click("次に再生");
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-add", tracks: [tab === "おすすめ" ? second : first], next: true });
   await click("キューに追加");

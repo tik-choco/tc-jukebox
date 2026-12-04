@@ -398,7 +398,7 @@ function App() {
       {tab === "dashboardHome" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
         smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send} showFirstSong={showFirstSong}
         play={request => void send(request, t("dashboardPlaybackStarted"))} openLibraryAdd={openLibraryAdd} openPrivacy={openPrivacy}
-        playRecommendedMix={recommendationEmptyReason ? undefined : () => play("mix")} consent={data.consent}
+        recommendations={recommendationEmptyReason ? defaults.recommendations : data.recommendations} consent={data.consent}
         enableAutoImport={data.consent ? () => void send({ type: "consent-update", global: data.consent!.global, autoImport: true, allSites: false },
           t("homeAutoImportEnabled")) : undefined} />}
       {tab === "dashboardLibrary" && <>

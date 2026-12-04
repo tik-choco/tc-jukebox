@@ -6,7 +6,7 @@ import { resolveSmartPlaylist } from "../shared/smart-playlists";
 import type { LocalData } from "../shared/storage";
 
 const SHELF_SIZE = 10;
-type HomeData = Pick<LocalData, "library" | "playlists" | "smartPlaylistsV1" | "mixes" | "mixTracks" | "aiSongs">;
+type HomeData = Pick<LocalData, "library" | "playlists" | "smartPlaylistsV1" | "mixes" | "mixTracks" | "aiSongs" | "recommendations">;
 type HomePlayback = { type: "play"; source: PlaySource; trackId?: string } | { type: "ai-song-play"; id: string };
 
 export interface HomeCard {
@@ -24,10 +24,10 @@ interface HomeShelf {
   cards: HomeCard[];
 }
 
-function libraryCard({ track }: HomeData["library"][number]): HomeCard {
+function trackCard(track: Track, source: "library" | "recommendations"): HomeCard {
   return {
     id: track.id, title: track.title, subtitle: track.artist, artwork: track.artwork, tracks: [track],
-    play: { type: "play", source: "library", trackId: track.id },
+    play: { type: "play", source, trackId: track.id },
   };
 }
 
@@ -40,7 +40,7 @@ function collectionCard(source: PlaySource, name: string, kind: string, tracks: 
   };
 }
 
-export function homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs }: HomeData): HomeShelf[] {
+export function homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations }: HomeData): HomeShelf[] {
   const recent = [...library].sort((a, b) => b.addedAt - a.addedAt);
   const mostPlayed = recent.filter(entry => entry.plays > 0).sort((a, b) => b.plays - a.plays);
   const ownSongs = Object.values(aiSongs?.items ?? {}).filter(song => !song.source).sort((a, b) => b.createdAt - a.createdAt);
@@ -55,9 +55,11 @@ export function homeShelves({ library, mixes, mixTracks, playlists, smartPlaylis
       card: () => collectionCard(`smart-playlist:${playlist.id}`, playlist.name, t("homeSmartPlaylist"), resolveSmartPlaylist(playlist, library)) })),
   ].sort((a, b) => b.createdAt - a.createdAt).slice(0, SHELF_SIZE).map(item => item.card());
   return [
-    { id: "recent", title: t("homeRecent"), cards: recent.slice(0, SHELF_SIZE).map(libraryCard) },
-    { id: "frequent", title: t("homeMostPlayed"), cards: mostPlayed.slice(0, SHELF_SIZE).map(libraryCard) },
-    { id: "liked", title: t("dashboardLikedTracks"), cards: recent.filter(entry => entry.liked).slice(0, SHELF_SIZE).map(libraryCard) },
+    { id: "recommendations", title: t("homeRecommendedForYou"),
+      cards: recommendations.slice(0, SHELF_SIZE).map(({ track }) => trackCard(track, "recommendations")) },
+    { id: "recent", title: t("homeRecent"), cards: recent.slice(0, SHELF_SIZE).map(({ track }) => trackCard(track, "library")) },
+    { id: "frequent", title: t("homeMostPlayed"), cards: mostPlayed.slice(0, SHELF_SIZE).map(({ track }) => trackCard(track, "library")) },
+    { id: "liked", title: t("dashboardLikedTracks"), cards: recent.filter(entry => entry.liked).slice(0, SHELF_SIZE).map(({ track }) => trackCard(track, "library")) },
     { id: "collections", title: t("homeCollections"), cards: collections },
     { id: "ai", title: t("dashboardAiTrack"), cards: ownSongs.slice(0, SHELF_SIZE).map(song => {
       const track = aiSongTrack(song);

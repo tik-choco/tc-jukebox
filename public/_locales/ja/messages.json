@@ -780,6 +780,7 @@
   "homePlayCard": { "message": "$1 を再生" },
   "homeCollectionSubtitle": { "message": "$1 ・ $2" },
   "homeSmartPlaylist": { "message": "スマート" },
+  "homeRecommendedForYou": { "message": "あなたへのおすすめ" },
   "homeRecent": { "message": "最近追加した曲" },
   "homeMostPlayed": { "message": "よく聴く曲" },
   "homeCollections": { "message": "最近のミックス・プレイリスト" },

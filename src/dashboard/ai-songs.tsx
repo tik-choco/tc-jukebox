@@ -100,8 +100,8 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       setProgress({ stage: value.stage, bytesReceived: value.bytesReceived,
         ...(typeof value.progress === "number" && Number.isFinite(value.progress) ? { progress: value.progress } : {}) });
     };
-    chrome.runtime.onMessage.addListener(receive);
-    return () => chrome.runtime.onMessage.removeListener(receive);
+    chrome.runtime.onMessage?.addListener(receive);
+    return () => chrome.runtime.onMessage?.removeListener(receive);
   }, []);
   useEffect(() => {
     editedModel.current = false;

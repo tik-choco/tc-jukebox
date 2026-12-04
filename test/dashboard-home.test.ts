@@ -19,6 +19,7 @@ const received: AiSong = { ...ownSong, id: friendId, partId: `f:${friendId.slice
 const library = Array.from({ length: 12 }, (_, index) => ({ track: song(index + 1),
   addedAt: index + 1, plays: 12 - index, liked: index % 2 === 0, disliked: false, skips: 0, shared: false }));
 const catalog = {
+  recommendations: [],
   library, mixes: [{ id: "dummy-mix", name: "先月のミックス", createdAt: 7, members: ["self"], ai: false, trackKeys: [song().id] }],
   mixTracks: { "dummy-mix": { count: 20 as const, tracks: { [song().id]: song() } } },
   playlists: { ...emptyPlaylists(), items: { "dummy-standard": { id: "dummy-standard", name: "新しいリスト", createdAt: 18, updatedAt: 18, tracks: [song(2)] } } },
@@ -38,9 +39,21 @@ it("chooses and orders tracks, collections and composed songs for each shelf", (
 });
 
 it("omits empty shelves and unplayed entries from the most-played shelf", () => {
-  const minimal = { mixes: [], mixTracks: {}, library: [], playlists: emptyPlaylists() };
+  const minimal = { recommendations: [], mixes: [], mixTracks: {}, library: [], playlists: emptyPlaylists() };
   expect(homeShelves(minimal)).toEqual([]);
   expect(homeShelves({ ...minimal, library: [{ ...library[0], plays: 0, liked: false }] }).map(shelf => shelf.id)).toEqual(["recent"]);
+});
+
+it("shows up to ten recommendations in their existing order", () => {
+  const recommendations = library.map(({ track }) => ({ track, score: 1, likedBy: 1, reasons: [] }));
+  const findShelf = (items: LocalData["recommendations"]) =>
+    homeShelves({ ...catalog, recommendations: items }).find(shelf => shelf.id === "recommendations");
+
+  expect(findShelf([])).toBeUndefined();
+  expect(findShelf(recommendations.slice(0, 1))?.cards).toHaveLength(1);
+  expect(findShelf(recommendations)?.cards.map(card => card.id)).toEqual(
+    recommendations.slice(0, 10).map(({ track }) => track.id),
+  );
 });
 
 let act: typeof import("preact/test-utils")["act"];
@@ -161,19 +174,34 @@ it.each([
   expect(container.querySelector(".home-empty")?.textContent).not.toContain(catalogMessages.homeAutoImportDescription.message);
 });
 
-it("focuses the Library URL field, opens Privacy and plays available recommendations from the card", async () => {
+it("plays a recommendation from Home with one click", async () => {
   data = {
     consent: { ...consent, global: "receive", autoImport: true },
     peersProtocol: PROTOCOL_VERSION,
     recommendations: [{ track: song(), score: 1, likedBy: 1, reasons: [] }],
   };
   await mount();
+  expect(container.querySelector("#home-recommendations")?.textContent).toBe(messages.homeRecommendedForYou.message);
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('section[aria-labelledby="home-recommendations"] .home-play')!.click();
+  });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "recommendations", trackId: song().id }));
+});
+
+it("hides stored recommendations on Home while GLOBAL is off", async () => {
+  data = { ...catalog, consent, recommendations: [{ track: song(), score: 1, likedBy: 1, reasons: [] }] };
+  await mount();
+  expect(container.querySelector("#home-recent")).not.toBeNull();
+  expect(container.querySelector("#home-recommendations")).toBeNull();
+});
+
+it("focuses the Library URL field and opens Privacy from the empty card", async () => {
+  data = { consent: { ...consent, autoImport: true } };
+  await mount();
   const click = (label: string) => act(async () => {
     [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!.click();
   });
 
-  await click(messages.homePlayRecommendedMix.message);
-  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "mix" }));
   await click(messages.homeAddUrl.message);
   expect(document.activeElement).toBe(container.querySelector('.add-form input[type="url"]'));
   await click("ホーム");

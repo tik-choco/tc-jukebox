@@ -10,25 +10,25 @@ import type { HomeCard } from "./home-shelves";
 import type { PlaylistSend } from "./playlist-picker";
 import { QueueTrackActions } from "./queue-track-actions";
 
-export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, pending, play, send, openLibraryAdd, openPrivacy, playRecommendedMix, showFirstSong, consent, enableAutoImport }: {
+export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations, pending, play, send, openLibraryAdd, openPrivacy, showFirstSong, consent, enableAutoImport }: {
   library: LocalData["library"];
   mixes: LocalData["mixes"];
   mixTracks: LocalData["mixTracks"];
   playlists: LocalData["playlists"];
   smartPlaylistsV1?: LocalData["smartPlaylistsV1"];
   aiSongs?: LocalData["aiSongs"];
+  recommendations: LocalData["recommendations"];
   pending: boolean;
   play: (request: HomeCard["play"]) => void;
   send: PlaylistSend;
   openLibraryAdd: () => void;
   openPrivacy: () => void;
-  playRecommendedMix?: () => void;
   showFirstSong?: boolean;
   consent?: Consent;
   enableAutoImport?: () => void;
 }) {
-  const shelves = useMemo(() => homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs }),
-    [library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs]);
+  const shelves = useMemo(() => homeShelves({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations }),
+    [library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations]);
   const offerAutoImport = !!enableAutoImport && consent?.autoImport === false;
   if (!shelves.length) return <div class="empty panel home-empty">
     {showFirstSong && <h2>{t("onboardingFirstSongHeading")}</h2>}
@@ -39,7 +39,6 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
       {offerAutoImport
         ? <button type="button" disabled={pending} aria-describedby="home-auto-import-description" onClick={enableAutoImport}>{t("homeTurnOnAutoImport")}</button>
         : <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>}
-      {playRecommendedMix && <button type="button" disabled={pending} onClick={playRecommendedMix}>{t("homePlayRecommendedMix")}</button>}
     </div>
   </div>;
   return <div class="home-shelves">{shelves.map(shelf => <section class="home-shelf" key={shelf.id} aria-labelledby={`home-${shelf.id}`}>

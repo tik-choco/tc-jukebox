@@ -780,6 +780,7 @@
   "homePlayCard": { "message": "播放 $1" },
   "homeCollectionSubtitle": { "message": "$1 · $2" },
   "homeSmartPlaylist": { "message": "智能播放列表" },
+  "homeRecommendedForYou": { "message": "为你推荐" },
   "homeRecent": { "message": "最近添加" },
   "homeMostPlayed": { "message": "常听歌曲" },
   "homeCollections": { "message": "最近的混合歌单和播放列表" },

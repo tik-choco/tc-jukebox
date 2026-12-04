@@ -780,6 +780,7 @@
   "homePlayCard": { "message": "Play $1" },
   "homeCollectionSubtitle": { "message": "$1 · $2" },
   "homeSmartPlaylist": { "message": "Smart playlist" },
+  "homeRecommendedForYou": { "message": "Recommended for you" },
   "homeRecent": { "message": "Recently added" },
   "homeMostPlayed": { "message": "Most played" },
   "homeCollections": { "message": "Recent mixes and playlists" },
