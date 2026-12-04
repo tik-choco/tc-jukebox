@@ -9,7 +9,7 @@ import { selectSharedEntries } from "./shared-selection";
 import { normalizeThemeSettings } from "../shared/theme-settings";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/features";
-import { sanitizeArtwork, sanitizeTrack, toWireTrack } from "../core/protocol";
+import { sanitizeTrack, toWireTrack } from "../core/protocol";
 import { trackKeys } from "../core/recommender";
 import type { LibraryEntry, PeerState, SharedTrack, Track } from "../core/types";
 import { CONSENT_VERSION, isGlobalMode } from "../shared/consent";
@@ -1050,8 +1050,6 @@ async function applyMetadata(
     youtubeId: resolved,
     title: enriched.title !== entry.track.title ? enriched.title.trim().slice(0, 200) || current.track.title : current.track.title,
     artist: enriched.artist !== entry.track.artist ? enriched.artist.trim().slice(0, 120) || current.track.artist : current.track.artist,
-    artwork: (enriched.artwork !== entry.track.artwork ? sanitizeArtwork(enriched.artwork) : undefined)
-      ?? current.track.artwork,
     durationSec: enriched.durationSec !== entry.track.durationSec ? enriched.durationSec : current.track.durationSec,
     ...(enriched.album && !current.track.album ? { album: enriched.album } : {}),
     tags: normalizeTags(mergedTags, ai ? Infinity : Math.max(24, current.track.tags.length)),

@@ -16,7 +16,6 @@ export function AboutSection() {
     <h3>{t("aboutDataSources")}</h3>
     <ul>
       <li>{t("aboutMusicBrainzCredit")} (<a href="https://creativecommons.org/licenses/by-nc-sa/3.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 3.0</a>)</li>
-      <li><a href="https://www.apple.com/itunes/" target="_blank" rel="noreferrer">{t("aboutItunesCredit")}</a></li>
     </ul>
   </section>;
 }

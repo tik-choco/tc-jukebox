@@ -21,7 +21,7 @@ const SP_ID = /^[A-Za-z0-9]{22}$/;
 /** 任意ホストの画像は追跡ピクセルになり得るので、公式 CDN だけ許可する。 */
 const ARTWORK_HOSTS = [
   /^i\.ytimg\.com$/, /^i[0-9]?\.ytimg\.com$/, /^i\.scdn\.co$/, /^[a-z0-9-]+\.spotifycdn\.com$/,
-  /^is[1-5]-ssl\.mzstatic\.com$/, /^i1\.sndcdn\.com$/, /^lh3\.googleusercontent\.com$/,
+  /^i1\.sndcdn\.com$/, /^lh3\.googleusercontent\.com$/,
 ];
 
 const str = (x: unknown, max: number): string | undefined =>

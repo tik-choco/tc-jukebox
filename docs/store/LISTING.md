@@ -93,7 +93,7 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 | `https://www.youtube-nocookie.com/*` | サイドパネルの YouTube 埋め込みに Referer を付ける declarativeNetRequest のルールと、拡張機能内の埋め込み音声の端末内解析のため。 |
 | `https://api.spotify.com/*` | Spotify ログイン後に、アカウントの表示名や上位曲を取得し、曲・アルバム・プレイリストの URL から曲情報を取り込むため。 |
 | `https://accounts.spotify.com/*` | 任意の Spotify 連携のトークン取得・更新のため。 |
-| `https://itunes.apple.com/*` | 追加した曲の正式な曲名・アートワーク・長さ・ジャンルを補うため（iTunes Search API）。 |
+| `https://itunes.apple.com/*` | 追加した曲の正式な曲名・長さ・ジャンルを補うため（iTunes Search API）。 |
 | `https://musicbrainz.org/*` | 追加した曲のアーティストのタグを補うため。 |
 | `https://open.spotify.com/*` | Spotify で再生中の曲を表示・取り込みし（自動取り込みは同意時のみ）、ミニプレーヤーで取り込む曲・アルバム・プレイリストのページを識別するため。 |
 | `https://music.youtube.com/*` | YouTube Music で再生中の曲の表示と取り込み（自動取り込みは同意時のみ）。 |

@@ -137,7 +137,7 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。`PROTOCOL_VERSION = 5` とし�
 
 共有候補は `shared: true` かつ YouTube ID または Spotify ID がある通常曲で、低評価または評価値 0 の曲を除く。候補が 150 曲を超える場合は、受信側の評価から推定した重みを使い、選択済みの曲のベクトルと座標の平均がライブラリ全体に近づく曲を 1 曲ずつ加える。ほぼ同じ誤差ならいいね、曲の重み、追加日時の新しさ、ID 順で決める。選定に使う再生回数を 3 回、スキップ回数を 2 回、ライブラリ平均の各成分を 0.005 刻みにして、小幅な履歴変化による入れ替わりを抑える。一覧は曲 ID 順に固定し、掲載する曲情報・評価の JSON が変わったときに `rev` を進める。
 
-送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルは AI 曲を除いたライブラリから算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`is1-ssl.mzstatic.com`〜`is5-ssl.mzstatic.com`、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。各 CDN のホスト名を検査し、Apple Music / Amazon などの許可外画像は捨てて iTunes 補完に任せる。
+送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルは AI 曲を除いたライブラリから算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。許可外の画像には既存のフォールバックを表示する。
 
 GLOBAL では表示名、DID、peer proof を送らない。旧クライアントの `hello` に `name` があれば受信時に破棄する。画面には「匿名のリスナー」と短いピア ID を表示する。公開 DID の通知先は background で、鍵を含む DID レコードは拡張機能オリジンの `localStorage` に置く。mistseed の共有ストレージへ渡すと鍵も含めたレコードが書き出されるため、DID の生成と復元には mistseed のローカル保存経路を使う。
 
@@ -288,7 +288,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 ## 登録不要のメタ情報補完 (src/shared/metadata.ts)
 
 1. 手動で追加した曲、同意後に自動取り込みした曲、「情報を補完」を押した曲に端末内の `metadataPermission` を記録する。起動時、追加時、1 分ごとの chrome.alarms では許可のある曲の未完了処理を再開する。以前からある曲は「情報を補完」で送り先を確認してから補完する。自動取り込みをオフにすると、自動取り込みに基づく補完許可も取り消す。
-2. YouTube タイトルの典型的な装飾やチャンネルの Topic / VEVO / Official / 公式を整理し、アーティスト名と曲名を抽出する。iTunes Search API (`country=JP`, entity=song, limit=5) の候補を正規化した曲名とアーティストで照合する。信頼できる一致から正式表記、600px アートワーク、長さ、ジャンルを補う。
+2. YouTube タイトルの典型的な装飾やチャンネルの Topic / VEVO / Official / 公式を整理し、アーティスト名と曲名を抽出する。iTunes Search API (`country=JP`, entity=song, limit=5) の候補を正規化した曲名とアーティストで照合する。信頼できる一致から正式表記、長さ、ジャンルを補う。
 3. MusicBrainz の artist 検索でタグを取得し、count の高いタグを最大 6 件、既存タグとジャンルに `normalizeTags` で合成する。iTunes の一致がない場合もタグ補完を行う。
 4. 成功・一致なしは `metaCheckedAt` を保存する。ネットワークや 503 の失敗では取得済みの情報を反映し、未完了の取得先を次回再試行する。iTunes は 3.5 秒、MusicBrainz は 1.2 秒の呼び出し間隔を保つ直列キューを使う。時計とスリープはテストで注入できる。
 

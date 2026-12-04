@@ -56,7 +56,7 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 | `https://www.youtube-nocookie.com/*` | 用于为侧边栏 YouTube 嵌入内容添加 Referer 的 declarativeNetRequest 规则，以及在扩展内于设备端分析嵌入音频。 |
 | `https://api.spotify.com/*` | 登录 Spotify 后，获取账户显示名称和常听曲目，并在导入 Spotify 曲目、专辑或播放列表链接时获取曲目信息。 |
 | `https://accounts.spotify.com/*` | 为可选的 Spotify 连接获取和刷新令牌。 |
-| `https://itunes.apple.com/*` | 补全所添加曲目的正式曲名、封面、时长和流派（iTunes Search API）。 |
+| `https://itunes.apple.com/*` | 补全所添加曲目的正式曲名、时长和流派（iTunes Search API）。 |
 | `https://musicbrainz.org/*` | 补全所添加曲目的艺人标签。 |
 | `https://open.spotify.com/*` | 显示和导入 Spotify 上正在播放的曲目（自动导入仅在同意后进行），并识别可通过迷你播放器导入的曲目、专辑和播放列表页面。 |
 | `https://music.youtube.com/*` | 显示和导入 YouTube Music 上正在播放的曲目（自动导入仅在同意后进行）。 |

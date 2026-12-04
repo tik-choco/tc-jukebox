@@ -23,6 +23,7 @@ import { useUndoDelete } from "./undo-delete";
 import { render, type VNode } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { normalizeTag, normalizeTags, tasteProfile, trackPosition } from "../core/features";
+import { sanitizeArtwork } from "../core/protocol";
 import { peerSimilarities } from "../core/recommender";
 import { RecommendationEmpty, getRecommendationEmptyReason } from "./recommendation-empty";
 import type { LibraryEntry, PeerState, Track, Vec3 } from "../core/types";
@@ -513,7 +514,8 @@ function App() {
 function parseTags(value: string) { return normalizeTags(value.split(/[,\u3001\n]/)); }
 
 function TrackRow({ track, source, children }: { track: Track; source?: string; children: preact.ComponentChildren }) {
-  return <article class="panel track-row state-layer"><div class="artwork">{track.artwork ? <img src={track.artwork} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <Icon icon={Music} className="artwork-icon" />}</div><div class="track-content"><h2 title={track.title}>{track.title}</h2><p class="artist">{track.artist}</p>{track.localAudioId && <p class="track-source">{t("dashboardAiTrack")}</p>}{source && <p class="track-source">{t("dashboardPlaybackSource").replace("$1", () => source)}</p>}{children}</div></article>;
+  const artwork = sanitizeArtwork(track.artwork);
+  return <article class="panel track-row state-layer"><div class="artwork">{artwork ? <img src={artwork} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <Icon icon={Music} className="artwork-icon" />}</div><div class="track-content"><h2 title={track.title}>{track.title}</h2><p class="artist">{track.artist}</p>{track.localAudioId && <p class="track-source">{t("dashboardAiTrack")}</p>}{source && <p class="track-source">{t("dashboardPlaybackSource").replace("$1", () => source)}</p>}{children}</div></article>;
 }
 
 function Empty({ children }: { children: preact.ComponentChildren }) { return <p class="empty panel">{children}</p>; }

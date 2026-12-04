@@ -879,7 +879,6 @@
   "aboutSourceLink": { "message": "GitHub でソースコードを見る" },
   "aboutDataSources": { "message": "データの出典" },
   "aboutMusicBrainzCredit": { "message": "アーティストのタグは MusicBrainz から取得" },
-  "aboutItunesCredit": { "message": "アートワークは Apple の iTunes Search API から取得" },
   "lyricsHeading": { "message": "歌詞" },
   "lyricsSendDescription": { "message": "同期歌詞は既定でオフです。有効にすると、再生中の曲の曲名・アーティスト名・アルバム名・長さを LRCLIB (lrclib.net) に送り、歌詞を表示します。クライアント識別のため、拡張機能名・バージョン・プロジェクトの URL も送ります。" },
   "lyricsPrivacyDescription": { "message": "ライブラリ・好み・再生履歴・名前・DID・リファラー・Cookie は送りません。AI 曲と GLOBAL の試聴では取得しません。歌詞はこの端末に最大 200 曲・30 日保存します。" },

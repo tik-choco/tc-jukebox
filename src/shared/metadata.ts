@@ -1,6 +1,5 @@
 import { diagnosticFetch } from "./diagnostic-fetch";
 import { normalizeTag, normalizeTags } from "../core/features";
-import { sanitizeArtwork } from "../core/protocol";
 import type { Track } from "../core/types";
 
 type FetchImpl = typeof fetch;
@@ -50,7 +49,6 @@ export interface ItunesMatch {
   title: string;
   artist: string;
   album?: string;
-  artwork?: string;
   durationSec?: number;
   genre?: string;
   trusted: boolean;
@@ -96,7 +94,6 @@ export async function lookupItunes(artist: string, title: string, fetchImpl: Fet
     title: (candidate.trackName as string).trim().slice(0, 200),
     artist: (candidate.artistName as string).trim().slice(0, 120),
     ...(album ? { album } : {}),
-    artwork: typeof candidate.artworkUrl100 === "string" ? sanitizeArtwork(candidate.artworkUrl100.replace("100x100bb", "600x600bb")) : undefined,
     durationSec: typeof duration === "number" && duration > 0 && duration < 36000000 ? Math.round(duration / 1000) : undefined,
     genre: typeof candidate.primaryGenreName === "string" ? candidate.primaryGenreName : undefined,
     trusted: !!exact,
@@ -233,7 +230,7 @@ export async function enrichKeyless(track: Track, deps: MetadataDeps = defaultDe
   const match = metadata.match?.trusted ? metadata.match : undefined;
   const result = {
     ...track,
-    ...(match ? { title: match.title, artist: match.artist, artwork: match.artwork ?? track.artwork, durationSec: match.durationSec ?? track.durationSec } : {}),
+    ...(match ? { title: match.title, artist: match.artist, durationSec: match.durationSec ?? track.durationSec } : {}),
     ...(match?.album && !track.album ? { album: match.album } : {}),
     tags: normalizeTags([...track.tags, ...(match?.genre ? [match.genre] : []), ...metadata.tags]),
   };

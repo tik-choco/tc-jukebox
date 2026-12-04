@@ -42,12 +42,12 @@ it.each([
   expect(container.textContent).not.toMatch(/[ぁ-んァ-ヶ]/);
 });
 
-it.each(["ja", "en-US", "zh-CN"])("credits metadata sources in %s", locale => {
+it.each(["ja", "en-US", "zh-CN"])("credits MusicBrainz in %s", locale => {
   vi.stubGlobal("chrome", { runtime: {}, i18n: { getUILanguage: () => locale } });
   const container = document.createElement("div");
   render(h(AboutSection, {}), container);
   const license = container.querySelector<HTMLAnchorElement>('a[href="https://creativecommons.org/licenses/by-nc-sa/3.0/"]');
   expect(license?.textContent).toBe("CC BY-NC-SA 3.0");
   expect(container.textContent).toContain("MusicBrainz");
-  expect(container.textContent).toContain("iTunes Search API");
+  expect(container.textContent).not.toContain("iTunes Search API");
 });

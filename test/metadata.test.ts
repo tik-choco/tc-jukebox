@@ -38,10 +38,9 @@ describe("public metadata", () => {
     expect(await lookupItunes("Artist", "Song", jsonFetch({ results: [{ ...song, trackName: "Completely different" }] }))).toBeUndefined();
     expect(await lookupItunes("Somebody else", "Song", jsonFetch({ results: [song] }))).toMatchObject({ trusted: false });
   });
-  it("upgrades allowed iTunes artwork to 600 pixels and rejects other hosts", async () => {
+  it("omits artwork from an iTunes Search match", async () => {
     expect(await lookupItunes("Artist", "Song", jsonFetch({ results: [{ ...song, artworkUrl100: "https://is1-ssl.mzstatic.com/image/100x100bb.jpg" }] })))
-      .toMatchObject({ artwork: "https://is1-ssl.mzstatic.com/image/600x600bb.jpg" });
-    expect((await lookupItunes("Artist", "Song", jsonFetch({ results: [{ ...song, artworkUrl100: "https://example.com/100x100bb.jpg" }] })))?.artwork).toBeUndefined();
+      .toEqual({ title: "Song", artist: "Artist", durationSec: 123, genre: "J-Pop", trusted: true });
   });
   it("sorts artist tags by count, limits to six, and normalizes", async () => {
     const tags = ["Pop", "JPOP", "Rock", "Dance", "Electronic", "Jazz", "Excluded"].map((name, i) => ({ name, count: 6 - i }));

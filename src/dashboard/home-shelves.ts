@@ -1,4 +1,5 @@
 import type { Track } from "../core/types";
+import { sanitizeArtwork } from "../core/protocol";
 import { localizedMessage as t } from "../shared/localized-message";
 import { aiSongTrack } from "../shared/ai-songs";
 import type { PlaySource } from "../shared/messages";
@@ -35,7 +36,7 @@ function collectionCard(source: PlaySource, name: string, kind: string, tracks: 
   const count = t(tracks.length === 1 ? "popupTrackCountOne" : "popupTrackCount").replace("$1", String(tracks.length));
   return {
     id: source, title: name, subtitle: t("homeCollectionSubtitle").replace("$1", kind).replace("$2", count),
-    tracks, artwork: tracks.find(track => track.artwork)?.artwork,
+    tracks, artwork: tracks.find(track => sanitizeArtwork(track.artwork))?.artwork,
     play: { type: "play", source },
   };
 }

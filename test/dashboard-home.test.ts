@@ -4,6 +4,7 @@ import { PROTOCOL_VERSION } from "../src/core/constants";
 import type { AiSong } from "../src/shared/ai-songs";
 import type { LocalData } from "../src/shared/storage";
 import { emptyPlaylists } from "../src/shared/playlists";
+import { createMetadataDeps, enrichKeyless } from "../src/shared/metadata";
 import { homeShelves } from "../src/dashboard/home-shelves";
 import english from "../public/_locales/en/messages.json";
 import messages from "../public/_locales/ja/messages.json";
@@ -104,6 +105,49 @@ it("opens onboarding on a fresh install and Home after consent is saved", async 
 });
 
 const consent = { version: 1, decidedAt: 1, global: "off", autoImport: false, allSites: false } as const;
+
+it("uses the artwork fallback for new and saved iTunes results and keeps track playback available", async () => {
+  const newTrack = await enrichKeyless({ ...song(1), artist: "Artist" }, createMetadataDeps({
+    fetchImpl: async url => Response.json(new URL(String(url)).hostname === "itunes.apple.com" ? {
+      results: [{ trackName: song(1).title, artistName: "Artist & Friend", artworkUrl100: "https://is1-ssl.mzstatic.com/image/100x100bb.jpg" }],
+    } : { artists: [] }),
+  }));
+  const savedTrack = { ...song(2), artwork: "https://is5-ssl.mzstatic.com/image/600x600bb.jpg" };
+  const otherTrack = { ...song(3), artwork: "https://i.ytimg.com/vi/dummyVid003/hqdefault.jpg" };
+  const tracks = [newTrack, savedTrack, otherTrack];
+  expect(newTrack).toMatchObject({ title: song(1).title, artist: "Artist & Friend" });
+  data = {
+    consent, library: tracks.map((track, index) => ({ ...library[index], track })),
+    playlists: { ...emptyPlaylists(), items: { sample: { id: "sample", name: "Sample", createdAt: 1, updatedAt: 1, tracks } } },
+  };
+  await mount();
+
+  const expectArtwork = (element: Element, url?: string) => {
+    expect(element.querySelector(".artwork img")?.getAttribute("src")).toBe(url);
+    expect(!!element.querySelector(".artwork .artwork-icon")).toBe(url === undefined);
+  };
+  const recentCards = [...container.querySelectorAll("section[aria-labelledby='home-recent'] .home-card")];
+  for (const track of tracks) {
+    const card = recentCards.find(element => element.querySelector("strong")?.textContent === track.title)!;
+    expectArtwork(card, track === otherTrack ? otherTrack.artwork : undefined);
+  }
+  expectArtwork(container.querySelector("section[aria-labelledby='home-collections'] .home-card")!, otherTrack.artwork);
+
+  const libraryTab = [...container.querySelectorAll<HTMLButtonElement>("nav button")]
+    .find(button => button.textContent === messages.dashboardLibrary.message)!;
+  await act(async () => { libraryTab.click(); });
+  const rows = [...container.querySelectorAll(".track-row")];
+  for (const track of tracks) {
+    const row = rows.find(element => element.querySelector("h2")?.textContent === track.title)!;
+    expect(row.querySelector(".artist")?.textContent).toBe(track.artist);
+    expectArtwork(row, track === otherTrack ? otherTrack.artwork : undefined);
+    const play = row.querySelector<HTMLButtonElement>(".actions button.tonal")!;
+    expect(play.textContent).toBe(messages.dashboardPlay.message);
+    expect(play.disabled).toBe(false);
+    await act(async () => { play.click(); });
+    expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "library", trackId: track.id, playbackTarget: "tab" });
+  }
+});
 
 it("marks only newly typed library tags as listener additions", async () => {
   const track = { ...song(), tags: ["jazz", "rock"] };
