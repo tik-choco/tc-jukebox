@@ -232,11 +232,9 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
     <fieldset class="ai-settings-controls" disabled={disabled} aria-describedby="ai-settings-availability">
       <LlmEnvironmentProvider store={configStore} catalog={catalog} fetchVoices={noFetchVoices} autoFetch={false}>
         <LlmSettings key={helpRequest} initialTab="connection" title={t("aiSettingsAIOptional")} locale={localizedLanguage()} tasks={AI_TASKS.filter(task => task.id !== "composition")} localSettings={adapter} configStore={configStore} autoFetch={false} fetchVoices={noFetchVoices}
-          sharingPanel={<>
-            <p class="hint">{t("aiSettingsModelHostingIsCurrentlyUnavailableItRequiresSpending")}</p>
-            <p class="hint">{t("aiSettingsThisExtensionDoesNotStartConnectionsToHost")}</p>
-          </>}
-          messages={{ settings: t("aiSettingsAISettings"), "field-saved": t("aiSettingsEditing"), "settings-tab-connection": t("aiSettingsConnection"), "settings-tab-sharing": t("aiSettingsSharing") }} extraSections={tab => <div class="ai-settings-extra">
+          // Model providing is not supported, so the sharing tab is hidden. Hiding it does not start or stop providing.
+          tabs={["connection", "tasks"]}
+          messages={{ settings: t("aiSettingsAISettings"), "field-saved": t("aiSettingsEditing"), "settings-tab-connection": t("aiSettingsConnection") }} extraSections={tab => <div class="ai-settings-extra">
             {tab === "connection" && <>
               <p class="description">{t("aiSettingsAPIKeysAreStoredUnencryptedInThisBrowser")}</p>
               {!view.ai.providers.some(provider => provider.baseUrl === MISTL_BASE_URL) && <button type="button" onClick={addMistl}>{t("aiSettingsAddMistlOnThisDevice")}</button>}

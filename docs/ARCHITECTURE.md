@@ -50,7 +50,7 @@ AI の送信直前にはタスクで解決した接続先とモデルを `aiCons
 
 設定内のタブ切り替えでは入力中の下書きを保持する。一般の保存ボタンは表示名に対応し、開発者向け情報のスイッチは「詳細」で即時保存する。ほかの設定は各節の保存操作に従う。
 
-外側の設定タブはページ上部に置き、mistai の「接続」「タスク」「共有」は AI の設定面の中に置く。外側は左右の矢印と Home・End で移動でき、通常の Tab キーでは選択中のタブだけにフォーカスが入る。[WAI-ARIA Tabs Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)
+外側の設定タブはページ上部に置き、mistai の「接続」「タスク」は AI の設定面の中に置く。外側は左右の矢印と Home・End で移動でき、通常の Tab キーでは選択中のタブだけにフォーカスが入る。[WAI-ARIA Tabs Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)
 
 ## ビジュアライザーとビートロック
 
@@ -345,7 +345,7 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - mistai が `configStore` と `LlmLocalSettings` の adapter に書き込んだ時点で `settings-update` を送る。1 回の操作で行われるモデル選択と最近使ったモデルの更新は同じ保存にまとめる。接続の追加はフォーム送信時、既存の接続名・URL・API キーは blur または Enter で確定する。送信同意は必要な変更の確定時に取得し、HTTPS のホスト権限は承認ボタンの click 内で要求する。
 - ダッシュボードは保存要求を直列化し、background が応答した `aiRevision` を次の保存に使う。background は `updatedAt` と照合し、設定と接続先別同意を同時に保存する。キャンセルや失敗では保存済みの値に戻し、両 adapter の購読者に通知する。エラーの理由は AI 設定に表示し、保存完了の snackbar は短時間に繰り返し表示しない。
 - `tagging`、`mix`、`name`、`composition` は `resolveModel(config, task.ref)` で解決し、未指定・無効な参照は既定モデルに従う。テキストは HTTPS / loopback HTTP の `ai-http` または `ConsumerService` を使う。background は承認済みのルーム ID を offscreen に渡す。作曲では offscreen が自分のタスクの解決済み接続と可否を background から取得し、他の接続のキーを受け取らない。作曲プロンプト案は端末内で生成する。
-- モデル提供は未対応。mistai のプロバイダーを単一ノードに載せることは可能だが、費用上限・レート制限・停止処理を拡張側に組み込む必要がある。共有タブに未対応と表示し、保管庫の設定スナップショットには接続・タスク設定・送信同意・API キーを含めない。
+- モデル提供は未対応。mistai のプロバイダーを単一ノードに載せることは可能だが、費用上限・レート制限・停止処理を拡張側に組み込む必要がある。モデル提供を設定する mistai の共有タブは出さない (`tabs` で接続とタスクだけにする)。保管庫の設定スナップショットには接続・タスク設定・送信同意・API キーを含めない。
 
 ## AI 作曲・再生・フレンド共有
 

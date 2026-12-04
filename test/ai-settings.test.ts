@@ -50,7 +50,7 @@ async function click(text: string, accepted = true) {
 it("renders Japanese mistai tabs without contacting endpoints or reading a stale catalog", async () => {
   localStorage.setItem("tc-shared-llm-config-v1", JSON.stringify(httpConfig("https://dummy.example/v1")));
   await mount(httpConfig());
-  expect([...container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(["接続", "タスク", "共有"]);
+  expect([...container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(["接続", "タスク"]);
   expect(fetchMock).not.toHaveBeenCalled(); expect(sendMessage).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });
@@ -344,9 +344,10 @@ it("places task-specific settings and the tagging toggle on the Tasks tab", asyn
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("shows an unsupported sharing explanation with no provider activation controls", async () => {
-  await mount(roomConfig()); await click("共有");
-  expect(container.textContent).toContain("モデル提供は未対応");
+it("hides the sharing tab and offers no provider activation controls", async () => {
+  await mount(roomConfig());
+  expect([...container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).not.toContain("共有");
+  expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("接続");
   expect(container.querySelector(".sharing-room-toggle")).toBeNull();
   expect(sendMessage).not.toHaveBeenCalled(); expect(fetchMock).not.toHaveBeenCalled();
 });
