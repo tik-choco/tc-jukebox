@@ -1052,7 +1052,7 @@
   "aiSongsFetchCompositionModels2": {"message": "获取作曲模型"},
   "aiSongsComposing2": {"message": "正在作曲…"},
   "aiSongsCompose": {"message": "作曲"},
-  "aiSongs123BytesReceived": {"message": "$1$2 · 已接收 $3 字节"},
+  "aiSongs123BytesReceived": {"message": "$1 · 已接收 $2 字节"},
   "aiSongsStartingComposition": {"message": "正在启动作曲…"},
   "aiSongsFetchingCompositionModels": {"message": "正在获取作曲模型。"},
   "aiSongsResponseStructure": {"message": "响应结构"},

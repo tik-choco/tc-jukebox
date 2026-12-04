@@ -1052,7 +1052,7 @@
   "aiSongsFetchCompositionModels2": {"message": "Fetch composition models"},
   "aiSongsComposing2": {"message": "Composing…"},
   "aiSongsCompose": {"message": "Compose"},
-  "aiSongs123BytesReceived": {"message": "$1$2 · $3 bytes received"},
+  "aiSongs123BytesReceived": {"message": "$1 · $2 bytes received"},
   "aiSongsStartingComposition": {"message": "Starting composition…"},
   "aiSongsFetchingCompositionModels": {"message": "Fetching composition models."},
   "aiSongsResponseStructure": {"message": "Response structure"},
