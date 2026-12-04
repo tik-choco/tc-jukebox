@@ -74,8 +74,11 @@
   "globalConnectionFailed": {
     "message": "无法连接到推荐网络。"
   },
+  "globalConnectionNetworkCause": {
+    "message": "当前网络可能阻止访问中继列表，或限制设备之间的直接连接。学校、公司或移动网络可能会有这类限制。"
+  },
   "globalConnectionNetworkHint": {
-    "message": "请检查网络连接或 VPN 设置，然后重试。"
+    "message": "请切换到其他网络或手机热点后重试。即使无法连接到 GLOBAL，也可以继续使用音乐库。"
   },
   "globalConnectionBraveHint": {
     "message": "如果您使用 Brave，请前往 brave://settings/privacy 检查“WebRTC IP handling policy”设置。"

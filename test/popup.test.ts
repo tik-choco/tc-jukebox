@@ -278,7 +278,7 @@ it("updates the GLOBAL notice when the connection fails or recovers and routes r
   expect(notice()?.textContent).toContain("接続しています");
   popup.data.state.network = "error";
   await popup.storage({ network: { newValue: "error" } });
-  expect(notice()?.textContent).toContain("VPN");
+  expect(notice()?.textContent).toContain("リレー一覧へのアクセス");
   expect(notice()?.textContent).not.toContain("WebRTC IP handling policy");
   await popup.click("再試行");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "global-rejoin" });

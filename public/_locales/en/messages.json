@@ -74,8 +74,11 @@
   "globalConnectionFailed": {
     "message": "Couldn’t connect to the recommendations network."
   },
+  "globalConnectionNetworkCause": {
+    "message": "Your network may block access to the relay list or prevent direct connections between devices. This can happen on school, work, or mobile networks."
+  },
   "globalConnectionNetworkHint": {
-    "message": "Check your internet connection or VPN settings, then try again."
+    "message": "Try another network or a phone hotspot, then retry. You can still use your Library without connecting to GLOBAL."
   },
   "globalConnectionBraveHint": {
     "message": "In Brave, check “WebRTC IP handling policy” at brave://settings/privacy."

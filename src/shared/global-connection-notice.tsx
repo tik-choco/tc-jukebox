@@ -33,6 +33,7 @@ export function GlobalConnectionNotice({ state, pending, onRetry }: {
   return <div class="global-connection-notice">
     <div role="status">
       <p>{t(failed ? "globalConnectionFailed" : "globalConnectionConnecting")}</p>
+      {failed && <p>{t("globalConnectionNetworkCause")}</p>}
       {failed && <p>{t("globalConnectionNetworkHint")}</p>}
       {failed && brave && <p>{t("globalConnectionBraveHint")}</p>}
     </div>

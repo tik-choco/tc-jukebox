@@ -74,8 +74,11 @@
   "globalConnectionFailed": {
     "message": "おすすめネットワークに接続できませんでした。"
   },
+  "globalConnectionNetworkCause": {
+    "message": "リレー一覧へのアクセスや端末同士の直接接続が制限されている可能性があります。学校や職場、携帯回線ではこのような制限がある場合があります。"
+  },
   "globalConnectionNetworkHint": {
-    "message": "インターネット接続や VPN の設定を確認してから、もう一度お試しください。"
+    "message": "別のネットワークやスマートフォンのテザリングに切り替えてから、再試行してください。GLOBAL に接続できなくても、ライブラリは利用できます。"
   },
   "globalConnectionBraveHint": {
     "message": "Brave をお使いの場合は、brave://settings/privacy の「WebRTC IP handling policy」を確認してください。"
