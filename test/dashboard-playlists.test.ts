@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { act } from "preact/test-utils";
+import { mountDashboard } from "../src/dashboard/app";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION } from "../src/core/constants";
 import type { LocalData } from "../src/shared/storage";
@@ -10,17 +12,13 @@ import { aiSongTrack } from "../src/shared/ai-songs";
 
 let container: HTMLDivElement;
 let data: Partial<LocalData>;
-let act: typeof import("preact/test-utils")["act"];
-let render: typeof import("preact")["render"];
+let unmount: (() => void) | undefined;
 const sendMessage = vi.fn();
 const first = { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "ダミー曲一", artist: "ダミー", tags: [], durationSec: 100 };
 const second = { id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "ダミー曲二", artist: "ダミー", tags: [], durationSec: 150 };
 const playlist: Playlist = { id: "dummy-playlist", name: "お気に入り", tracks: [first, second], createdAt: 1, updatedAt: 2 };
 
-beforeEach(async () => {
-  vi.resetModules();
-  ({ act } = await import("preact/test-utils"));
-  ({ render } = await import("preact"));
+beforeEach(() => {
   // happy-dom omits these browser event properties, which Preact uses to normalize event names.
   for (const name of ["ondragstart", "ondragend", "ondragover", "ondrop"]) Object.defineProperty(HTMLElement.prototype, name, { configurable: true, value: null });
   history.replaceState(null, "", "/dashboard.html");
@@ -42,7 +40,13 @@ beforeEach(async () => {
     storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
   });
 });
-afterEach(() => { act(() => render(null, container)); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(async () => {
+  await act(() => unmount?.());
+  unmount = undefined;
+  container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 function button(text: string): HTMLButtonElement {
   const found = [...container.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === text || item.textContent?.trim() === text);
@@ -50,7 +54,10 @@ function button(text: string): HTMLButtonElement {
   return found;
 }
 async function click(text: string) { await act(async () => { button(text).click(); }); }
-async function mount() { await act(async () => { await import("../src/dashboard/main"); }); await act(async () => { await Promise.resolve(); }); }
+async function mount() {
+  await act(async () => { unmount = await mountDashboard(container); });
+  await act(async () => { await Promise.resolve(); });
+}
 async function edit(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => { input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); });
 }

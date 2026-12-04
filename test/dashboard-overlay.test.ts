@@ -1,21 +1,18 @@
 // @vitest-environment happy-dom
+import { act } from "preact/test-utils";
+import { mountDashboard } from "../src/dashboard/app";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultSettings } from "../src/shared/storage";
 import type { LocalData } from "../src/shared/storage";
 
 let container: HTMLDivElement;
 let data: Partial<LocalData>;
-let act: typeof import("preact/test-utils")["act"];
-let render: typeof import("preact")["render"];
+let unmount: (() => void) | undefined;
 let storageChanged: (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
 const sendMessage = vi.fn();
 const openPanel = vi.fn();
 
-beforeEach(async () => {
-  vi.resetModules();
-  ({ act } = await import("preact/test-utils"));
-  ({ render } = await import("preact"));
-  location.href = "http://localhost/dashboard.html";
+beforeEach(() => {
   container = document.createElement("div");
   container.id = "app";
   document.body.append(container);
@@ -38,8 +35,9 @@ beforeEach(async () => {
   vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(() => undefined);
 });
 
-afterEach(() => {
-  render(null, container);
+afterEach(async () => {
+  await act(() => unmount?.());
+  unmount = undefined;
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -47,7 +45,7 @@ afterEach(() => {
 
 async function mount(hash = "#settings-overlay"): Promise<void> {
   history.replaceState(null, "", `/dashboard.html${hash}`);
-  await act(async () => { await import("../src/dashboard/main"); });
+  await act(async () => { unmount = await mountDashboard(container); });
   await act(async () => { await Promise.resolve(); });
 }
 
