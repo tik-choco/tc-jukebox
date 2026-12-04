@@ -62,6 +62,9 @@
   "recsNoRecommendations": {
     "message": "You’re connected to GLOBAL. No recommendations are available yet."
   },
+  "recsPlaySavedSong": {
+    "message": "Play a saved song"
+  },
   "recsOpenLibrary": {
     "message": "Open Library"
   },

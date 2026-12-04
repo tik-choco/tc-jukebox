@@ -62,6 +62,9 @@
   "recsNoRecommendations": {
     "message": "GLOBAL に接続済みです。おすすめはまだありません。"
   },
+  "recsPlaySavedSong": {
+    "message": "保存した曲を再生"
+  },
   "recsOpenLibrary": {
     "message": "ライブラリを開く"
   },

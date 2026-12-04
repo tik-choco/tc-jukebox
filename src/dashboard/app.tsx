@@ -344,6 +344,7 @@ function App() {
   }, [data.library, deletion.hidden]);
   const visibleMixes = useMemo(() => data.mixes.filter(mix => !deletion.hidden.includes(`mix:${mix.id}`)), [data.mixes, deletion.hidden]);
   const mixAvailable = visibleLibrary.some(entry => entry.liked);
+  const savedSong = mixAvailable ? undefined : visibleLibrary.find(({ track }) => track.youtubeId || track.localAudioId);
   const globalConnection = useGlobalConnection(data.consent, data.network, data.globalConnectingSince);
   const showGlobalConnection = globalConnection === "connecting" || globalConnection === "failed-or-stalled";
   const recommendationEmptyReason = getRecommendationEmptyReason({ consent: data.consent, library: visibleLibrary, recommendations: data.recommendations, onlinePeerIds: data.onlinePeerIds });
@@ -460,7 +461,8 @@ function App() {
         </TrackRow>)}</div>
         {recommendationEmptyReason && <RecommendationEmpty reason={recommendationEmptyReason} pending={pending > 0} connection={globalConnection} retryConnection={retryGlobalConnection}
           openPrivacy={openPrivacy} openLibrary={() => openPage("dashboardLibrary")} openLibraryAdd={openLibraryAdd}
-          playMix={mixAvailable ? () => play("mix") : undefined} />}
+          playMix={mixAvailable ? () => play("mix") : undefined}
+          playSavedSong={savedSong ? () => play("library", savedSong.track.id) : undefined} />}
       </>}
 
       {tab === "dashboardPeers" && <>

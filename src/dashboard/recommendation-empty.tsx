@@ -15,7 +15,7 @@ export function getRecommendationEmptyReason(
   return state.onlinePeerIds.length ? "noRecommendations" : "noPeers";
 }
 
-export function RecommendationEmpty({ reason, pending, connection, retryConnection, openPrivacy, openLibrary, openLibraryAdd, playMix }: {
+export function RecommendationEmpty({ reason, pending, connection, retryConnection, openPrivacy, openLibrary, openLibraryAdd, playMix, playSavedSong }: {
   reason: RecommendationEmptyReason;
   pending: boolean;
   connection: GlobalConnectionState;
@@ -25,6 +25,7 @@ export function RecommendationEmpty({ reason, pending, connection, retryConnecti
   openLibraryAdd: () => void;
   /** Omitted when there are no liked songs to play. */
   playMix?: () => void;
+  playSavedSong?: () => void;
 }) {
   return <div class="empty panel home-empty recommendation-empty" data-reason={reason}>
     {reason === "globalOff" && <>
@@ -45,8 +46,8 @@ export function RecommendationEmpty({ reason, pending, connection, retryConnecti
       {connection === "connected"
         ? <p>{t(reason === "noPeers" ? "recsNoPeers" : "recsNoRecommendations")}</p>
         : <GlobalConnectionNotice state={connection} pending={pending} onRetry={retryConnection} />}
-      <div class="actions">{playMix
-        ? <button type="button" class="tonal" disabled={pending} onClick={playMix}>{t("homePlayRecommendedMix")}</button>
+      <div class="actions">{playMix || playSavedSong
+        ? <button type="button" class="tonal" disabled={pending} onClick={playMix ?? playSavedSong}>{t(playMix ? "homePlayRecommendedMix" : "recsPlaySavedSong")}</button>
         : <button type="button" class="tonal" onClick={openLibrary}>{t("recsOpenLibrary")}</button>}</div>
     </>}
   </div>;

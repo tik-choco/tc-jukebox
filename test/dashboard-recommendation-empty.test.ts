@@ -128,9 +128,26 @@ describe("Recommendations screen", () => {
         expect(container.querySelector(".recommendation-empty")?.getAttribute("data-reason")).toBe("globalOff");
       }
     });
-    it("explains that recommendations are unavailable with a connected peer and opens Library", async () => {
+    it.each([
+      { onlinePeerIds: [], network: "error", reason: "noPeers" },
+      { onlinePeerIds: [peerId], network: "online", reason: "noRecommendations" },
+    ] as const)("plays a saved song for $reason", async ({ onlinePeerIds, network, reason }) => {
       getUILanguage.mockReturnValue(locale);
-      data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, peers, onlinePeerIds: [peerId], library: [entry()], recommendations: [] };
+      data = { consent, network, peersProtocol: PROTOCOL_VERSION, peers, onlinePeerIds: [...onlinePeerIds], library: [entry()] };
+      const card = (await open(catalog.dashboardRecommendations.message))!;
+      expect(card.dataset.reason).toBe(reason);
+      if (network === "error") {
+        await click(catalog.globalConnectionRetry.message, card);
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "global-rejoin" }));
+      }
+      await click(catalog.recsPlaySavedSong.message, card);
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "library", trackId: song().id }));
+    });
+
+    it("explains that recommendations are unavailable and opens Library when no saved song is playable", async () => {
+      getUILanguage.mockReturnValue(locale);
+      const track = { ...song(), id: "metadata-only", youtubeId: undefined };
+      data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, peers, onlinePeerIds: [peerId], library: [entry({ track })], recommendations: [] };
       const card = (await open(catalog.dashboardRecommendations.message))!;
       expect(card.dataset.reason).toBe("noRecommendations");
       expect(card.querySelector("p")?.textContent).toBe(connectedCopy);

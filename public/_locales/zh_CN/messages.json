@@ -62,6 +62,9 @@
   "recsNoRecommendations": {
     "message": "已连接到 GLOBAL，目前还没有推荐。"
   },
+  "recsPlaySavedSong": {
+    "message": "播放已保存的歌曲"
+  },
   "recsOpenLibrary": {
     "message": "打开音乐库"
   },
