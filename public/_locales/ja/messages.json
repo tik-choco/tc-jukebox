@@ -1052,7 +1052,7 @@
   "aiSongsFetchCompositionModels2": {"message": "作曲モデルを取得"},
   "aiSongsComposing2": {"message": "作曲中…"},
   "aiSongsCompose": {"message": "作曲する"},
-  "aiSongs123BytesReceived": {"message": "$1$2 · $3 バイト受信"},
+  "aiSongs123BytesReceived": {"message": "$1 · $2 バイト受信"},
   "aiSongsStartingComposition": {"message": "作曲中… 開始しています。"},
   "aiSongsFetchingCompositionModels": {"message": "作曲モデルを取得しています。"},
   "aiSongsResponseStructure": {"message": "応答の構造"},

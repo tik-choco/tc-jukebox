@@ -16,6 +16,13 @@ it.each(locales)("%s has all the Japanese locale keys and non-blank messages", l
   }
 });
 
+it.each(locales)("%s has no ambiguous numeric Chrome i18n placeholders", locale => {
+  for (const [key, entry] of Object.entries(messages[locale])) {
+    // Chrome reads $1$ as a named placeholder, even inside adjacent $1$2 substitutions.
+    expect(entry.message, `${locale}.${key}`).not.toMatch(/\$\d+\$/);
+  }
+});
+
 it("keeps popup text in the locale catalogs", () => {
   const keys = new Set();
   for (const file of ["popup/main.tsx", "popup/overlay-visibility.tsx", "popup/volume.tsx", "shared/playlist-picker.ts"]) {
