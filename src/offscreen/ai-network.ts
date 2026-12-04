@@ -14,6 +14,7 @@ import { networkDiagnostics } from "../shared/network-diagnostics";
 import { recordRoomEvent, recordWire } from "./network-diagnostics";
 import { createTopologyRefreshThrottle, isTopologyRefresh } from "./topology-refresh";
 import { parseModelInfo } from "../shared/ai-song-response";
+import { connectionRetryDelay, MAX_CONNECTION_RETRIES } from "../shared/connection-retry";
 
 const MAX_WIRE_BYTES = 65_536;
 const MAX_RESPONSE_BYTES = 131_072;
@@ -24,7 +25,7 @@ const MAX_PROVIDERS = 32;
 const MAX_TRACKED_ADVERTISEMENTS = 128;
 const STABLE_CONNECTION_MS = 60_000;
 /** Each failed AI room join doubles the wait, from 5 seconds up to 5 minutes. */
-export const aiRetryDelay = (attempt: number): number => Math.min(300_000, 5_000 * 2 ** Math.min(attempt, 6));
+export const aiRetryDelay = (attempt: number): number => connectionRetryDelay(attempt, 5_000);
 // mistai 0.11 ProtocolMessage has no exported runtime message-type registry.
 const OTHER_LAYER_TYPES = new Set<string>([
   "consumer_hello", "llm_request", "raft_message", "tts_request", "tts_response", "stt_request", "stt_response",
@@ -216,7 +217,7 @@ export class AiNetwork {
   private scheduleRetry(generation: number): void {
     if (this.joinedAt !== undefined && Date.now() - this.joinedAt >= STABLE_CONNECTION_MS) this.retries = 0;
     this.joinedAt = undefined;
-    if (this.retry || !this.room) return;
+    if (this.retry !== undefined || !this.room || this.retries >= MAX_CONNECTION_RETRIES) return;
     const delayMs = aiRetryDelay(this.retries++);
     networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "AI", delayMs }));
     this.retry = setTimeout(() => {
@@ -229,7 +230,7 @@ export class AiNetwork {
     try { this.send(to, { v: 1, type: "consumer_hello" }); }
     catch {
       this.joined = false;
-      this.topologyRefresh.reset();
+      this.releaseRoom();
       this.changed(this.room, this.providerList(), "error");
       this.scheduleRetry(this.generation);
     }

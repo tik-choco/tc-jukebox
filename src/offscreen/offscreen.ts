@@ -12,6 +12,7 @@ import { configureSongSharing } from "./ai-song-friends";
 import { friendInviteInputKey } from "../shared/friends";
 import type { FriendCommand, FriendTrack } from "../shared/friends";
 import { OffscreenHost, deadline, retryDelay, sharedRooms } from "./host";
+import { connectionRetryDelay, MAX_CONNECTION_RETRIES } from "../shared/connection-retry";
 import { resolveRelaySignaling } from "./relays";
 import { createVaultRuntime } from "./vault-runtime";
 import { hasAiConsent } from "../shared/ai-consent";
@@ -126,13 +127,16 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
     network?.stop();
     friends = undefined;
     friendFailed = true;
-    rejectFriends(new Error(t("friendsRetrying")));
-    notify({ target: "background", type: "friend-status", status: "error" });
-    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "pair", delayMs: Math.min(5_000 * 2 ** Math.min(friendRetryAttempt, 6), 300_000) }));
+    const exhausted = friendRetryAttempt >= MAX_CONNECTION_RETRIES;
+    rejectFriends(new Error(t(exhausted ? "friendsConnectionUnavailable" : "friendsRetrying")));
+    notify({ target: "background", type: "friend-status", status: exhausted ? "unavailable" : "error" });
+    if (exhausted) return;
+    const delayMs = connectionRetryDelay(friendRetryAttempt++, 5_000);
+    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "pair", delayMs }));
     friendRetry = setTimeout(() => {
       friendRetry = undefined;
       void startFriends(node, generation);
-    }, Math.min(5_000 * 2 ** Math.min(friendRetryAttempt++, 6), 300_000));
+    }, delayMs);
   }
 }
 
@@ -155,22 +159,24 @@ export function boundRoomJoins(node: Pick<MistNode, "joinRoomAsync" | "leaveRoom
 }
 
 function scheduleStart(): void {
-  if (closing || retry !== undefined) return;
-  networkDiagnostics.record("p2p", "info", () => ({ event: "retry", delayMs: retryDelay(attempt) }));
+  if (closing || retry !== undefined || attempt >= MAX_CONNECTION_RETRIES) return;
+  const delayMs = retryDelay(attempt++);
+  networkDiagnostics.record("p2p", "info", () => ({ event: "retry", delayMs }));
   retry = setTimeout(() => {
     retry = undefined;
     if (latest) launchStart(latest);
-  }, retryDelay(attempt++));
+  }, delayMs);
 }
 
 function launchStart(message: PublishMessage): void {
+  if (starting || host || closing) return;
+  starting = true;
   startup = start(message).catch(error => {
-    starting = false;
     if (closing) return;
     networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", error }));
     notify({ target: "background", type: "net-status", status: "error", reason: "offscreen-start-failed" });
     scheduleStart();
-  });
+  }).finally(() => { starting = false; });
 }
 
 async function clearPrivateData(): Promise<void> {
@@ -198,17 +204,12 @@ async function clearPrivateData(): Promise<void> {
 }
 
 async function start(message: PublishMessage): Promise<void> {
-  if (starting || host || closing) return;
-  starting = true;
   await navigator.locks.request("tc-jukebox-mist-node", { ifAvailable: true }, async lock => {
-    if (closing) {
-      starting = false;
-      return;
-    }
+    if (closing) return;
     if (!lock) {
       networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", reason: "lock-unavailable" }));
-      starting = false;
       notify({ target: "background", type: "net-status", status: "error", reason: "lock-unavailable" });
+      scheduleStart();
       return;
     }
     try {
@@ -242,47 +243,36 @@ async function start(message: PublishMessage): Promise<void> {
         onCatalog: songs => notify({ target: "background", type: "global-ai-catalog", songs }),
         onReset: previewAudio.reset,
       });
-      attempt = 0;
       host.publish(latest ?? message);
       void host.start();
+      attempt = 0;
       await new Promise<void>(resolve => { release = resolve; });
-    } catch (error) {
-      if (!closing) {
-        networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", error }));
-        notify({ target: "background", type: "net-status", status: "error", reason: "offscreen-start-failed" });
-        scheduleStart();
-      }
     } finally {
       stopFriends();
       host?.stop();
       host = undefined;
       release = undefined;
-      starting = false;
     }
   });
 }
 
-function rejoinGlobal(): boolean {
+function rejoinGlobal(manual = false): boolean {
   if (closing || !latest?.global || latest.global === "off") return false;
-  if (host) host.rejoin();
-  else {
+  if (host) host.rejoin(manual);
+  else if (manual && !starting && retry === undefined && attempt >= MAX_CONNECTION_RETRIES) {
     attempt = 0;
-    if (!starting) {
-      clearTimeout(retry);
-      retry = undefined;
-      launchStart(latest);
-    }
+    scheduleStart();
   }
   return true;
 }
 
-window.addEventListener("online", rejoinGlobal);
+window.addEventListener("online", () => rejoinGlobal());
 chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequest | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
   // Only the service worker may enable transport or send payloads on this channel.
   if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
   if (message.type === "global-rejoin") {
-    sendResponse({ ok: rejoinGlobal() });
+    sendResponse({ ok: rejoinGlobal(message.manual === true) });
     return;
   }
   if (message.type === "network-diagnostics") {
@@ -338,7 +328,10 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
       sendResponse({ ok: true });
       return;
     }
-    if (friendFailed) { sendResponse({ ok: false, error: t("friendsRetrying") }); return; }
+    if (friendFailed) {
+      sendResponse({ ok: false, error: t(friendRetry === undefined ? "friendsConnectionUnavailable" : "friendsRetrying") });
+      return;
+    }
     void deadline(friendReady, 3000).then(async network => {
       const command = message.command;
       let internalCommand: FriendCommand;
@@ -398,7 +391,7 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
     host.publish(message);
     notify({ target: "background", type: "global-ai-catalog", songs: host.globalAi.catalog });
   }
-  else if (!starting && retry === undefined) launchStart(message);
+  else if (attempt === 0) launchStart(message);
   sendResponse({ ok: true });
 });
 window.addEventListener("pagehide", () => {

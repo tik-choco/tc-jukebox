@@ -15,6 +15,7 @@ import { globalAiEnvelope } from "./global-ai-wire";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import { recordRoomEvent, recordWire } from "./network-diagnostics";
 import { createTopologyRefreshThrottle, isTopologyRefresh } from "./topology-refresh";
+import { connectionRetryDelay, MAX_CONNECTION_RETRIES } from "../shared/connection-retry";
 
 export interface NodeTransport {
   isRoomJoined?(room: string): boolean;
@@ -45,11 +46,11 @@ export async function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   } finally { clearTimeout(timer); }
 }
 
-export const retryDelay = (attempt: number): number => Math.min(300_000, 1000 * 2 ** Math.min(attempt, 9));
+export const retryDelay = (attempt: number): number => connectionRetryDelay(attempt, 1_000);
 /** A room must stay joined this long before a later loss restarts the retry delay from its first step. */
 export const STABLE_CONNECTION_MS = 60_000;
-/** Wake and online events rejoin GLOBAL at most once per this interval. */
-export const REJOIN_COOLDOWN_MS = 30_000;
+/** Wait at least this long before republishing GLOBAL discovery after wake or online. */
+const WAKE_REJOIN_DELAY_MS = 30_000;
 const statusReasons = { offline: "global-left", connecting: "global-joining", online: "global-joined", error: "global-join-failed" } as const;
 
 export class OffscreenHost {
@@ -66,7 +67,6 @@ export class OffscreenHost {
   private global: "off" | "receive" | "share" = "off";
   private attempt = 0;
   private joinedAt?: number;
-  private lastRejoin?: number;
   private retry?: ReturnType<typeof setTimeout>;
   private announce?: ReturnType<typeof setInterval>;
   private lease?: RoomLease;
@@ -109,32 +109,23 @@ export class OffscreenHost {
     await this.join();
   }
 
-  rejoin(): void {
+  rejoin(manual = false): void {
     if (this.stopped || !this.started || this.global === "off") return;
-    // Leaving and rejoining republishes discovery to every relay, so keep a session that still has peers.
-    if (this.joined && this.globalPeers.size > 0 && this.node.isRoomJoined?.(JUKEBOX_ROOM_ID) === true) {
+    if (this.hasConnectedPeers()) {
       networkDiagnostics.record("p2p", "info", () => ({ event: "ignored", room: "GLOBAL", reason: "rejoin-connected" }));
       this.status("online");
       return;
     }
-    const now = Date.now();
-    if (this.lastRejoin !== undefined && now - this.lastRejoin < REJOIN_COOLDOWN_MS) {
+    if (this.joining || this.retry !== undefined || (!this.joined && !manual)) {
       networkDiagnostics.record("p2p", "info", () => ({ event: "ignored", room: "GLOBAL", reason: "rejoin-cooldown" }));
-      if (this.joined) this.status("online");
       return;
     }
-    this.lastRejoin = now;
-    this.attempt = 0;
-    this.joinedAt = undefined;
-    if (this.joining) return;
-    clearTimeout(this.retry);
-    this.retry = undefined;
-    if (this.joined) {
-      this.joined = false;
-      this.globalAi.stopSession();
-      this.protocol.disconnect();
-    }
-    void this.join();
+    if (manual && this.attempt >= MAX_CONNECTION_RETRIES) this.attempt = 0;
+    this.scheduleRetry(manual ? 0 : WAKE_REJOIN_DELAY_MS);
+  }
+
+  private hasConnectedPeers(): boolean {
+    return this.joined && this.globalPeers.size > 0 && this.node.isRoomJoined?.(JUKEBOX_ROOM_ID) === true;
   }
 
   publish(message: PublishMessage): void {
@@ -145,6 +136,8 @@ export class OffscreenHost {
     this.aiRoomIds = [...new Set(message.aiRoomIds ?? (message.aiRoomId ? [message.aiRoomId] : []))];
     if (this.initialized) this.reconcileAiRooms();
     if (this.global === "off") {
+      this.attempt = 0;
+      this.joinedAt = undefined;
       this.joined = false;
       this.globalAi.stopSession();
       this.protocol.disconnect();
@@ -238,21 +231,34 @@ export class OffscreenHost {
       this.protocol.disconnect();
       this.status("error");
       this.releaseRoom();
-      this.scheduleRetry();
+      this.retryAfterLoss();
     } finally {
       if (generation === this.joinGeneration) this.joining = false;
     }
   }
 
-  private scheduleRetry(): void {
+  private retryAfterLoss(): void {
     if (this.joinedAt !== undefined && Date.now() - this.joinedAt >= STABLE_CONNECTION_MS) this.attempt = 0;
     this.joinedAt = undefined;
-    if (this.stopped || this.global === "off" || this.retry) return;
-    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "GLOBAL", delayMs: retryDelay(this.attempt) }));
+    this.scheduleRetry();
+  }
+
+  private scheduleRetry(minimumDelay = 0): void {
+    if (this.stopped || this.global === "off" || this.retry !== undefined || this.attempt >= MAX_CONNECTION_RETRIES) return;
+    const delayMs = Math.max(minimumDelay, retryDelay(this.attempt));
+    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "GLOBAL", delayMs }));
     this.retry = setTimeout(() => {
       this.retry = undefined;
+      if (this.hasConnectedPeers()) return;
+      this.attempt++;
+      this.joinedAt = undefined;
+      if (this.joined) {
+        this.joined = false;
+        this.globalAi.stopSession();
+        this.protocol.disconnect();
+      }
       void this.join();
-    }, retryDelay(this.attempt++));
+    }, delayMs);
   }
 
   private onJoined(): void {
@@ -314,12 +320,13 @@ export class OffscreenHost {
         this.notify({ target: "background", type: "peer-aoi", id: from, nearby: type === EVENT_AOI_ENTERED }); break;
       case EVENT_ROOM_JOIN_FAILED:
       case EVENT_ALL_CONNECTIONS_LOST:
+        if (!this.lease && !this.joining) break;
         this.joined = false;
         this.globalAi.stopSession();
         this.protocol.disconnect();
         this.releaseRoom();
         this.status(type === EVENT_ROOM_JOIN_FAILED ? "error" : "offline", type === EVENT_ALL_CONNECTIONS_LOST ? "all-connections-lost" : undefined);
-        this.scheduleRetry(); break;
+        this.retryAfterLoss(); break;
     }
   }
 }

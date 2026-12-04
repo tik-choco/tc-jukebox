@@ -4,6 +4,7 @@ import { createFriendExchangeKey, importFriendPairKey } from "./friend-crypto";
 import { FriendAdmission } from "./friend-admission";
 import type { Room, RequestRetry } from "./friend-store";
 import { networkDiagnostics } from "../shared/network-diagnostics";
+import { connectionRetryDelay, MAX_CONNECTION_RETRIES } from "../shared/connection-retry";
 
 const JOIN_TIMEOUT = 60_000;
 const MAX_REJOIN_DELAY = 60_000;
@@ -75,15 +76,17 @@ export abstract class FriendRooms extends FriendAdmission {
 
   protected disconnect(room: Room): void {
     networkDiagnostics.record("p2p", "info", () => ({ event: "leave", room: room.kind === "friend" ? "pair" : room.kind }));
-    if (!this.stopped) networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: room.kind === "friend" ? "pair" : room.kind,
-      delayMs: Math.min(MAX_REJOIN_DELAY, 1000 * 2 ** Math.min(room.retries, 6)) }));
+    room.retryAt = Infinity;
+    if (!this.stopped && room.retries < MAX_CONNECTION_RETRIES) {
+      const delayMs = connectionRetryDelay(room.retries++, 1_000, MAX_REJOIN_DELAY);
+      room.retryAt = this.now() + delayMs;
+      networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: room.kind === "friend" ? "pair" : room.kind, delayMs }));
+    }
     if (room.did) this.songSharing?.disconnect(room.did);
     room.ready = false;
     room.generation++;
     const lease = room.lease;
     room.lease = undefined;
-    room.retryAt = this.now() + Math.min(MAX_REJOIN_DELAY, 1000 * 2 ** Math.min(room.retries, 6));
-    room.retries++;
     for (const [key, did] of this.authenticated) if (key.startsWith(`${room.id}\n`)) { this.authenticated.delete(key); this.awaiting.delete(did); }
     lease?.release();
     if (!this.stopped) this.emit();

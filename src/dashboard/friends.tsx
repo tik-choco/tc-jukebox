@@ -59,7 +59,9 @@ export function FriendsPanel({ state, status, pending, consentPending, send, add
   const [countPrefix, countSuffix] = t("friendsCount").split("$1");
 
   return <div class="friends-page">
-    {status === "error" && <p class="description" role="alert">{t("friendsRetrying")}</p>}
+    {(status === "error" || status === "unavailable") && <p class="description" role="alert">
+      {t(status === "error" ? "friendsRetrying" : "friendsConnectionUnavailable")}
+    </p>}
     <section class="panel friend-invitation" aria-labelledby="friend-invite-heading">
       <h2 id="friend-invite-heading">{t("friendsInviteHeading")}</h2>
       <p class="description">{t("friendsInviteDescription")}</p>

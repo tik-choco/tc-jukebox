@@ -1,6 +1,7 @@
 import { localizedMessage as t } from "../shared/localized-message";
 import { classifyLibraryUrl, type LibraryAddDetailsFailure, type LibraryAddResult } from "../shared/library-add";
 import { globalConnectionState } from "../shared/global-connection";
+import { connectionRetryDelay } from "../shared/connection-retry";
 import { createVisualizerRouter } from "./visualizer";
 import { PeerVersions } from "./peer-versions";
 import { validBeatLockScore } from "../shared/beat-lock-score";
@@ -94,6 +95,9 @@ const diagnosticsReady = initializeNetworkDiagnostics(enabled => {
 });
 const peerExpiryAlarm = "peer-expiry";
 const metadataAlarm = "metadata-enrichment";
+const offscreenRetryAlarm = "offscreen-retry";
+const MAX_OFFSCREEN_ATTEMPTS = 6;
+const OFFSCREEN_STABLE_MS = 60_000;
 const metadataBatchSize = 3;
 const nowPlayingHistorySize = 200;
 const nowPlayingEventPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -140,6 +144,8 @@ const nearby = new Set<string>();
 let local: LocalData;
 const peerVersions = new PeerVersions();
 let offscreenContext: chrome.runtime.ExtensionContext | undefined;
+type OffscreenRecovery = { attempts: number; retryAt: number; ready?: { contextId: string; at: number } };
+let offscreenRecovery: OffscreenRecovery | undefined;
 let initialized: Promise<void> | undefined;
 let pending = Promise.resolve();
 let recommendationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -255,7 +261,7 @@ async function save(patch: Partial<LocalData>, fromVault = false, networkReason?
     }));
   }
   for (const id of evictedPeerIds) nearby.delete(id);
-  if (patch.aiSongs && local.consent?.global === "share") await publishGlobalAiChanges();
+  if (patch.aiSongs && local.consent?.global === "share") await syncOffscreen(true);
   if (fromVault && patch.aiSongs) {
     for (const song of Object.values(previousSongs?.items ?? {})) {
       if (song.visibility === "friends" && patch.aiSongs.items[song.id]?.visibility !== "friends") {
@@ -694,11 +700,6 @@ function resetPublish(): void {
   lastFriendPublish = undefined;
 }
 
-async function publishGlobalAiChanges(): Promise<void> {
-  try { await publish(); }
-  catch { await syncOffscreen(true); }
-}
-
 const aiTaskIds = AI_TASKS.map(({ id }) => id as AiTaskId);
 
 function approvedAiRooms(data: LocalData): string[] {
@@ -713,8 +714,33 @@ function aiRoomStatus(roomIds: string[], previous?: AiStatus): AiStatus {
   return { ...previous, rooms, providers: first?.providers ?? [], roomStatus: first?.roomStatus };
 }
 
-async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
+async function saveOffscreenRecovery(recovery: OffscreenRecovery | undefined): Promise<void> {
+  offscreenRecovery = recovery;
+  // MV3 worker suspension must not reset the document's retry budget.
+  await chrome.storage.session.set({ offscreenRecovery: recovery ?? null });
+}
+
+async function armOffscreenRetry(): Promise<void> {
+  if (!offscreenRecovery) return;
+  const { attempts, retryAt, ready } = offscreenRecovery;
+  if (!ready && attempts >= MAX_OFFSCREEN_ATTEMPTS) return;
+  const when = ready ? ready.at + OFFSCREEN_STABLE_MS : retryAt;
+  const alarm = await chrome.alarms.get(offscreenRetryAlarm);
+  if (alarm?.scheduledTime !== when) await chrome.alarms.create(offscreenRetryAlarm, { when });
+}
+
+async function recordOffscreenAttempt(): Promise<void> {
+  const attempts = offscreenRecovery?.attempts ?? 0;
+  const retryAt = Date.now() + connectionRetryDelay(attempts, 30_000);
+  await saveOffscreenRecovery({ attempts: attempts + 1, retryAt });
+}
+
+async function syncOffscreen(stopSharingOnFailure = false, manual = false): Promise<void> {
   if (!local.consent) {
+    if (offscreenRecovery) {
+      await chrome.alarms.clear(offscreenRetryAlarm);
+      await saveOffscreenRecovery(undefined);
+    }
     if (await findOffscreen()) await chrome.offscreen.closeDocument();
     offscreenContext = undefined;
     resetPublish();
@@ -722,8 +748,26 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
     await player.preview.stop();
     return;
   }
+  const now = Date.now();
+  if (manual && offscreenRecovery && offscreenRecovery.attempts >= MAX_OFFSCREEN_ATTEMPTS && now >= offscreenRecovery.retryAt) {
+    await saveOffscreenRecovery(undefined);
+  }
+  let blocked = offscreenRecovery !== undefined &&
+    (offscreenRecovery.attempts >= MAX_OFFSCREEN_ATTEMPTS || now < offscreenRecovery.retryAt);
+  if (blocked && !offscreenRecovery?.ready && !stopSharingOnFailure) {
+    await armOffscreenRetry();
+    return;
+  }
+  let creationAttempted = false;
   try {
     let context = await findOffscreen();
+    const ready = offscreenRecovery?.ready;
+    // An acknowledgement can arrive just before a replacement document disappears.
+    if (ready && context?.contextId === ready.contextId && now - ready.at >= OFFSCREEN_STABLE_MS) {
+      await chrome.alarms.clear(offscreenRetryAlarm);
+      await saveOffscreenRecovery(undefined);
+      blocked = false;
+    }
     if (!context) {
       offscreenContext = undefined;
       resetPublish();
@@ -732,16 +776,26 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
       if (local.friendState.friends.some(friend => friend.online)) await save({
         friendState: { ...local.friendState, friends: local.friendState.friends.map(friend => ({ ...friend, online: false })) },
       });
+      if (blocked && offscreenRecovery) {
+        await saveOffscreenRecovery({ attempts: offscreenRecovery.attempts, retryAt: offscreenRecovery.retryAt });
+        await armOffscreenRetry();
+        await networkStatus("error", "offscreen-sync-failed");
+        return;
+      }
       if (recommendationsEnabled()) await networkStatus("connecting", "offscreen-start", undefined, true);
       const rooms = approvedAiRooms(local);
       if (rooms.length) await save({ aiStatus: aiRoomStatus(rooms) });
+      creationAttempted = true;
+      await recordOffscreenAttempt();
+      await armOffscreenRetry();
       await chrome.offscreen.createDocument({
         url: "offscreen.html", reasons: [chrome.offscreen.Reason.WEB_RTC],
         justification: "WebRTC でピアに接続し、共有と保管庫の同期を維持するため",
       });
       context = await findOffscreen();
+      if (!context) throw new Error("ピア接続の準備ができませんでした。");
     }
-    if (offscreenContext && offscreenContext.contextId !== context?.contextId) {
+    if (offscreenContext && offscreenContext.contextId !== context.contextId) {
       resetPublish();
       await globalAiCatalog.clear();
       await player.preview.stop();
@@ -749,7 +803,18 @@ async function syncOffscreen(stopSharingOnFailure = false): Promise<void> {
     offscreenContext = context;
     await publish();
     await publishFriends().catch(() => {});
+    if (offscreenRecovery) {
+      if (offscreenRecovery.ready?.contextId !== context.contextId) {
+        await saveOffscreenRecovery({ ...offscreenRecovery, ready: { contextId: context.contextId, at: Date.now() } });
+      }
+      await armOffscreenRetry();
+    }
   } catch (error) {
+    if (!creationAttempted && !blocked) await recordOffscreenAttempt();
+    else if (offscreenRecovery?.ready) {
+      await saveOffscreenRecovery({ attempts: offscreenRecovery.attempts, retryAt: offscreenRecovery.retryAt });
+    }
+    await armOffscreenRetry();
     if (stopSharingOnFailure && await findOffscreen()) {
       await chrome.offscreen.closeDocument();
       offscreenContext = undefined;
@@ -766,7 +831,7 @@ async function trackDigest(tracks: string): Promise<string> {
   return [...new Uint8Array(bytes)].map(value => value.toString(16).padStart(2, "0")).join("");
 }
 
-async function publish(force = false): Promise<void> {
+async function publish(): Promise<void> {
   if (!local.consent) return;
   if (!local.nodeId) {
     local.nodeId = crypto.randomUUID();
@@ -803,7 +868,7 @@ async function publish(force = false): Promise<void> {
     ...(networkDiagnostics.enabled ? { diagnosticsEnabled: true } : {}),
   };
   const serialized = JSON.stringify(message);
-  if (!force && lastPublish === serialized) return;
+  if (lastPublish === serialized) return;
   const response: { ok?: boolean } | undefined = await chrome.runtime.sendMessage(message);
   if (!response?.ok) throw new Error("ピア接続の設定を反映できませんでした。");
   lastPublish = serialized;
@@ -838,7 +903,10 @@ async function initialize(): Promise<void> {
   await persistLocalPatch({ mixStore: local.mixStore });
   await expireTombstones();
   await overlayTabs.load();
-  const session = await chrome.storage.session.get<{ pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string }>(["pagePlaybackByTab", "nodeId"]);
+  const session = await chrome.storage.session.get<{
+    pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string; offscreenRecovery?: OffscreenRecovery | null;
+  }>(["pagePlaybackByTab", "nodeId", "offscreenRecovery"]);
+  offscreenRecovery = session.offscreenRecovery ?? undefined;
   local.nodeId = session.nodeId;
   await chrome.storage.local.remove(["nodeId"]);
   const migration = anonymousShareMigration(local);
@@ -1155,8 +1223,7 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
     return;
   }
   if (event.type === "offscreen-ready") {
-    await publish(true);
-    await publishFriends(true);
+    await syncOffscreen();
     return;
   }
   if (event.type === "offscreen-identity") {
@@ -1164,7 +1231,7 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
     return;
   }
   if (event.type === "friend-status") {
-    if (["starting", "ready", "error"].includes(event.status)) await save({ friendStatus: event.status });
+    if (["starting", "ready", "error", "unavailable"].includes(event.status)) await save({ friendStatus: event.status });
     return;
   }
   if (event.type === "friend-state") {
@@ -1813,7 +1880,9 @@ async function clearData(): Promise<void> {
   const otherStores = await Promise.allSettled([deleteExtensionDatabases()]);
   await chrome.storage.local.clear();
   networkDiagnostics.setEnabled(false);
+  if (offscreenRecovery) await chrome.alarms.clear(offscreenRetryAlarm);
   await chrome.storage.session.clear();
+  offscreenRecovery = undefined;
   local = await readLocal();
   await overlayTabs.load();
   queueOverlayState();
@@ -2421,12 +2490,11 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     if (page !== dashboardUrl && page !== popupUrl) return;
     void run(async () => {
       if (globalConnectionState(local.consent, local.network, local.globalConnectingSince, Date.now()) !== "failed-or-stalled") return;
-      if (!await findOffscreen()) {
-        await syncOffscreen();
+      if (!await findOffscreen() || (offscreenRecovery && !offscreenRecovery.ready)) {
+        await syncOffscreen(false, true);
         return;
       }
-      await networkStatus("connecting", "global-joining", undefined, true);
-      const request: GlobalRejoinRequest = { target: "offscreen", type: "global-rejoin" };
+      const request: GlobalRejoinRequest = { target: "offscreen", type: "global-rejoin", manual: true };
       try {
         const result = await chrome.runtime.sendMessage(request);
         if (!result?.ok) await networkStatus("error", "global-join-failed");
@@ -2705,6 +2773,9 @@ chrome.tabs.onUpdated.addListener((id, { url, status }, tab) => {
   });
 });
 chrome.alarms.onAlarm.addListener(({ name }) => {
+  if (name === offscreenRetryAlarm) enqueue(async () => {
+    if (offscreenRecovery) await syncOffscreen();
+  });
   if (name === SLEEP_ALARM) enqueue(() => sleepTimer.alarm(name));
   if (name === peerExpiryAlarm) {
     enqueue(prunePeers);

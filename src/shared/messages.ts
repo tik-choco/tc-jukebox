@@ -15,7 +15,7 @@ import type { SmartPlaylistRequest } from "./smart-playlist-messages";
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type OffscreenNetworkReason = "global-joining" | "global-joined" | "global-left" | "global-join-failed"
   | "offscreen-start-failed" | "lock-unavailable" | "all-connections-lost";
-export type FriendStatus = "starting" | "ready" | "error";
+export type FriendStatus = "starting" | "ready" | "error" | "unavailable";
 export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}` | `playlist:${string}` | `smart-playlist:${string}`;
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select" | "volume" | "mute" | "repeat" | "shuffle";
 export type RepeatMode = "off" | "all" | "one";
@@ -230,6 +230,7 @@ export type YoutubeCommand = { type: "yt-observe"; active: boolean } | ({ type: 
 export interface GlobalRejoinRequest {
   target: "offscreen";
   type: "global-rejoin";
+  manual?: true;
 }
 
 export interface PublishMessage {

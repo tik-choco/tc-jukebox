@@ -185,6 +185,24 @@ describe("friend room control and lease recovery", { timeout: 20_000 }, () => {
     expect(release).toHaveBeenCalledTimes(2);
     expect(internals.rooms.get(room)?.lease).toBeUndefined();
   });
+
+  it("stops reacquiring an unavailable invitation room after ten retries", async () => {
+    const { internals, room, acquire, advance, lose } = await setup();
+    lose();
+    await internals.pulse();
+    acquire.mockImplementation(() => { throw new Error("no signaling relay available"); });
+    for (const delay of [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000, 60000]) {
+      advance(delay);
+      await internals.pulse();
+    }
+    expect(acquire).toHaveBeenCalledTimes(11);
+    for (let pulse = 0; pulse < 10; pulse++) {
+      advance(60_000);
+      await internals.pulse();
+    }
+    expect(acquire).toHaveBeenCalledTimes(11);
+    expect(internals.rooms.get(room)?.lease).toBeUndefined();
+  });
 });
 
 describe("friend control queue bound", { timeout: 20_000 }, () => {

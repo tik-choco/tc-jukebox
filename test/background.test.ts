@@ -2872,6 +2872,8 @@ it("persists friend initialization errors and recovery for the dashboard", async
   const sender = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
   chrome.runtime.onMessage.emit({ target: "background", type: "friend-status", status: "error" }, sender, () => {});
   await vi.waitFor(() => expect(data.friendStatus).toBe("error"));
+  chrome.runtime.onMessage.emit({ target: "background", type: "friend-status", status: "unavailable" }, sender, () => {});
+  await vi.waitFor(() => expect(data.friendStatus).toBe("unavailable"));
   chrome.runtime.onMessage.emit({ target: "background", type: "friend-status", status: "ready" }, sender, () => {});
   await vi.waitFor(() => expect(data.friendStatus).toBe("ready"));
 });
@@ -3241,6 +3243,106 @@ it("keeps an undecided install silent and creates persistent offscreen after con
   expect(chrome.offscreen.createDocument).toHaveBeenCalledExactlyOnceWith({
     url: "offscreen.html", reasons: ["WEB_RTC"], justification: expect.any(String),
   });
+});
+
+it("backs off offscreen creation across worker restarts and stops after six attempts", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("test is offline")));
+  const session = {};
+  const first = await startBackground({}, {}, session);
+  first.chrome.runtime.getContexts.mockResolvedValue([]);
+  first.chrome.offscreen.createDocument.mockRejectedValue(new Error("document unavailable"));
+  first.chrome.runtime.onStartup.emit();
+  await first.popup({ type: "popup-state" });
+  expect(first.chrome.offscreen.createDocument).toHaveBeenCalledOnce();
+  expect(first.chrome.alarms.create).toHaveBeenCalledWith("offscreen-retry", { when: Date.now() + 30_000 });
+
+  vi.clearAllTimers();
+  vi.resetModules();
+  const { chrome, popup, data } = await startBackground(first.data, {}, session);
+  chrome.runtime.getContexts.mockResolvedValue([]);
+  chrome.offscreen.createDocument.mockRejectedValue(new Error("document unavailable"));
+  const wake = async () => {
+    chrome.runtime.onStartup.emit();
+    chrome.runtime.onMessage.emit({ target: "background", type: "offscreen-ready" }, {
+      id: "test", url: chrome.runtime.getURL("offscreen.html"),
+    }, vi.fn());
+    await popup({ type: "popup-state" });
+  };
+  expect(chrome.offscreen.createDocument).not.toHaveBeenCalled();
+  for (const [index, delay] of [30_000, 60_000, 120_000, 240_000, 300_000].entries()) {
+    await vi.advanceTimersByTimeAsync(delay - 1);
+    await wake();
+    expect(chrome.offscreen.createDocument).toHaveBeenCalledTimes(index);
+    await vi.advanceTimersByTimeAsync(1);
+    chrome.alarms.onAlarm.emit({ name: "offscreen-retry" });
+    await wake();
+    expect(chrome.offscreen.createDocument).toHaveBeenCalledTimes(index + 1);
+  }
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  await wake();
+  expect(chrome.offscreen.createDocument).toHaveBeenCalledTimes(5);
+  expect(data.network).toBe("error");
+  expect(await popup({ type: "global-rejoin" })).toEqual({ ok: true });
+  expect(chrome.offscreen.createDocument).toHaveBeenCalledTimes(6);
+});
+
+it("closes a document after a failed sharing revocation and backs off reopening it", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("test is offline")));
+  const { chrome, dashboard, popup } = await startBackground();
+  chrome.runtime.sendMessage.mockImplementation(async message => {
+    if (message.type === "publish") throw new Error("document not responding");
+    return { ok: true };
+  });
+  chrome.offscreen.closeDocument.mockImplementation(async () => { chrome.runtime.getContexts.mockResolvedValue([]); });
+  await dashboard({ type: "consent-update", global: "receive", allSites: false, autoImport: false });
+  expect(chrome.offscreen.closeDocument).toHaveBeenCalledOnce();
+  expect(chrome.offscreen.createDocument).not.toHaveBeenCalled();
+  chrome.runtime.onStartup.emit();
+  await popup({ type: "popup-state" });
+  expect(chrome.offscreen.createDocument).not.toHaveBeenCalled();
+
+  chrome.offscreen.createDocument.mockImplementation(async () => {
+    chrome.runtime.getContexts.mockResolvedValue([{ contextId: "replacement" }]);
+    chrome.runtime.onMessage.emit({ target: "background", type: "offscreen-ready" }, {
+      id: "test", url: chrome.runtime.getURL("offscreen.html"),
+    }, vi.fn());
+  });
+  await vi.advanceTimersByTimeAsync(30_000);
+  chrome.alarms.onAlarm.emit({ name: "offscreen-retry" });
+  await popup({ type: "popup-state" });
+  await popup({ type: "popup-state" });
+  expect(chrome.offscreen.createDocument).toHaveBeenCalledOnce();
+  expect(chrome.offscreen.closeDocument).toHaveBeenCalledOnce();
+  expect(chrome.runtime.sendMessage.mock.calls.filter(([message]) => message.type === "publish").slice(-2))
+    .toEqual([[expect.objectContaining({ global: "receive" })], [expect.objectContaining({ global: "receive" })]]);
+  expect(chrome.alarms.create).toHaveBeenLastCalledWith("offscreen-retry", { when: Date.now() + 60_000 });
+});
+
+it("does not reset recovery when a replacement acknowledges settings and then disappears", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("test is offline")));
+  const { chrome, popup } = await startBackground();
+  chrome.runtime.getContexts.mockResolvedValue([]);
+  chrome.offscreen.createDocument.mockImplementation(async () => {
+    chrome.runtime.getContexts.mockResolvedValue([{ contextId: `replacement-${chrome.offscreen.createDocument.mock.calls.length}` }]);
+  });
+  chrome.runtime.sendMessage.mockImplementation(async message => {
+    if (message.type === "publish") chrome.runtime.getContexts.mockResolvedValue([]);
+    return { ok: true };
+  });
+  const wake = async () => {
+    chrome.runtime.onStartup.emit();
+    await popup({ type: "popup-state" });
+  };
+  await wake();
+  for (const [index, delay] of [60_000, 60_000, 120_000, 240_000, 300_000].entries()) {
+    await vi.advanceTimersByTimeAsync(delay);
+    chrome.alarms.onAlarm.emit({ name: "offscreen-retry" });
+    await popup({ type: "popup-state" });
+    expect(chrome.offscreen.createDocument).toHaveBeenCalledTimes(index + 2);
+  }
+  await vi.advanceTimersByTimeAsync(3_600_000);
+  await wake();
+  expect(chrome.offscreen.createDocument).toHaveBeenCalledTimes(6);
 });
 
 it("requires a new confirmation when the AI destination changes", async () => {

@@ -161,6 +161,19 @@ describe("AI Network consumer", () => {
     ai.disconnect();
   });
 
+  it("leaves an unavailable AI room after ten retries", async () => {
+    vi.useFakeTimers();
+    const { node, rooms } = fakeNode();
+    node.joinRoomAsync.mockRejectedValue(new Error("no signaling relay available"));
+    const changed = vi.fn();
+    const ai = new AiNetwork(node, changed, rooms);
+    await ai.setRoom(room);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(11);
+    expect(changed).toHaveBeenLastCalledWith(room, [], "error");
+    ai.disconnect();
+  });
+
   it("trailing の時点でルームに未参加なら refresh hello を送らない", async () => {
     vi.useFakeTimers();
     const { node, rooms, emit } = fakeNode();

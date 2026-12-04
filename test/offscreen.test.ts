@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW,
   EVENT_NEIGHBORS, EVENT_ROOM_LEFT } from "@tik-choco/mistlib-web";
 import { FEATURE_DIM, JUKEBOX_ROOM_ID, PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
-import type { FriendOffscreenRequest, OffscreenEvent, PublishMessage } from "../src/shared/messages";
+import type { FriendOffscreenRequest, GlobalRejoinRequest, OffscreenEvent, PublishMessage } from "../src/shared/messages";
 import { OffscreenHost, retryDelay } from "../src/offscreen/host";
 import { deadline } from "../src/offscreen/host";
 import type { RoomManager } from "../src/offscreen/host";
@@ -395,7 +395,7 @@ describe("offscreen の接続管理", () => {
     host.stop();
   });
 
-  it("相手とつながっている GLOBAL は再参加せず、再参加は 30 秒に 1 回までにする", async () => {
+  it("相手とつながっている GLOBAL は再参加せず、復帰通知は再参加を30秒以上待つ", async () => {
     vi.useFakeTimers();
     const { node, rooms, emit } = mockNode();
     const acquire = vi.spyOn(rooms, "acquire");
@@ -418,16 +418,17 @@ describe("offscreen の接続管理", () => {
     emit(EVENT_PEER_DISCONNECTED);
     host.rejoin();
     await vi.advanceTimersByTimeAsync(0);
-    expect(acquire).toHaveBeenCalledTimes(2);
+    expect(acquire).toHaveBeenCalledTimes(1);
     host.rejoin();
     host.rejoin();
     await vi.advanceTimersByTimeAsync(29_999);
     host.rejoin();
     await vi.advanceTimersByTimeAsync(0);
-    expect(acquire).toHaveBeenCalledTimes(2);
+    expect(acquire).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
+    expect(acquire).toHaveBeenCalledTimes(2);
     host.rejoin();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(acquire).toHaveBeenCalledTimes(3);
     expect(networkDiagnostics.snapshot().map(entry => entry.details.reason)).toEqual(expect.arrayContaining(["rejoin-connected", "rejoin-cooldown"]));
     networkDiagnostics.setEnabled(false);
@@ -693,9 +694,10 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
   const fetchRelays = vi.fn<typeof fetch>().mockResolvedValue(Response.json(["wss://dummy.example"]));
   vi.stubGlobal("fetch", fetchRelays);
   type BrowserSender = { id: string; url?: string; tab?: object };
-  let listener: (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender, sendResponse: (value: unknown) => void) => void = () => {};
+  type BrowserMessage = PublishMessage | FriendOffscreenRequest | GlobalRejoinRequest | NetworkDiagnosticsRequest;
+  let listener: (message: BrowserMessage, sender: BrowserSender, sendResponse: (value: unknown) => void) => void = () => {};
   const respond = vi.fn();
-  const receive = (message: PublishMessage | FriendOffscreenRequest | NetworkDiagnosticsRequest, sender: BrowserSender) => listener(message, sender, respond);
+  const receive = (message: BrowserMessage, sender: BrowserSender) => listener(message, sender, respond);
   const events = new EventTarget();
   const sendMessage = vi.fn(async (_event: OffscreenEvent) => {});
   const lock = vi.fn(async (_name: string, _options: object, callback: (lock: object | null) => Promise<void>) => {
@@ -713,6 +715,8 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
 }
 
 describe("offscreen のブラウザー入口", () => {
+  const retryDelays = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 300_000];
+
   it("一時的なリレー通知を診断に移し、接続失敗の警告を残す", async () => {
     const browser = await browserEntry(true);
     browser.networkDiagnostics.setEnabled(true);
@@ -777,32 +781,80 @@ describe("offscreen のブラウザー入口", () => {
     expect(join).toHaveBeenCalledOnce();
   });
 
-  it("rejoins immediately on online and restarts the retry delay after failure", async () => {
+  it("公開リレーへのフォールバックが成功すると同じノードで接続を維持する", async () => {
     vi.useFakeTimers();
     const browser = await browserEntry(true);
-    const failure = new Error("join failed");
-    let rejectJoin!: (error: Error) => void;
-    const join = browser.node.joinRoomAsync;
-    join
-      .mockRejectedValueOnce(failure)
-      .mockRejectedValueOnce(failure)
-      .mockRejectedValueOnce(failure)
-      .mockImplementationOnce(() => new Promise((_, reject) => { rejectJoin = reject; }));
+    const localRelay = "ws://localhost:7777";
+    const publicRelay = "wss://fallback.example.test";
+    browser.fetchRelays.mockResolvedValueOnce(Response.json([publicRelay, localRelay]));
+    // Model the SDK reporting a successful join after its loopback connection failed.
+    const join = browser.node.joinRoomAsync.mockResolvedValue(undefined);
     browser.receive(published, { id: "extension-id" });
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(join).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(browser.configure.mock.calls[0][0].config.signaling).toMatchObject({
+      mode: "nostr_auto", nostr: { relays: [localRelay, publicRelay] },
+    });
+    expect(browser.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ status: "online", reason: "global-joined" }));
+    expect(join).toHaveBeenCalledOnce();
+    expect(browser.createNode).toHaveBeenCalledOnce();
+    expect(browser.fetchRelays).toHaveBeenCalledOnce();
+    browser.close();
+  });
 
+  it.each([0, 30_000])("ローカルも公開リレーも使えない場合の参加再試行を10回で止める（失敗まで %s ms）", async failureAfter => {
+    vi.useFakeTimers();
+    const browser = await browserEntry(true);
+    browser.fetchRelays.mockResolvedValueOnce(Response.json(["ws://localhost:7777", "wss://fallback.example.test"]));
+    const join = browser.node.joinRoomAsync;
+    if (failureAfter) join.mockImplementation(() => new Promise(() => {}));
+    else join.mockRejectedValue(new Error("no signaling relay available"));
+    const sender = { id: "extension-id" };
+    browser.receive(published, sender);
+    await vi.advanceTimersByTimeAsync(failureAfter);
+    for (const [index, delay] of retryDelays.entries()) {
+      browser.online();
+      browser.receive(published, sender);
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(join).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1 + failureAfter);
+      expect(join).toHaveBeenCalledTimes(index + 2);
+    }
     browser.online();
-    expect(join).toHaveBeenCalledTimes(4);
+    browser.receive(published, sender);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(join).toHaveBeenCalledTimes(11);
+    const statuses = browser.sendMessage.mock.calls.map(([event]) => event).filter(event => event.type === "net-status");
+    expect(statuses.at(-1)).toMatchObject({ status: "error", reason: "global-join-failed" });
+    expect(browser.createNode).toHaveBeenCalledOnce();
+    expect(browser.fetchRelays).toHaveBeenCalledOnce();
+
+    join.mockResolvedValue(undefined);
+    browser.receive({ target: "offscreen", type: "global-rejoin", manual: true }, sender);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(join).toHaveBeenCalledTimes(12);
+    expect(browser.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ status: "online", reason: "global-joined" }));
+    browser.close();
+  });
+
+  it("ノードを初期化できない場合、再配信やオンライン通知で起動の再試行上限を超えない", async () => {
+    vi.useFakeTimers();
+    const browser = await browserEntry(true);
+    const sender = { id: "extension-id" };
+    browser.createNode.mockRejectedValue(new Error("signaling unavailable on startup"));
+    browser.receive(published, sender);
+    await vi.advanceTimersByTimeAsync(0);
+    for (const [index, delay] of retryDelays.entries()) {
+      browser.receive(published, sender);
+      browser.online();
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(browser.createNode).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    browser.receive(published, sender);
     browser.online();
-    expect(join).toHaveBeenCalledTimes(4);
-    rejectJoin(failure);
-    await vi.advanceTimersByTimeAsync(999);
-    expect(join).toHaveBeenCalledTimes(4);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(join).toHaveBeenCalledTimes(5);
-    await vi.advanceTimersByTimeAsync(4000);
-    expect(join).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(browser.createNode).toHaveBeenCalledTimes(11);
+    expect(browser.fetchRelays).toHaveBeenCalledOnce();
     browser.close();
   });
 
@@ -899,6 +951,7 @@ describe("offscreen のブラウザー入口", () => {
     await vi.waitFor(() => expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "net-status", status: "error", reason: "lock-unavailable", nodeId: "local" }));
     expect(browser.init).not.toHaveBeenCalled();
     expect(browser.createNode).not.toHaveBeenCalled();
+    browser.close();
   });
 
   it("background には公開 DID だけを通知し秘密鍵を渡さない", async () => {
@@ -966,22 +1019,24 @@ describe("offscreen のブラウザー入口", () => {
     browser.close();
   });
 
-  it("再試行の待ち時間を5分に制限し、文書終了で再試行を解除する", async () => {
+  it("フレンド起動の再試行を10回、間隔を5分までに制限する", async () => {
     const browser = await browserEntry(true);
     vi.useFakeTimers();
     browser.identity.mockRejectedValue(new Error("dummy unavailable"));
     browser.receive(published, { id: "extension-id" });
     await vi.advanceTimersByTimeAsync(0);
-    for (const delay of [5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000]) {
+    for (const delay of [5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000, 300000, 300000]) {
       const calls = browser.identity.mock.calls.length;
       await vi.advanceTimersByTimeAsync(delay - 1);
       expect(browser.identity).toHaveBeenCalledTimes(calls);
       await vi.advanceTimersByTimeAsync(1);
       expect(browser.identity).toHaveBeenCalledTimes(calls + 1);
     }
-    browser.close();
     await vi.advanceTimersByTimeAsync(600000);
-    expect(browser.identity).toHaveBeenCalledTimes(9);
+    expect(browser.identity).toHaveBeenCalledTimes(11);
+    const statuses = browser.sendMessage.mock.calls.map(([event]) => event).filter(event => event.type === "friend-status");
+    expect(statuses.at(-1)).toMatchObject({ status: "unavailable" });
+    browser.close();
   });
 
   it("通常版で共通名前空間と nostr_auto を使い、許可されたループバックを先頭に渡す", async () => {
