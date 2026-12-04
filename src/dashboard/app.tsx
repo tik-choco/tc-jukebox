@@ -215,7 +215,7 @@ function App() {
         if (!submission.current.detailsFailed) {
           setUrl("");
           if (!submission.current.tagsEdited) setTags("");
-          setStatus({ text: chrome.i18n.getMessage("libraryAddSuccess") });
+          setStatus({ text: t("libraryAddSuccess") });
         }
         if (playAfterSave && input.kind === "youtube") play("library", `yt:${input.id}`);
       }
@@ -383,12 +383,12 @@ function App() {
           setDuplicateTrackId(undefined);
         }} placeholder="https://www.youtube.com/watch?v=…" /></label>
       {addError && <div class="library-add-feedback">
-        <p id="library-add-error" role="alert" class="status-error">{chrome.i18n.getMessage(`libraryAdd_${addError}`)}</p>
+        <p id="library-add-error" role="alert" class="status-error">{t(`libraryAdd_${addError}`)}</p>
         {duplicateTrackId && <button type="button" class="text" onClick={() => {
           if (tab === "dashboardHome") openPage("dashboardLibrary");
           setShownTrack({ id: duplicateTrackId });
         }}>
-          {chrome.i18n.getMessage("libraryAddShowExisting")}
+          {t("libraryAddShowExisting")}
         </button>}
       </div>}
       <label>{t("dashboardTags")}<input value={tags} onInput={event => {
@@ -477,7 +477,7 @@ function App() {
       {tab === "dashboardPeers" && <>
         <p class="description">{t("dashboardPeerDescription")}</p>
         <div class="peer-list">{peerSimilarities(data.library, peers).sort((a, b) => b.sim - a.sim).map(({ peer, sim }) => <article class="panel peer-row" key={peer.id}><div class="peer-avatar" aria-hidden="true"><Icon icon={Music} /></div><div class="peer-details"><h2>{t("dashboardAnonymousPeer").replace("$1", peer.id.slice(0, 8))}</h2><p>{data.onlinePeerIds.includes(peer.id) ? peer.nearby ? t("dashboardNearbyOnline") : t("dashboardOnline") : t("dashboardOffline")}{t("dashboardReasonSeparator")}<Odometer value={peer.tracks.length} {...countAffixes("dashboardSharedCount")} /></p><p>{t("dashboardPeerLastSeen").replace("$1", new Date(peer.lastSeen).toLocaleString(localizedLanguage()))}</p></div><div class="similarity"><strong>{Math.round(Math.min(1, sim) * 100)}%</strong><span>{t("dashboardSimilarity")}</span></div></article>)}</div>
-        {!peers.length && !showGlobalConnection && <Empty>{chrome.i18n.getMessage(globalEnabled ? "globalPeersEmpty" : "recsGlobalOff")}</Empty>}
+        {!peers.length && !showGlobalConnection && <Empty>{t(globalEnabled ? "globalPeersEmpty" : "recsGlobalOff")}</Empty>}
       </>}
 
       {tab === "dashboardFriends" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}

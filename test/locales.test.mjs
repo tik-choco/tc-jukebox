@@ -116,7 +116,7 @@ const existingJapanese = {
 
 it("rejects hard-coded Japanese in translated screens and new Japanese literals elsewhere", () => {
   const root = new URL("../src/", import.meta.url);
-  const japanese = /[\u3040-\u30ff\u4e00-\u9fff]/u;
+  const japanese = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
   const failures = [];
 
   for (const file of readdirSync(root, { recursive: true }).sort()) {
