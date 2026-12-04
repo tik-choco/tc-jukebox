@@ -23,7 +23,7 @@ beforeEach(async () => {
   ({ render } = await import("preact"));
   // happy-dom omits these browser event properties, which Preact uses to normalize event names.
   for (const name of ["ondragstart", "ondragend", "ondragover", "ondrop"]) Object.defineProperty(HTMLElement.prototype, name, { configurable: true, value: null });
-  location.href = "http://localhost/dashboard.html";
+  history.replaceState(null, "", "/dashboard.html");
   container = document.createElement("div"); container.id = "app"; document.body.append(container);
   const friendState = emptyFriendState();
   friendState.friends = [{ did: "dummy-friend", name: "友人", addedAt: 1, online: false }];
@@ -42,7 +42,7 @@ beforeEach(async () => {
     storage: { local: { get: async () => structuredClone(data) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
   });
 });
-afterEach(() => { render(null, container); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => render(null, container)); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function button(text: string): HTMLButtonElement {
   const found = [...container.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === text || item.textContent?.trim() === text);
@@ -67,9 +67,11 @@ it("creates empty playlists and shows count, duration and update date", async ()
 
 it("edits metadata, plays normally, shuffled and from a selected track, and duplicates", async () => {
   await mount(); await click("プレイリスト"); await click("お気に入り2 曲 ・ 4 分 10 秒更新 " + new Date(2).toLocaleString("ja-JP"));
-  await edit(container.querySelector<HTMLInputElement>(".playlist-form input")!, "夜の曲");
-  await edit(container.querySelector<HTMLTextAreaElement>(".playlist-form textarea")!, "説明");
-  expect(container.querySelector<HTMLTextAreaElement>("textarea")!.maxLength).toBe(300);
+  const form = container.querySelector(".playlist-detail .playlist-form")!;
+  await edit(form.querySelector("input")!, "夜の曲");
+  const description = form.querySelector("textarea")!;
+  await edit(description, "説明");
+  expect(description.maxLength).toBe(300);
   await click("名前と説明を保存");
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "playlist-update", id: playlist.id, name: "夜の曲", description: "説明" });
   await click("プレイリストを再生");
