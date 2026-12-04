@@ -185,7 +185,7 @@ function App() {
     return () => chrome.runtime.onMessage?.removeListener(onDetailsFailure);
   }, []);
 
-  async function addLibraryUrl() {
+  async function addLibraryUrl(playAfterSave = false) {
     if (addingUrl.current) return;
     setAddError(undefined);
     setDuplicateTrackId(undefined);
@@ -208,10 +208,13 @@ function App() {
       else if (!reply.ok) {
         if (reply.libraryAddError === "duplicate") setDuplicateTrackId(reply.trackId);
         reportAddError(reply.libraryAddError ?? "save");
-      } else if (!submission.current.detailsFailed) {
-        setUrl("");
-        if (!submission.current.tagsEdited) setTags("");
-        setStatus({ text: chrome.i18n.getMessage("libraryAddSuccess") });
+      } else {
+        if (!submission.current.detailsFailed) {
+          setUrl("");
+          if (!submission.current.tagsEdited) setTags("");
+          setStatus({ text: chrome.i18n.getMessage("libraryAddSuccess") });
+        }
+        if (playAfterSave && input.kind === "youtube") play("library", `yt:${input.id}`);
       }
     } catch {
       if (submission.current === current) reportAddError("connection");
@@ -425,7 +428,11 @@ function App() {
             if (submission.current) submission.current.tagsEdited = true;
             setTags(event.currentTarget.value);
           }} placeholder={t("dashboardTagsExample")} /></label>
-          <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">{t("dashboardAddTrack")}</button>
+          <div class="actions library-add-actions">
+            <button class="filled" disabled={pending > 0} type="submit" aria-describedby="library-add-metadata">{t("dashboardAddTrack")}</button>
+            {data.library.length === 0 && <button class="tonal" disabled={pending > 0 || classifyLibraryUrl(url).kind !== "youtube"}
+              type="button" aria-describedby="library-add-metadata" onClick={() => void addLibraryUrl(true)}>{t("dashboardAddAndPlay")}</button>}
+          </div>
           <p id="library-add-metadata" class="description">{t("dashboardManualMetadata")}</p>
         </form>
         <LibraryBrowser library={visibleLibrary} shownTrack={shownTrack} clearShownTrack={() => setShownTrack(undefined)} mixAction={<button class="motion-press" disabled={!mixAvailable} aria-describedby={mixAvailable ? undefined : "library-mix-help"} onClick={() => play("mix")}>{t("dashboardPlayMix")}</button>} help={<>

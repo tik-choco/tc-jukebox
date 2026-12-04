@@ -129,7 +129,7 @@
     "message": "ライブラリの共有方法を選んでください。"
   },
   "onboardingFirstSongHeading": { "message": "最初の曲を追加して再生" },
-  "onboardingFirstSongInstructions": { "message": "ライブラリの URL 欄に YouTube の曲の URL を貼り付けて「曲を追加」を押します。追加した曲の「再生」を押すと聴けます。" },
+  "onboardingFirstSongInstructions": { "message": "ライブラリの URL 欄に YouTube の曲の URL を貼り付けて「追加して再生」を押します。" },
   "onboardingSaved": {
     "message": "同意の設定を保存しました。"
   },
@@ -697,6 +697,7 @@
   "dashboardTrackUrl": { "message": "YouTube / Spotify の URL" },
   "dashboardTags": { "message": "タグ" },
   "dashboardTagsExample": { "message": "例　チル, ジャズ" },
+  "dashboardAddAndPlay": { "message": "追加して再生" },
   "dashboardAddTrack": { "message": "曲を追加" },
   "dashboardManualMetadata": { "message": "手動で追加すると、曲名・アーティストを iTunes / MusicBrainzへ送って曲情報を補完します。" },
   "dashboardPlayMix": { "message": "ミックスを再生" },

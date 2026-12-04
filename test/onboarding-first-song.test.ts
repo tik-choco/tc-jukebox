@@ -6,20 +6,26 @@ import zhCN from "../public/_locales/zh_CN/messages.json";
 import type { DashboardRequest } from "../src/shared/messages";
 import type { LocalData } from "../src/shared/storage";
 
-it.each([
+const languages = [
   {
     global: "off", language: "ja", messages: ja, heading: "最初の曲を追加して再生",
-    instructions: "ライブラリの URL 欄に YouTube の曲の URL を貼り付けて「曲を追加」を押します。追加した曲の「再生」を押すと聴けます。",
+    instructions: "ライブラリの URL 欄に YouTube の曲の URL を貼り付けて「追加して再生」を押します。", addAndPlay: "追加して再生",
   },
   {
     global: "receive", language: "en", messages: en, heading: "Add and play your first song",
-    instructions: "Paste a YouTube song URL into the library’s URL field and select Add track. Then select Play next to the song.",
+    instructions: "Paste a YouTube song URL into the library’s URL field and select Add and Play.", addAndPlay: "Add and Play",
   },
   {
     global: "share", language: "zh_CN", messages: zhCN, heading: "添加并播放第一首歌",
-    instructions: "将 YouTube 歌曲链接粘贴到音乐库的链接输入框中，点击「添加歌曲」，再点击歌曲旁的「播放」。",
+    instructions: "将 YouTube 歌曲链接粘贴到音乐库的链接输入框中，点击「添加并播放」。", addAndPlay: "添加并播放",
   },
-] as const)("guides a first launch in $language with GLOBAL $global", async ({ global, language, messages, heading, instructions }) => {
+] as const;
+
+it.each([
+  ...languages.map(locale => ({ ...locale, mode: "play" })),
+  { ...languages[0], mode: "add" },
+  { ...languages[0], mode: "failure" },
+])("guides a first launch in $language with GLOBAL $global ($mode)", async ({ global, language, messages, heading, instructions, addAndPlay, mode }) => {
   vi.resetModules();
   const { act } = await import("preact/test-utils");
   const { render } = await import("preact");
@@ -34,6 +40,9 @@ it.each([
   const youtubeId = "dQw4w9WgXcQ";
   const url = `https://www.youtube.com/watch?v=${youtubeId}`;
   const track = { id: `yt:${youtubeId}`, youtubeId, title: "First song", artist: "Test artist", tags: [] };
+  let finishSave!: () => void;
+  const saveGate = new Promise<void>(resolve => { finishSave = resolve; });
+  const libraryAtPlayback: string[][] = [];
   const sendMessage = vi.fn(async (request: DashboardRequest) => {
     switch (request.type) {
       case "consent-update":
@@ -41,10 +50,13 @@ it.each([
         notifyStorageChanged();
         return { ok: true };
       case "library-add":
-        data.library = [{ track, liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: Date.now() }];
+        await saveGate;
+        if (mode === "failure") return { ok: false, libraryAddError: "save" };
+        (data.library ??= []).push({ track, liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: Date.now() });
         notifyStorageChanged();
         return { ok: true };
       case "play":
+        libraryAtPlayback.push(data.library?.map(entry => entry.track.id) ?? []);
         return { ok: true };
     }
   });
@@ -96,15 +108,30 @@ it.each([
       input.value = url;
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await submit('.add-form button[type="submit"]');
-    expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "library-add", url }));
+    const playButton = [...container.querySelectorAll<HTMLButtonElement>(".add-form button")]
+      .find(button => button.textContent === addAndPlay);
+    expect(playButton?.disabled).toBe(false);
+    if (mode === "add") await submit('.add-form button[type="submit"]');
+    else await act(async () => { playButton!.click(); });
 
-    const trackList = container.querySelector(".track-list")!;
-    expect(trackList.textContent).toContain(track.title);
-    const play = [...trackList.querySelectorAll("button")].find(node => node.textContent === messages.dashboardPlay.message);
-    expect(play).toBeDefined();
-    await act(async () => { play!.click(); });
-    expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "play", source: "library", trackId: track.id }));
+    const requests = () => sendMessage.mock.calls.map(([request]) => request)
+      .filter(request => request.type === "library-add" || request.type === "play");
+    const addRequest = expect.objectContaining({ type: "library-add", url });
+    expect(requests()).toEqual([addRequest]);
+    expect(data.library).toBeUndefined();
+
+    await act(async () => { finishSave(); });
+    await act(async () => {});
+    expect(requests()).toEqual(mode === "play"
+      ? [addRequest, expect.objectContaining({ type: "play", source: "library", trackId: track.id })]
+      : [addRequest]);
+    expect(libraryAtPlayback).toEqual(mode === "play" ? [[track.id]] : []);
+    expect(data.library?.map(entry => entry.track) ?? []).toEqual(mode === "failure" ? [] : [track]);
+    if (mode === "failure") {
+      expect(container.querySelector("#library-add-error")?.textContent).toBe(messages.libraryAdd_save.message);
+    } else {
+      expect(container.querySelector(".track-list")?.textContent).toContain(track.title);
+    }
   } finally {
     render(null, container);
     container.remove();

@@ -129,7 +129,7 @@
     "message": "Choose how to share your library."
   },
   "onboardingFirstSongHeading": { "message": "Add and play your first song" },
-  "onboardingFirstSongInstructions": { "message": "Paste a YouTube song URL into the library’s URL field and select Add track. Then select Play next to the song." },
+  "onboardingFirstSongInstructions": { "message": "Paste a YouTube song URL into the library’s URL field and select Add and Play." },
   "onboardingSaved": {
     "message": "Consent preferences saved."
   },
@@ -697,6 +697,7 @@
   "dashboardTrackUrl": { "message": "YouTube / Spotify URL" },
   "dashboardTags": { "message": "Tags" },
   "dashboardTagsExample": { "message": "e.g. chill, jazz" },
+  "dashboardAddAndPlay": { "message": "Add and Play" },
   "dashboardAddTrack": { "message": "Add track" },
   "dashboardManualMetadata": { "message": "Adding a track manually sends its title and artist to iTunes and MusicBrainz to fill in track information." },
   "dashboardPlayMix": { "message": "Play mix" },

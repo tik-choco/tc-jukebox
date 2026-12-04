@@ -15,7 +15,7 @@ Chrome 120 以降、Edge 120 以降、または Chromium 120 以降を搭載し�
 
 #### アカウントなしで最初の曲を再生する
 
-「はじめに」で GLOBAL の **使わない** を選び、**始める** を押します。**YouTube / Spotify の URL で曲を追加** を押し、URL 欄に YouTube の曲の URL を貼り付けて **曲を追加** を押し、曲の横の **再生** を押します。
+「はじめに」で GLOBAL の **使わない** を選び、**始める** を押します。**YouTube / Spotify の URL で曲を追加** を押し、URL 欄に YouTube の曲の URL を貼り付けて **追加して再生** を押します。
 
 **任意：Spotify の設定**。ZIP 版で Spotify アカウントを連携する場合は、自分の Spotify アプリを設定します。
 
