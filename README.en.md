@@ -38,7 +38,7 @@ There is no default GLOBAL choice in 「はじめに」 (Getting started). You m
 
 The mini player appears on YouTube, Spotify, YouTube Music, Apple Music, SoundCloud, and Amazon Music. Playback controls are available from the toolbar menu on other sites.
 
-If you enable auto-import, the extension reads the current track title, artist, album, and playback state from Media Session on supported music sites. After you listen to a track for a total of 30 seconds, it adds the track to your local library. It neither collects nor sends the page URL or contents. After adding a track, it sends the title and artist to iTunes / MusicBrainz / YouTube search to fill in track information. Manually added tracks use the same process.
+If you enable auto-import, the extension reads the current track title, artist, album, and playback state from Media Session on supported music sites. After you listen to a track for a total of 30 seconds, it adds the track to your local library. It neither collects nor sends the page URL or contents. After adding a track, it sends the title and artist to iTunes and MusicBrainz to fill in track information. Manually added tracks use the same process.
 
 Just before you enable AI, you review the room ID or URL, the model, the data to be sent (track titles, artists, existing tags, video titles and channel names, and mix display names and top tags), and the purpose. You review these details again if the destination changes. You can view and delete the API key in settings. It is stored unencrypted in this browser profile. [Privacy policy](https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md)
 

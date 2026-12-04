@@ -26,7 +26,6 @@ import { externalTrackId } from "../src/shared/playlist-track";
 import { sharedLibraryFixture } from "./fixtures/shared-library";
 import { ProtocolHost } from "../src/offscreen/protocol";
 import { fetchYouTubeTrack, youtubeThumbnail } from "../src/shared/youtube";
-import { resolveYouTubeId } from "../src/shared/youtube-search";
 import type { NetworkDiagnosticsRequest, NetworkDiagnosticsResult } from "../src/shared/network-diagnostics";
 
 vi.mock("../src/shared/spotify", async (load) => ({
@@ -36,9 +35,6 @@ vi.mock("../src/shared/spotify", async (load) => ({
 vi.mock("../src/shared/metadata", async (load) => ({
   ...await load<typeof import("../src/shared/metadata")>(),
   enrichKeyless: vi.fn(),
-}));
-vi.mock("../src/shared/youtube-search", () => ({
-  resolveYouTubeId: vi.fn(),
 }));
 vi.mock("../src/shared/youtube", async (load) => ({
   ...await load<typeof import("../src/shared/youtube")>(),
@@ -221,7 +217,6 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers();
   vi.mocked(enrichKeyless).mockImplementation(async (track) => track);
-  vi.mocked(resolveYouTubeId).mockResolvedValue(undefined);
 });
 
 afterEach(async () => {
@@ -1231,7 +1226,6 @@ it("merges official titles across YouTube IDs and keeps the existing video, hist
   ]);
   const merged = data.library![0].track;
   expect(data.player).toEqual({ queue: [merged, unrelated, merged], queueIndex: 2, source: "library" });
-  expect(resolveYouTubeId).not.toHaveBeenCalled();
 });
 
 it("retains both entries' original aliases when enrichment merges them", async () => {
@@ -1562,128 +1556,35 @@ it("reports a missing nonempty peer list and clears the request after receiving 
   expect(await hello()).toEqual({ needsList: false });
 });
 
-it("retries incomplete metadata on the next alarm while keeping partial results and queue references", async () => {
+it("retries incomplete metadata without assigning a video ID and keeps queue references", async () => {
   const track: Track = { id: "ext:example", title: "Track", artist: "Artist", tags: [] };
-  const videoId = "abcdefghijk";
   const partial = { ...track, tags: ["pop"] };
   vi.mocked(enrichKeyless).mockRejectedValueOnce(new MetadataError("MusicBrainz", 503, partial));
-  vi.mocked(resolveYouTubeId).mockResolvedValueOnce(videoId);
   const { chrome, data } = await startBackground({
     library: [{ ...eligibleEntry, track, metaCheckedAt: undefined }],
     player: { queue: [track], queueIndex: 0, source: "library" },
   });
-  await vi.waitFor(() => expect(data.library?.[0].track.youtubeId).toBe(videoId));
-  expect(data.library?.[0].track).toMatchObject({ id: `yt:${videoId}`, tags: ["pop"] });
+  await vi.waitFor(() => expect(data.library?.[0].track).toEqual(partial));
   expect(data.library?.[0].metaCheckedAt).toBeUndefined();
   expect(data.player?.queue[0]).toEqual(data.library?.[0].track);
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
   await vi.waitFor(() => expect(data.library?.[0].metaCheckedAt).toEqual(expect.any(Number)));
+  expect(data.library?.[0].track.youtubeId).toBeUndefined();
   expect(enrichKeyless).toHaveBeenCalledTimes(2);
-  expect(resolveYouTubeId).toHaveBeenCalledOnce();
 });
 
-it("keeps a no-match retryable until metadata succeeds and searches the corrected identity", async () => {
-  const track: Track = { id: "ext:temporary", title: "Uncorrected", artist: "Artist", tags: [] };
-  vi.mocked(enrichKeyless).mockRejectedValueOnce(new MetadataError("iTunes", 503));
-  const { chrome, data } = await startBackground({
-    library: [{ ...eligibleEntry, track, metaCheckedAt: undefined }],
-  });
-  await vi.waitFor(() => expect(resolveYouTubeId).toHaveBeenCalledOnce());
-  await vi.advanceTimersByTimeAsync(0);
-  expect(data.library?.[0].metaCheckedAt).toBeUndefined();
-  expect(data.library?.[0].youtubeLookup).toBeUndefined();
-
-  vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...track, title: "Official title" });
-  vi.mocked(resolveYouTubeId).mockResolvedValueOnce("abcdefghijk");
-  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
-  await vi.waitFor(() => expect(data.library?.[0].track.youtubeId).toBe("abcdefghijk"));
-  expect(resolveYouTubeId).toHaveBeenLastCalledWith("Artist", "Official title", expect.any(Function));
-  expect(data.library?.[0].metaCheckedAt).toEqual(expect.any(Number));
-});
-
-it.each(["title", "artist"] as const)("reopens a completed no-match when enrichment changes %s", async (field) => {
-  const track: Track = { id: "ext:corrected", title: "Track", artist: "Artist", tags: [] };
-  const { dashboard, data } = await startBackground({
-    library: [{ ...libraryEntry, track, youtubeLookup: "not-found" }],
-  });
-  const corrected = { ...track, [field]: "Official value" };
-  vi.mocked(enrichKeyless).mockResolvedValueOnce(corrected);
-  vi.mocked(resolveYouTubeId).mockResolvedValueOnce("abcdefghijk");
-  expect(await dashboard({ type: "enrich", trackId: track.id })).toEqual({ ok: true });
-  expect(resolveYouTubeId).toHaveBeenCalledOnce();
-  expect(resolveYouTubeId).toHaveBeenCalledWith(corrected.artist, corrected.title, expect.any(Function));
-  expect(data.library?.[0].track.youtubeId).toBe("abcdefghijk");
-  expect(data.library?.[0].youtubeLookup).toBeUndefined();
-});
-
-it("drops a no-match inherited by a merge whose corrected identity still has incomplete metadata", async () => {
-  const track: Track = { id: "ext:partial", title: "Uncorrected", artist: "Artist", tags: [] };
-  const corrected = { ...track, title: "Official title" };
-  vi.mocked(enrichKeyless).mockRejectedValueOnce(new MetadataError("MusicBrainz", 503, corrected));
-  const { chrome, data } = await startBackground({ library: [
-    { ...libraryEntry, track: { ...corrected, id: "ext:existing" }, youtubeLookup: "not-found" },
-    { ...eligibleEntry, track, addedAt: 3, metaCheckedAt: undefined },
-  ] });
-  await vi.waitFor(() => expect(data.library).toHaveLength(1));
-  expect(data.library?.[0].youtubeLookup).toBeUndefined();
-  expect(data.library?.[0].metaCheckedAt).toBeUndefined();
-  vi.mocked(resolveYouTubeId).mockResolvedValueOnce("abcdefghijk");
-  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
-  await vi.waitFor(() => expect(data.library?.[0].track.youtubeId).toBe("abcdefghijk"));
-});
-
-it("retries YouTube lookup on the next due alarm without repeating completed metadata enrichment", async () => {
-  const track: Track = { id: "ext:example", title: "Track", artist: "Artist", tags: [] };
-  const videoId = "abcdefghijk";
-  vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...track, tags: ["pop"] });
-  vi.mocked(resolveYouTubeId).mockRejectedValueOnce(new Error("HTTP 503")).mockResolvedValueOnce(videoId);
-  const { chrome, data } = await startBackground({
-    library: [{ ...eligibleEntry, track, metaCheckedAt: undefined }],
-    player: { queue: [track], queueIndex: 0, source: "library" },
-  });
-  await vi.waitFor(() => expect(data.library?.[0]).toMatchObject({
-    metaCheckedAt: expect.any(Number), youtubeLookup: { failures: 1, retryAt: expect.any(Number) },
-    track: { id: track.id, tags: ["pop"] },
-  }));
-  const lookup = data.library![0].youtubeLookup;
-  if (typeof lookup !== "object") throw new Error("Expected pending YouTube lookup");
-  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(resolveYouTubeId).toHaveBeenCalledOnce();
-  vi.setSystemTime(data.library![0].metaCheckedAt! + 60_000);
-  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
-  await vi.waitFor(() => expect(data.library?.[0].track.youtubeId).toBe(videoId));
-  expect(data.library?.[0].youtubeLookup).toBeUndefined();
-  expect(data.player?.queue[0]).toEqual(data.library?.[0].track);
-  expect(enrichKeyless).toHaveBeenCalledOnce();
-  expect(resolveYouTubeId).toHaveBeenCalledTimes(2);
-});
-
-it("backs off repeated transient YouTube failures and stops on a definitive no-match", async () => {
+it("does not retry an old YouTube lookup for a track with completed metadata", async () => {
   const track: Track = { id: "ext:legacy", title: "Track", artist: "Artist", tags: [] };
-  const failures: number[] = [];
-  async function failLookup(): Promise<never> {
-    failures.push(Date.now());
-    throw new Error("Temporary YouTube search failure");
-  }
-  vi.mocked(resolveYouTubeId).mockImplementationOnce(failLookup).mockImplementationOnce(failLookup);
-  const { chrome, data } = await startBackground({ library: [{ ...eligibleEntry, track }] });
-  await vi.waitFor(() => expect(data.library?.[0].youtubeLookup).toEqual({ failures: 1, retryAt: failures[0] + 30_000 }));
-  vi.setSystemTime(failures[0] + 60_000);
-  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
-  await vi.waitFor(() => expect(data.library?.[0].youtubeLookup).toEqual({ failures: 2, retryAt: failures[1] + 60_000 }));
-  vi.setSystemTime(failures[1] + 30_000);
+  const fetchImpl = vi.fn();
+  vi.stubGlobal("fetch", fetchImpl);
+  const { chrome, data } = await startBackground({
+    library: [{ ...eligibleEntry, track, metaCheckedAt: 1, youtubeLookup: { failures: 1, retryAt: 1 } }],
+  });
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
   await vi.advanceTimersByTimeAsync(0);
-  expect(resolveYouTubeId).toHaveBeenCalledTimes(2);
-  vi.setSystemTime(failures[1] + 60_000);
-  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
-  await vi.waitFor(() => expect(data.library?.[0].youtubeLookup).toBe("not-found"));
-  vi.setSystemTime(failures[1] + 30 * 60_000);
-  chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(resolveYouTubeId).toHaveBeenCalledTimes(3);
+  expect(data.library?.[0].track).toEqual(track);
   expect(enrichKeyless).not.toHaveBeenCalled();
+  expect(fetchImpl).not.toHaveBeenCalled();
 });
 
 it("reports a failed dashboard URL lookup without saving a track", async () => {
@@ -2282,7 +2183,6 @@ it("keeps an ordinary YouTube video preview out of automatic imports, but allows
   expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "friend-publish" }));
   expect(await chrome.storage.session.get()).not.toHaveProperty("nowPlayingEventIds");
   expect(enrichKeyless).not.toHaveBeenCalled();
-  expect(resolveYouTubeId).not.toHaveBeenCalled();
 
   expect(await playlistPicker({ type: "playlist-create-page", name: "BGM", trackId }, sender)).toMatchObject({ ok: true });
   expect(Object.values(data.playlists!.items)[0].tracks).toMatchObject([{ ...video, id: trackId }]);
@@ -2442,14 +2342,13 @@ it("reuses the manually added Apple Music entry after enrichment changes its ide
   vi.mocked(enrichKeyless).mockImplementation(async (track) => ({
     ...track, title: "Official Track", artist: "Official Artist",
   }));
-  vi.mocked(resolveYouTubeId).mockResolvedValue("dummyVid002");
   const appleUrl = "https://music.apple.com/jp/";
   const { data, overlayTab, pageState } = await startBackground();
   const overlay = overlayTab(95, appleUrl);
   await pageState({ title: "Page Track", artist: "Page Artist", playing: true }, 95, appleUrl);
   expect(await overlay.add({ type: "add-page" })).toMatchObject({ ok: true });
   await vi.waitFor(() => expect(data.library?.[0].track).toMatchObject({
-    id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Official Track", artist: "Official Artist",
+    title: "Official Track", artist: "Official Artist",
   }));
 
   expect(await overlay.add({ type: "add-page", liked: true })).toMatchObject({ ok: true });
@@ -3242,7 +3141,6 @@ it("aborts iTunes on erase and discards its late reply and already queued enrich
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
   await vi.advanceTimersByTimeAsync(1100);
   expect(fetchImpl).toHaveBeenCalledOnce();
-  expect(resolveYouTubeId).not.toHaveBeenCalled();
   expect(data).toEqual({});
 });
 
@@ -3262,7 +3160,6 @@ it("discards automatic enrichment when auto-import consent is withdrawn, even af
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
   await vi.advanceTimersByTimeAsync(1100);
   expect(fetchImpl).toHaveBeenCalledOnce();
-  expect(resolveYouTubeId).not.toHaveBeenCalled();
   expect(data.library?.[0].metadataPermission).toBeUndefined();
   expect(data.library?.[0].metaCheckedAt).toBeUndefined();
 });
@@ -3279,12 +3176,10 @@ it.each([false, true])("keeps legacy tracks local on startup and consent save (p
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
   await vi.advanceTimersByTimeAsync(1100);
   expect(enrichKeyless).not.toHaveBeenCalled();
-  expect(resolveYouTubeId).not.toHaveBeenCalled();
   expect(fetchImpl).not.toHaveBeenCalled();
   expect(await dashboard({ type: "enrich", trackId: pendingTrack.id })).toEqual({ ok: true });
   expect(enrichKeyless).toHaveBeenCalledOnce();
   expect(enrichKeyless).toHaveBeenCalledWith(pendingTrack, expect.any(Object));
-  expect(resolveYouTubeId).toHaveBeenCalledOnce();
 });
 
 it("keeps an undecided install silent and creates persistent offscreen after consent", async () => {

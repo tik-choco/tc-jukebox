@@ -123,7 +123,7 @@ describe("HTTP network diagnostics", () => {
     finish(new Response("dummy"));
     await request;
     expect(diagnostics.record).not.toHaveBeenCalled();
-    const second = diagnosticFetch("https://www.youtube.com/results?search_query=dummy", undefined, fetchImpl);
+    const second = diagnosticFetch("https://www.youtube.com/oembed?url=another", undefined, fetchImpl);
     diagnostics.enabled = false;
     finish(new Response("dummy"));
     await second;

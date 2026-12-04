@@ -194,9 +194,9 @@ it("measures wrapped bar height and clears the layout reservation when playback 
 
 
 it.each([
-  ["ja", "この曲の YouTube 動画が見つかりませんでした。", "YouTube リンクを貼り付ける", "YouTube 動画のリンク", "再生をやり直す", "有効な YouTube 動画のリンクを入力してください。"],
-  ["en-US", "Couldn’t find a YouTube video for this song.", "Paste a YouTube link", "YouTube video link", "Retry playback", "Enter a valid YouTube video link."],
-  ["zh-CN", "找不到这首歌的 YouTube 视频。", "粘贴 YouTube 链接", "YouTube 视频链接", "重试播放", "请输入有效的 YouTube 视频链接。"],
+  ["ja", "この曲を再生するには YouTube 動画のリンクを貼り付けてください。", "YouTube リンクを貼り付ける", "YouTube 動画のリンク", "再生をやり直す", "有効な YouTube 動画のリンクを入力してください。"],
+  ["en-US", "Paste a YouTube video link to play this song.", "Paste a YouTube link", "YouTube video link", "Retry playback", "Enter a valid YouTube video link."],
+  ["zh-CN", "粘贴 YouTube 视频链接即可播放这首歌。", "粘贴 YouTube 链接", "YouTube 视频链接", "重试播放", "请输入有效的 YouTube 视频链接。"],
 ])("opens a focused recovery field and handles retry in %s", async (language, status, action, label, retry, invalid) => {
   Object.assign(chrome, { i18n: { getUILanguage: () => language } });
   const track = data.state.current!.track;

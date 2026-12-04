@@ -52,7 +52,7 @@ export interface PlayerView {
   network: NetworkStatus;
   needsGesture: boolean;
   videoLookupFailed?: boolean;
-  /** Waiting for YouTube tab search or playback confirmation. */
+  /** Waiting for YouTube tab playback confirmation. */
   preparing?: boolean;
   output?: "embed" | "tab" | "local";
   playbackTarget?: Settings["playbackTarget"];
@@ -199,7 +199,6 @@ export interface YoutubeState {
 export type YoutubeInbound =
   | YoutubeState
   | { type: "yt-ended"; videoId: string; ad?: boolean }
-  | { type: "yt-resolved"; videoId: string }
   | { type: "yt-blocked" };
 
 export interface NowPlayingMetadata {

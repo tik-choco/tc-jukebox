@@ -67,6 +67,12 @@ describe("release checks", () => {
     expect(output.some((line) => line.startsWith("optional_host_permissions ="))).toBe(true);
   });
 
+  it("rejects YouTube search URLs in the built extension", async () => {
+    const root = await fixture();
+    await writeFile(resolve(root, "dist/background.js"), 'fetch("https://www.youtube.com/results?search_query=song");');
+    expect(failed(await run(root))).toContain("YouTube 検索 URL");
+  });
+
   it("fails every required missing document and warns about unexplained permissions", async () => {
     const root = await fixture();
     await Promise.all(["PRIVACY.md", "docs/store/LISTING.md"].map((file) => rm(resolve(root, file))));

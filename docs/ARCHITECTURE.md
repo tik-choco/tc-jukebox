@@ -186,7 +186,7 @@ TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付�
 
 ### youtube ⇄ background (Port 名 `"yt"`)
 - yt → bg: `{ type: "yt-state", videoId, currentTime, duration, paused, ended, playing, ad }` (1 秒ごと + play/pause/ended イベント時)
-- yt → bg: `{ type: "yt-ended", videoId }`、`{ type: "yt-blocked" }` (play() が NotAllowedError)、`{ type: "yt-resolved", videoId }` (検索結果ページで 1 件目を選んだ)
+- yt → bg: `{ type: "yt-ended", videoId }`、`{ type: "yt-blocked" }` (play() が NotAllowedError)
 - bg → yt: `yt-observe` で再生タブを指定し、`yt-cmd` で再生・一時停止・シーク・音量を制御する。
 - `youtube.js` は background が指定した「再生タブ」の再生制御に使う。通常の YouTube タブでは、手動追加時に oEmbed から動画メタデータを取得し、同意済みの自動取り込みでは Media Session のアルバム名または `- Topic` のアーティスト名を音楽動画の手がかりにする。再生タブは自動取り込み対象から除外する。
 
@@ -237,7 +237,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 - 裏の YouTube タブは閲覧ページから独立して開き、サイドパネルの iframe も閲覧ページの子孫に置かれない。どちらも閲覧中サイトのオリジンを YouTube に伝えない。ミニプレーヤーからは拡張機能の Port と runtime メッセージで background に操作を送る。
 - 新しく作ったプレーヤータブでは、再生要求から 2.5 秒たっても `youtube.js` の再生報告がない場合に限り、最初の 1 回だけタブをアクティブにする。再生開始を確認したら、ミニプレーヤーの `sender.tab.id`、またはポップアップ操作時のアクティブタブに戻す。確認できない場合も元のタブへ戻し、`needsGesture` を表示する。採用タブは初回の自動前面化を行わず、通常の 5 秒の再生確認期限までは `preparing` を表示し、開始できなければ `needsGesture` に切り替える。
 - ミニプレーヤーとポップアップの「プレーヤーのタブを開く」は所有する YouTube タブを前面にする。タブの作成・更新・削除には既存の API を使い、`tabs` 権限は要求しない。
-- サイドパネルで YouTube 側の埋め込み不可エラーが発生したら、YouTube 視聴タブで再生する。`youtubeId` がない曲は、埋め込みの前に `shared/youtube-search.ts` で検索する。解決できない場合は視聴タブ方式の検索ページを開き、`youtube.ts` の `yt-resolved` を待つ。検索ページで 10 秒以内に解決しなければ次の曲へ進む。
+- サイドパネルで YouTube 側の埋め込み不可エラーが発生したら、YouTube 視聴タブで再生する。動画 ID がない曲を選ぶと、プレーヤーに YouTube 動画のリンクを貼り付ける案内を表示する。
 - 視聴タブの `yt-ended`、埋め込みの終了、offscreen のローカル音声の終了を background で処理する。再生完了の記録後、スリープタイマーの停止を優先し、リピート設定に従って同じ曲・次の曲・キュー先頭への移動、または停止を選ぶ。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
 - おすすめ曲を最後まで再生したら、ライブラリに追加 (plays=1, liked=false, shared=settings.shareByDefault)。
 - 自動再生がブロックされ、一時的なタブ表示でも再生できなければ `needsGesture=true` とする。「▶ 再生」の案内とプレーヤータブを開く操作を表示する。
@@ -272,17 +272,16 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 1. 手動で追加した曲、同意後に自動取り込みした曲、「情報を補完」を押した曲に端末内の `metadataPermission` を記録する。起動時、追加時、1 分ごとの chrome.alarms では許可のある曲の未完了処理を再開する。以前からある曲は「情報を補完」で送り先を確認してから補完する。自動取り込みをオフにすると、自動取り込みに基づく補完許可も取り消す。
 2. YouTube タイトルの典型的な装飾やチャンネルの Topic / VEVO / Official / 公式を整理し、アーティスト名と曲名を抽出する。iTunes Search API (`country=JP`, entity=song, limit=5) の候補を正規化した曲名とアーティストで照合する。信頼できる一致から正式表記、600px アートワーク、長さ、ジャンルを補う。
 3. MusicBrainz の artist 検索でタグを取得し、count の高いタグを最大 6 件、既存タグとジャンルに `normalizeTags` で合成する。iTunes の一致がない場合もタグ補完を行う。
-4. YouTube ID がない曲は YouTube 検索 HTML の `ytInitialData` から通常の `videoRenderer.videoId` を探す。11 文字の ID を検証し、解決時は ID を `yt:<id>` に統一して library と player.queue の参照を更新する。取得できない場合は既存の再生時検索で解決する。
-5. 成功・一致なしは `metaCheckedAt` を保存する。ネットワークや 503 の失敗では取得済みの情報を反映し、未完了の取得先を次回再試行する。iTunes は 3.5 秒、MusicBrainz は 1.2 秒の呼び出し間隔を保つ直列キューを使う。時計とスリープはテストで注入できる。
+4. 成功・一致なしは `metaCheckedAt` を保存する。ネットワークや 503 の失敗では取得済みの情報を反映し、未完了の取得先を次回再試行する。iTunes は 3.5 秒、MusicBrainz は 1.2 秒の呼び出し間隔を保つ直列キューを使う。時計とスリープはテストで注入できる。
 
-検索結果を `metaCache` に保存する。キーは正規化済みの `ta:<artist>|<title>`、TTL は 30 日、上限は 500 件の LRU。曲名・アーティスト名は iTunes Search API と YouTube 検索へ、アーティスト名は MusicBrainz へ送る。再生時間の計測と取り込み元の記録はローカルで行う。
+検索結果を `metaCache` に保存する。キーは正規化済みの `ta:<artist>|<title>`、TTL は 30 日、上限は 500 件の LRU。曲名・アーティスト名は iTunes Search API へ、アーティスト名は MusicBrainz へ送る。再生時間の計測と取り込み元の記録はローカルで行う。
 
 ## フレンドミックス
 
 - `background/mixes.ts` は自分のライブラリと選ばれたフレンドの受信キャッシュを使う。`shared/mix-selection.ts` は低評価を除き、`trackKeys` や既存の別名キーがつながる曲を統合する。候補ごとに持ち主といいねしたメンバーを持ち、いいね・再生数・重なりで優先順位を付けて最大 200 曲を残す。
 - 端末内の選曲は `tasteProfile` と曲ベクトルの cosine にいいね加点を足し、累計満足度が低いメンバーを優先する。共有曲は持ち主の一人に割り当て直せるため、同じ曲を二重に数えずに持ち込み曲数を調整する。選曲後は `trackPosition` の 3 次元座標の最近傍をたどり、曲の内訳が許す限り同じアーティストの連続を避ける。
 - AI 有効時はタグ付けと同じ直列キュー、送信枠、タイムアウトで選曲案を取得する。送信内容は候補番号と曲名・アーティスト・タグ・持ち主の表示名、メンバーごとの上位タグ。ミックスと AI 作曲の好みタグは別名を正規名に寄せ、曲ごとに重複を除き、未知タグの表記を保つ。応答の番号が範囲外、重複、指定数超過、または JSON が不正な場合は端末内で選曲する。有効な短い順序は保持し、残りを端末内で選ぶ。AI の名前・説明には制御文字除去と 40・120 文字の上限を適用する。
-- `mix:<id>` は保存順の曲スナップショットをプレーヤーに読み込む。YouTube ID が未解決の曲は既存の再生時検索を使う。フレンド解除後も保存順と曲を保持し、解除されたメンバーが一覧に表示される。作成・変更・削除はローカル保存に適用する。
+- `mix:<id>` は保存順の曲スナップショットをプレーヤーに読み込む。フレンド解除後も保存順と曲を保持し、解除されたメンバーが一覧に表示される。作成・変更・削除はローカル保存に適用する。
 
 ## ホームとライブラリの表示
 
@@ -400,7 +399,7 @@ P2P イベントは mistlib-web の公開 `EVENT_*` 定数で識別する。AI �
 
 mistseed の共有ノードが出す参加・送信失敗のデバッグ出力には、ビルド時に固定メッセージだけを残す。
 
-HTTP は拡張機能が呼ぶ Spotify の OAuth・API・公開埋め込みの取得、iTunes、MusicBrainz、LRCLIB、YouTube の検索・oEmbed、HTTP AI、`data.tik-choco.com` のリレー一覧を共通の `diagnosticFetch` で計測する。ブラウザーが直接読み込む iframe・画像と、ライブラリ内部の通信は対象外。Fetch が通信障害と CORS を同じ `TypeError` として返す場合は `network-or-cors` と記録する。mistlib の公開イベントは取得する。現行版の WASM ログレベルは初期化前に設定する方式で、秘匿化できるログ受け口やシグナリング・ICE 候補単位の公開イベントがないため、内部のデバッグ出力は有効化しない。
+HTTP は拡張機能が呼ぶ Spotify の OAuth・API・公開埋め込みの取得、iTunes、MusicBrainz、LRCLIB、YouTube oEmbed、HTTP AI、`data.tik-choco.com` のリレー一覧を共通の `diagnosticFetch` で計測する。ブラウザーが直接読み込む iframe・画像と、ライブラリ内部の通信は対象外。Fetch が通信障害と CORS を同じ `TypeError` として返す場合は `network-or-cors` と記録する。mistlib の公開イベントは取得する。現行版の WASM ログレベルは初期化前に設定する方式で、秘匿化できるログ受け口やシグナリング・ICE 候補単位の公開イベントがないため、内部のデバッグ出力は有効化しない。
 
 `src/shared/network-diagnostics.ts` は、AI の種別とエラーコードを含む許可リスト上の固定値と、範囲を検査した数値を取り込む。HTTP の本文・ヘッダー・クエリ、未知のホストと URL パス、曲名・アーティスト名、モデル名、プロンプト、トークン・API キー、DID・鍵、招待コード・ルーム ID・ジョブ ID、IP・ICE 候補の詳細、自由形式のエラー文とスタックは記録しない。提供者を含むピア ID は各バッファ内でだけ相関できるソルト付きの 8 桁ハッシュに置き換える。消去時にソルトも破棄する。
 

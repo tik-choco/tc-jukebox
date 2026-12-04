@@ -38,7 +38,7 @@ TC Jukebox 是一款适用于 Chrome、Edge、Brave 等 Chromium 系浏览器的
 
 迷你播放器可在 YouTube、Spotify、YouTube Music、Apple Music、SoundCloud 和 Amazon Music 上显示。在其他网站浏览时，可以通过工具栏菜单控制播放。
 
-启用自动导入后，扩展会从受支持音乐网站的 Media Session 读取正在播放的曲名、艺人、专辑和播放状态。同一首歌累计播放 30 秒后，扩展会将其添加到本机曲库。扩展不会读取或发送页面的 URL 或内容。添加曲目后，扩展会将曲名和艺人发送至 iTunes / MusicBrainz / YouTube 搜索以补全信息。手动添加的曲目也使用同样的补全流程。
+启用自动导入后，扩展会从受支持音乐网站的 Media Session 读取正在播放的曲名、艺人、专辑和播放状态。同一首歌累计播放 30 秒后，扩展会将其添加到本机曲库。扩展不会读取或发送页面的 URL 或内容。添加曲目后，扩展会将曲名和艺人发送至 iTunes 和 MusicBrainz以补全信息。手动添加的曲目也使用同样的补全流程。
 
 启用 AI 前，你需要确认房间 ID 或 URL、模型、将要发送的数据（曲名、艺人、现有标签、视频标题与频道名、混音的显示名称与排名靠前的标签），以及发送目的。连接目标变更时需要重新确认。你可以在设置中查看或删除 API 密钥。密钥以未加密的形式存储在当前浏览器的配置文件中。[隐私政策](https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md)
 

@@ -28,7 +28,7 @@ import { aiTarget, aiTargetRequiresApproval, hasAiConsent } from "../shared/ai-c
 import { AiConsentRequiredError, aiRpcFailure } from "../shared/ai-errors";
 import { listAiModels } from "../shared/ai-http";
 import { isYouTubeMusicMetadata } from "../shared/listening";
-import { createMetadataDeps, enrichKeyless, MetadataError, metadataRetry } from "../shared/metadata";
+import { createMetadataDeps, enrichKeyless, MetadataError } from "../shared/metadata";
 import { connectSpotify, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError } from "../shared/spotify";
 import { resolveSpotifyClientId } from "../shared/spotify-config";
 import { importSpotifyUrl, parseSpotifyUrl } from "../shared/spotify-embed";
@@ -44,7 +44,6 @@ import { pagePlaybackVideoKey, playlistPageTrackId } from "../shared/playlist-pa
 import { localPageArtwork } from "../shared/page-artwork";
 import { playlistTrackSnapshot } from "../shared/playlist-track";
 import { fetchYouTubeTrack, parseYouTubeUrl, youtubeThumbnail } from "../shared/youtube";
-import { resolveYouTubeId } from "../shared/youtube-search";
 import { nowPlayingPage, nowPlayingSource, toListenedTrack } from "./listened";
 import { expirePeers } from "./peers";
 import { limitStoredPeers } from "../core/peer-cache";
@@ -297,7 +296,6 @@ const player = createPlayerController({
   changed: queueOverlayState,
   runSerialized: enqueue,
   ensureOffscreen: syncOffscreen,
-  resolveVideo: track => resolveYouTubeId(track.artist, track.title),
   onEnded: () => sleepTimer.ended(),
   findReusableTab: (origin, allowRemote) => {
     // Use the same own/representative page priorities as the overlay/popup.
@@ -396,7 +394,7 @@ const aiQueue = createAiQueue({
   apply: (entry, result) => applyMetadata(entry, {
     ...entry.track,
     ...("tags" in result ? { tags: result.tags } : "name" in result ? result.name : undefined),
-  }, false, undefined, undefined, result),
+  }, false, result),
 });
 const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
 const playlists = createPlaylistManager({ run, save, getData: () => local });
@@ -959,7 +957,7 @@ function metadataDuplicates(current: LibraryEntry, track: Track): LibraryEntry[]
 
 async function applyMetadata(
   entry: LibraryEntry, enriched: Track, complete: boolean,
-  youtubeId?: string, youtubeLookup?: LibraryEntry["youtubeLookup"], ai?: AiEnrichment,
+  ai?: AiEnrichment,
 ): Promise<void> {
   const current = findCurrentEntry(entry);
   if (!current) return;
@@ -968,7 +966,7 @@ async function applyMetadata(
   const aiTags = ai && "tags" in ai ? ai.tags : undefined;
   const mergedTags = aiTags ? [...current.track.tags.slice(0, 12 - aiTags.length), ...aiTags, ...current.track.tags]
     : [...current.track.tags, ...tags];
-  const resolved = current.track.youtubeId ?? youtubeId;
+  const resolved = current.track.youtubeId;
   const track: Track = {
     ...current.track,
     id: resolved ? `yt:${resolved}` : current.track.id,
@@ -976,7 +974,7 @@ async function applyMetadata(
     title: enriched.title !== entry.track.title ? enriched.title.trim().slice(0, 200) || current.track.title : current.track.title,
     artist: enriched.artist !== entry.track.artist ? enriched.artist.trim().slice(0, 120) || current.track.artist : current.track.artist,
     artwork: (enriched.artwork !== entry.track.artwork ? sanitizeArtwork(enriched.artwork) : undefined)
-      ?? current.track.artwork ?? (resolved && !current.track.youtubeId ? youtubeThumbnail(resolved) : undefined),
+      ?? current.track.artwork,
     durationSec: enriched.durationSec !== entry.track.durationSec ? enriched.durationSec : current.track.durationSec,
     ...(enriched.album && !current.track.album ? { album: enriched.album } : {}),
     tags: normalizeTags(mergedTags, ai ? Infinity : Math.max(24, current.track.tags.length)),
@@ -988,7 +986,6 @@ async function applyMetadata(
   const updated: LibraryEntry = {
     ...current, track,
     metaCheckedAt: complete ? Date.now() : current.metaCheckedAt,
-    youtubeLookup: youtubeLookup ?? current.youtubeLookup,
   };
   if (ai && "checkedAt" in ai) updated.aiCheckedAt = ai.checkedAt;
   if (ai && "nameProposal" in ai && ai.nameProposal !== undefined && current.aiTitleFallback) {
@@ -1028,15 +1025,9 @@ async function applyMetadata(
     track.artwork ??= duplicate.track.artwork;
     track.durationSec ??= duplicate.track.durationSec;
     if (!track.album && duplicate.track.album) track.album = duplicate.track.album;
-    updated.youtubeLookup ??= duplicate.youtubeLookup;
     if (duplicate.aiCheckedAt !== undefined) updated.aiCheckedAt ??= duplicate.aiCheckedAt;
   }
-  const identityChanged = [current, ...duplicates].some((item) =>
-    item.track.title !== track.title || item.track.artist !== track.artist);
-  if (track.youtubeId || (updated.youtubeLookup === "not-found"
-    && (updated.metaCheckedAt === undefined || (identityChanged && youtubeLookup !== "not-found")))) {
-    delete updated.youtubeLookup;
-  }
+  delete updated.youtubeLookup;
   if (duplicates.length) {
     updated.disliked &&= !updated.liked;
     updated.addedAt = first.addedAt;
@@ -1050,14 +1041,6 @@ async function applyMetadata(
   );
   const library = local.library.flatMap((item) => item === first ? [updated] : removed.has(item) ? [] : [item]);
   await player.updateLibraryTrack(library, current.track, track, duplicates.map((item) => item.track));
-}
-
-function needsYouTubeLookup(entry: LibraryEntry): boolean {
-  return !entry.track.youtubeId && (entry.youtubeLookup !== "not-found" || entry.metaCheckedAt === undefined);
-}
-
-function youtubeLookupIsDue(entry: LibraryEntry, now: number): boolean {
-  return needsYouTubeLookup(entry) && (typeof entry.youtubeLookup !== "object" || entry.youtubeLookup.retryAt <= now);
 }
 
 function enrichEntry(entry: LocalLibraryEntry, generation: number, signal: AbortSignal, force = false): Promise<void> {
@@ -1075,43 +1058,25 @@ function enrichEntry(entry: LocalLibraryEntry, generation: number, signal: Abort
     if (!current) return;
     const now = Date.now();
     const checkMetadata = force || current.metaCheckedAt === undefined;
-    const lookupDue = youtubeLookupIsDue(current, now);
-    if (!checkMetadata && !lookupDue) return;
+    if (!checkMetadata) return;
     metadataAttempts.set(entryJobKey(current), now);
     const { track } = current;
     let enriched = track;
     let failure: MetadataError | undefined;
-    if (checkMetadata) {
-      try {
-        enriched = await enrichKeyless(track, requestMetadata(signal, isCurrent));
-      } catch (error) {
-        if (!(error instanceof MetadataError)) throw error;
-        failure = error;
-        enriched = error.partial ?? track;
-      }
+    try {
+      enriched = await enrichKeyless(track, requestMetadata(signal, isCurrent));
+    } catch (error) {
+      if (!(error instanceof MetadataError)) throw error;
+      failure = error;
+      enriched = error.partial ?? track;
     }
     if (!isCurrent()) return;
-    let youtubeId: string | undefined;
-    let youtubeLookup: LibraryEntry["youtubeLookup"];
-    const identityChanged = enriched.title !== track.title || enriched.artist !== track.artist;
-    const checkYouTube = lookupDue || (!track.youtubeId && current.youtubeLookup === "not-found" && identityChanged);
-    if (checkYouTube) {
-      try {
-        youtubeId = await resolveYouTubeId(enriched.artist, enriched.title, guardedFetch(signal, isCurrent));
-        if (!youtubeId && !failure && (checkMetadata || current.metaCheckedAt !== undefined)) youtubeLookup = "not-found";
-      } catch {
-        const previousFailures = typeof current.youtubeLookup === "object" ? current.youtubeLookup.failures : 0;
-        youtubeLookup = metadataRetry(previousFailures);
-      }
-    }
-    if (!failure || enriched !== track || checkYouTube) {
+    if (!failure || enriched !== track) {
       await run(async () => {
-        if (isCurrent()) await applyMetadata(current, enriched, checkMetadata && !failure, youtubeId, youtubeLookup);
+        if (isCurrent()) await applyMetadata(current, enriched, !failure);
       });
     }
-    if (signal.aborted) return;
-    if (failure) throw failure;
-    if (typeof youtubeLookup === "object") throw new Error("YouTube の検索に失敗しました。時間をおいて自動で再試行します。");
+    if (!signal.aborted && failure) throw failure;
   }).finally(() => {
     if (metadataJobs.get(key) === job) metadataJobs.delete(key);
   });
@@ -1134,14 +1099,12 @@ function scheduleMetadataBatch(retry = false): void {
       const { entries, generation } = await run(async () => {
         if (signal.aborted) return { entries: [], generation: dataGeneration };
         const unchecked = local.library.filter((entry) => metadataAllowed(entry)
-          && (entry.metaCheckedAt === undefined || needsYouTubeLookup(entry)));
+          && entry.metaCheckedAt === undefined);
         const keys = new Set(unchecked.map(entryJobKey));
         for (const key of metadataAttempts.keys()) if (!keys.has(key)) metadataAttempts.delete(key);
         for (const key of libraryAddSubmissions.keys()) if (!keys.has(key)) libraryAddSubmissions.delete(key);
         const attempt = (entry: LibraryEntry) => metadataAttempts.get(entryJobKey(entry)) ?? -1;
-        const now = Date.now();
-        const entries = unchecked.filter((entry) => (retryFailed || attempt(entry) === -1)
-          && (entry.metaCheckedAt === undefined || youtubeLookupIsDue(entry, now)))
+        const entries = unchecked.filter((entry) => retryFailed || attempt(entry) === -1)
           .sort((a, b) => attempt(a) - attempt(b)).slice(0, metadataBatchSize);
         return { entries, generation: dataGeneration };
       });
@@ -1466,12 +1429,6 @@ async function openDashboard(settingsHash = ""): Promise<void> {
 
 async function youtubeMessage(id: number, port: chrome.runtime.Port, message: YoutubeInbound): Promise<void> {
   if (youtubePorts.get(id) !== port || id !== player.tabId) return;
-  if (message.type === "yt-resolved") {
-    const tab = await chrome.tabs.get(id);
-    const currentUrl = tab.pendingUrl ?? tab.url;
-    const url = currentUrl ? new URL(currentUrl) : undefined;
-    if (url?.pathname !== "/results" || url.searchParams.get("tcjb") !== "resolve") return;
-  }
   await player.handleYoutube(id, message, port);
 }
 

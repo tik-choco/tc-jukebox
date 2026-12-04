@@ -83,7 +83,7 @@ it("keeps legacy consent choices without requesting unrestricted access", async 
 
 it("discloses GLOBAL identifiability, IP addresses and metadata destinations", async () => {
   await mount();
-  for (const text of ["好みのベクトルと座標", "表示名・DID・再生履歴・日時・閲覧中のページ", "個人の特徴", "IP アドレス", "接続 ID", "Media Session", "累計 30 秒", "iTunes / MusicBrainz / YouTube 検索"]) {
+  for (const text of ["好みのベクトルと座標", "表示名・DID・再生履歴・日時・閲覧中のページ", "個人の特徴", "IP アドレス", "接続 ID", "Media Session", "累計 30 秒", "iTunes / MusicBrainz"]) {
     expect(container.textContent).toContain(text);
   }
   expect(container.querySelector("a")?.getAttribute("href")).toBe("https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md");

@@ -54,9 +54,11 @@ export async function runReleaseChecks({ root = projectRoot, write = console.log
   const htmlFiles = files.filter((file) => /\.html?$/i.test(file));
   const devCode = [];
   const remoteCode = [];
+  const youtubeSearch = [];
   for (const file of [...jsFiles, ...htmlFiles]) {
     try {
       const source = await readFile(resolve(root, "dist", file), "utf8");
+      if (source.includes("youtube.com/results")) youtubeSearch.push(file);
       const problems = htmlFiles.includes(file) ? htmlProblems(source) : codeProblems(source);
       if (problems.includes("開発用コード")) devCode.push(file);
       for (const problem of problems.filter((item) => item !== "開発用コード")) remoteCode.push(`${file} (${problem})`);
@@ -66,6 +68,9 @@ export async function runReleaseChecks({ root = projectRoot, write = console.log
   }
   check("開発用コード", jsFiles.length > 0 && devCode.length === 0, devCode.join(", ") || `${jsFiles.length} JS ファイルを確認`);
   check("リモートコード・eval", jsFiles.length > 0 && remoteCode.length === 0, remoteCode.join(", ") || `${jsFiles.length} JS と ${htmlFiles.length} HTML ファイルの静的検査に合格`);
+
+  check("YouTube 検索 URL", jsFiles.length > 0 && youtubeSearch.length === 0,
+    youtubeSearch.join(", ") || "youtube.com/results の参照なし");
 
   let listing;
   for (const document of ["PRIVACY.md", "docs/store/LISTING.md"]) {

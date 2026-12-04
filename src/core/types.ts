@@ -40,7 +40,7 @@ export interface LibraryEntry {
   aiTitleFallback?: boolean;
   /** 曲名候補の照合に使う、整形前の動画情報。 */
   aiVideoSource?: { title: string; channel: string; durationSec?: number };
-  /** YouTube 検索の該当なし、または一時失敗後の再試行状態。 */
+  /** 旧バージョンの YouTube 検索結果。 */
   youtubeLookup?: "not-found" | { failures: number; retryAt: number };
   /** 自動取り込み元の音楽サイト名。 */
   source?: string;

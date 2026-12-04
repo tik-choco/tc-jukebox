@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { stubIframeWindows } from "./iframe-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPlayerController, type PlayerData, type PlayerDependencies } from "../src/background/player";
+import { createPlayerController, type PlayerData } from "../src/background/player";
 import { createPanelEmbed } from "../src/panel/embed";
 import type { PanelOutbound } from "../src/shared/messages";
 import { defaultSettings } from "../src/shared/storage";
@@ -14,7 +14,6 @@ describe("再生先の切り替え", () => {
   let panel: chrome.runtime.Port;
   let messages: Record<string, unknown>[];
   let acknowledge: boolean;
-  let resolveVideo: ReturnType<typeof vi.fn<NonNullable<PlayerDependencies["resolveVideo"]>>>;
   const options = { peers: {}, onlinePeerIds: new Set<string>(), network: "online" as const };
   beforeEach(() => {
     session = {};
@@ -35,10 +34,9 @@ describe("再生先の切り替え", () => {
         get: vi.fn(async () => ({ id: 7 })), remove: vi.fn(async () => {}),
       },
     });
-    resolveVideo = vi.fn<NonNullable<PlayerDependencies["resolveVideo"]>>(async () => undefined);
     controller = createPlayerController({
+      changed: vi.fn(),
       getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); },
-      changed: vi.fn(), resolveVideo,
     });
     panel = { postMessage(message: Record<string, unknown>) {
       messages.push(message);
@@ -51,37 +49,30 @@ describe("再生先の切り替え", () => {
   function state(videoId = "dummyVid001", position = 12): EmbedEvent {
     return { type: "state", videoId, currentTime: position, duration: 100, paused: false, ended: false };
   }
-  it("keeps the selected song on lookup timeout and retries it with a pasted link", async () => {
-    vi.useFakeTimers();
-    try {
-      const original = { ...data.library[0].track, id: "sp:fixture", youtubeId: undefined };
-      data.library[0].track = original;
-      await controller.panelReady(panel);
-      await controller.play("library");
-      expect(resolveVideo).toHaveBeenCalledWith(original);
-      expect(await controller.view(options)).toMatchObject({ preparing: true });
+  it("prompts for a YouTube link immediately and plays the selected song after it is pasted", async () => {
+    const original = { ...data.library[0].track, id: "sp:fixture", youtubeId: undefined };
+    data.library[0].track = original;
+    await controller.panelReady(panel);
+    await controller.play("library");
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
+    expect(await controller.view(options)).toMatchObject({
+      current: { track: original }, queueIndex: 0, queueLength: 2, preparing: false, videoLookupFailed: true,
+    });
+    await expect(controller.retryWithYouTubeLink(original.id, "https://example.com/video"))
+      .resolves.toEqual({ ok: false, error: "有効な YouTube 動画のリンクを入力してください。" });
+    expect(data.library[0].track).toEqual(original);
+    await expect(controller.retryWithYouTubeLink(data.library[1].track.id, "https://youtu.be/dummyVid003"))
+      .resolves.toEqual({ ok: false, error: "選択中の曲が変わりました。" });
 
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(await controller.view(options)).toMatchObject({
-        current: { track: original }, queueIndex: 0, queueLength: 2, preparing: false, videoLookupFailed: true,
-      });
-      await expect(controller.retryWithYouTubeLink(original.id, "https://example.com/video"))
-        .resolves.toEqual({ ok: false, error: "有効な YouTube 動画のリンクを入力してください。" });
-      expect(data.library[0].track).toEqual(original);
-      await expect(controller.retryWithYouTubeLink(data.library[1].track.id, "https://youtu.be/dummyVid003"))
-        .resolves.toEqual({ ok: false, error: "選択中の曲が変わりました。" });
-
-      await controller.retryWithYouTubeLink(original.id, "https://youtu.be/dummyVid003");
-      const updated = { ...original, youtubeId: "dummyVid003" };
-      expect(data.library.map(entry => entry.track)).toEqual([updated, data.player.queue[1]]);
-      expect(data.player.queue).toHaveLength(2);
-      expect(data.player.queue[0]).toEqual(updated);
-      expect(await controller.view(options)).toMatchObject({ queueIndex: 0, videoLookupFailed: false });
-      expect(messages.filter(item => item.type === "embed-load")).toEqual([
-        expect.objectContaining({ videoId: "dummyVid003", playing: true }),
-      ]);
-      expect(resolveVideo).toHaveBeenCalledOnce();
-    } finally { vi.useRealTimers(); }
+    await controller.retryWithYouTubeLink(original.id, "https://youtu.be/dummyVid003");
+    const updated = { ...original, youtubeId: "dummyVid003" };
+    expect(data.library.map(entry => entry.track)).toEqual([updated, data.player.queue[1]]);
+    expect(data.player.queue).toHaveLength(2);
+    expect(data.player.queue[0]).toEqual(updated);
+    expect(await controller.view(options)).toMatchObject({ queueIndex: 0, videoLookupFailed: false });
+    expect(messages.filter(item => item.type === "embed-load")).toEqual([
+      expect.objectContaining({ videoId: "dummyVid003", playing: true }),
+    ]);
   });
   it("パネルが開いていればタブを作らず同じ出力に曲切り替えを送る", async () => {
     await controller.panelReady(panel);
@@ -308,30 +299,6 @@ describe("再生先の切り替え", () => {
     expect(session.playerWantsPlay).toBe(true);
     await event({ type: "blocked" });
     expect(session.playerWantsPlay).toBe(false);
-  });
-  it("検索で解決した曲を保存してから埋め込み、解決できなければタブ検索する", async () => {
-    delete data.library[0].track.youtubeId;
-    resolveVideo.mockResolvedValueOnce("dummyVid003");
-    await controller.panelReady(panel);
-    await controller.play("library");
-    expect(data.library[0].track.youtubeId).toBe("dummyVid003");
-    expect(messages.at(-1)).toMatchObject({ type: "embed-load", videoId: "dummyVid003" });
-    delete data.library[0].track.youtubeId;
-    await controller.play("library");
-    expect(chrome.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining("tcjb=resolve") }));
-  });
-  it("動画解決中に変更した TC の音量を埋め込みの読み込みに使う", async () => {
-    delete data.library[0].track.youtubeId;
-    let finish!: (value: string) => void;
-    resolveVideo.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    await controller.panelReady(panel);
-    const pending = controller.play("library");
-    await vi.waitFor(() => expect(resolveVideo).toHaveBeenCalledOnce());
-    await controller.command("volume", 25);
-    await controller.command("mute");
-    finish("dummyVid003");
-    await pending;
-    expect(messages.at(-1)).toMatchObject({ type: "embed-load", volume: 25, muted: true });
   });
   it("完走を一度記録し、選択・いいね・シーク・自動再生拒否を共通状態へ反映する", async () => {
     await controller.panelReady(panel);

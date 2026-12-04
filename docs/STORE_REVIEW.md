@@ -25,7 +25,7 @@ unzip -p release/tc-jukebox-0.1.0.zip manifest.json
 (cd release && sha256sum -c tc-jukebox-0.1.0.zip.sha256)
 ```
 
-ZIP 直下にマニフェストがあり、MV3 の本番版であることを確認します。その ZIP を空のフォルダーに展開し、Chrome の拡張機能管理から展開したフォルダーを読み込んで操作を確認します。リリース検査は同梱 JS と HTML の外部コード参照、JavaScript の動的評価、開発用コードを静的に調べます。同梱 WebAssembly の実行には CSP の `wasm-unsafe-eval` が必要です。
+ZIP 直下にマニフェストがあり、MV3 の本番版であることを確認します。その ZIP を空のフォルダーに展開し、Chrome の拡張機能管理から展開したフォルダーを読み込んで操作を確認します。リリース検査は同梱 JS と HTML の外部コード参照、JavaScript の動的評価、開発用コード、YouTube の検索結果 URL を静的に調べます。同梱 WebAssembly の実行には CSP の `wasm-unsafe-eval` が必要です。
 
 ## オーナー向けの管理画面入力資料
 

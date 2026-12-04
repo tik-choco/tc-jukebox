@@ -4,7 +4,6 @@ import { toWireTrack } from "../src/core/protocol";
 import { portableTrack } from "../src/shared/vault-library";
 import { createMetadataDeps, createRateQueue, enrichKeyless, lookupArtistTags, lookupItunes, META_CACHE_TTL, metadataCacheKey, MetadataError, parseVideoTitle, pruneMetaCache } from "../src/shared/metadata";
 import type { MetaCache } from "../src/shared/metadata";
-import { extractYouTubeVideoId, resolveYouTubeId } from "../src/shared/youtube-search";
 
 function jsonFetch(data: unknown): typeof fetch {
   return vi.fn(async () => new Response(JSON.stringify(data), { status: 200 }));
@@ -178,27 +177,5 @@ describe("metadata scheduling and persistent cache", () => {
     offline = false;
     expect(await enrichKeyless(track, createMetadataDeps({ fetchImpl, storage }))).toMatchObject({ tags: ["jazz"] });
     expect(fetchImpl.mock.calls.filter(([url]) => String(url).includes("musicbrainz.org"))).toHaveLength(1);
-  });
-});
-
-describe("YouTube search results", () => {
-  const validId = "dummyVid001";
-  const html = (data: unknown) => `<script>var ytInitialData = ${JSON.stringify(data)};</script>`;
-  it("skips ads, shorts, live streams and invalid IDs", () => {
-    expect(extractYouTubeVideoId(html({ contents: [
-      { adSlotRenderer: { videoRenderer: { videoId: "aaaaaaaaaaa" } } },
-      { reelShelfRenderer: { videoRenderer: { videoId: "bbbbbbbbbbb" } } },
-      { videoRenderer: { videoId: "ccccccccccc", badges: [{ metadataBadgeRenderer: { style: "BADGE_STYLE_TYPE_LIVE_NOW" } }] } },
-      { videoRenderer: { videoId: "short" } },
-      { videoRenderer: { videoId: validId, title: { simpleText: 'A } " title' } } },
-    ] }))).toBe(validId);
-  });
-  it("accepts window assignment and rejects malformed/missing data", () => {
-    expect(extractYouTubeVideoId(`<script>window["ytInitialData"] = {"videoRenderer":{"videoId":"${validId}"}};</script>`)).toBe(validId);
-    expect(extractYouTubeVideoId('<script>var ytInitialData = {broken};</script>')).toBeUndefined();
-    expect(extractYouTubeVideoId(`<a videoId="${validId}"></a>`)).toBeUndefined();
-  });
-  it("fetches search HTML and returns its first eligible video", async () => {
-    expect(await resolveYouTubeId("Artist", "Song", vi.fn(async () => new Response(html({ videoRenderer: { videoId: validId } }))))).toBe(validId);
   });
 });

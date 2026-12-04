@@ -442,5 +442,5 @@ it("opens onboarding for an outdated consent and requires a fresh GLOBAL selecti
 it("explains metadata destinations next to manual track addition", async () => {
   await mount();
   await click("ライブラリ");
-  expect(container.querySelector(".add-form")?.textContent).toContain("iTunes / MusicBrainz / YouTube 検索");
+  expect(container.querySelector(".add-form")?.textContent).toContain("iTunes / MusicBrainz");
 });

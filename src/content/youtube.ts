@@ -8,9 +8,6 @@ let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let video: HTMLVideoElement | undefined;
 let wantsPlay = false;
 let audio: { volume: number; muted: boolean } | undefined;
-let resolutionObserver: MutationObserver | undefined;
-let resolutionTimer: ReturnType<typeof setTimeout> | undefined;
-let resolvedUrl = "";
 let playingVideoId = "";
 let started = false;
 let managed = false;
@@ -23,8 +20,6 @@ function setManaged(active: boolean) {
   else {
     videoObserver.disconnect();
     stopVisualizer();
-    resolutionObserver?.disconnect();
-    clearTimeout(resolutionTimer);
   }
 }
 window.addEventListener("pagehide", stopVisualizer, { once: true });
@@ -121,40 +116,13 @@ function onLoaded() {
   else applyAudio();
   report();
 }
-function resolveSearch() {
-  if (!managed) return;
-  resolutionObserver?.disconnect();
-  clearTimeout(resolutionTimer);
-  const url = new URL(location.href);
-  if (url.pathname !== "/results" || url.searchParams.get("tcjb") !== "resolve" || resolvedUrl === location.href) return;
-  const requestedUrl = location.href;
-  function find() {
-    if (!managed) return;
-    if (location.href !== requestedUrl) { resolutionObserver?.disconnect(); return; }
-    for (const anchor of document.querySelectorAll<HTMLAnchorElement>("ytd-video-renderer a#video-title")) {
-      if (anchor.closest("ytd-ad-slot-renderer, ytd-promoted-video-renderer, ytd-in-feed-ad-layout-renderer, ytd-reel-shelf-renderer")) continue;
-      const target = new URL(anchor.href, location.origin);
-      const id = target.pathname === "/watch" ? target.searchParams.get("v") : undefined;
-      if (!id || !/^[\w-]{11}$/.test(id)) continue;
-      resolvedUrl = requestedUrl;
-      send({ type: "yt-resolved", videoId: id });
-      resolutionObserver?.disconnect();
-      clearTimeout(resolutionTimer);
-      return;
-    }
-  }
-  resolutionObserver = new MutationObserver(find);
-  resolutionObserver.observe(document.documentElement, { childList: true, subtree: true });
-  resolutionTimer = setTimeout(() => resolutionObserver?.disconnect(), 8_000);
-  find();
-}
 function connect() {
   try {
     port = chrome.runtime.connect({ name: "yt" });
     port.onMessage.addListener((message: YoutubeCommand) => {
       if (message.type === "yt-observe") {
         setManaged(message.active);
-        if (managed) { attachVideo(); report(); resolveSearch(); }
+        if (managed) { attachVideo(); report(); }
         else {
           // Explicit release differs from a service worker disconnect: this
           // page is no longer a player, even if its media keeps playing.
@@ -182,12 +150,10 @@ function connect() {
       reconnectTimer = setTimeout(connect, 1_000);
     });
     report();
-    resolvedUrl = "";
-    resolveSearch();
   } catch { reconnectTimer = setTimeout(connect, 2_000); }
 }
 
-document.addEventListener("yt-navigate-finish", () => { attachVideo(); report(); resolveSearch(); });
+document.addEventListener("yt-navigate-finish", () => { attachVideo(); report(); });
 const videoObserver = new MutationObserver(attachVideo);
 setInterval(() => { attachVideo(); report(); }, 1_000);
 attachVideo();

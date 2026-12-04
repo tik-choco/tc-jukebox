@@ -170,7 +170,7 @@
     "message": "Automatically import tracks you listen to"
   },
   "onboardingAutoImportDescription": {
-    "message": "On supported sites (Spotify, YouTube Music, Apple Music, SoundCloud, Amazon Music, and music videos on YouTube), only the current track’s title, artist, album, and playback state are read from Media Session. After you listen to a track for a total of 30 seconds, it’s added to the library on your device. The page URL is used on your device to detect track changes. Browsing history and page contents aren’t collected. The title and artist of each added track are sent to iTunes, MusicBrainz, and YouTube search to look up more details."
+    "message": "On supported sites (Spotify, YouTube Music, Apple Music, SoundCloud, Amazon Music, and music videos on YouTube), only the current track’s title, artist, album, and playback state are read from Media Session. After you listen to a track for a total of 30 seconds, it’s added to the library on your device. The page URL is used on your device to detect track changes. Browsing history and page contents aren’t collected. The title and artist of each added track are sent to iTunes and MusicBrainz to look up more details."
   },
   "onboardingPrivacyPolicy": {
     "message": "Privacy policy"
@@ -689,10 +689,10 @@
   "dashboardTags": { "message": "Tags" },
   "dashboardTagsExample": { "message": "e.g. chill, jazz" },
   "dashboardAddTrack": { "message": "Add track" },
-  "dashboardManualMetadata": { "message": "Adding a track manually sends its title and artist to iTunes, MusicBrainz, and YouTube Search to fill in track information." },
+  "dashboardManualMetadata": { "message": "Adding a track manually sends its title and artist to iTunes and MusicBrainz to fill in track information." },
   "dashboardPlayMix": { "message": "Play mix" },
   "dashboardMixHelp": { "message": "Like a track to start playing mixes." },
-  "dashboardMetadataDestinations": { "message": "Selecting “Fill in track info” sends the track title and artist to iTunes, MusicBrainz, and YouTube Search." },
+  "dashboardMetadataDestinations": { "message": "Selecting “Fill in track info” sends the track title and artist to iTunes and MusicBrainz." },
   "dashboardSimilar": { "message": "Similar tracks" },
   "dashboardLike": { "message": "Like" },
   "dashboardDislike": { "message": "Dislike" },
@@ -798,7 +798,7 @@
   "friendsPasteHelp": { "message": "Enter an invite link to see who sent it." },
   "friendsRequestHelp": { "message": "Once they approve, you’ll share your playlists with each other." },
   "friendsSendRequest": { "message": "Send friend request" },
-  "playbackLinkNotFound": { "message": "Couldn’t find a YouTube video for this song." },
+  "playbackLinkNotFound": { "message": "Paste a YouTube video link to play this song." },
   "playbackLinkOpen": { "message": "Paste a YouTube link" },
   "playbackLinkLabel": { "message": "YouTube video link" },
   "playbackLinkRetry": { "message": "Retry playback" },

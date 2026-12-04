@@ -66,7 +66,7 @@ describe("再生タブと再生履歴", () => {
   function setup() {
     return createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); }, changed: vi.fn() });
   }
-  it("保存ミックスを再生元としてキューに入れ、未解決の曲を既存の検索で解決する", async () => {
+  it("prompts for a link for a song in a saved mix", async () => {
     const pending: Track = { id: "dummy-pending", title: "曲", artist: "歌手", tags: [] };
     data.mixes = [{ id: "dummy-mix", name: "テストミックス", trackKeys: ["pending", "next"] }];
     data.mixTracks = { "dummy-mix": { tracks: { pending, next: data.library[1].track } } };
@@ -74,9 +74,9 @@ describe("再生タブと再生履歴", () => {
     const controller = setup();
     await controller.play("mix:dummy-mix");
     expect(data.player).toMatchObject({ source: "mix:dummy-mix", queueIndex: 0, queue: [pending, data.mixTracks["dummy-mix"].tracks.next] });
-    expect(chrome.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining("tcjb=resolve") }));
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
     expect((await controller.view({ peers: {}, onlinePeerIds: new Set(), network: "online" })).sourceName).toBe("テストミックス");
-    await controller.handleYoutube(7, { type: "yt-resolved", videoId: "dummyvideo1" });
+    await expect(controller.retryWithYouTubeLink(pending.id, "https://youtu.be/dummyvideo1")).resolves.toEqual({ ok: true });
     expect(data.player.queue[0].youtubeId).toBe("dummyvideo1");
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "dummyvideo1" });
     expect(data.player.queueIndex).toBe(1);
@@ -116,7 +116,7 @@ describe("再生タブと再生履歴", () => {
     expect(data.library).toHaveLength(1);
     expect(data.library[0].plays).toBe(1);
   });
-  it("補完で検索中の曲を既存IDへ統合すると解決済み動画へ進む", async () => {
+  it("plays an existing video when the selected song is merged into a matching library entry", async () => {
     data.library[1].track = { id: "sp:pending", title: "仮の曲名", artist: "歌手", tags: [] };
     const controller = setup();
     await controller.play("library", 1);
@@ -125,13 +125,12 @@ describe("再生タブと再生履歴", () => {
     await controller.updateLibraryTrack([data.library[0]], pending, canonical);
     expect(data.player.queue).toEqual([canonical, canonical]);
     expect(data.player.queueIndex).toBe(1);
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=abcdefghijk", pinned: true });
-    expect(session.resolvingTrackId).toBeNull();
+    expect(chrome.tabs.create).toHaveBeenLastCalledWith(expect.objectContaining({ url: "https://www.youtube.com/watch?v=abcdefghijk" }));
     expect(session.playbackVideoId).toBe("abcdefghijk");
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "abcdefghijk" });
     expect(data.library[0].plays).toBe(1);
   });
-  it("YouTube ID未解決の曲を統合しても進行中の検索を受け取る", async () => {
+  it("keeps the paste-link prompt when a song without a video ID is merged", async () => {
     const pending = { id: "ext:pending", title: "仮の曲名", artist: "歌手", tags: [] };
     const canonical = { ...pending, id: "ext:canonical", title: "正式な曲名" };
     data.library[0].track = canonical;
@@ -140,10 +139,9 @@ describe("再生タブと再生履歴", () => {
     await controller.play("library", 1);
     await controller.updateLibraryTrack([data.library[0]], pending, canonical, [canonical]);
     expect(chrome.tabs.update).not.toHaveBeenCalled();
-    expect(session.resolvingTrackId).toBe(canonical.id);
-    await controller.handleYoutube(7, { type: "yt-resolved", videoId: "abcdefghijk" });
-    expect(data.player.queue[data.player.queueIndex].id).toBe("yt:abcdefghijk");
-    expect(chrome.tabs.update).toHaveBeenLastCalledWith(7, { url: "https://www.youtube.com/watch?v=abcdefghijk", pinned: true });
+    expect(session.playback).toMatchObject({ unresolvedTrackId: canonical.id });
+    await expect(controller.retryWithYouTubeLink(canonical.id, "https://youtu.be/abcdefghijk")).resolves.toEqual({ ok: true });
+    expect(data.player.queue[data.player.queueIndex].youtubeId).toBe("abcdefghijk");
   });
   it("手動で次へ進むと80%未満の曲にスキップを記録する", async () => {
     const controller = setup();
@@ -286,16 +284,6 @@ describe("再生タブと再生履歴", () => {
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "abcdefghijk" });
     expect(data.library[0]).toMatchObject({ plays: 1, liked: false, shared: false });
   });
-  it("検索解決を正しい再生タブから受け取りYouTube IDを保存する", async () => {
-    data.library[0].track = { id: "sp:spotify", title: "曲", artist: "歌手", tags: [] };
-    const controller = setup();
-    await controller.play("library");
-    expect(chrome.tabs.create).toHaveBeenCalledWith(expect.objectContaining({ url: expect.stringContaining("tcjb=resolve") }));
-    await controller.handleYoutube(99, { type: "yt-resolved", videoId: "abcdefghijk" });
-    expect(data.library[0].track.youtubeId).toBeUndefined();
-    await controller.handleYoutube(7, { type: "yt-resolved", videoId: "abcdefghijk" });
-    expect(data.library[0].track).toMatchObject({ id: "yt:abcdefghijk", youtubeId: "abcdefghijk" });
-  });
   it("5秒以上の前へ操作は頭出しし、自動再生拒否はジェスチャーの案内へ反映する", async () => {
     const controller = setup();
     await controller.play("library");
@@ -309,21 +297,16 @@ describe("再生タブと再生履歴", () => {
     await controller.reset();
     expect(session.playerTabId).toBeNull();
   });
-  it("検索解決の10秒期限をSW再起動後も引き継ぎ、失敗時は履歴を増やさず選択中の曲を維持する", async () => {
-    vi.useFakeTimers();
-    try {
-      data.library[0].track = { id: "sp:pending", title: "曲", artist: "歌手", tags: [] };
-      data.player = { queue: data.library.map(item => item.track), queueIndex: 0, source: "library" };
-      session = { playerTabId: 7, resolvingTrackId: "sp:pending", playerResolveDeadline: Date.now() + 2_000, playerWantsPlay: true };
-      const controller = setup();
-      await controller.initialize();
-      await vi.advanceTimersByTimeAsync(2_001);
-      expect(await controller.view({ peers: {}, onlinePeerIds: new Set(), network: "offline" }))
-        .toMatchObject({ queueIndex: 0, videoLookupFailed: true, preparing: false });
-      expect(data.library[0].skips).toBe(0);
-      await controller.handleYoutube(7, { type: "yt-resolved", videoId: "abcdefghijk" });
-      expect(data.library[0].track.youtubeId).toBeUndefined();
-    } finally { vi.useRealTimers(); }
+  it("restores a pending search as a paste-link prompt without changing the selected song", async () => {
+    data.library[0].track = { id: "sp:pending", title: "曲", artist: "歌手", tags: [] };
+    data.player = { queue: data.library.map(item => item.track), queueIndex: 0, source: "library" };
+    session = { playerTabId: 7, resolvingTrackId: "sp:pending", playerWantsPlay: true };
+    const controller = setup();
+    await controller.initialize();
+    expect(await controller.view({ peers: {}, onlinePeerIds: new Set(), network: "offline" }))
+      .toMatchObject({ queueIndex: 0, videoLookupFailed: true, preparing: false });
+    expect(data.library[0].skips).toBe(0);
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
   });
   it("再接続直後の一時停止通知でも、開始要求を維持する", async () => {
     const controller = setup();

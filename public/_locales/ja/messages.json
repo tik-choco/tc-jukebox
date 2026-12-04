@@ -170,7 +170,7 @@
     "message": "聴いた曲を自動で取り込む"
   },
   "onboardingAutoImportDescription": {
-    "message": "対象サイト (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画) で再生中の曲名・アーティスト・アルバム・再生状態だけを Media Session から読み、同じ曲を累計 30 秒聴いたら端末内のライブラリに追加します。ページの URL は端末内で曲の切り替わりの判定に使い、閲覧履歴やページ本文は収集しません。追加した曲の曲名とアーティストは補完のため iTunes / MusicBrainz / YouTube 検索に送られます。"
+    "message": "対象サイト (Spotify / YouTube Music / Apple Music / SoundCloud / Amazon Music / YouTube の音楽動画) で再生中の曲名・アーティスト・アルバム・再生状態だけを Media Session から読み、同じ曲を累計 30 秒聴いたら端末内のライブラリに追加します。ページの URL は端末内で曲の切り替わりの判定に使い、閲覧履歴やページ本文は収集しません。追加した曲の曲名とアーティストは補完のため iTunes / MusicBrainzに送られます。"
   },
   "onboardingPrivacyPolicy": {
     "message": "プライバシーポリシー"
@@ -689,10 +689,10 @@
   "dashboardTags": { "message": "タグ" },
   "dashboardTagsExample": { "message": "例　チル, ジャズ" },
   "dashboardAddTrack": { "message": "曲を追加" },
-  "dashboardManualMetadata": { "message": "手動で追加すると、曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送って曲情報を補完します。" },
+  "dashboardManualMetadata": { "message": "手動で追加すると、曲名・アーティストを iTunes / MusicBrainzへ送って曲情報を補完します。" },
   "dashboardPlayMix": { "message": "ミックスを再生" },
   "dashboardMixHelp": { "message": "曲にいいねを付けると、ミックスを再生できます。" },
-  "dashboardMetadataDestinations": { "message": "「情報を補完」を押すと、その曲の曲名・アーティストを iTunes / MusicBrainz / YouTube 検索へ送ります。" },
+  "dashboardMetadataDestinations": { "message": "「情報を補完」を押すと、その曲の曲名・アーティストを iTunes / MusicBrainzへ送ります。" },
   "dashboardSimilar": { "message": "似た曲" },
   "dashboardLike": { "message": "いいね" },
   "dashboardDislike": { "message": "好みでない" },
@@ -798,7 +798,7 @@
   "friendsPasteHelp": { "message": "招待リンクを入力すると相手を確認できます。" },
   "friendsRequestHelp": { "message": "相手が承認すると、お互いのプレイリストを共有します。" },
   "friendsSendRequest": { "message": "この人にフレンド申請" },
-  "playbackLinkNotFound": { "message": "この曲の YouTube 動画が見つかりませんでした。" },
+  "playbackLinkNotFound": { "message": "この曲を再生するには YouTube 動画のリンクを貼り付けてください。" },
   "playbackLinkOpen": { "message": "YouTube リンクを貼り付ける" },
   "playbackLinkLabel": { "message": "YouTube 動画のリンク" },
   "playbackLinkRetry": { "message": "再生をやり直す" },

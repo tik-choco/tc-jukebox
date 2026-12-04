@@ -121,7 +121,7 @@ describe("背面 YouTube タブの再生開始", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(browser.controller.tabId).toBeUndefined();
     expect(browser.session).toMatchObject({ playerTabId: null, playerTabStart: null, playerWantsPlay: false,
-      resolvingTrackId: null, playbackVideoId: null, playerResolveDeadline: 0 });
+      playbackVideoId: null });
     expect(await browser.view()).toMatchObject({ current: { track: { youtubeId: videoIds[0] } },
       queueIndex: 0, queueLength: 2, playing: false, preparing: false, needsGesture: false, playerTabOpen: false });
     expect(port.postMessage).toHaveBeenLastCalledWith({ type: "yt-observe", active: false });
@@ -197,20 +197,6 @@ describe("背面 YouTube タブの再生開始", () => {
     expect(browser.session).toMatchObject({ playerTabId: playerId, playerTabAdopted: false });
   });
 
-  it("adopts for a resolve search and ignores a late previous watch URL", async () => {
-    const browser = fixture();
-    const oldUrl = "https://www.youtube.com/watch?v=okjnCrkO05A";
-    browser.represent(99, oldUrl);
-    delete browser.data.library[0].track.youtubeId;
-    await browser.controller.start(source);
-    expect(browser.urls.get(99)).toContain("tcjb=resolve");
-    await browser.controller.tabUpdated(99, oldUrl);
-    expect(browser.controller.tabId).toBe(99);
-    await browser.controller.handleYoutube(99, { type: "yt-resolved", videoId: videoIds[0] });
-    expect(browser.update).toHaveBeenLastCalledWith(99, { url: `https://www.youtube.com/watch?v=${videoIds[0]}` });
-    expect(browser.create).not.toHaveBeenCalled();
-  });
-
   it("creates a pinned tab if the adoption candidate closes during the update", async () => {
     const browser = fixture();
     browser.represent(99, "https://www.youtube.com/watch?v=okjnCrkO05A");
@@ -249,26 +235,6 @@ describe("背面 YouTube タブの再生開始", () => {
     expect(browser.data.player.queueIndex).toBe(1);
     expect(browser.data.library[0].plays).toBe(1);
     expect(browser.urls.get(playerId)).toBe(`https://www.youtube.com/watch?v=${videoIds[1]}`);
-  });
-
-  it("keeps an extension resolve search and its resolved watch navigation, but releases a user-selected video during resolution", async () => {
-    const browser = fixture();
-    delete browser.data.library[0].track.youtubeId;
-    await browser.controller.start(source);
-    const search = browser.urls.get(playerId)!;
-    expect(search).toContain("tcjb=resolve");
-    await browser.controller.tabUpdated(playerId, search);
-    await browser.controller.handleYoutube(playerId, { type: "yt-resolved", videoId: videoIds[0] });
-    await browser.controller.tabUpdated(playerId, search);
-    await browser.controller.tabUpdated(playerId, browser.urls.get(playerId)!);
-    expect(browser.controller.tabId).toBe(playerId);
-    delete browser.data.library[0].track.youtubeId;
-    await browser.controller.play("library");
-    await browser.navigateTab("https://www.youtube.com/watch?v=okjnCrkO05A");
-    expect(browser.controller.tabId).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(browser.data.player.queueIndex).toBe(0);
-    expect(await browser.view()).toMatchObject({ preparing: false });
   });
 
   it("does not restore ownership if the tab changed videos while the worker was asleep", async () => {
@@ -319,17 +285,14 @@ describe("背面 YouTube タブの再生開始", () => {
     expect(await browser.view()).toMatchObject({ preparing: true });
   });
 
-  it("動画検索中も重複操作を無視し、検索期限で次の曲がなければ解除する", async () => {
+  it("keeps the paste-link prompt on repeated play without opening a tab", async () => {
     const browser = fixture();
-    browser.data.library.splice(1);
     delete browser.data.library[0].track.youtubeId;
     await browser.controller.start(source);
-    expect(await browser.view()).toMatchObject({ preparing: true });
     await browser.controller.command("toggle");
-    expect(browser.create).toHaveBeenCalledTimes(1);
+    expect(browser.create).not.toHaveBeenCalled();
     expect(browser.update).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(await browser.view()).toMatchObject({ preparing: false, playing: false });
+    expect(await browser.view()).toMatchObject({ queueIndex: 0, preparing: false, playing: false, videoLookupFailed: true });
   });
 
   it("未開始なら 2.5 秒後に前面に出し、実際の再生開始で元のタブに戻す", async () => {

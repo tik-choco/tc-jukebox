@@ -14,7 +14,6 @@ function requestMetadata(resource: RequestInfo | URL, init?: RequestInit) {
     else if (host === "api.spotify.com" && pathname === "/v1/me/top/tracks") path = "spotify-top-tracks";
     else if (host === "open.spotify.com" && /^\/embed\/(track|album|playlist)\//.test(pathname)) path = "spotify-embed";
     else if (host === "www.youtube.com" && pathname === "/oembed") path = "youtube-oembed";
-    else if (host === "www.youtube.com" && pathname === "/results") path = "youtube-search";
     else if (host === "itunes.apple.com" && pathname === "/search") path = "itunes-search";
     else if (host === "musicbrainz.org" && pathname === "/ws/2/artist") path = "musicbrainz-artist";
     else if (host === "lrclib.net" && pathname === "/api/get") path = "lyrics-get";
