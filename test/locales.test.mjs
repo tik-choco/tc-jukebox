@@ -132,8 +132,10 @@ it("rejects hard-coded Japanese in translated screens and new Japanese literals 
       ts.forEachChild(node, visit);
     };
     visit(source);
-    if (lines.length > (existingJapanese[file] ?? 0)) {
-      failures.push(`${file}: ${lines.join(", ")}`);
+    // The baseline uses POSIX separators; readdirSync returns backslashes on Windows.
+    const key = file.replaceAll("\\", "/");
+    if (lines.length > (existingJapanese[key] ?? 0)) {
+      failures.push(`${key}: ${lines.join(", ")}`);
     }
   }
 
