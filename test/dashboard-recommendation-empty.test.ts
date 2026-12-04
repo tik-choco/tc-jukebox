@@ -189,6 +189,33 @@ describe("Recommendations screen", () => {
     expect(location.hash).toBe("#settings/privacy");
   });
 
+  it.each([
+    { reason: "noPeers", onlinePeerIds: [], liked: false, label: "recsPlaySavedSong", playback: { source: "library", trackId: song().id } },
+    { reason: "noRecommendations", onlinePeerIds: [peerId], liked: true, label: "homePlayRecommendedMix", playback: { source: "mix" } },
+  ] as const)("keeps $label available during a GLOBAL retry for $reason", async ({ reason, onlinePeerIds, liked, label, playback }) => {
+    data = { consent, network: "error", peersProtocol: PROTOCOL_VERSION, peers, onlinePeerIds: [...onlinePeerIds], library: [entry({ liked })] };
+    const card = (await open())!;
+    expect(card.dataset.reason).toBe(reason);
+    let finishRetry!: (result: { ok: boolean }) => void;
+    send.mockImplementationOnce(() => new Promise(resolve => { finishRetry = resolve; }));
+    const retryLabel = messages.globalConnectionRetry.message;
+    const retryButton = card.querySelector<HTMLButtonElement>(".global-connection-notice button")!;
+    try {
+      await click(retryLabel, card);
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "global-rejoin" }));
+      expect(retryButton.disabled).toBe(true);
+      expect(card.querySelector('[role="status"]')?.textContent).toContain(messages.globalConnectionFailed.message);
+      await click(messages[label].message, card);
+      expect(send.mock.calls.filter(([request]) => request.type === "play")).toEqual([
+        [expect.objectContaining({ type: "play", ...playback })],
+      ]);
+      expect(retryButton.disabled).toBe(true);
+    } finally {
+      await act(async () => { finishRetry({ ok: true }); });
+    }
+    expect(retryButton.disabled).toBe(false);
+  });
+
   it("points an empty library to adding songs and auto-import", async () => {
     data = { consent, peersProtocol: PROTOCOL_VERSION };
     const card = (await open())!;

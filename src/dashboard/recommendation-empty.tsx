@@ -47,7 +47,7 @@ export function RecommendationEmpty({ reason, pending, connection, retryConnecti
         ? <p>{t(reason === "noPeers" ? "recsNoPeers" : "recsNoRecommendations")}</p>
         : <GlobalConnectionNotice state={connection} pending={pending} onRetry={retryConnection} />}
       <div class="actions">{playMix || playSavedSong
-        ? <button type="button" class="tonal" disabled={pending} onClick={playMix ?? playSavedSong}>{t(playMix ? "homePlayRecommendedMix" : "recsPlaySavedSong")}</button>
+        ? <button type="button" class="tonal" onClick={playMix ?? playSavedSong}>{t(playMix ? "homePlayRecommendedMix" : "recsPlaySavedSong")}</button>
         : <button type="button" class="tonal" onClick={openLibrary}>{t("recsOpenLibrary")}</button>}</div>
     </>}
   </div>;
