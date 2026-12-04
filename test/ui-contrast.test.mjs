@@ -135,16 +135,21 @@ it.each(schemes)("%sの本文・補足・ボタンのコントラストを検査
   }
 });
 
-it.each(schemes.slice(0, 2))("%sのスイッチのつまみを 3:1 基準で検査する", (_, theme) => {
+it.each(schemes)("%sのスイッチのつまみを 3:1 基準で検査する", (_, theme) => {
   const color = name => rgb(theme, `color-${name}`);
+  const uncheckedThumbs = {
+    hover: "color-switch-thumb-unchecked-hover",
+    focus: "color-switch-thumb-unchecked-active",
+    pressed: "color-switch-thumb-unchecked-active",
+  };
   for (const [thumb, track, stateInk] of [
     ["outline", "surface-variant", "on-surface-variant"],
     ["on-primary", "primary", "primary-state"],
   ]) {
     for (const state of ["rest", "hover", "focus", "pressed"]) {
       const opacity = state === "rest" ? 0 : stateOpacity(theme, state);
-      const ink = thumb === "outline" && (state === "focus" || state === "pressed")
-        ? rgb(theme, "color-switch-thumb-unchecked-active", "color-outline") : color(thumb);
+      const stateThumb = thumb === "outline" ? uncheckedThumbs[state] : undefined;
+      const ink = rgb(theme, stateThumb ?? `color-${thumb}`, `color-${thumb}`);
       const ratio = contrast(ink, composite(color(stateInk), color(track), opacity));
       expect(ratio, `${thumb} on ${track} during ${state}`).toBeGreaterThanOrEqual(3);
     }

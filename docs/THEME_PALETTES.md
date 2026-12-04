@@ -55,7 +55,7 @@
 | `--color-on-surface-variant-dragged` | #5f6368 | #5c5f64 | ドラッグ中の行の補足文字。白いカード上で 4.61:1、低い面で 4.54:1 |
 | `--color-switch-thumb-unchecked-active` | #80868b | #7d8389 | 未選択スイッチのフォーカス・押下時のつまみ。12% の状態レイヤー上で 3.02:1 |
 
-標準ダーク・他のプリセット・カスタムテーマ・高コントラストでは、それぞれの `--color-on-surface-variant` と `--color-outline` を使う。
+ドラッグ中の補足文字は標準ライト以外では `--color-on-surface-variant` を使う。未選択スイッチのつまみは、状態用の派生色が指定されていない場合と高コントラスト時に `--color-outline` を使う。
 
 ## 入力と M3 の役割
 
@@ -77,6 +77,8 @@
 
 指定色から変更したトークンをすべて記載する。同じ値を使う派生役割は同じ行にまとめる。コンテナーは背景との混色、on-* はその塗りに対してコントラストが高い黒または白を選ぶ。
 
+都市テーマの未選択スイッチの操作中は、outline の HSL の色相と彩度を固定し、明度だけを調整する。`--color-switch-thumb-unchecked-hover` は `--color-switch-thumb-unchecked-active` を参照する。コントラスト比は状態レイヤーを合成した背景に対する値で、ホバーは 8%、フォーカス・押下は 12%。
+
 | テーマ | 外観 | トークン | 元の値 | 派生の値 | 理由 |
 |---|---|---|---|---|---|
 | Miami Neon '86 | light | `--color-on-surface-variant`, `--color-on-disabled`, `--glass-on-surface-variant` | #7a5c8f | #6b517e | 補助文字・無効状態・操作状態で4.5:1 |
@@ -84,6 +86,7 @@
 | Miami Neon '86 | light | `--color-accent-text`, `--color-chart-peer` | #008fa3 | #007d8f | 文字4.5:1、グラフの識別 |
 | Miami Neon '86 | light | `--color-sub-text` | #e0661a | #b95416 | 通常面の文字4.5:1 |
 | Miami Neon '86 | light | `--color-outline`, `--glass-outline` | #f5c6de | #e362a4 | 操作に必要な境界3:1 |
+| Miami Neon '86 | light | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #e362a4 | #e04f99 | 未選択スイッチのつまみ。ホバー時 3.22:1、フォーカス・押下時 3.03:1 |
 | Miami Neon '86 | light | `--color-on-primary-container` | #d81b7a | #ad1662 | コンテナー文字・操作状態4.5:1 |
 | Miami Neon '86 | light | `--color-on-secondary-container` | #008fa3 | #006776 | コンテナー文字・操作状態4.5:1 |
 | Miami Neon '86 | light | `--color-on-tertiary-container` | #e0661a | #9b4612 | コンテナー文字・操作状態4.5:1 |
@@ -92,11 +95,13 @@
 | Miami Neon '86 | light | `--theme-logo-end` | #008fa3 | #005d6a | グラデーション全体の文字4.5:1を保つ余裕 |
 | Miami Neon '86 | dark | `--color-action`, `--glass-on-action` | #ff2e97 | #ff7bbd | 操作状態・ドラッグ中の文字4.5:1 |
 | Miami Neon '86 | dark | `--color-outline`, `--glass-outline` | #3a2670 | #7051c4 | 操作に必要な境界3:1 |
+| Miami Neon '86 | dark | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #7051c4 | #7e61ca | 未選択スイッチのつまみ。ホバー時 3.28:1、フォーカス・押下時 3.03:1 |
 | Miami Neon '86 | dark | `--color-on-primary-container` | #ff2e97 | #ff40a0 | コンテナー文字・操作状態4.5:1 |
 | Miami Neon '86 | dark | `--theme-logo-start` | #ff2e97 | #ff76bb | グラデーション全体の文字4.5:1を保つ余裕 |
 | New York Concrete | light | `--color-on-surface-variant`, `--color-on-disabled`, `--glass-on-surface-variant` | #5f6a73 | #515a62 | 補助文字・無効状態・操作状態で4.5:1 |
 | New York Concrete | light | `--color-sub-text` | #f2c230 | #8b6a09 | 通常面の文字4.5:1 |
 | New York Concrete | light | `--color-outline`, `--glass-outline` | #d0d4d8 | #838d98 | 操作に必要な境界3:1 |
+| New York Concrete | light | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #838d98 | #7c8692 | 未選択スイッチのつまみ。ホバー時 3.21:1、フォーカス・押下時 3.03:1 |
 | New York Concrete | light | `--color-on-secondary-container` | #736445 | #67593e | コンテナー文字・操作状態4.5:1 |
 | New York Concrete | light | `--color-on-tertiary-container` | #f2c230 | #785c08 | コンテナー文字・操作状態4.5:1 |
 | New York Concrete | light | `--color-warning` | #f2c230 | #8b6a09 | 警告文字4.5:1 |
@@ -106,6 +111,7 @@
 | New York Concrete | dark | `--color-primary-text` | #7c96ab | #8099ae | 通常面の文字4.5:1 |
 | New York Concrete | dark | `--color-action`, `--glass-on-action` | #7c96ab | #b0c0cc | 操作状態・ドラッグ中の文字4.5:1 |
 | New York Concrete | dark | `--color-outline`, `--glass-outline` | #3b434b | #6b7a88 | 操作に必要な境界3:1 |
+| New York Concrete | dark | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #6b7a88 | #7b8a97 | 未選択スイッチのつまみ。ホバー時 3.31:1、フォーカス・押下時 3.03:1 |
 | New York Concrete | dark | `--color-on-primary-container` | #7c96ab | #93a9ba | コンテナー文字・操作状態4.5:1 |
 | New York Concrete | dark | `--color-on-secondary-container` | #a8956f | #b5a584 | コンテナー文字・操作状態4.5:1 |
 | New York Concrete | dark | `--theme-logo-start` | #7c96ab | #aebecb | グラデーション全体の文字4.5:1を保つ余裕 |
@@ -114,6 +120,7 @@
 | Los Angeles '92 | light | `--color-primary-text` | #b85f0e | #a9570d | 通常面の文字4.5:1 |
 | Los Angeles '92 | light | `--color-action`, `--glass-on-action` | #b85f0e | #89460a | 操作状態・ドラッグ中の文字4.5:1 |
 | Los Angeles '92 | light | `--color-outline`, `--glass-outline` | #e0cda8 | #a9843c | 操作に必要な境界3:1 |
+| Los Angeles '92 | light | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #a9843c | #a17d39 | 未選択スイッチのつまみ。ホバー時 3.22:1、フォーカス・押下時 3.03:1 |
 | Los Angeles '92 | light | `--color-on-primary-container` | #b85f0e | #8c480b | コンテナー文字・操作状態4.5:1 |
 | Los Angeles '92 | light | `--color-on-secondary-container` | #1f6e2b | #1d6528 | コンテナー文字・操作状態4.5:1 |
 | Los Angeles '92 | light | `--theme-logo-start` | #b85f0e | #7d4009 | グラデーション全体の文字4.5:1を保つ余裕 |
@@ -122,6 +129,7 @@
 | Los Angeles '92 | dark | `--color-action`, `--glass-on-action` | #e8892b | #eb9947 | 操作状態・ドラッグ中の文字4.5:1 |
 | Los Angeles '92 | dark | `--color-sub-text` | #9b5fc0 | #a570c7 | 通常面の文字4.5:1 |
 | Los Angeles '92 | dark | `--color-outline`, `--glass-outline` | #3a332b | #756757 | 操作に必要な境界3:1 |
+| Los Angeles '92 | dark | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #756757 | #847462 | 未選択スイッチのつまみ。ホバー時 3.28:1、フォーカス・押下時 3.03:1 |
 | Los Angeles '92 | dark | `--color-on-secondary-container` | #3fa34d | #41a84f | コンテナー文字・操作状態4.5:1 |
 | Los Angeles '92 | dark | `--color-on-tertiary-container` | #9b5fc0 | #af7fcc | コンテナー文字・操作状態4.5:1 |
 | Los Angeles '92 | dark | `--color-warning` | #9b5fc0 | #a570c7 | 警告文字4.5:1 |
@@ -131,6 +139,7 @@
 | San Francisco Fog | light | `--color-action`, `--glass-on-action` | #3f6b80 | #385f71 | 操作状態・ドラッグ中の文字4.5:1 |
 | San Francisco Fog | light | `--color-sub-text` | #b87a14 | #976410 | 通常面の文字4.5:1 |
 | San Francisco Fog | light | `--color-outline`, `--glass-outline` | #cbd8de | #6d91a2 | 操作に必要な境界3:1 |
+| San Francisco Fog | light | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #6d91a2 | #648b9d | 未選択スイッチのつまみ。ホバー時 3.21:1、フォーカス・押下時 3.03:1 |
 | San Francisco Fog | light | `--color-on-primary-container` | #3f6b80 | #385f72 | コンテナー文字・操作状態4.5:1 |
 | San Francisco Fog | light | `--color-on-secondary-container` | #c0392b | #a13024 | コンテナー文字・操作状態4.5:1 |
 | San Francisco Fog | light | `--color-on-tertiary-container` | #b87a14 | #7e530e | コンテナー文字・操作状態4.5:1 |
@@ -141,6 +150,7 @@
 | San Francisco Fog | dark | `--color-action`, `--glass-on-action` | #7fa3b5 | #a0bbc8 | 操作状態・ドラッグ中の文字4.5:1 |
 | San Francisco Fog | dark | `--color-accent-text`, `--color-chart-peer` | #e0533f | #e46958 | 文字4.5:1、グラフの識別 |
 | San Francisco Fog | dark | `--color-outline`, `--glass-outline` | #33434e | #597588 | 操作に必要な境界3:1 |
+| San Francisco Fog | dark | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #597588 | #65859a | 未選択スイッチのつまみ。ホバー時 3.31:1、フォーカス・押下時 3.04:1 |
 | San Francisco Fog | dark | `--color-on-primary-container` | #7fa3b5 | #83a6b7 | コンテナー文字・操作状態4.5:1 |
 | San Francisco Fog | dark | `--color-on-secondary-container` | #e0533f | #e77969 | コンテナー文字・操作状態4.5:1 |
 | San Francisco Fog | dark | `--theme-logo-start` | #7fa3b5 | #9cb8c6 | グラデーション全体の文字4.5:1を保つ余裕 |
@@ -149,12 +159,14 @@
 | Las Vegas Jackpot | light | `--color-primary-text` | #9a6f00 | #956c00 | 通常面の文字4.5:1 |
 | Las Vegas Jackpot | light | `--color-action`, `--glass-on-action` | #9a6f00 | #785600 | 操作状態・ドラッグ中の文字4.5:1 |
 | Las Vegas Jackpot | light | `--color-outline`, `--glass-outline` | #ebd9a8 | #b18c29 | 操作に必要な境界3:1 |
+| Las Vegas Jackpot | light | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #b18c29 | #a48126 | 未選択スイッチのつまみ。ホバー時 3.23:1、フォーカス・押下時 3.05:1 |
 | Las Vegas Jackpot | light | `--color-on-primary-container` | #9a6f00 | #7c5900 | コンテナー文字・操作状態4.5:1 |
 | Las Vegas Jackpot | light | `--color-on-secondary-container` | #c81e1e | #b21b1b | コンテナー文字・操作状態4.5:1 |
 | Las Vegas Jackpot | light | `--color-on-tertiary-container` | #17794a | #146c42 | コンテナー文字・操作状態4.5:1 |
 | Las Vegas Jackpot | light | `--theme-logo-start` | #9a6f00 | #705000 | グラデーション全体の文字4.5:1を保つ余裕 |
 | Las Vegas Jackpot | light | `--theme-logo-end` | #c81e1e | #a91919 | グラデーション全体の文字4.5:1を保つ余裕 |
 | Las Vegas Jackpot | dark | `--color-outline`, `--glass-outline` | #3d3222 | #766142 | 操作に必要な境界3:1 |
+| Las Vegas Jackpot | dark | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #766142 | #856e4b | 未選択スイッチのつまみ。ホバー時 3.29:1、フォーカス・押下時 3.05:1 |
 | Las Vegas Jackpot | dark | `--color-on-secondary-container` | #ff3b3b | #ff4242 | コンテナー文字・操作状態4.5:1 |
 | Las Vegas Jackpot | dark | `--theme-logo-end` | #ff3b3b | #ff7a7a | グラデーション全体の文字4.5:1を保つ余裕 |
 | Los Angeles Money | light | `--color-on-surface-variant`, `--color-on-disabled`, `--glass-on-surface-variant` | #5e676e | #535b62 | 補助文字・無効状態・操作状態で4.5:1 |
@@ -162,6 +174,7 @@
 | Los Angeles Money | light | `--color-accent-text`, `--color-chart-peer` | #2579a0 | #25799f | 文字4.5:1、グラフの識別 |
 | Los Angeles Money | light | `--color-sub-text` | #c4621a | #b15918 | 通常面の文字4.5:1 |
 | Los Angeles Money | light | `--color-outline`, `--glass-outline` | #d3dccd | #7b966a | 操作に必要な境界3:1 |
+| Los Angeles Money | light | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #7b966a | #748d63 | 未選択スイッチのつまみ。ホバー時 3.21:1、フォーカス・押下時 3.03:1 |
 | Los Angeles Money | light | `--color-on-primary-container` | #3d7a27 | #356922 | コンテナー文字・操作状態4.5:1 |
 | Los Angeles Money | light | `--color-on-secondary-container` | #2579a0 | #1e6384 | コンテナー文字・操作状態4.5:1 |
 | Los Angeles Money | light | `--color-on-tertiary-container` | #c4621a | #934913 | コンテナー文字・操作状態4.5:1 |
@@ -171,12 +184,14 @@
 | Los Angeles Money | dark | `--color-on-surface-variant`, `--color-on-disabled`, `--glass-on-surface-variant` | #a3abb2 | #b2b9be | 補助文字・無効状態・操作状態で4.5:1 |
 | Los Angeles Money | dark | `--color-action`, `--glass-on-action` | #6db84f | #8bc773 | 操作状態・ドラッグ中の文字4.5:1 |
 | Los Angeles Money | dark | `--color-outline`, `--glass-outline` | #363c42 | #65707b | 操作に必要な境界3:1 |
+| Los Angeles Money | dark | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #65707b | #73808c | 未選択スイッチのつまみ。ホバー時 3.33:1、フォーカス・押下時 3.05:1 |
 | Los Angeles Money | dark | `--theme-logo-start` | #6db84f | #7fc164 | グラデーション全体の文字4.5:1を保つ余裕 |
 | Los Angeles Money | dark | `--theme-logo-end` | #65b4d4 | #70bad7 | グラデーション全体の文字4.5:1を保つ余裕 |
 | Miami Sunset | light | `--color-on-surface-variant`, `--color-on-disabled`, `--glass-on-surface-variant` | #7d5f8a | #6a5175 | 補助文字・無効状態・操作状態で4.5:1 |
 | Miami Sunset | light | `--color-action`, `--glass-on-action` | #c81e70 | #ab1a60 | 操作状態・ドラッグ中の文字4.5:1 |
 | Miami Sunset | light | `--color-sub-text` | #d96a12 | #b2570f | 通常面の文字4.5:1 |
 | Miami Sunset | light | `--color-outline`, `--glass-outline` | #f7cdb8 | #e76829 | 操作に必要な境界3:1 |
+| Miami Sunset | light | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #e76829 | #e15c19 | 未選択スイッチのつまみ。ホバー時 3.21:1、フォーカス・押下時 3.03:1 |
 | Miami Sunset | light | `--color-on-primary-container` | #c81e70 | #a9195f | コンテナー文字・操作状態4.5:1 |
 | Miami Sunset | light | `--color-on-tertiary-container` | #d96a12 | #94480c | コンテナー文字・操作状態4.5:1 |
 | Miami Sunset | light | `--color-warning` | #d96a12 | #b2570f | 警告文字4.5:1 |
@@ -184,6 +199,7 @@
 | Miami Sunset | dark | `--color-primary-text` | #f0338d | #f13e93 | 通常面の文字4.5:1 |
 | Miami Sunset | dark | `--color-action`, `--glass-on-action` | #f0338d | #f78cbe | 操作状態・ドラッグ中の文字4.5:1 |
 | Miami Sunset | dark | `--color-outline`, `--glass-outline` | #44246e | #834fc6 | 操作に必要な境界3:1 |
+| Miami Sunset | dark | `--color-switch-thumb-unchecked-hover`, `--color-switch-thumb-unchecked-active` | #834fc6 | #8f61cc | 未選択スイッチのつまみ。ホバー時 3.28:1、フォーカス・押下時 3.03:1 |
 | Miami Sunset | dark | `--color-on-primary-container` | #f0338d | #f359a2 | コンテナー文字・操作状態4.5:1 |
 | Miami Sunset | dark | `--theme-logo-start` | #f0338d | #f687bc | グラデーション全体の文字4.5:1を保つ余裕 |
 
@@ -213,6 +229,7 @@ Peach Sky の初期値はアクセント #E0609A、面 #1E1B22。ロゴには Ru
 | `--color-on-tertiary-container` | #0e7a55 → #0b5f42 | 同じ | #e8794a → #a13e14 | 同じ |
 | `--color-on-surface-variant`、`--color-on-disabled`、`--glass-on-surface-variant` | #5e6662 → #4f5653 | 同じ | #5e5261 | #b8adbf |
 | `--color-outline`、`--glass-outline` | #d4dad7 → #737875 | #353c38 → #707773 | #e5d9df → #827682 | #403847 → #79707e |
+| `--color-switch-thumb-unchecked-active`（未選択スイッチのフォーカス・押下時） | — | #707773 → #717874（3.03:1） | — | #79707e → #7c7281（3.03:1） |
 | `--color-on-primary` | #000000 | #000000 | #141218 | #141218 |
 
 ## エラーの区別
