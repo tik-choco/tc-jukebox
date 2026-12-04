@@ -27,8 +27,9 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
   }}>
     {!compact && <h2>{consent ? t("onboardingPrivacyHeading") : t("onboardingWelcome")}</h2>}
     {!consent && <p>{t("onboardingIntro")}</p>}
-    <fieldset disabled={pending}>
+    <fieldset disabled={pending} aria-describedby={consent ? undefined : `${globalDescriptionId}-playback`}>
       <legend>{t("onboardingGlobalHeading")}</legend>
+      {!consent && <p id={`${globalDescriptionId}-playback`}>{t("onboardingPlaybackIntro")}</p>}
       <label class="check"><input type="radio" name={compact ? "quick-global" : "global"} value="off" aria-describedby={`${globalDescriptionId}-off`} checked={global === "off"} onChange={() => setGlobal("off")} />{t("onboardingOff")}</label>
       <p id={`${globalDescriptionId}-off`} class="description">{t("onboardingOffDescription")}</p>
       <label class="check"><input type="radio" name={compact ? "quick-global" : "global"} value="receive" aria-describedby={`${globalDescriptionId}-receive`} checked={global === "receive"} onChange={() => setGlobal("receive")} />{t("onboardingReceive")}</label>

@@ -148,6 +148,9 @@
   "onboardingGlobalHeading": {
     "message": "GLOBAL の音楽おすすめ"
   },
+  "onboardingPlaybackIntro": {
+    "message": "アカウントなしで、YouTube のリンクから曲を再生できます。「使わない」を選び、「始める」を押すとリンクを追加できます。"
+  },
   "onboardingOff": {
     "message": "使わない"
   },

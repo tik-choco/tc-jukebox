@@ -148,6 +148,9 @@
   "onboardingGlobalHeading": {
     "message": "GLOBAL 音乐推荐"
   },
+  "onboardingPlaybackIntro": {
+    "message": "无需账号，只需 YouTube 链接即可播放歌曲。选择「关闭」并点击「开始」，即可添加链接。"
+  },
   "onboardingOff": {
     "message": "关闭"
   },

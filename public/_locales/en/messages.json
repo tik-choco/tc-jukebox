@@ -148,6 +148,9 @@
   "onboardingGlobalHeading": {
     "message": "GLOBAL music recommendations"
   },
+  "onboardingPlaybackIntro": {
+    "message": "You can play a song from a YouTube link without an account. Choose Off and select Get started to add your link."
+  },
   "onboardingOff": {
     "message": "Off"
   },
