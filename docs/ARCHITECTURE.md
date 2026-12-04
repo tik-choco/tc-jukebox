@@ -399,6 +399,8 @@ P2P イベントは mistlib-web の公開 `EVENT_*` 定数で識別する。offs
 
 mistseed の共有ノードが出す参加・送信失敗のデバッグ出力には、ビルド時に固定メッセージだけを残す。
 
+ルームへの参加と退出は Nostr リレーへの発見メッセージの送信を伴うため、再参加の回数を抑える。GLOBAL の再試行は 1 秒から最大 5 分、AI ルームは 5 秒から最大 5 分の指数バックオフとし、参加後 60 秒以上つながっていた場合だけ待ち時間を最初の段階に戻す。スリープ復帰やオンライン復帰による GLOBAL の再参加は、相手とつながっている間は行わず、30 秒に 1 回までとする。見送った再参加は `ignored`（`rejoin-connected` / `rejoin-cooldown`）として記録する。mistlib 0.7.3-beta.6 の WASM は、リレーの NOTICE を `WasmNostrSignaler: relay notice: …` として `console.warn` に出すだけで、送信間隔の制御は OK メッセージの `rate-limited:` にだけ反応する。offscreen はこのうち `rate limited` の通知を拡張機能のエラー一覧に出さず、診断ログに `ignored`（`rate-limit`）として残す。それ以外の通知と接続失敗の警告はそのまま出す。
+
 HTTP は拡張機能が呼ぶ Spotify の OAuth・API・公開埋め込みの取得、iTunes、MusicBrainz、LRCLIB、YouTube oEmbed、HTTP AI、`data.tik-choco.com` のリレー一覧を共通の `diagnosticFetch` で計測する。ブラウザーが直接読み込む iframe・画像と、ライブラリ内部の通信は対象外。Fetch が通信障害と CORS を同じ `TypeError` として返す場合は `network-or-cors` と記録する。mistlib の公開イベントは取得する。現行版の WASM ログレベルは初期化前に設定する方式で、秘匿化できるログ受け口やシグナリング・ICE 候補単位の公開イベントがないため、内部のデバッグ出力は有効化しない。
 
 `src/shared/network-diagnostics.ts` は、AI の種別とエラーコードを含む許可リスト上の固定値と、範囲を検査した数値を取り込む。HTTP の本文・ヘッダー・クエリ、未知のホストと URL パス、曲名・アーティスト名、モデル名、プロンプト、トークン・API キー、DID・鍵、招待コード・ルーム ID・ジョブ ID、IP・ICE 候補の詳細、自由形式のエラー文とスタックは記録しない。提供者を含むピア ID は各バッファ内でだけ相関できるソルト付きの 8 桁ハッシュに置き換える。消去時にソルトも破棄する。

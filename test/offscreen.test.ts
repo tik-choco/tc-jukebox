@@ -367,6 +367,74 @@ describe("offscreen の接続管理", () => {
     host.stop();
   });
 
+  it("参加直後の全切断を繰り返しても毎秒は再参加せず、安定した接続の後だけ待ち時間を戻す", async () => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = mockNode();
+    const host = new OffscreenHost(node, vi.fn(), rooms);
+    host.publish(published);
+    await host.start();
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(1);
+    for (const [joins, delay] of [[2, 1000], [3, 2000], [4, 4000], [5, 8000]]) {
+      emit(EVENT_ALL_CONNECTIONS_LOST, "", undefined, JUKEBOX_ROOM_ID);
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(node.joinRoomAsync).toHaveBeenCalledTimes(joins - 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(node.joinRoomAsync).toHaveBeenCalledTimes(joins);
+    }
+    // Five minutes of rapid drops costs only a handful of joins.
+    for (let index = 0; index < 20; index++) {
+      emit(EVENT_ALL_CONNECTIONS_LOST, "", undefined, JUKEBOX_ROOM_ID);
+      await vi.advanceTimersByTimeAsync(15_000);
+    }
+    expect(vi.mocked(node.joinRoomAsync).mock.calls.length).toBeLessThan(12);
+    await vi.advanceTimersByTimeAsync(300_000);
+    const joined = vi.mocked(node.joinRoomAsync).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    emit(EVENT_ALL_CONNECTIONS_LOST, "", undefined, JUKEBOX_ROOM_ID);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(joined + 1);
+    host.stop();
+  });
+
+  it("相手とつながっている GLOBAL は再参加せず、再参加は 30 秒に 1 回までにする", async () => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = mockNode();
+    const acquire = vi.spyOn(rooms, "acquire");
+    const notify = vi.fn();
+    const host = new OffscreenHost(node, notify, rooms);
+    host.publish(published);
+    await host.start();
+    expect(acquire).toHaveBeenCalledTimes(1);
+    networkDiagnostics.setEnabled(true);
+    networkDiagnostics.clear();
+    node.isRoomJoined.mockReturnValue(true);
+    emit(EVENT_PEER_CONNECTED);
+    notify.mockClear();
+    for (let index = 0; index < 5; index++) host.rejoin();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(acquire).toHaveBeenCalledTimes(1);
+    expect(node.leaveRoom).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenLastCalledWith({ target: "background", type: "net-status", status: "online", reason: "global-joined" });
+
+    emit(EVENT_PEER_DISCONNECTED);
+    host.rejoin();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(acquire).toHaveBeenCalledTimes(2);
+    host.rejoin();
+    host.rejoin();
+    await vi.advanceTimersByTimeAsync(29_999);
+    host.rejoin();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(acquire).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    host.rejoin();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(acquire).toHaveBeenCalledTimes(3);
+    expect(networkDiagnostics.snapshot().map(entry => entry.details.reason)).toEqual(expect.arrayContaining(["rejoin-connected", "rejoin-cooldown"]));
+    networkDiagnostics.setEnabled(false);
+    host.stop();
+  });
+
   it("初期化失敗から再初期化して復旧する", async () => {
     vi.useFakeTimers();
     const { node, rooms } = mockNode();

@@ -46,6 +46,10 @@ export async function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export const retryDelay = (attempt: number): number => Math.min(300_000, 1000 * 2 ** Math.min(attempt, 9));
+/** A room must stay joined this long before a later loss restarts the retry delay from its first step. */
+export const STABLE_CONNECTION_MS = 60_000;
+/** Wake and online events rejoin GLOBAL at most once per this interval. */
+export const REJOIN_COOLDOWN_MS = 30_000;
 const statusReasons = { offline: "global-left", connecting: "global-joining", online: "global-joined", error: "global-join-failed" } as const;
 
 export class OffscreenHost {
@@ -61,6 +65,8 @@ export class OffscreenHost {
   private started = false;
   private global: "off" | "receive" | "share" = "off";
   private attempt = 0;
+  private joinedAt?: number;
+  private lastRejoin?: number;
   private retry?: ReturnType<typeof setTimeout>;
   private announce?: ReturnType<typeof setInterval>;
   private lease?: RoomLease;
@@ -105,7 +111,21 @@ export class OffscreenHost {
 
   rejoin(): void {
     if (this.stopped || !this.started || this.global === "off") return;
+    // Leaving and rejoining republishes discovery to every relay, so keep a session that still has peers.
+    if (this.joined && this.globalPeers.size > 0 && this.node.isRoomJoined?.(JUKEBOX_ROOM_ID) === true) {
+      networkDiagnostics.record("p2p", "info", () => ({ event: "ignored", room: "GLOBAL", reason: "rejoin-connected" }));
+      this.status("online");
+      return;
+    }
+    const now = Date.now();
+    if (this.lastRejoin !== undefined && now - this.lastRejoin < REJOIN_COOLDOWN_MS) {
+      networkDiagnostics.record("p2p", "info", () => ({ event: "ignored", room: "GLOBAL", reason: "rejoin-cooldown" }));
+      if (this.joined) this.status("online");
+      return;
+    }
+    this.lastRejoin = now;
     this.attempt = 0;
+    this.joinedAt = undefined;
     if (this.joining) return;
     clearTimeout(this.retry);
     this.retry = undefined;
@@ -225,6 +245,8 @@ export class OffscreenHost {
   }
 
   private scheduleRetry(): void {
+    if (this.joinedAt !== undefined && Date.now() - this.joinedAt >= STABLE_CONNECTION_MS) this.attempt = 0;
+    this.joinedAt = undefined;
     if (this.stopped || this.global === "off" || this.retry) return;
     networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "GLOBAL", delayMs: retryDelay(this.attempt) }));
     this.retry = setTimeout(() => {
@@ -239,7 +261,8 @@ export class OffscreenHost {
     networkDiagnostics.record("p2p", "info", () => ({ event: "joined", room: "GLOBAL" }));
     this.globalAi.startSession();
     for (const peer of this.globalPeers) this.globalAi.peerConnected(peer);
-    this.attempt = 0;
+    // Keep the backoff until the session proves stable, so a join that drops at once cannot rejoin every second.
+    this.joinedAt = Date.now();
     clearTimeout(this.retry);
     this.retry = undefined;
     this.status("online");

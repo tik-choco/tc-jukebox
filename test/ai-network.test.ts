@@ -140,6 +140,27 @@ describe("AI Network consumer", () => {
     ai.disconnect();
   });
 
+  it("AI ルームの切断が続くと再参加の間隔を 5 秒から 5 分まで延ばし、安定した接続の後に戻す", async () => {
+    vi.useFakeTimers();
+    const { node, rooms, emit } = fakeNode();
+    const ai = new AiNetwork(node, vi.fn(), rooms);
+    await ai.setRoom(room);
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(1);
+    const delays = [5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000];
+    for (const [index, delay] of delays.entries()) {
+      emit(EVENT_ALL_CONNECTIONS_LOST);
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(node.joinRoomAsync).toHaveBeenCalledTimes(index + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(node.joinRoomAsync).toHaveBeenCalledTimes(index + 2);
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    emit(EVENT_ALL_CONNECTIONS_LOST);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(node.joinRoomAsync).toHaveBeenCalledTimes(delays.length + 2);
+    ai.disconnect();
+  });
+
   it("trailing の時点でルームに未参加なら refresh hello を送らない", async () => {
     vi.useFakeTimers();
     const { node, rooms, emit } = fakeNode();

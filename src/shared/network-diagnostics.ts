@@ -75,7 +75,7 @@ const allowedStrings = {
     "friend-req", "friend-approved", "friend-sealed", "friend-ok", "friend-no", "friend-req-ack", "friend-bye",
     "lib-req", "lib", "rev", "ai-song-offer", "ai-song-fetch", "ai-song-ack", "ai-song-chunk", "ai-song-cancel", "ai-song-revoke",
     "unknown"],
-  reason: ["format", "version", "length", "sender", "queue-limit", "rate-limit", "invalid-relay-frame", "relay-disconnected", "authentication", "stale-revision", "join-timeout",
+  reason: ["format", "version", "length", "sender", "queue-limit", "rate-limit", "invalid-relay-frame", "relay-disconnected", "rejoin-connected", "rejoin-cooldown", "authentication", "stale-revision", "join-timeout",
     "network-disabled", "start-failed", "lock-unavailable", "nostr", "nostr-auto", "global-joining", "global-joined", "global-left", "global-join-failed",
     "offscreen-start-failed", "all-connections-lost", "offscreen-start", "offscreen-sync-failed", "offscreen-reported",
     "recording-enabled", "worker-start", "global-disabled", "ok", "http-4xx", "http-5xx", "http-status", "timeout", "aborted",

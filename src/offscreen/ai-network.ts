@@ -22,6 +22,9 @@ const PROVIDER_HELLO_INTERVAL_MS = 5_000;
 const PROVIDER_NOTIFY_DELAY_MS = 1_000;
 const MAX_PROVIDERS = 32;
 const MAX_TRACKED_ADVERTISEMENTS = 128;
+const STABLE_CONNECTION_MS = 60_000;
+/** Each failed AI room join doubles the wait, from 5 seconds up to 5 minutes. */
+export const aiRetryDelay = (attempt: number): number => Math.min(300_000, 5_000 * 2 ** Math.min(attempt, 6));
 // mistai 0.11 ProtocolMessage has no exported runtime message-type registry.
 const OTHER_LAYER_TYPES = new Set<string>([
   "consumer_hello", "llm_request", "raft_message", "tts_request", "tts_response", "stt_request", "stt_response",
@@ -38,6 +41,8 @@ export class AiNetwork {
   private joined = false;
   private generation = 0;
   private joinGeneration = 0;
+  private retries = 0;
+  private joinedAt?: number;
   private readonly providers = new Map<string, Omit<AiProvider, "models"> & { models?: string[] }>();
   private readonly advertisements = new Map<string, { signature: string; processedAt: number; seenAt: number }>();
   private readonly consumer: ConsumerService;
@@ -66,6 +71,8 @@ export class AiNetwork {
     this.disconnect();
     if (!room || room.length > 128 || room === JUKEBOX_ROOM_ID) return;
     this.room = room;
+    this.retries = 0;
+    this.joinedAt = undefined;
     this.unsubscribe = this.rooms.subscribe(room, (type, from, payload) => this.event(type, from, payload, room));
     this.changed(room, [], "connecting");
     const generation = this.generation;
@@ -182,6 +189,7 @@ export class AiNetwork {
       })]);
       if (generation !== this.generation || joinGeneration !== this.joinGeneration || this.lease !== lease) return;
       this.joined = true;
+      this.joinedAt = Date.now();
       networkDiagnostics.record("p2p", "info", () => ({ event: "joined", room: "AI" }));
       this.hello();
       if (this.joined) this.changed(room, this.providerList(), "online");
@@ -206,12 +214,15 @@ export class AiNetwork {
   }
 
   private scheduleRetry(generation: number): void {
+    if (this.joinedAt !== undefined && Date.now() - this.joinedAt >= STABLE_CONNECTION_MS) this.retries = 0;
+    this.joinedAt = undefined;
     if (this.retry || !this.room) return;
-    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "AI", delayMs: 5000 }));
+    const delayMs = aiRetryDelay(this.retries++);
+    networkDiagnostics.record("p2p", "info", () => ({ event: "retry", room: "AI", delayMs }));
     this.retry = setTimeout(() => {
       this.retry = undefined;
       if (generation === this.generation) void this.join(generation);
-    }, 5000);
+    }, delayMs);
   }
 
   private hello(to = ""): void {
