@@ -29,11 +29,13 @@ import { createPreviewAudio } from "./preview-audio";
 import { createVaultParts } from "./vault-parts";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticsRequest } from "../shared/network-diagnostics";
+import { routeMistlibWarnings } from "./mistlib-warnings";
 import { observePeerPaths } from "./peer-path";
 
 networkDiagnostics.setSource("offscreen");
 // Must run before mistlib opens its first peer connection.
 observePeerPaths();
+routeMistlibWarnings();
 
 const localAudio = createLocalAudio(event => { void chrome.runtime.sendMessage(event).catch(() => {}); });
 
@@ -66,6 +68,7 @@ let friendPublication: { rev: number; tracks: FriendTrack[] } | undefined;
 let starting = false;
 let latest: PublishMessage | undefined;
 let release: (() => void) | undefined;
+let wasmLoaded = false;
 let configured = false;
 let attempt = 0;
 let retry: ReturnType<typeof setTimeout> | undefined;
@@ -111,16 +114,16 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
     friends = network;
     configureSongSharing(network, () => !closing && generation === friendGeneration && attempt === friendAttempt, privateStorage.storage);
     await deadline(network.start(), 30_000);
-    if (closing || generation !== friendGeneration || attempt !== friendAttempt) { network.stop(); return; }
+    if (closing || generation !== friendGeneration || attempt !== friendAttempt) return;
     if (friendPublication) network.publish(friendPublication.rev, friendPublication.tracks);
     friendRetryAttempt = 0;
     resolveFriends(network);
     notify({ target: "background", type: "friend-status", status: "ready" });
   } catch (error) {
-    networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", room: "pair", error }));
-    network?.stop();
     if (closing || generation !== friendGeneration || attempt !== friendAttempt) return;
+    networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", room: "pair", error }));
     friendAttempt++;
+    network?.stop();
     friends = undefined;
     friendFailed = true;
     rejectFriends(new Error(t("friendsRetrying")));
@@ -152,7 +155,7 @@ export function boundRoomJoins(node: Pick<MistNode, "joinRoomAsync" | "leaveRoom
 }
 
 function scheduleStart(): void {
-  if (closing || retry) return;
+  if (closing || retry !== undefined) return;
   networkDiagnostics.record("p2p", "info", () => ({ event: "retry", delayMs: retryDelay(attempt) }));
   retry = setTimeout(() => {
     retry = undefined;
@@ -162,8 +165,9 @@ function scheduleStart(): void {
 
 function launchStart(message: PublishMessage): void {
   startup = start(message).catch(error => {
-    networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", error }));
     starting = false;
+    if (closing) return;
+    networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", error }));
     notify({ target: "background", type: "net-status", status: "error", reason: "offscreen-start-failed" });
     scheduleStart();
   });
@@ -197,6 +201,10 @@ async function start(message: PublishMessage): Promise<void> {
   if (starting || host || closing) return;
   starting = true;
   await navigator.locks.request("tc-jukebox-mist-node", { ifAvailable: true }, async lock => {
+    if (closing) {
+      starting = false;
+      return;
+    }
     if (!lock) {
       networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", reason: "lock-unavailable" }));
       starting = false;
@@ -205,11 +213,14 @@ async function start(message: PublishMessage): Promise<void> {
     }
     try {
       networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-start" }));
-      await init({ module_or_path: chrome.runtime.getURL("mistlib_wasm_bg.wasm") });
-      if (closing) return;
-      const signaling = await resolveRelaySignaling();
+      if (!wasmLoaded) {
+        await init({ module_or_path: chrome.runtime.getURL("mistlib_wasm_bg.wasm") });
+        wasmLoaded = true;
+      }
       if (closing) return;
       if (!configured) {
+        const signaling = await resolveRelaySignaling();
+        if (closing) return;
         networkDiagnostics.record("p2p", "info", () => ({ event: "signaling-start", reason: signaling.mode === "nostr_auto" ? "nostr-auto" : "nostr", count: signaling.nostr.relays.length }));
         // A fresh key prevents session restore from retaining a GLOBAL transport identity.
         configureNode({ app: "tc-jukebox", nodeIdKey: `tc-jukebox:node-id:${crypto.randomUUID()}`, config: {
@@ -219,8 +230,8 @@ async function start(message: PublishMessage): Promise<void> {
         configured = true;
       }
       const node = await ensureNode();
-      networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-ready" }));
       if (closing) return;
+      networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-ready" }));
       resolveVaultNode();
       // Shared storage replicates blobs. Keep the private identity in the extension
       // origin's localStorage mirror until an encrypted backend is available.
@@ -236,8 +247,8 @@ async function start(message: PublishMessage): Promise<void> {
       void host.start();
       await new Promise<void>(resolve => { release = resolve; });
     } catch (error) {
-      networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", error }));
       if (!closing) {
+        networkDiagnostics.record("p2p", "error", () => ({ event: "initialization-failed", error }));
         notify({ target: "background", type: "net-status", status: "error", reason: "offscreen-start-failed" });
         scheduleStart();
       }
@@ -387,8 +398,18 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
     host.publish(message);
     notify({ target: "background", type: "global-ai-catalog", songs: host.globalAi.catalog });
   }
-  else if (!starting) launchStart(message);
+  else if (!starting && retry === undefined) launchStart(message);
   sendResponse({ ok: true });
 });
-window.addEventListener("pagehide", () => { closing = true; localAudio.stop(); previewAudio.reset(); host?.stop(); aiSongRpc.dispose(); vault?.dispose(); stopFriends(); clearTimeout(retry); release?.(); });
+window.addEventListener("pagehide", () => {
+  closing = true;
+  localAudio.stop();
+  previewAudio.reset();
+  host?.stop();
+  aiSongRpc.dispose();
+  vault?.dispose();
+  stopFriends();
+  clearTimeout(retry);
+  try { setNetworkEnabled(false); } finally { release?.(); }
+}, { once: true });
 notify({ target: "background", type: "offscreen-ready" });

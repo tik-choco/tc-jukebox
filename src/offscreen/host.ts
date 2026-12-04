@@ -161,6 +161,7 @@ export class OffscreenHost {
   }
 
   stop(): void {
+    if (this.stopped) return;
     this.stopped = true;
     this.joined = false;
     this.globalAi.stopSession();
@@ -210,8 +211,8 @@ export class OffscreenHost {
       if (generation !== this.joinGeneration || lease !== this.lease) return;
       this.onJoined();
     } catch (error) {
-      networkDiagnostics.record("p2p", "error", () => ({ event: "join-failed", room: "GLOBAL", error }));
       if (generation !== this.joinGeneration || lease !== this.lease) return;
+      networkDiagnostics.record("p2p", "error", () => ({ event: "join-failed", room: "GLOBAL", error }));
       this.joined = false;
       this.globalAi.stopSession();
       this.protocol.disconnect();

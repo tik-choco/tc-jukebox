@@ -14,6 +14,7 @@ const MAX_RELAYS = 16;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
 function isAllowedRelay(url: URL): boolean {
+  if (url.username || url.password || url.href.includes("#")) return false;
   if (url.protocol === "wss:") return true;
   return url.protocol === "ws:" && LOOPBACK_HOSTS.has(url.hostname);
 }

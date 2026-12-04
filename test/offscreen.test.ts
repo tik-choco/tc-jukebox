@@ -586,6 +586,8 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false, relayM
   vi.doMock("../src/offscreen/vault-runtime", () => ({ createVaultRuntime: () => ({
     controller: { getView: () => ({ mode: vaultEnabled ? "auto" : "off" }), disable: disableVault }, dispose: vi.fn(),
   }) }));
+  const warn = vi.fn();
+  vi.stubGlobal("console", { ...console, warn });
   const order: string[] = [];
   const { node, rooms } = mockNode();
   const init = vi.fn(async () => { order.push("wasm"); });
@@ -645,10 +647,74 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false, relayM
   } });
   const { boundRoomJoins } = await import("../src/offscreen/offscreen");
   const { networkDiagnostics } = await import("../src/shared/network-diagnostics");
-  return { receive, online: () => events.dispatchEvent(new Event("online")), close: () => events.dispatchEvent(new Event("pagehide")), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins, disableVault, stored, networkDiagnostics };
+  return { warn, fetchRelays, receive, online: () => events.dispatchEvent(new Event("online")), close: () => events.dispatchEvent(new Event("pagehide")), sendMessage, lock, init, createNode, configure, identity, friendStart, networks, node, order, respond, boundRoomJoins, disableVault, stored, networkDiagnostics };
 }
 
 describe("offscreen のブラウザー入口", () => {
+  it("一時的なリレー通知を診断に移し、接続失敗の警告を残す", async () => {
+    const browser = await browserEntry(true);
+    browser.networkDiagnostics.setEnabled(true);
+    console.warn("WasmNostrSignaler: non-UTF-8 binary frame: invalid utf-8 sequence of 1 bytes from index 0");
+    console.warn("WasmNostrSignaler: relay notice: rate limited");
+    console.warn("WasmNostrSignaler: relay wss://dummy.example/private disconnected; reconnecting in 250ms");
+    const failure = "WasmNostrSignaler: reconnect to wss://dummy.example failed: timeout";
+    console.warn(failure);
+    console.warn("Unrelated warning", 42);
+
+    expect(browser.warn.mock.calls).toEqual([[failure], ["Unrelated warning", 42]]);
+    expect(browser.networkDiagnostics.snapshot().map(entry => entry.details)).toEqual([
+      { event: "ignored", reason: "invalid-relay-frame" },
+      { event: "ignored", reason: "rate-limit" },
+      { event: "retry", reason: "relay-disconnected" },
+    ]);
+    browser.close();
+  });
+
+  it("起動失敗を診断に残し、再試行まで新しい publish を待たせる", async () => {
+    vi.useFakeTimers();
+    const browser = await browserEntry(true);
+    browser.createNode.mockRejectedValueOnce(new Error("node unavailable"));
+    const sender = { id: "extension-id" };
+    browser.receive({ ...published, diagnosticsEnabled: true }, sender);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browser.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ status: "error", reason: "offscreen-start-failed" }));
+    expect(browser.networkDiagnostics.snapshot()).toContainEqual(expect.objectContaining({
+      level: "error", details: expect.objectContaining({ event: "initialization-failed" }),
+    }));
+    browser.receive({ ...published, rev: 4, diagnosticsEnabled: true }, sender);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(browser.createNode).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(browser.createNode).toHaveBeenCalledTimes(2);
+    expect(browser.init).toHaveBeenCalledOnce();
+    expect(browser.configure).toHaveBeenCalledOnce();
+    expect(browser.fetchRelays).toHaveBeenCalledOnce();
+    browser.close();
+  });
+
+  it("終了後に失敗した入室やフレンド起動をエラーとして報告しない", async () => {
+    vi.useFakeTimers();
+    const browser = await browserEntry(true);
+    let rejectJoin!: (error: Error) => void;
+    let rejectFriend!: (error: Error) => void;
+    const join = browser.node.joinRoomAsync;
+    join.mockImplementationOnce(() => new Promise((_, reject) => { rejectJoin = reject; }));
+    browser.friendStart.mockImplementationOnce(() => new Promise((_, reject) => { rejectFriend = reject; }));
+    browser.receive({ ...published, diagnosticsEnabled: true }, { id: "extension-id" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browser.friendStart).toHaveBeenCalledOnce();
+    expect(join).toHaveBeenCalledOnce();
+    browser.close();
+    browser.sendMessage.mockClear();
+    rejectJoin(new Error("join cancelled"));
+    rejectFriend(new Error("friend startup cancelled"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(browser.sendMessage).not.toHaveBeenCalled();
+    expect(browser.networkDiagnostics.snapshot().filter(entry => entry.level === "error")).toEqual([]);
+    expect(browser.friendStart).toHaveBeenCalledOnce();
+    expect(join).toHaveBeenCalledOnce();
+  });
+
   it("rejoins immediately on online and restarts the retry delay after failure", async () => {
     vi.useFakeTimers();
     const browser = await browserEntry(true);
