@@ -90,11 +90,14 @@ describe("Recommendations screen", () => {
   }
   const labels = (card: Element) => [...card.querySelectorAll("button")].map(button => button.textContent);
 
-  describe.each([{ locale: "ja", catalog: messages }, { locale: "en-US", catalog: en }, { locale: "zh_CN", catalog: zh }])("$locale copy", ({ locale, catalog }) => {
+  describe.each([
+    { locale: "ja", catalog: messages, connectedCopy: "GLOBAL に接続済みです。おすすめはまだありません。" },
+    { locale: "en-US", catalog: en, connectedCopy: "You’re connected to GLOBAL. No recommendations are available yet." },
+    { locale: "zh_CN", catalog: zh, connectedCopy: "已连接到 GLOBAL，目前还没有推荐。" },
+  ])("$locale copy", ({ locale, catalog, connectedCopy }) => {
     it.each([
       { reason: "globalOff", state: { consent: off }, message: "recsGlobalOff", actions: ["homeAddUrl", "recsOpenPrivacy"] },
       { reason: "noTaste", state: { consent }, message: "recsNoTaste", actions: ["homeAddUrl", "homeEnableAutoImport"] },
-      { reason: "noPeers", state: { consent, library: [entry()] }, message: "recsNoPeers", actions: ["recsOpenLibrary"] },
       { reason: "noPeers", state: { consent, library: [entry({ liked: true })] }, message: "recsNoPeers", actions: ["homePlayRecommendedMix"] },
     ] as const)("renders $reason with $actions", async ({ reason, state, message, actions }) => {
       // Extension messages can fall back to Japanese even when the browser UI uses another locale.
@@ -116,6 +119,16 @@ describe("Recommendations screen", () => {
         expect(container.querySelector(".recommendation-empty")?.getAttribute("data-reason")).toBe("globalOff");
       }
     });
+    it("explains the connected empty state without a peer count and opens Library", async () => {
+      getUILanguage.mockReturnValue(locale);
+      data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, library: [entry()], recommendations: [] };
+      const card = (await open(catalog.dashboardRecommendations.message))!;
+      expect(card.querySelector("p")?.textContent).toBe(connectedCopy);
+      expect(labels(card)).toEqual([catalog.recsOpenLibrary.message]);
+      await click(catalog.recsOpenLibrary.message, card);
+      expect(container.querySelector("h1")?.textContent).toBe(catalog.dashboardLibrary.message);
+    });
+
     it.each([
       { network: "connecting", message: "globalConnectionConnecting" },
       { network: "error", message: "globalConnectionFailed" },
@@ -195,15 +208,6 @@ describe("Recommendations screen", () => {
     expect(document.activeElement).toBe(input);
     await click(messages.libraryAddShowExisting.message, form);
     expect([...container.querySelectorAll(".track-list h2")].map(heading => heading.textContent)).toEqual([song().title]);
-  });
-
-  it("offers Library instead of the mix when no song is liked", async () => {
-    data = { consent, network: "online", peersProtocol: PROTOCOL_VERSION, library: [entry()] };
-    const card = (await open())!;
-    expect(card.dataset.reason).toBe("noPeers");
-    expect(labels(card)).toEqual([messages.recsOpenLibrary.message]);
-    await click(messages.recsOpenLibrary.message);
-    expect(container.querySelector("h1")?.textContent).toBe("ライブラリ");
   });
 
   it("shows no message when recommendations are listed", async () => {
