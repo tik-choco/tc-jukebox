@@ -19,6 +19,8 @@ export interface LibraryEntry {
   track: Track;
   /** 補完や統合前の識別キー。ローカル照合専用で、最大 16 件保持する。 */
   aliasKeys?: string[];
+  /** Video ID from a YouTube link explicitly supplied by the user. */
+  userYouTubeId?: string;
   liked: boolean;
   /** 明示的に「好みでない」とした曲。推薦から外す。 */
   disliked: boolean;

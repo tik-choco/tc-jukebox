@@ -105,8 +105,14 @@ describe("AI work selection", () => {
     const spotify = entry([], { track: { ...youtube.track, id: `sp:${spotifyId}`, youtubeId: undefined } });
     const resolved = entry([], { track: { ...youtube.track, spotifyId } });
     const merged = entry([], { aliasKeys: [`sp:${spotifyId}`] });
-    expect(aiBatches([spotify, youtube, resolved, merged])).toEqual([[youtube]]);
-    for (const item of [spotify, resolved, merged]) {
+    const sourced = entry([], { source: "Spotify" });
+    const staleLink = { ...resolved, userYouTubeId: "dummyVid002" };
+    const restricted = [spotify, resolved, merged, sourced, staleLink];
+    expect(aiBatches(restricted)).toEqual([]);
+    const linked = { ...resolved, userYouTubeId: youtube.track.youtubeId };
+    expect(aiBatches([...restricted, youtube, linked])).toEqual([[youtube, linked]]);
+    expect(() => buildTaggingMessages([linked])).not.toThrow();
+    for (const item of restricted) {
       expect(() => buildTaggingMessages([youtube, item])).toThrow();
       expect(() => buildNameMessages([youtube, item])).toThrow();
     }

@@ -831,7 +831,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       if (!youtubeId) return { ok: false as const, error: t("playbackLinkInvalid") };
       const matches = (item: Track) => item.id === trackId && !item.youtubeId && !item.localAudioId;
       const library = data.library.map(entry => matches(entry.track)
-        ? { ...entry, track: { ...entry.track, youtubeId } } : entry);
+        ? { ...entry, userYouTubeId: youtubeId, track: { ...entry.track, youtubeId } } : entry);
       const queue = data.player.queue.map(item => matches(item) ? { ...item, youtubeId } : item);
       await dependencies.save({ library, player: { ...data.player, queue } });
       await navigate({ origin });

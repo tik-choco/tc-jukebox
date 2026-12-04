@@ -29,6 +29,21 @@ it("excludes private, disliked, zero-rated, AI, and unidentified tracks", () => 
   expect(selectSharedEntries(cases)).toEqual([eligible]);
 });
 
+it("requires a user-supplied YouTube link for Spotify-derived entries", () => {
+  const [entry] = sharedLibraryFixture(2, "mixed").filter(item => item.track.youtubeId);
+  const eligible = { ...entry, liked: true, disliked: false, shared: true };
+  const resolved = { ...eligible, track: { ...eligible.track, spotifyId: "dummySpotify" } };
+  const restricted = [
+    { ...eligible, track: { ...eligible.track, id: "sp:dummySpotify", youtubeId: undefined } },
+    { ...eligible, source: "Spotify" },
+    { ...eligible, aliasKeys: ["sp:dummySpotify"] },
+    resolved,
+  ];
+  expect(selectSharedEntries(restricted)).toEqual([]);
+  const linked = { ...resolved, userYouTubeId: resolved.track.youtubeId };
+  expect(selectSharedEntries([...restricted, linked])).toEqual([linked]);
+});
+
 it("preserves the representative set for playback changes inside a selection band", () => {
   const library = sharedLibraryFixture(1000, "shift").map(entry => ({ ...entry, plays: 6, skips: 2 }));
   const selected = selectSharedEntries(library).map(entry => entry.track.id);

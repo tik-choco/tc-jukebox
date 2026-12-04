@@ -2,6 +2,7 @@ import { MAX_SHARED_TRACKS } from "../core/constants";
 import { entryRating, entryWeight, trackPosition, trackVector } from "../core/features";
 import type { LibraryEntry } from "../core/types";
 import { publicMusicLibrary } from "../shared/ai-songs";
+import { hasRestrictedSpotifyMetadata } from "../shared/spotify-metadata";
 
 const PLAY_BAND = 3;
 const SKIP_BAND = 2;
@@ -24,9 +25,9 @@ function compareId(a: LibraryEntry, b: LibraryEntry): number {
 export function selectSharedEntries(
   library: readonly LibraryEntry[], previousIds: readonly string[] = [],
 ): LibraryEntry[] {
-  const publicLibrary = publicMusicLibrary(library).sort(compareId);
+  const publicLibrary = publicMusicLibrary(library).filter(entry => !hasRestrictedSpotifyMetadata(entry)).sort(compareId);
   const eligible = publicLibrary.filter(entry => entry.shared && !entry.disliked && entryRating(entry) > 0
-    && (entry.track.youtubeId || entry.track.spotifyId));
+    && entry.track.youtubeId);
   if (eligible.length <= MAX_SHARED_TRACKS) return eligible;
   const previous = new Set(previousIds);
 

@@ -142,6 +142,7 @@ describe("再生タブと再生履歴", () => {
     expect(session.playback).toMatchObject({ unresolvedTrackId: canonical.id });
     await expect(controller.retryWithYouTubeLink(canonical.id, "https://youtu.be/abcdefghijk")).resolves.toEqual({ ok: true });
     expect(data.player.queue[data.player.queueIndex].youtubeId).toBe("abcdefghijk");
+    expect(data.library[0].userYouTubeId).toBe("abcdefghijk");
   });
   it("手動で次へ進むと80%未満の曲にスキップを記録する", async () => {
     const controller = setup();

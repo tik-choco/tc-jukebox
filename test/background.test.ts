@@ -2484,7 +2484,7 @@ it("records a playback on an existing track using its normalized artist and titl
   }]);
 });
 
-it("imports a new track, retains a valid Spotify ID and applies the sharing default", async () => {
+it("keeps a Spotify track out of the GLOBAL payload even with sharing enabled", async () => {
   const spotifyId = "0123456789012345678901";
   const { chrome, data, listen } = await startBackground({ settings: { ...defaultSettings, shareByDefault: true } });
   listen({ spotifyId, artwork: "https://untrusted.example/art.jpg" });
@@ -2493,9 +2493,29 @@ it("imports a new track, retains a valid Spotify ID and applies the sharing defa
     track: expect.objectContaining({ id: `sp:${spotifyId}`, spotifyId, artwork: undefined }),
     liked: false, shared: true, plays: 1, source: "Spotify", lastPlayedAt: expect.any(Number),
   })]);
-  await vi.waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
-    tracks: [expect.objectContaining({ track: expect.objectContaining({ spotifyId }) })],
-  })));
+  const payloads = chrome.runtime.sendMessage.mock.calls.map(([message]) => message)
+    .filter(message => message.type === "publish");
+  expect(payloads.length).toBeGreaterThan(0);
+  expect(payloads.flatMap(message => message.tracks)).toEqual([]);
+});
+
+it("publishes a Spotify entry only after the user supplies its YouTube link", async () => {
+  const spotifyId = "0123456789012345678901";
+  const track = { ...youtubeTrack, id: `sp:${spotifyId}`, spotifyId, youtubeId: undefined };
+  const { chrome, dashboard, data } = await startBackground({
+    library: [{ ...eligibleEntry, track, shared: true, liked: true, metaCheckedAt: 1 }],
+  });
+  const publishedTracks = () => chrome.runtime.sendMessage.mock.calls
+    .map(([message]) => message).filter(message => message.type === "publish").map(message => message.tracks);
+  expect(publishedTracks()).toEqual([[]]);
+
+  vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce(youtubeTrack);
+  await dashboard({ type: "library-add", url: "https://youtu.be/dummyVid001" });
+  expect(data.library?.[0].userYouTubeId).toBe("dummyVid001");
+  await vi.waitFor(() => expect(publishedTracks().at(-1)).toEqual([
+    expect.objectContaining({ track: expect.objectContaining({ id: "yt:dummyVid001", youtubeId: "dummyVid001" }) }),
+  ]));
+  expect(publishedTracks().at(-1)?.[0].track).not.toHaveProperty("spotifyId");
 });
 
 it("keeps a new ID-less entry local even when sharing is selected", async () => {

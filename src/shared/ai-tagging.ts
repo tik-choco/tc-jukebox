@@ -4,6 +4,7 @@ import { trackKeys } from "../core/recommender";
 import type { LibraryEntry, Track } from "../core/types";
 import type { AiMessage } from "./ai-config";
 import { isAiSongTrack } from "./ai-songs";
+import { hasRestrictedSpotifyMetadata } from "./spotify-metadata";
 
 export const AI_BATCH_SIZE = 10;
 export const AI_RESPONSE_LIMIT = 65_536;
@@ -21,9 +22,8 @@ export class InvalidAiResponseError extends Error {
   }
 }
 
-export function canSendTrackToAi({ track, aliasKeys, source }: LibraryEntry): boolean {
-  return !isAiSongTrack(track) && !track.id.startsWith("sp:") && !track.spotifyId
-    && !aliasKeys?.some(key => key.startsWith("sp:")) && source !== "Spotify";
+export function canSendTrackToAi(entry: LibraryEntry): boolean {
+  return !isAiSongTrack(entry.track) && !hasRestrictedSpotifyMetadata(entry);
 }
 
 export function needsAiTagging(entry: LibraryEntry): boolean {
