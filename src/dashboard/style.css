@@ -115,8 +115,9 @@ main { width: 100%; min-width: 0; max-width: 1340px; padding: 2.5rem 3rem 5rem; 
 .friend-invitation { display: grid; justify-items: start; gap: 16px; padding: var(--space-card); }
 .friend-created-link { display: grid; gap: 12px; width: 100%; }
 .friend-created-link button { justify-self: start; }
-.friend-paste-form { display: flex; width: 100%; align-items: end; gap: 12px; }
-.friend-paste-form label { flex: 1; min-width: 0; }
+.friend-paste-form, .listen-join-form { display: flex; width: 100%; align-items: end; gap: 12px; }
+.friend-paste-form label, .listen-join-form label { flex: 1; min-width: 0; }
+.listen-panel { margin-bottom: 22px; }
 .friend-confirm { display: grid; gap: 12px; padding-top: 6px; }
 .friend-records { list-style: none; display: grid; gap: 16px; width: 100%; padding: 0; margin: 0; }
 .friend-records li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
@@ -156,7 +157,7 @@ main { width: 100%; min-width: 0; max-width: 1340px; padding: 2.5rem 3rem 5rem; 
 .playlist-menu form { display: grid; gap: 10px; }
 .playlist-undo, .pending-deletion { display: flex; gap: var(--space-controls); align-items: center; }
 @media (max-width: 640px) { .playlist-tracks > li { flex-wrap: wrap; } .playlist-tracks .actions { width: 100%; } }
-@media (max-width: 640px) { .friend-invitation { padding: 18px; } .friend-paste-form { align-items: stretch; flex-direction: column; } }
+@media (max-width: 640px) { .friend-invitation { padding: 18px; } .friend-paste-form, .listen-join-form { align-items: stretch; flex-direction: column; } }
 @media (max-width: 960px) { main { padding: 30px 24px 60px; } .app-shell { grid-template-columns: 180px minmax(0, 1fr); } .sidebar { padding-left: 10px; padding-right: 10px; } .add-form { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .app-shell { display: block; } .sidebar { height: auto; position: sticky; top: 0; padding: 20px 16px 10px; border-radius: 0 0 28px 28px; border-right: none; border-bottom: 1px solid var(--color-outline-variant); } nav { display: flex; overflow-x: auto; margin-top: 20px; gap: 4px; scrollbar-width: thin; scrollbar-color: var(--color-outline-variant) transparent; } .nav-item { white-space: nowrap; padding: 10px 12px; font: var(--type-body-small); } .sidebar-summary { display: none; } main { padding: 24px 16px 48px; } h1 { font: var(--type-headline-small); } .track-row { gap: 12px; padding: 16px; } .artwork { flex-basis: 48px; width: 48px; height: 48px; border-radius: var(--shape-small); } .section-toolbar { align-items: center; flex-wrap: wrap; } .settings-panel { padding: var(--space-controls); } .map-panel { padding-left: 12px; padding-right: 12px; } .peer-row { padding: 16px; gap: 12px; } }
 /* Composition controls share the existing dashboard panels and action spacing. */

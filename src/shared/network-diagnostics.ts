@@ -68,7 +68,7 @@ const allowedStrings = {
     "join-failed", "leave", "retry", "peer-connected", "peer-disconnected", "topology", "aoi-entered", "aoi-left",
     "all-connections-lost", "room-join-failed", "send", "send-failed", "receive", "rejected", "network-status", "event",
     "transition", "state", "request", "ignored", "composition-progress", "composition-error", "peer-path"],
-  room: ["GLOBAL", "pair", "invite", "outgoing", "AI"],
+  room: ["GLOBAL", "pair", "invite", "outgoing", "AI", "listen"],
   kind: ["overlay", "neighbors", "refresh", "position", "aoi-nodes"],
   direction: ["in", "out", "receive", "send", "inbound", "outbound"],
   messageType: ["hello", "list-req", "list", "gai-list-req", "gai-list", "gai-fetch", "gai-chunk", "friend-hello",

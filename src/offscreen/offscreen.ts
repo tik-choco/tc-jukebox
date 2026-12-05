@@ -32,6 +32,9 @@ import { networkDiagnostics } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticsRequest } from "../shared/network-diagnostics";
 import { routeMistlibWarnings } from "./mistlib-warnings";
 import { observePeerPaths } from "./peer-path";
+import { ListenRoom } from "./listen-room";
+import { LISTEN_INVITE_DISPLAY_KEY, listenInviteInputKey } from "../shared/listen";
+import type { ListenCommand, ListenOffscreenRequest } from "../shared/listen";
 
 networkDiagnostics.setSource("offscreen");
 // Must run before mistlib opens its first peer connection.
@@ -57,6 +60,7 @@ const previewAudio = createPreviewAudio(() => host?.globalAi,
 const stopVisualizer = connectVisualizerSource(() => previewAudio.media ?? localAudio.media);
 window.addEventListener("pagehide", stopVisualizer, { once: true });
 let friends: FriendNetwork | undefined;
+let listen: ListenRoom | undefined;
 let resolveFriends: (network: FriendNetwork) => void;
 let rejectFriends: (error: Error) => void;
 let friendReady = resetFriendReady();
@@ -82,6 +86,36 @@ function resetFriendReady(): Promise<FriendNetwork> {
   const ready = new Promise<FriendNetwork>((resolve, reject) => { resolveFriends = resolve; rejectFriends = reject; });
   void ready.catch(() => {});
   return ready;
+}
+
+function stopListen(): void {
+  listen?.leave();
+  listen = undefined;
+  localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
+}
+
+async function listenCommand(command: ListenCommand): Promise<{ ok: true } | { ok: false; error: string }> {
+  const room = listen;
+  if (closing || !room) return { ok: false, error: t("listenPreparing") };
+  if (command.type === "leave") {
+    localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
+    room.leave();
+    return { ok: true };
+  }
+  if (command.type === "create") {
+    localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
+    const link = await room.create();
+    // The background handles the new room's view only after this reply, so the link is in place by then.
+    if (link && room === listen) localStorage.setItem(LISTEN_INVITE_DISPLAY_KEY, link);
+    return { ok: true };
+  }
+  const key = listenInviteInputKey(command.inputId);
+  const link = localStorage.getItem(key);
+  localStorage.removeItem(key);
+  const result = link ? await room.join(link) : "invalid";
+  if (result !== "ok") return { ok: false, error: t(result === "own" ? "listenOwnInvite" : "listenInvalidInvite") };
+  localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
+  return { ok: true };
 }
 
 function stopFriends(): void {
@@ -191,6 +225,7 @@ async function clearPrivateData(): Promise<void> {
   vault?.dispose();
   vault = undefined;
   friendPublication = undefined;
+  stopListen();
   host?.globalAi.clear();
   host?.stop();
   // Give connected friends a chance to receive bye before releasing their rooms.
@@ -237,6 +272,9 @@ async function start(message: PublishMessage): Promise<void> {
       // Shared storage replicates blobs. Keep the private identity in the extension
       // origin's localStorage mirror until an encrypted backend is available.
       void startFriends(node, friendGeneration);
+      listen = new ListenRoom(node, sharedRooms,
+        () => deadline(ensureSharedDidIdentity({ app: "tc-jukebox", storage: privateStorage.storage }), 30_000),
+        currentNodeId(), (view, sync) => { void notify({ target: "background", type: "listen-view", view, ...(sync ? { sync } : {}) }); });
       const parts = createVaultParts(undefined, undefined, privateStorage.isCurrent);
       host = new OffscreenHost(node, notify, sharedRooms, currentNodeId(), {
         read: song => parts.read(song.partId),
@@ -248,6 +286,7 @@ async function start(message: PublishMessage): Promise<void> {
       attempt = 0;
       await new Promise<void>(resolve => { release = resolve; });
     } finally {
+      stopListen();
       stopFriends();
       host?.stop();
       host = undefined;
@@ -267,7 +306,7 @@ function rejoinGlobal(manual = false): boolean {
 }
 
 window.addEventListener("online", () => rejoinGlobal());
-chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequest | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequest | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest | ListenOffscreenRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
   // Only the service worker may enable transport or send payloads on this channel.
   if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
@@ -351,6 +390,16 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
     }).then(sendResponse, () => sendResponse({ ok: false, error: t("friendsConnectionUnavailable") }));
     return true;
   }
+  if (message.type === "listen-command" || message.type === "listen-playback") {
+    if (message.nodeId !== latest?.nodeId) { sendResponse({ ok: false, error: t("listenPreparing") }); return; }
+    if (message.type === "listen-playback") {
+      listen?.playback(message);
+      sendResponse({ ok: true });
+      return;
+    }
+    void listenCommand(message.command).then(sendResponse, () => sendResponse({ ok: false, error: t("listenFailed") }));
+    return true;
+  }
   if (message.type === "ai-cancel") {
     aiRequests.get(message.requestId)?.abort();
     sendResponse({ ok: true });
@@ -398,6 +447,7 @@ window.addEventListener("pagehide", () => {
   closing = true;
   localAudio.stop();
   previewAudio.reset();
+  stopListen();
   host?.stop();
   aiSongRpc.dispose();
   vault?.dispose();

@@ -69,6 +69,8 @@ import type { LocalAudioEvent } from "../shared/local-audio";
 import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiPreviewEvent, type GlobalAiPreviewRequest } from "../shared/global-ai";
 import { createGlobalAiCatalog } from "./global-ai-catalog";
 import { createSleepTimer, SLEEP_ALARM } from "./sleep-timer";
+import { createListenController } from "./listen";
+import type { ListenCommand, ListenOffscreenRequest } from "../shared/listen";
 import { createSmartPlaylistManager } from "./smart-playlists";
 import { isSmartPlaylistRequest } from "../shared/smart-playlist-messages";
 import { createSmartVaultBridge } from "./smart-vault";
@@ -302,7 +304,9 @@ const player = createPlayerController({
   changed: queueOverlayState,
   runSerialized: enqueue,
   ensureOffscreen: syncOffscreen,
-  onEnded: () => sleepTimer.ended(),
+  // A follower waits for the host's next track instead of advancing on its own.
+  onEnded: async () => await sleepTimer.ended() || !!listen.following,
+  following: () => listen.following,
   findReusableTab: (origin, allowRemote) => {
     // Use the same own/representative page priorities as the overlay/popup.
     // An own page can still be shown in its mini-player while another output
@@ -315,7 +319,18 @@ const player = createPlayerController({
   onTabAdopted: id => setPagePlayback(id),
 });
 const visualizer = createVisualizerRouter(chrome.runtime.id, () => player.analysisTarget);
-const sleepTimer = createSleepTimer({ pause: () => player.pause(), changed: queueOverlayState });
+const sleepTimer = createSleepTimer({ pause: async () => {
+  // Otherwise the host's next change would start playback again.
+  if (listen.member) await sendListenCommand({ type: "leave" }).catch(() => {});
+  await player.pause();
+}, changed: queueOverlayState });
+const listen = createListenController({
+  player, enqueue,
+  report: playback => {
+    const request: ListenOffscreenRequest = { target: "offscreen", type: "listen-playback", nodeId: local.nodeId!, ...playback };
+    return chrome.runtime.sendMessage(request);
+  },
+});
 
 const aiSongs = createAiSongManager({
   run, getData: () => local, save, ensureOffscreen: syncOffscreen, isCurrent: () => dataGeneration,
@@ -408,6 +423,7 @@ const smartPlaylists = createSmartPlaylistManager({ run, save, getData: () => lo
 
 function queueOverlayState(): void {
   visualizer.sync();
+  listen.changed();
   if (stateQueued || (!overlays.size && !panels.size && !popups.size)) return;
   stateQueued = true;
   enqueue(async () => {
@@ -744,6 +760,7 @@ async function syncOffscreen(stopSharingOnFailure = false, manual = false): Prom
     if (await findOffscreen()) await chrome.offscreen.closeDocument();
     offscreenContext = undefined;
     resetPublish();
+    await listen.reset();
     await globalAiCatalog.clear();
     await player.preview.stop();
     return;
@@ -771,6 +788,8 @@ async function syncOffscreen(stopSharingOnFailure = false, manual = false): Prom
     if (!context) {
       offscreenContext = undefined;
       resetPublish();
+      // The room lived in the document that is gone.
+      await listen.reset();
       await globalAiCatalog.clear();
       await player.preview.stop();
       if (local.friendState.friends.some(friend => friend.online)) await save({
@@ -935,6 +954,7 @@ async function initialize(): Promise<void> {
     for (const peer of Object.values(local.peers)) if (peer.nearby && local.onlinePeerIds.includes(peer.id)) nearby.add(peer.id);
   }
   await prunePeers();
+  await listen.initialize();
   await player.initialize();
   await sleepTimer.initialize();
   await syncOffscreen();
@@ -1227,6 +1247,10 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   }
   if (event.type === "offscreen-ready") {
     await syncOffscreen();
+    return;
+  }
+  if (event.type === "listen-view") {
+    await listen.receive(event.view, event.sync);
     return;
   }
   if (event.type === "offscreen-identity") {
@@ -1874,6 +1898,7 @@ async function clearData(): Promise<void> {
   pageThumbnails.clear();
   clearTimeout(recommendationTimer);
   nearby.clear();
+  await listen.reset();
   vault.reset();
   smartVault.reset();
   await globalAiCatalog.clear();
@@ -2015,6 +2040,15 @@ async function sendFriendCommand(command: FriendOffscreenCommand): Promise<Frien
   return response ?? { ok: false, error: t("friendsPreparing") };
 }
 
+async function sendListenCommand(command: ListenCommand): Promise<FriendReply> {
+  if (!local.consent) throw new Error(t("vaultErrorSetup"));
+  const context = await findOffscreen();
+  if (!context || context.contextId !== offscreenContext?.contextId) await syncOffscreen();
+  const request: ListenOffscreenRequest = { target: "offscreen", type: "listen-command", nodeId: local.nodeId!, command };
+  const response: FriendReply | undefined = await chrome.runtime.sendMessage(request);
+  return response ?? { ok: false, error: t("listenPreparing") };
+}
+
 function friendDisplayName(): string {
   return [...local.settings.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("") || defaultSettings.displayName;
 }
@@ -2050,6 +2084,12 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
     case "play":
       await player.play(message.source, message.index, message.trackId, message.shuffle, origin);
       break;
+    case "listen-create":
+      return sendListenCommand({ type: "create" });
+    case "listen-join":
+      return sendListenCommand({ type: "join", inputId: message.inputId });
+    case "listen-leave":
+      return sendListenCommand({ type: "leave" });
     case "friend-create-invite":
       return sendFriendCommand({ type: "create", name: friendDisplayName() });
     case "friend-preview-invite":

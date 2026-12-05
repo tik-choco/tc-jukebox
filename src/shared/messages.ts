@@ -11,6 +11,7 @@ import type { Consent, ConsentUpdate, GlobalMode } from "./consent";
 import type { GlobalAiCatalogView, GlobalAiPreviewView, GlobalAiSong } from "./global-ai";
 import type { SleepTimerRequest, SleepTimerView } from "./sleep-timer";
 import type { SmartPlaylistRequest } from "./smart-playlist-messages";
+import type { ListenDashboardRequest, ListenSync, ListenView } from "./listen";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type OffscreenNetworkReason = "global-joining" | "global-joined" | "global-left" | "global-join-failed"
@@ -286,6 +287,7 @@ export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "offscreen-identity"; did: string }
   | { type: "friend-state"; state: FriendState }
   | { type: "friend-status"; status: FriendStatus }
+  | { type: "listen-view"; view: ListenView | null; sync?: ListenSync }
   | ({ type: "ai-providers"; roomId: string } & Required<Pick<AiStatus, "providers" | "roomStatus">>)
 );
 
@@ -339,6 +341,7 @@ export type DashboardRequest = { target: "background" } & (
   | QueueRequest
   | PlaybackRequest
   | FriendDashboardRequest
+  | ListenDashboardRequest
   | MixDashboardRequest
   | PlaylistRequest
   | SmartPlaylistRequest
