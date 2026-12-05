@@ -1,8 +1,9 @@
-import { base64url, fromBase64url } from "@tik-choco/mistvault";
+import { base64url } from "@tik-choco/mistvault";
 import { isEd25519DidKey, signStringWithDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
-import { parseWireDelegation, signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
+import { signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
 import type { PeerDidProof } from "@tik-choco/mistseed/peer";
+import { decodeBase64url, parseProof } from "../core/peer-proof";
 import { sanitizeTrack, toWireTrack } from "../core/protocol";
 import { MAX_FRIEND_NAME, MAX_FRIEND_TRACKS } from "../shared/friends";
 import type { FriendTrack } from "../shared/friends";
@@ -32,11 +33,6 @@ export type FriendMessage =
   | { t: "lib"; v: 1; rev: number; tracks: FriendTrack[] }
   | { t: "rev"; v: 1; rev: number }
   | { t: "friend-bye"; v: 1 };
-
-function decodeBase64url(value: unknown): Uint8Array | undefined {
-  if (typeof value !== "string") return undefined;
-  try { return fromBase64url(value); } catch { return undefined; }
-}
 
 export function validSecret(value: unknown): value is string {
   return typeof value === "string" && value.length === 43 && decodeBase64url(value)?.length === 32;
@@ -136,16 +132,6 @@ export async function verifyFriendRequest(message: Extract<FriendMessage, { t: "
   room: string, from: string, selfDid: string): Promise<string | undefined> {
   const did = await verifyFriendProof(message.proof, room, from, selfDid);
   return did && await verifyRequestMac(secret, did, room, message.mac) ? did : undefined;
-}
-
-function parseProof(value: unknown): PeerDidProof | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const m = value as Record<string, unknown>;
-  if (typeof m.did !== "string" || m.did.length > 128 || !isEd25519DidKey(m.did) ||
-    typeof m.didSig !== "string" || m.didSig.length !== 86 || !decodeBase64url(m.didSig)) return undefined;
-  const delegation = m.delegation === undefined ? undefined : parseWireDelegation(m.delegation);
-  if (m.delegation !== undefined && !delegation) return undefined;
-  return { did: m.did, didSig: m.didSig, ...(delegation ? { delegation } : {}) };
 }
 
 function parseLibraryTrack(value: unknown): FriendTrack | undefined {
