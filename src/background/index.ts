@@ -1429,8 +1429,13 @@ async function addPageTrack(receiver: PageReceiver, liked?: boolean, pageTarget?
   const spotifyId = existing.track.spotifyId ?? page.track.spotifyId;
   const artwork = existing.track.artwork ?? page.track.artwork;
   const album = existing.track.album ?? page.track.album;
-  const track = spotifyId === existing.track.spotifyId && artwork === existing.track.artwork && album === existing.track.album
-    ? existing.track : { ...existing.track, spotifyId, artwork, ...(album ? { album } : {}) };
+  // A title/artist match can be an AI or local song, which keeps its own identity.
+  const youtubeId = isAiSongTrack(existing.track) ? existing.track.youtubeId
+    : existing.track.youtubeId ?? page.track.youtubeId;
+  const linked = youtubeId !== existing.track.youtubeId;
+  const track = !linked && spotifyId === existing.track.spotifyId && artwork === existing.track.artwork && album === existing.track.album
+    ? existing.track : { ...existing.track, spotifyId, artwork, ...(album ? { album } : {}),
+      ...(linked ? { id: `yt:${youtubeId}`, youtubeId } : {}) };
   const nextLiked = liked ?? existing.liked;
   const disliked = liked === true ? false : existing.disliked;
   const aliasKeys = mergeAliasKeys(existing.aliasKeys ?? [], trackKeys(existing.track), trackKeys(page.track), trackKeys(track));
@@ -2150,9 +2155,13 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
       if (page?.origin === origin && page.documentId === sender.documentId) await setPagePlayback(tabId);
       return true;
     }
+    // Chrome supplies the tab URL; keep only the current watch-page key in
+    // session state so an SPA snapshot cannot be shown on another video.
+    const youtubePageKey = youtubePage ? pagePlaybackVideoKey(senderUrl) : undefined;
     const track = toListenedTrack({
       title: message.title, artist: message.artist, artwork: message.artwork, album: message.album,
       spotifyId: site === "Spotify" ? message.spotifyId : undefined,
+      youtubeId: youtubePageKey?.slice("yt:".length),
     });
     const album = typeof message.album === "string" ? message.album.trim().slice(0, 200) || undefined : undefined;
     if (!track || typeof message.playing !== "boolean") {
@@ -2161,9 +2170,6 @@ function acceptPageState(message: NowPlayingState, sender: chrome.runtime.Messag
       if (youtubePage && page?.origin === origin && page.documentId === sender.documentId) await setPagePlayback(tabId);
       return false;
     }
-    // Chrome supplies the tab URL; keep only the current watch-page key in
-    // session state so an SPA snapshot cannot be shown on another video.
-    const youtubePageKey = youtubePage ? pagePlaybackVideoKey(senderUrl) : undefined;
     const previous = pagePlaybackByTab[tabId];
     const same = previous?.origin === origin && previous.documentId === sender.documentId
       && previous.youtubePageKey === youtubePageKey && previous.track.id === track.id

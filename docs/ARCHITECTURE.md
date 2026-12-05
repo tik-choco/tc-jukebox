@@ -158,7 +158,7 @@ GLOBAL では表示名、DID、peer proof を送らない。旧クライアン�
 
 - bg → overlay は再生状態、サイト・タブの非表示状態、`overlayUi`、音楽サイトの曲情報を接続直後と変化時に送る。`siteHidden` は接続元タブのホスト名が `settings.overlayHiddenSites` に含まれるかを示す。タブの状態と `page` は接続元に対応する値を使う。
 - overlay → bg の再生操作は `{ type: "cmd", cmd: "toggle" | "next" | "prev" | "like" | "seek", value?: number }`。ダッシュボードを開く操作は `{ type: "open-dashboard" }`、YouTube 視聴ページの動画追加は `{ type: "add-current" }`。
-- `{ type: "add-page", liked?: boolean }` は、送信元タブの保持中の曲を手動追加する。`liked` を指定した場合は、その値をいいねの状態として適用する。`trackKeys` または Spotify ID が一致する既存曲へまとめ、新規曲の `source` はサイト名とする。追加後は通常のメタ情報補完と推薦再計算へ進む。手動操作は 30 秒の自動取り込みカウントから独立し、再生回数を増やさない。
+- `{ type: "add-page", liked?: boolean }` は、送信元タブの保持中の曲を手動追加する。`liked` を指定した場合は、その値をいいねの状態として適用する。`trackKeys` または Spotify ID が一致する既存曲へまとめ、新規曲の `source` はサイト名とする。YouTube / YouTube Music の視聴ページ (タブの最新 URL に動画 ID がある場合) の曲は `youtubeId` と `yt:<videoId>` の ID を持ち、プレイリストへの追加も同じ曲情報を使う。一致した既存曲に `youtubeId` がなければ補う (AI 曲は除く)。追加後は通常のメタ情報補完と推薦再計算へ進む。手動操作は 30 秒の自動取り込みカウントから独立し、再生回数を増やさない。
 - `{ type: "add-page-url" }` は `sender.tab` で送信元を確認し、そのタブの最新 URL を `parseSpotifyUrl` で検証してから既存の公開 embed 取り込みを使う。HTTPS の `open.spotify.com` の曲・アルバム・プレイリスト URL と `/intl-xx/` 付き URL が対象で、最大 100 曲。
 - 追加操作の結果は `{ type: "overlay-result", ok: true }` または `{ type: "overlay-result", ok: false, error: string }` で返す。
 - ミニプレーヤーの「×」は `{ type: "overlay-hide", scope: "tab" }` を即座に送り、そのタブだけを非表示にする。「元に戻す」は `{ type: "overlay-unhide", scope: "tab" }` を送る。サイト単位・全体の表示設定はポップアップやダッシュボードで変更する。

@@ -23,6 +23,7 @@ import { defaultSettings, readLocal } from "../src/shared/storage";
 import type { LocalData, LocalLibraryEntry, SpotifyAuth } from "../src/shared/storage";
 import { PLAYLIST_TOMBSTONE_TTL } from "../src/shared/playlists";
 import { externalTrackId } from "../src/shared/playlist-track";
+import { portableTrack } from "../src/shared/vault-library";
 import { sharedLibraryFixture } from "./fixtures/shared-library";
 import { ProtocolHost } from "../src/offscreen/protocol";
 import { fetchYouTubeTrack, youtubeThumbnail } from "../src/shared/youtube";
@@ -2142,7 +2143,7 @@ it.each([
   const first = { title: "First", artist: firstMusic ? "Artist" : "First channel", album: firstMusic ? "Album" : undefined, playing: true };
   expect(await pageState(first, 95, firstUrl, sender)).toEqual({ accepted: true });
   expect(overlay.latestState()?.page).toMatchObject({
-    title: "First", artist: first.artist, trackId: externalTrackId(first.artist, "First"), youtubePageKey: "yt:dummyVid001",
+    title: "First", artist: first.artist, trackId: "yt:dummyVid001", youtubePageKey: "yt:dummyVid001",
     artwork: "https://i.ytimg.com/vi/dummyVid001/hqdefault.jpg",
   });
   const next = { title: "Next", artist: nextMusic ? "Artist" : "Next channel", album: nextMusic ? "Album" : undefined, playing: true };
@@ -2158,7 +2159,7 @@ it.each([
     expect(await pageState(next, 95, nextUrl, sender)).toEqual({ accepted: true });
   }
   await vi.waitFor(() => expect(overlay.latestState()?.page).toMatchObject({
-    title: "Next", artist: next.artist, trackId: externalTrackId(next.artist, "Next"), youtubePageKey: "yt:dummyVid002",
+    title: "Next", artist: next.artist, trackId: "yt:dummyVid002", youtubePageKey: "yt:dummyVid002",
     artwork: "https://i.ytimg.com/vi/dummyVid002/hqdefault.jpg",
   }));
   expect(overlay.latestState()?.urlTrackId).toBe("yt:dummyVid002");
@@ -2177,7 +2178,7 @@ it("keeps an ordinary YouTube video preview out of automatic imports, but allows
   const overlay = overlayTab(95, url, "youtube-document");
   const sender = { id: chrome.runtime.id, url, tab: { id: 95, url } as chrome.tabs.Tab, frameId: 0, documentId: "youtube-document" };
   const video = { title: "【Trails in the Sky 2nd Chapter】Whereabouts of Light Instrumental Ver.", artist: "殲滅天使レン" };
-  const trackId = externalTrackId(video.artist, video.title);
+  const trackId = "yt:dummyVid001";
   await vi.waitFor(() => expect(overlay.latestState()).toBeDefined());
   // Drain the recommendation refresh scheduled on worker initialization.
   await vi.advanceTimersByTimeAsync(1_000);
@@ -2334,6 +2335,76 @@ it("likes a new page track directly and deduplicates an existing track by title 
   expect(await apple.add({ type: "add-page", liked: true })).toMatchObject({ ok: true });
   expect(data.library?.[1]).toMatchObject({ source: "Apple Music", liked: true, plays: 0 });
   expect(data.library?.[1].track.spotifyId).toBeUndefined();
+});
+
+// The tab URL is current after SPA navigation; the frame's sender.url stays at the first video.
+async function playingVideoPage(origin: string, library: LibraryEntry[] = []) {
+  const background = await startBackground({ library });
+  const url = `${origin}/watch?v=dummyVid001`;
+  const sender = { documentId: "video-document", url: `${origin}/watch?v=dummyVid000`, origin };
+  const overlay = background.overlayTab(95, url, sender.documentId, sender.url);
+  background.chrome.tabs.get.mockResolvedValue({ url });
+  background.chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: mediaSample });
+  await background.pageState(observedVideo, 95, url, sender);
+  const { pageTarget, trackId } = overlay.latestState()!.page!;
+  const pageSender = { id: "test", frameId: 0, documentId: sender.documentId, tab: { id: 95, url } as chrome.tabs.Tab };
+  return { ...background, overlay, pageSender, pageTarget: pageTarget!, trackId: trackId! };
+}
+
+const linkedVideo = { id: "yt:dummyVid001", youtubeId: "dummyVid001" };
+
+it.each(["https://www.youtube.com", "https://music.youtube.com"])(
+  "keeps the video link when the playing page is added from the overlay on %s", async (origin) => {
+    const { chrome, data, overlay, pageTarget } = await playingVideoPage(origin);
+    expect(await overlay.add({ type: "add-page", pageTarget, liked: true })).toMatchObject({ ok: true });
+    expect(data.library).toMatchObject([{ track: { ...linkedVideo, title: "Video" } }]);
+    // Saved backups and shared lists carry the video ID that the watch URL is built from.
+    expect(portableTrack(data.library![0].track)).toMatchObject(linkedVideo);
+    await vi.waitFor(() => expect(chrome.runtime.sendMessage.mock.calls.map(([message]) => message)
+      .filter(message => message.type === "publish").at(-1)?.tracks)
+      .toMatchObject([{ track: linkedVideo }]));
+  });
+
+it("keeps the video link when the playing page is added from the popup", async () => {
+  const { data, popup, pageTarget } = await playingVideoPage("https://www.youtube.com");
+  expect(await popup({ type: "popup-add-page", tabId: 95, pageTarget })).toEqual({ ok: true });
+  expect(data.library).toMatchObject([{ track: linkedVideo }]);
+});
+
+it("keeps the video link when the playing page is added to a playlist", async () => {
+  const { data, playlistPicker, pageSender, pageTarget, trackId } = await playingVideoPage("https://music.youtube.com");
+  expect(await playlistPicker({ type: "playlist-create-page", name: "Videos", trackId, pageTarget }, pageSender))
+    .toMatchObject({ ok: true });
+  expect(Object.values(data.playlists!.items)[0].tracks).toMatchObject([linkedVideo]);
+});
+
+it.each([["add-current", "add-page"], ["add-page", "add-current"]] as const)(
+  "keeps one entry when the same video is added by %s and then %s", async (first, second) => {
+    const { data, overlay, pageTarget } = await playingVideoPage("https://www.youtube.com");
+    vi.mocked(fetchYouTubeTrack).mockResolvedValue(youtubeTrack);
+    const add = (type: typeof first | typeof second) => overlay.add(type === "add-page" ? { type, pageTarget } : { type });
+    expect(await add(first)).toMatchObject({ ok: true });
+    expect(await add(second)).toMatchObject({ ok: true, alreadyAdded: true });
+    expect(data.library).toHaveLength(1);
+    expect(data.library![0].track).toMatchObject(linkedVideo);
+  });
+
+it("fills in the missing video link when the playing page matches a saved song", async () => {
+  const id = externalTrackId("Channel", "Video");
+  const { data, overlay, pageTarget } = await playingVideoPage("https://www.youtube.com",
+    [{ ...libraryEntry, track: { id, title: "Video", artist: "Channel", tags: [] } }]);
+  expect(await overlay.add({ type: "add-page", pageTarget })).toMatchObject({ ok: true, alreadyAdded: true });
+  expect(data.library).toHaveLength(1);
+  expect(data.library![0].track).toMatchObject(linkedVideo);
+  expect(data.library![0].aliasKeys).toEqual(expect.arrayContaining([id, "yt:dummyVid001"]));
+});
+
+it("keeps a saved song's own video link when the playing page is another video of it", async () => {
+  const saved = { id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Video", artist: "Channel", tags: [] };
+  const { data, overlay, pageTarget } = await playingVideoPage("https://www.youtube.com", [{ ...libraryEntry, track: saved }]);
+  expect(await overlay.add({ type: "add-page", pageTarget })).toMatchObject({ ok: true, alreadyAdded: true });
+  expect(data.library).toHaveLength(1);
+  expect(data.library![0].track).toMatchObject({ id: saved.id, youtubeId: saved.youtubeId });
 });
 
 it("counts an Apple Music play on the manually added entry after enrichment changes its identity", async () => {
