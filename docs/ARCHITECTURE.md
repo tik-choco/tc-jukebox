@@ -72,7 +72,7 @@ AI の送信直前にはタスクで解決した接続先とモデルを `aiCons
 
 ## ビジュアライザーとビートロック
 
-「再生中」の `src/dashboard/visualizer/` は、`captureStream` 由来の数値フレームを受け取り、ball・spray・spectrum を描画する。「ミニゲーム」は既定でオフで、同じ解析フレームを使う「ビートロック」を背景の上の 2D キャンバスに重ねる。帯域エネルギーと立ち上がりから抽象的な的を出し、最大 8 個のロックを離すと推定した次の拍、推定できない間は 125ms 刻みで命中させる。
+「再生中」の `src/dashboard/visualizer/` は、offscreen の `local` 出力（端末内の音源と AI 曲）を `captureStream` で解析した数値フレームを受け取り、ball・spray・spectrum を描画する。YouTube（再生用タブと埋め込み）の音声は取得・解析しない。YouTube には解析用の content script を配置せず、background も YouTube 由来の解析接続を受け付けない。YouTube の再生中は再生位置に合わせた代替表示だけを使う。リリース前チェックは、youtube.com・youtube-nocookie.com に対する content script の `captureStream`・`createMediaElementSource` と、埋め込みへの注入がないことを確認する。「ミニゲーム」は既定でオフで、同じ解析フレームを使う「ビートロック」を背景の上の 2D キャンバスに重ねる。帯域エネルギーと立ち上がりから抽象的な的を出し、最大 8 個のロックを離すと推定した次の拍、推定できない間は 125ms 刻みで命中させる。
 
 `game/engine.ts` にシード付き乱数、出現・移動・ロック・発射・得点・見逃し・曲の区切りを持つ DOM 非依存のロジックを置く。入力と描画は別モジュールで扱い、的は最大 24 個に制限する。再生停止・非表示・ゲーム終了で進行を止め、曲が変わると結果を短く表示する。配色は既存の `palette.ts` を使い、命中の光も `policy.ts` / `brightness.ts` の共通制限を通す。reduced-motion では移動と演出を抑え、得点とコンボは間引いた `aria-live="polite"` で伝える。最高得点だけを `chrome.storage.local` の `beatLockHighScore` に保存し、保管庫同期の対象には含めない。
 

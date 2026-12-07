@@ -53,7 +53,7 @@ The policy is available in Japanese, English, and Simplified Chinese.
 | Host | Justification |
 |---|---|
 | `https://www.youtube.com/*` | Controls the YouTube tab used for playback and shows the mini player. |
-| `https://www.youtube-nocookie.com/*` | Used by the declarativeNetRequest rule that adds a Referer to the side panel YouTube embed, and for on-device analysis of embedded audio inside the extension. |
+| `https://www.youtube-nocookie.com/*` | Used by the declarativeNetRequest rule that adds a Referer to the side panel YouTube embed. No content script runs in the embed, and its audio is not captured. |
 | `https://api.spotify.com/*` | After Spotify sign-in, fetches the account display name, top tracks, and track details for imported Spotify track, album, and playlist URLs. |
 | `https://accounts.spotify.com/*` | Obtains and refreshes tokens for the optional Spotify connection. |
 | `https://itunes.apple.com/*` | Fills in the official title, duration, and genre of added tracks (iTunes Search API). |

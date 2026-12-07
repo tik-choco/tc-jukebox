@@ -65,11 +65,19 @@ it("applies the owned tab settings and restores them at playback and metadata ev
   expect(video.muted).toBe(false);
 });
 
-it("starts visualizer source connections only after the managed-tab handshake", () => {
+it("never opens a visualizer source connection for YouTube playback", () => {
   expect(chrome.runtime.connect).toHaveBeenCalledTimes(1);
   expect(chrome.runtime.connect).toHaveBeenCalledWith({ name: "yt" });
+  const captureStream = vi.fn();
+  Object.defineProperty(video, "captureStream", { configurable: true, value: captureStream });
+  vi.spyOn(video, "play").mockResolvedValue(undefined);
   command({ type: "yt-observe", active: true });
-  expect(chrome.runtime.connect).toHaveBeenCalledWith({ name: "visualizer-source" });
+  audio(50, false);
+  command({ type: "yt-cmd", cmd: "play" });
+  video.dispatchEvent(new Event("playing"));
+  vi.advanceTimersByTime(5_000);
+  expect(chrome.runtime.connect).not.toHaveBeenCalledWith({ name: "visualizer-source" });
+  expect(captureStream).not.toHaveBeenCalled();
   command({ type: "yt-observe", active: false });
 });
 
@@ -94,10 +102,8 @@ it("suspends saved audio and play intent after disconnect until the background m
   command({ type: "yt-cmd", cmd: "play" });
   expect(oldPlay).toHaveBeenCalledOnce();
   oldPlay.mockClear();
-  const sourceDisconnect = vi.mocked(chrome.runtime.connect).mock.results[1].value.disconnect;
 
   disconnect();
-  expect(sourceDisconnect).toHaveBeenCalledOnce();
   expect(videoObserver.disconnect).toHaveBeenCalledOnce();
   video.volume = 0.8;
   video.muted = false;
@@ -117,7 +123,7 @@ it("suspends saved audio and play intent after disconnect until the background m
   expect(next.volume).toBe(1);
   expect(next.muted).toBe(false);
   expect(nextPlay).not.toHaveBeenCalled();
-  expect(chrome.runtime.connect).toHaveBeenCalledTimes(3);
+  expect(chrome.runtime.connect).toHaveBeenCalledTimes(2);
   expect(videoObserver.observe).toHaveBeenCalledOnce();
 
   command({ type: "yt-observe", active: true });
@@ -133,7 +139,7 @@ it("ignores a pending play rejection after disconnect and an unauthorised reconn
   command({ type: "yt-cmd", cmd: "play" });
   disconnect();
   vi.advanceTimersByTime(1_000);
-  const reconnectedPort = vi.mocked(chrome.runtime.connect).mock.results[2].value;
+  const reconnectedPort = vi.mocked(chrome.runtime.connect).mock.results.at(-1)!.value;
   expect(reconnectedPort.postMessage).not.toHaveBeenCalled();
   rejectPlay(new DOMException("Playback blocked", "NotAllowedError"));
   await Promise.resolve();

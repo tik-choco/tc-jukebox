@@ -90,7 +90,7 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 | ホスト | 理由 |
 |---|---|
 | `https://www.youtube.com/*` | 再生用の YouTube タブの操作、ミニプレーヤーの表示。 |
-| `https://www.youtube-nocookie.com/*` | サイドパネルの YouTube 埋め込みに Referer を付ける declarativeNetRequest のルールと、拡張機能内の埋め込み音声の端末内解析のため。 |
+| `https://www.youtube-nocookie.com/*` | サイドパネルの YouTube 埋め込みに Referer を付ける declarativeNetRequest のルールのため。埋め込みには content script を配置せず、音声も取得しません。 |
 | `https://api.spotify.com/*` | Spotify ログイン後に、アカウントの表示名や上位曲を取得し、曲・アルバム・プレイリストの URL から曲情報を取り込むため。 |
 | `https://accounts.spotify.com/*` | 任意の Spotify 連携のトークン取得・更新のため。 |
 | `https://itunes.apple.com/*` | 追加した曲の正式な曲名・長さ・ジャンルを補うため（iTunes Search API）。 |
@@ -151,7 +151,7 @@ Developer Dashboard の「プライバシーへの取り組み」に次のとお
 - 対応サイトで再生中の曲と再生状態をミニプレーヤーやポップアップに表示し、操作を再生元タブに中継します。ライブラリへの自動追加は同意した場合に限ります。広告の検出は自動取り込みの報告を止めるために使います。
 - 曲の情報補完では、曲名・アーティスト名を iTunes Search API に、アーティスト名を MusicBrainz に送ります。YouTube に追加した動画の URL を送ってタイトルとチャンネル情報を取得し、Spotify の URL を取り込むときは、ログイン後に URL の ID をアクセストークンとともに Spotify Web API に送り、曲情報を取得します。アートワークは表示時に画像の配信元から読み込みます。
 - 任意の作曲やタグ付けなどでは、利用者が選んだルームの提供者、ローカルサービス、または許可した HTTPS API に、そのタスクに必要な曲情報やプロンプトを送ります。モデル・接続先・送信内容はプライバシーポリシーに記載しています。
-- ビジュアライザーと「ビートロック」は再生音声を端末内で解析します。ビートロックの最高得点はこの端末に保存します。
+- ビジュアライザーと「ビートロック」は、端末内の音源と作った曲の再生音声だけを端末内で解析します。YouTube の音声は取得・解析せず、再生位置に合わせた表示にします。ビートロックの最高得点はこの端末に保存します。
 
 ### ネットワーク診断ログ（任意）
 
@@ -174,4 +174,4 @@ Developer Dashboard の「プライバシーへの取り組み」に次のとお
 
 ## content_scripts
 
-`visualizer.js` は `https://www.youtube-nocookie.com/embed/*` に `all_frames: true` で配置します。YouTube のトップフレームは既存の `youtube.js` で background の `yt-observe` が拡張機能の再生用タブと認めた場合だけ解析用の接続を開始します。埋め込みフレームは ancestorOrigins の最上位がこの拡張機能の origin の場合だけ接続します。画面の購読中だけ captureStream で音声を端末内解析し、数値配列を最大 30 fps で渡します。録音・保存・外部送信はしません。権限は既存の host_permissions を使用します。
+YouTube の埋め込み（`www.youtube-nocookie.com`）には content script を配置しません。`www.youtube.com` の content script は再生操作・音量・再生状態の取得だけを行い、YouTube の音声や映像を取得・解析しません。YouTube 再生中のビジュアライザーは再生位置に合わせて動きます。音声解析は、拡張機能のページで再生する端末内の音源と作った曲だけを対象とし、表示中だけ端末内で行います。録音・保存・外部送信はしません。

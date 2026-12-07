@@ -1,7 +1,6 @@
 import type { YoutubeCommand, YoutubeInbound } from "../shared/messages";
 import { isVolume } from "../shared/volume";
 import { isYoutubeAd, shouldReportEnded } from "./playback";
-import { connectVisualizerSource } from "./visualizer-source";
 
 let port: chrome.runtime.Port | undefined;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -11,18 +10,12 @@ let audio: { volume: number; muted: boolean } | undefined;
 let playingVideoId = "";
 let started = false;
 let managed = false;
-let disposeVisualizer: (() => void) | undefined;
-function stopVisualizer() { disposeVisualizer?.(); disposeVisualizer = undefined; }
+// YouTube audio is never captured or analysed; the visualizer follows playback position instead.
 function setManaged(active: boolean) {
   if (active && !managed) videoObserver.observe(document.documentElement, { childList: true, subtree: true });
   managed = active;
-  if (active) disposeVisualizer ??= connectVisualizerSource(() => video);
-  else {
-    videoObserver.disconnect();
-    stopVisualizer();
-  }
+  if (!active) videoObserver.disconnect();
 }
-window.addEventListener("pagehide", stopVisualizer, { once: true });
 
 function videoId(): string {
   return new URL(location.href).searchParams.get("v") ?? "";

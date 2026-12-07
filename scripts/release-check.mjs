@@ -19,6 +19,21 @@ function scriptPolicy(manifest) {
   return scripts.length === 1 && scripts[0].join(" ") === "script-src 'self' 'wasm-unsafe-eval'";
 }
 
+const mediaCaptureApis = ["captureStream", "createMediaElementSource"];
+
+/** Returns "youtube.com" or "youtube-nocookie.com" when a match pattern can reach YouTube. */
+export function youtubeHost(pattern) {
+  if (pattern === "<all_urls>") return "youtube.com";
+  const host = /^[^:]+:\/\/([^/]*)/.exec(pattern)?.[1]?.toLowerCase();
+  if (!host) return undefined;
+  if (host === "*") return "youtube.com";
+  const name = host.replace(/^\*\./, "");
+  for (const domain of ["youtube-nocookie.com", "youtube.com"]) {
+    if (name === domain || name.endsWith(`.${domain}`)) return domain;
+  }
+  return undefined;
+}
+
 export async function runReleaseChecks({ root = projectRoot, write = console.log } = {}) {
   const checks = [];
   const warnings = [];
@@ -83,16 +98,23 @@ export async function runReleaseChecks({ root = projectRoot, write = console.log
     }
   }
   const manifest = distManifest ?? sourceManifest;
-  const analysisScripts = manifest?.content_scripts?.filter(script => script.js?.includes("visualizer.js")) ?? [];
-  if (analysisScripts.length || sourceManifest?.content_scripts?.some(script => script.js?.includes("visualizer.js"))) {
-    const expected = ["https://www.youtube-nocookie.com/embed/*"];
-    const valid = analysisScripts.length === 1 && analysisScripts[0].all_frames === true
-      && JSON.stringify(analysisScripts[0].matches) === JSON.stringify(expected)
-      && listing?.includes("visualizer.js") && listing?.includes("ancestorOrigins")
-      && !(manifest.permissions ?? []).some(permission => ["tabs", "tabCapture"].includes(permission))
-      && JSON.stringify(sourceManifest?.content_scripts) === JSON.stringify(distManifest?.content_scripts);
-    check("ビジュアライザー content script", Boolean(valid), "配置範囲・説明・既存権限を照合");
+  const youtubeProblems = [];
+  for (const [label, current] of [["public", sourceManifest], ["dist", distManifest]]) {
+    for (const script of current?.content_scripts ?? []) {
+      const matches = script.matches ?? [];
+      if (matches.some(pattern => youtubeHost(pattern) === "youtube-nocookie.com")) {
+        youtubeProblems.push(`${label}: youtube-nocookie.com への content script (${(script.js ?? []).join(", ")})`);
+      }
+      if (label !== "dist" || !matches.some(pattern => youtubeHost(pattern))) continue;
+      for (const file of script.js ?? []) {
+        const source = await readFile(resolve(root, "dist", file), "utf8").catch(() => undefined);
+        if (source === undefined) { youtubeProblems.push(`${file} (読み取り失敗)`); continue; }
+        for (const api of mediaCaptureApis) if (source.includes(api)) youtubeProblems.push(`${file} (${api})`);
+      }
+    }
   }
+  check("YouTube の音声取得", Boolean(sourceManifest && distManifest) && youtubeProblems.length === 0,
+    youtubeProblems.join(", ") || "youtube.com・youtube-nocookie.com で captureStream・createMediaElementSource・埋め込みへの注入なし");
   for (const group of ["permissions", "host_permissions", "optional_host_permissions"]) {
     write(`${group} = ${JSON.stringify(manifest?.[group] ?? [])}`);
     for (const permission of manifest?.[group] ?? []) {

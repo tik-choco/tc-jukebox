@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { runReleaseChecks } from "../scripts/release-check.mjs";
+import { runReleaseChecks, youtubeHost } from "../scripts/release-check.mjs";
 
 const roots = [];
 afterEach(async () => {
@@ -41,20 +41,55 @@ async function changeManifest(root, file, change) {
 }
 
 describe("release checks", () => {
-  it("checks visualizer content script scope and store documentation", async () => {
+  it("recognizes match patterns that reach YouTube pages and embeds", () => {
+    expect(youtubeHost("https://www.youtube-nocookie.com/embed/*")).toBe("youtube-nocookie.com");
+    expect(youtubeHost("*://*.youtube-nocookie.com/*")).toBe("youtube-nocookie.com");
+    expect(youtubeHost("https://www.youtube.com/*")).toBe("youtube.com");
+    expect(youtubeHost("https://music.youtube.com/*")).toBe("youtube.com");
+    expect(youtubeHost("<all_urls>")).toBe("youtube.com");
+    expect(youtubeHost("https://*/*")).toBe("youtube.com");
+    expect(youtubeHost("https://open.spotify.com/*")).toBeUndefined();
+    expect(youtubeHost("https://notyoutube.com/*")).toBeUndefined();
+  });
+
+  it("accepts YouTube content scripts that do not capture audio", async () => {
     const root = await fixture();
-    const content = [{ matches: ["https://www.youtube-nocookie.com/embed/*"],
-      js: ["visualizer.js"], all_frames: true }];
     for (const file of ["public/manifest.json", "dist/manifest.json"]) {
-      await changeManifest(root, file, manifest => { manifest.content_scripts = content; });
+      await changeManifest(root, file, manifest => {
+        manifest.content_scripts = [{ matches: ["https://www.youtube.com/*"], js: ["youtube.js"] }];
+      });
     }
-    const listing = resolve(root, "docs/store/LISTING.md");
-    await writeFile(listing, (await readFile(listing, "utf8")) + "visualizer.js checks ancestorOrigins\n");
-    expect((await run(root)).ok).toBe(true);
-    await changeManifest(root, "dist/manifest.json", manifest => { manifest.content_scripts[0].matches.push("https://*/*"); });
-    expect(failed(await run(root))).toContain("ビジュアライザー content script");
-    await changeManifest(root, "dist/manifest.json", manifest => { manifest.content_scripts = []; });
-    expect(failed(await run(root))).toContain("ビジュアライザー content script");
+    await writeFile(resolve(root, "dist/youtube.js"), "document.querySelector('video')?.play();");
+    const result = await run(root);
+    expect(result.ok).toBe(true);
+    expect(result.checks.find((check) => check.name === "YouTube の音声取得").ok).toBe(true);
+  });
+
+  it.each(["captureStream", "createMediaElementSource"])("rejects %s in content scripts on YouTube", async (api) => {
+    const root = await fixture();
+    for (const file of ["public/manifest.json", "dist/manifest.json"]) {
+      await changeManifest(root, file, manifest => {
+        manifest.content_scripts = [{ matches: ["https://www.youtube.com/*"], js: ["youtube.js"] }];
+      });
+    }
+    await writeFile(resolve(root, "dist/youtube.js"), `const media = document.querySelector('video'); media.${api}();`);
+    expect(failed(await run(root))).toContain("YouTube の音声取得");
+  });
+
+  it.each(["public/manifest.json", "dist/manifest.json"])("rejects content script injection into YouTube embeds in %s", async (file) => {
+    const root = await fixture();
+    await writeFile(resolve(root, "dist/visualizer.js"), "void 0;");
+    await changeManifest(root, file, manifest => {
+      manifest.content_scripts = [{ matches: ["https://www.youtube-nocookie.com/embed/*"], js: ["visualizer.js"], all_frames: true }];
+    });
+    expect(failed(await run(root))).toContain("YouTube の音声取得");
+  });
+
+  it("checks the shipped manifest for YouTube embed injection", async () => {
+    const manifest = JSON.parse(await readFile(new URL("../public/manifest.json", import.meta.url), "utf8"));
+    const scripts = manifest.content_scripts ?? [];
+    expect(scripts.flatMap((script) => script.matches).filter((pattern) => youtubeHost(pattern) === "youtube-nocookie.com")).toEqual([]);
+    expect(scripts.flatMap((script) => script.js)).not.toContain("visualizer.js");
   });
   it("accepts production fixtures and reports archive size and permissions", async () => {
     const root = await fixture();

@@ -106,7 +106,7 @@ export function NowPlaying({ state, library, recommendations, send }: {
         <button type="button" class="tonal" aria-pressed={!showVisualizer} onClick={() => setShowVisualizer(false)}>{t("lyricsHeading")}</button>
         <button type="button" class="tonal" aria-pressed={showVisualizer} onClick={() => setShowVisualizer(true)}>{t("nowPlayingVisualizer")}</button>
       </div>
-      {showVisualizer ? <VisualizerPanel sourceKey={`${preview?.title ?? track?.id}:${state.output}`} trackKey={preview ? `preview:${preview.title}` : track!.id} playing={playing} position={position} supported={!!state.output} />
+      {showVisualizer ? <VisualizerPanel sourceKey={`${preview?.title ?? track?.id}:${state.output}`} trackKey={preview ? `preview:${preview.title}` : track!.id} playing={playing} position={position} supported={!!preview || state.output === "local"} />
         : <Lyrics state={state} onSeek={seconds => { void command("seek", seconds); }} />}
     </section>
     <section class="panel now-playing-list"><div class="section-toolbar"><h2>{t("nowPlayingUpNext")}</h2><button type="button" class="text" onClick={openDashboardQueue}>{t("nowPlayingEditQueue")}</button></div>{next.length ? <ol>{next.map(select)}</ol> : <p class="description">{t("nowPlayingNoUpcomingTracks")}</p>}</section>

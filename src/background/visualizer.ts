@@ -1,26 +1,22 @@
 import { isVisualizerMessage } from "../shared/visualizer-protocol";
 
 type Target = { output: "tab" | "embed" | "local"; tabId?: number; playing: boolean } | undefined;
-export function isVisualizerEmbed(url: string | undefined, ancestors: ArrayLike<string>, extensionOrigin: string): boolean {
-  return !!url?.startsWith("https://www.youtube-nocookie.com/embed/")
-    && ancestors.length > 0 && ancestors[ancestors.length - 1] === extensionOrigin;
-}
 
-/** Transient subscribers and sources. Analysis values never enter persistent state. */
+/**
+ * Transient subscribers and sources. Analysis values never enter persistent state.
+ * Only the extension's own offscreen audio (on-device files and AI songs) is analysed.
+ * YouTube playback (watch tab or embed) is never a source; the visualizer falls back
+ * to playback-position motion for it.
+ */
 export function createVisualizerRouter(extensionId: string, getTarget: () => Target) {
   const base = `chrome-extension://${extensionId}/`;
   const subscribers = new Set<chrome.runtime.Port>();
   const sources = new Map<chrome.runtime.Port, { enabled: boolean; last: number }>();
+  const isLocalSource = (sender: chrome.runtime.MessageSender | undefined) =>
+    sender?.id === extensionId && sender.url === base + "offscreen.html" && !sender.tab;
   function matches(port: chrome.runtime.Port): boolean {
-    const sender = port.sender;
     const target = getTarget();
-    if (!target || !target.playing || sender?.id !== extensionId) return false;
-    if (target.output === "local") return sender.url === base + "offscreen.html" && !sender.tab;
-    if (target.output === "tab") return sender.frameId === 0 && sender.tab?.id === target.tabId
-      && sender.url?.startsWith("https://www.youtube.com/") === true;
-    // Extension side-panel frames can have no sender tab/frame ID. The content entry
-    // independently checks the browser-provided top ancestor origin before connecting.
-    return sender.url?.startsWith("https://www.youtube-nocookie.com/embed/") === true;
+    return !!target && target.playing && target.output === "local" && isLocalSource(port.sender);
   }
   function broadcast(message: unknown) {
     for (const port of subscribers) {
@@ -50,11 +46,7 @@ export function createVisualizerRouter(extensionId: string, getTarget: () => Tar
         subscribers.add(port);
         port.onDisconnect.addListener(() => { subscribers.delete(port); sync(); });
       } else {
-        const sender = port.sender;
-        const supported = (sender.url === base + "offscreen.html" && !sender.tab)
-          || (sender.frameId === 0 && sender.url?.startsWith("https://www.youtube.com/"))
-          || sender.url?.startsWith("https://www.youtube-nocookie.com/embed/");
-        if (!supported) return true;
+        if (!isLocalSource(port.sender)) return true;
         const state = { enabled: false, last: -Infinity };
         sources.set(port, state);
         port.onDisconnect.addListener(() => { sources.delete(port); sync(); });

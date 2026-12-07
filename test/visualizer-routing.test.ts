@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createVisualizerRouter, isVisualizerEmbed } from "../src/background/visualizer";
+import { createVisualizerRouter } from "../src/background/visualizer";
 
 const id = "abcdefghijklmnop";
 const base = `chrome-extension://${id}/`;
@@ -14,29 +14,45 @@ function port(name: string, sender: chrome.runtime.MessageSender) {
   } as unknown as chrome.runtime.Port & { receive(message: unknown): void; close(): void };
 }
 describe("visualizer source authorization and transient subscriptions", () => {
-  it("only admits this extension's top-level embed origin", () => {
-    const url = "https://www.youtube-nocookie.com/embed/abcdefghijk";
-    expect(isVisualizerEmbed(url, [base.slice(0, -1)], base.slice(0, -1))).toBe(true);
-    expect(isVisualizerEmbed(url, [base.slice(0, -1), "https://example.org"], base.slice(0, -1))).toBe(false);
-    expect(isVisualizerEmbed(url, [], base.slice(0, -1))).toBe(false);
-    expect(isVisualizerEmbed("https://www.youtube.com/watch?v=abcdefghijk", [base], base)).toBe(false);
-  });
-  it("starts only the managed tab with subscribers and stops on disconnect", () => {
-    const router = createVisualizerRouter(id, () => ({ output: "tab", tabId: 7, playing: true }));
-    const managed = port("visualizer-source", { frameId: 0, tab: { id: 7 } as chrome.tabs.Tab, url: "https://www.youtube.com/watch?v=abcdefghijk" });
-    const other = port("visualizer-source", { frameId: 0, tab: { id: 8 } as chrome.tabs.Tab, url: "https://www.youtube.com/watch?v=abcdefghijk" });
-    router.connect(managed); router.connect(other);
-    expect(managed.postMessage).not.toHaveBeenCalled();
+  it.each([
+    { output: "tab" as const, tabId: 7, playing: true },
+    { output: "embed" as const, playing: true },
+  ])("keeps zero visualizer-source connections while YouTube plays through $output", target => {
+    const router = createVisualizerRouter(id, () => target);
+    const watch = port("visualizer-source", { frameId: 0, tab: { id: 7 } as chrome.tabs.Tab, url: "https://www.youtube.com/watch?v=abcdefghijk" });
+    const embed = port("visualizer-source", { url: "https://www.youtube-nocookie.com/embed/abcdefghijk" });
+    const embedTab = port("visualizer-source", { frameId: 3, tab: { id: 7 } as chrome.tabs.Tab, url: "https://www.youtube.com/embed/abcdefghijk" });
+    const local = port("visualizer-source", { url: base + "offscreen.html" });
+    for (const source of [watch, embed, embedTab, local]) expect(router.connect(source)).toBe(true);
     const consumer = port("visualizer", { url: base + "dashboard.html" });
     router.connect(consumer);
-    expect(managed.postMessage).toHaveBeenLastCalledWith({ type: "visualizer-control", active: true });
-    expect(other.postMessage).not.toHaveBeenCalled();
-    managed.receive({ type: "visualizer-frame", values: Array(164).fill(128) });
+    router.sync();
+    for (const source of [watch, embed, embedTab]) {
+      expect(source.postMessage).not.toHaveBeenCalled();
+      source.receive({ type: "visualizer-frame", values: Array(164).fill(128) });
+    }
+    const activations = [watch, embed, embedTab, local].flatMap(source => vi.mocked(source.postMessage).mock.calls)
+      .filter(([message]) => (message as { active?: boolean }).active === true);
+    expect(activations).toHaveLength(0);
+    expect(consumer.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "visualizer-frame" }));
+    expect(consumer.postMessage).toHaveBeenCalledWith({ type: "visualizer-unavailable" });
+  });
+  it("starts the local source only with subscribers and stops on disconnect", () => {
+    const router = createVisualizerRouter(id, () => ({ output: "local", playing: true }));
+    const local = port("visualizer-source", { url: base + "offscreen.html" });
+    const tabbed = port("visualizer-source", { url: base + "offscreen.html", tab: { id: 8 } as chrome.tabs.Tab });
+    router.connect(local); router.connect(tabbed);
+    expect(local.postMessage).not.toHaveBeenCalled();
+    const consumer = port("visualizer", { url: base + "dashboard.html" });
+    router.connect(consumer);
+    expect(local.postMessage).toHaveBeenLastCalledWith({ type: "visualizer-control", active: true });
+    expect(tabbed.postMessage).not.toHaveBeenCalled();
+    local.receive({ type: "visualizer-frame", values: Array(164).fill(128) });
     expect(consumer.postMessage).toHaveBeenCalledWith({ type: "visualizer-frame", values: Array(164).fill(128) });
     consumer.close();
-    expect(managed.postMessage).toHaveBeenLastCalledWith({ type: "visualizer-control", active: false });
+    expect(local.postMessage).toHaveBeenLastCalledWith({ type: "visualizer-control", active: false });
     const calls = vi.mocked(consumer.postMessage).mock.calls.length;
-    managed.receive({ type: "visualizer-frame", values: Array(164).fill(128) });
+    local.receive({ type: "visualizer-frame", values: Array(164).fill(128) });
     expect(consumer.postMessage).toHaveBeenCalledTimes(calls);
   });
   it("rejects unknown messages, malformed values, untrusted consumers and inactive sources", () => {
