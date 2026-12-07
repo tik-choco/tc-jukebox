@@ -7,9 +7,10 @@ import {
 } from "@tik-choco/mistlib-web";
 import {
   applyListenState, bestClockSample, clockSample, createListenRoom, decodeListenMessage, encodeListenMessage,
-  MAX_LISTEN_POSITION_MS, reduceListenRoom, signListenProof, targetPositionMs, verifyListenProof,
+  MAX_LISTEN_HANDOVERS, MAX_LISTEN_POSITION_MS, reduceListenRoom, signHandover, signListenProof, targetPositionMs,
+  verifyListenProof, verifySuccession,
 } from "../core/listen-together";
-import type { ClockSample, ListenHostEvent, ListenMessage, ListenRoomState } from "../core/listen-together";
+import type { ClockSample, ListenAction, ListenHostEvent, ListenMessage, ListenRoomState } from "../core/listen-together";
 import { decodeBase64url } from "../core/peer-proof";
 import { sanitizeTrack } from "../core/protocol";
 import { connectionRetryDelay, MAX_CONNECTION_RETRIES } from "../shared/connection-retry";
@@ -27,6 +28,12 @@ export const LISTEN_TICK_MS = 5_000;
 const HOST_SEEK_MS = 750;
 const MAX_CLOCK_SAMPLES = 8;
 const JOIN_TIMEOUT_MS = 30_000;
+/** How long the host may be unreachable before a member takes over. */
+export const HANDOVER_TIMEOUT_MS = 15_000;
+const RATE_WINDOW_MS = 1_000;
+const MAX_MESSAGES_PER_WINDOW = 32;
+const MAX_PROPOSALS_PER_WINDOW = 4;
+const MAX_TRACKED_PEERS = 64;
 
 export interface ListenInvite { did: string; secret: string }
 
@@ -54,11 +61,30 @@ export async function deriveListenRoom(secret: string): Promise<string> {
 interface Session {
   role: "host" | "member";
   room: string;
+  secret: string;
+  /** The host named in the invite. Any other host needs a signed succession that starts there. */
+  pinnedDid: string;
   hostDid: string;
   identity: DidIdentity;
   status: ListenView["status"];
   /** The host's own room, or the latest state accepted from the host. */
   state?: ListenRoomState;
+  /** Member: the same state and clock offset, kept while the host is unreachable. */
+  last?: ListenRoomState;
+  offsetMs: number;
+  /** Member: when the host became unreachable. Undefined while it is connected. */
+  lostAt?: number;
+  /** Member: the host left and passed the room on. */
+  released: boolean;
+  /** Verified participants by peer ID, and the host each one follows. */
+  present: Map<string, { did: string; host?: string; at: number }>;
+  /** Host: since when nobody follows this host. */
+  aloneSince?: number;
+  /** Host: until when it may still give way although only old versions came back to it. */
+  yieldUntil: number;
+  /** Host: somebody has followed this host. */
+  confirmed: boolean;
+  rates: Map<string, { at: number; messages: number; proposals: number }>;
   samples: ClockSample[];
   pings: Set<number>;
   queue: Promise<unknown>;
@@ -71,47 +97,81 @@ interface Session {
   unsubscribe?: () => void;
 }
 
-/** One listen-together room at a time: either hosting it or following its host. */
+/**
+ * One listen-together room at a time: either hosting it or following its host.
+ *
+ * The host signs a grant for each member. When the host leaves or stays unreachable, the reachable member with
+ * the lowest DID uses its grant to become host. While the host is connected, members ignore every other claim.
+ */
 export class ListenRoom {
   private session?: Session;
   private generation = 0;
 
   constructor(private readonly node: NodeTransport, private readonly rooms: RoomManager,
     private readonly identity: () => Promise<DidIdentity>, private readonly peerId: string,
-    private readonly changed: (view: ListenView | null, sync?: ListenSync) => void, private readonly now = Date.now) {}
+    private readonly changed: (view: ListenView | null, sync?: ListenSync) => void, private readonly now = Date.now,
+    private readonly proposed: (action: ListenAction) => void = () => {}) {}
 
   /** Returns the invite link for the new room. */
   async create(): Promise<string | undefined> {
-    this.leave();
+    this.leave(true);
     const generation = this.generation;
     const identity = await this.identity();
     const secret = randomSecret();
     const room = await deriveListenRoom(secret);
     if (generation !== this.generation) return undefined;
-    this.open("host", room, identity.did, identity, createListenRoom({ did: identity.did, peerId: this.peerId }));
-    return encodeListenInvite({ did: identity.did, secret });
+    this.open("host", room, { did: identity.did, secret }, identity,
+      { ...createListenRoom({ did: identity.did, peerId: this.peerId }), succession: [] });
+    return this.invite()?.link;
   }
 
   async join(link: string): Promise<"ok" | "invalid" | "own"> {
     const invite = parseListenInvite(link);
     if (!invite) return "invalid";
     const identity = await this.identity();
-    if (invite.did === identity.did) return "own";
-    this.leave();
+    if (this.session?.role === "host" && this.session.secret === invite.secret) return "own";
+    this.leave(true);
     const generation = this.generation;
     const room = await deriveListenRoom(invite.secret);
-    if (generation === this.generation) this.open("member", room, invite.did, identity);
+    if (generation === this.generation) this.open("member", room, invite, identity);
     return "ok";
   }
 
-  leave(): void {
+  /** The invite to this room while hosting it. It names the current host, also after a handover. */
+  invite(): (ListenInvite & { link: string }) | undefined {
+    const session = this.session;
+    if (session?.role !== "host") return undefined;
+    const invite = { did: session.identity.did, secret: session.secret };
+    return { ...invite, link: encodeListenInvite(invite) };
+  }
+
+  /** A host that leaves without `handover` ends the room for everyone. */
+  leave(handover = false): void {
     this.generation++;
     const session = this.session;
     if (!session) return;
-    this.send(session, "", { t: "leave", v: 1 });
+    const passOn = handover && session.role === "host" && session.state!.members.some(member => member.grant);
+    this.send(session, "", { t: "leave", v: 1, ...(passOn ? { handover: true as const } : {}) });
     this.close(session);
     this.session = undefined;
     this.changed(null);
+  }
+
+  /** Host only: lets members propose playback changes. */
+  allowGuestControl(allowed: boolean): void {
+    const session = this.session;
+    if (session?.role === "host" && this.apply(session, { type: "control", allowed })) {
+      void this.enqueue(session, () => this.sendState(session, ""));
+    }
+  }
+
+  /** Member only: asks the host for a playback change. False when it cannot be sent. */
+  async propose(action: ListenAction): Promise<boolean> {
+    const session = this.session;
+    if (session?.role !== "member" || !session.state?.guestControl) return false;
+    const proof = await signListenProof(session.identity, session.room, this.peerId);
+    return session.role === "member" && !!session.state?.guestControl &&
+      this.send(session, session.state.hostPeerId, { t: "propose", v: 1, proof, action });
   }
 
   /** Host only: turns the local player's position into a shared state change. */
@@ -131,9 +191,12 @@ export class ListenRoom {
     if (event && this.apply(session, event)) void this.enqueue(session, () => this.sendState(session, ""));
   }
 
-  private open(role: Session["role"], room: string, hostDid: string, identity: DidIdentity, state?: ListenRoomState): void {
-    const session: Session = { role, room, hostDid, identity, state, status: "connecting", samples: [], pings: new Set(),
-      queue: Promise.resolve(), ready: false, attempt: 0 };
+  private open(role: Session["role"], room: string, { did, secret }: ListenInvite, identity: DidIdentity, state?: ListenRoomState): void {
+    const session: Session = { role, room, secret, pinnedDid: did, hostDid: did, identity, state, status: "connecting",
+      // A former host that returns with its own link knows that it is not hosting any more.
+      offsetMs: 0, lostAt: this.now(), released: role === "member" && did === identity.did,
+      present: new Map(), aloneSince: this.now(), yieldUntil: 0, confirmed: false, rates: new Map(),
+      samples: [], pings: new Set(), queue: Promise.resolve(), ready: false, attempt: 0 };
     this.session = session;
     session.unsubscribe = this.rooms.subscribe(room, (type, from, payload) => this.event(session, type, from, payload));
     session.tick = setInterval(() => this.pulse(session), LISTEN_TICK_MS);
@@ -169,6 +232,8 @@ export class ListenRoom {
       if (this.session !== session || session.lease !== lease) return;
       session.ready = true;
       session.joinedAt = this.now();
+      // Time spent offline here says nothing about the host.
+      if (session.role === "member" && !session.state) session.lostAt = this.now();
       session.status = session.role === "host" ? "synced" : "waiting";
       this.emit(session);
       if (session.role === "member") void this.enqueue(session, () => this.sendJoin(session, ""));
@@ -185,6 +250,7 @@ export class ListenRoom {
     session.joinedAt = undefined;
     this.release(session);
     this.forgetPeers(session);
+    session.present.clear();
     if (session.attempt >= MAX_CONNECTION_RETRIES) {
       clearInterval(session.tick);
       session.status = "error";
@@ -205,6 +271,7 @@ export class ListenRoom {
       return;
     }
     session.state = undefined;
+    session.lostAt ??= this.now();
     session.samples = [];
     session.pings.clear();
   }
@@ -218,6 +285,10 @@ export class ListenRoom {
     if (session.role === "member") {
       void this.enqueue(session, () => this.sendJoin(session, ""));
       this.ping(session);
+      void this.enqueue(session, () => this.elect(session));
+    } else if (!session.state!.members.length) {
+      // After a network split, hosts find each other this way.
+      void this.enqueue(session, () => this.sendState(session, ""));
     }
     this.emit(session);
   }
@@ -237,6 +308,7 @@ export class ListenRoom {
         break;
       case EVENT_PEER_DISCONNECTED:
         void this.enqueue(session, async () => {
+          session.present.delete(from);
           if (session.role === "host") this.removeMember(session, from);
           else if (from === session.state?.hostPeerId) {
             this.forgetPeers(session);
@@ -253,6 +325,7 @@ export class ListenRoom {
         if (this.node.isRoomJoined?.(session.room) !== true) this.lost(session);
         else {
           this.forgetPeers(session);
+          session.present.clear();
           if (session.role === "member") session.status = "waiting";
           this.emit(session);
         }
@@ -260,9 +333,24 @@ export class ListenRoom {
     }
   }
 
+  /** Limits each sender; unknown and invalid messages count too. */
+  private withinRate(session: Session, from: string, kind: "messages" | "proposals"): boolean {
+    const now = this.now();
+    let rate = session.rates.get(from);
+    if (!rate || now - rate.at >= RATE_WINDOW_MS) {
+      if (!rate && session.rates.size >= MAX_TRACKED_PEERS) {
+        for (const [peerId, item] of session.rates) if (now - item.at >= RATE_WINDOW_MS) session.rates.delete(peerId);
+        if (session.rates.size >= MAX_TRACKED_PEERS) return false;
+      }
+      rate = { at: now, messages: 0, proposals: 0 };
+      session.rates.set(from, rate);
+    }
+    return ++rate[kind] <= (kind === "messages" ? MAX_MESSAGES_PER_WINDOW : MAX_PROPOSALS_PER_WINDOW);
+  }
+
   private receive(session: Session, from: string, payload: unknown): void {
-    const message = decodeListenMessage(payload);
-    if (!message) return;
+    const message = this.withinRate(session, from, "messages") ? decodeListenMessage(payload) : undefined;
+    if (!message || (message.t === "propose" && !this.withinRate(session, from, "proposals"))) return;
     const received = this.now();
     void this.enqueue(session, () => session.role === "host"
       ? this.receiveAsHost(session, from, message, received)
@@ -270,38 +358,206 @@ export class ListenRoom {
   }
 
   private async receiveAsHost(session: Session, from: string, message: ListenMessage, received: number): Promise<void> {
-    const member = () => session.state!.members.some(item => item.peerId === from);
-    if (message.t === "join") {
+    const member = () => session.state!.members.find(item => item.peerId === from);
+    const term = session.state!.succession!.length;
+    if (message.t === "leave") {
+      session.present.delete(from);
+      this.removeMember(session, from);
+    } else if (message.t === "ping") {
+      const peer = session.present.get(from);
+      // An old version whose link names this host shows that only by pinging it.
+      if (!member() && term && peer && peer.host === undefined) await this.addMember(session, from, peer.did, false);
+      if (member()) this.send(session, from, { t: "pong", v: 1, t0: message.t0, t1: received, t2: this.now() });
+    } else if (message.t !== "pong") {
       const did = await verifyListenProof(message.proof, session.room, from, session.identity.did);
       if (!did || this.session !== session) return;
-      const changed = this.apply(session, { type: "join", member: { did, peerId: from } });
-      if (member()) await this.sendState(session, changed ? "" : from);
-    } else if (message.t === "leave") this.removeMember(session, from);
-    else if (message.t === "ping" && member()) {
-      this.send(session, from, { t: "pong", v: 1, t0: message.t0, t1: received, t2: this.now() });
+      if (message.t === "propose") {
+        if (session.state!.guestControl && member()?.did === did) this.proposed(message.action);
+      } else if (message.t === "state") {
+        await this.meetHost(session, from, message.state);
+      } else {
+        this.seen(session, from, did, message.host);
+        if (message.host === undefined ? term > 0 && !member() : message.host !== session.identity.did) {
+          // It follows another host, or an old version may still be waiting for one.
+          this.removeMember(session, from);
+          await this.sendState(session, from);
+        } else await this.addMember(session, from, did, message.host !== undefined);
+      }
     }
   }
 
+  private async addMember(session: Session, peerId: string, did: string, canHost: boolean): Promise<void> {
+    const listed = () => session.state!.members.some(item => item.peerId === peerId && item.did === did);
+    let changed = false;
+    if (!listed()) {
+      const term = session.state!.succession!.length + 1;
+      const grant = canHost && term <= MAX_LISTEN_HANDOVERS
+        ? await signHandover(session.identity, session.room, term, did) : undefined;
+      if (this.session !== session) return;
+      const cutOff = this.cutOff(session);
+      changed = this.apply(session, { type: "join", member: { did, peerId, ...(grant ? { grant } : {}) } });
+      if (changed) {
+        session.yieldUntil = cutOff && !canHost ? this.now() + HANDOVER_TIMEOUT_MS : 0;
+        session.aloneSince = undefined;
+        session.confirmed = true;
+      }
+    }
+    if (listed()) await this.sendState(session, changed ? "" : peerId);
+  }
+
+  /** Two hosts met, for example after a network split. At most one of them gives way. */
+  private async meetHost(session: Session, from: string, rival: ListenRoomState): Promise<void> {
+    if (rival.hostPeerId !== from || !await verifySuccession(rival, session.room, session.pinnedDid) || this.session !== session) return;
+    const own = session.state!;
+    const cutOff = this.cutOff(session);
+    const term = own.succession!.length;
+    const rivalTerm = rival.succession?.length ?? 0;
+    // A host that members can still reach never gives way, whatever the rival claims.
+    const yields = this.followed(session, rival.hostDid) ? cutOff
+      : !own.members.length && (cutOff || !session.confirmed) &&
+        (rivalTerm < term || (rivalTerm === term && rival.hostDid < own.hostDid));
+    if (yields) {
+      this.send(session, "", { t: "leave", v: 1, handover: true });
+      await this.follow(session, rival);
+    } else if (own.members.length && !rival.members.length) await this.sendState(session, from);
+  }
+
+  private cutOff(session: Session): boolean {
+    const now = this.now();
+    return now < session.yieldUntil || (session.aloneSince !== undefined && now - session.aloneSince >= HANDOVER_TIMEOUT_MS);
+  }
+
+  private seen(session: Session, peerId: string, did: string, host: string | undefined): void {
+    const { present } = session;
+    if (!present.has(peerId) && present.size >= MAX_TRACKED_PEERS) {
+      for (const [id, peer] of present) if (this.now() - peer.at > HANDOVER_TIMEOUT_MS) present.delete(id);
+      if (present.size >= MAX_TRACKED_PEERS) return;
+    }
+    present.set(peerId, { did, host, at: this.now() });
+  }
+
+  private reachable(session: Session) {
+    return [...session.present.values()].filter(peer => this.now() - peer.at <= HANDOVER_TIMEOUT_MS);
+  }
+
+  /** Somebody other than that host says they follow it. */
+  private followed(session: Session, hostDid: string): boolean {
+    return this.reachable(session).some(peer => peer.host === hostDid && peer.did !== hostDid);
+  }
+
+  private hostGone(session: Session): boolean {
+    return session.released || (session.lostAt !== undefined && this.now() - session.lostAt >= HANDOVER_TIMEOUT_MS);
+  }
+
+  /** Members of the last state, including this one, that are here and not following a new host yet. */
+  private remaining(session: Session) {
+    const waiting = new Set(this.reachable(session)
+      .filter(peer => peer.host === undefined || peer.host === session.hostDid).map(peer => peer.did));
+    return session.last!.members.filter(member => member.did === session.identity.did || waiting.has(member.did));
+  }
+
+  /** Becomes host when the host is gone and this is the reachable successor with the lowest DID. */
+  private async elect(session: Session): Promise<void> {
+    const last = session.last;
+    if (session.role !== "member" || !session.ready || !last?.succession || !this.hostGone(session)) return;
+    const did = session.identity.did;
+    const remaining = this.remaining(session);
+    const grant = remaining.find(member => member.did === did)?.grant;
+    if (!grant || remaining.some(member => member.grant && member.did < did)) return;
+    // Without a goodbye, the smaller part of a split room must not continue on its own.
+    const total = last.members.length + 1;
+    if (!session.released && total > 2 && remaining.length * 2 <= total) return;
+    session.role = "host";
+    session.state = { ...last, hostDid: did, hostPeerId: this.peerId, members: [], anchorMs: last.anchorMs - session.offsetMs,
+      rev: last.rev + 1, succession: [...last.succession, { did: last.hostDid, sig: grant }], guestControl: undefined };
+    session.hostDid = did;
+    session.last = undefined;
+    session.released = false;
+    session.samples = [];
+    session.pings.clear();
+    session.aloneSince = this.now();
+    session.yieldUntil = 0;
+    session.confirmed = false;
+    session.status = "synced";
+    this.emit(session);
+    await this.sendState(session, "");
+  }
+
+  /** Whether a member may switch to this host. Its proof has been verified. */
+  private async acceptsHost(session: Session, from: string, state: ListenRoomState): Promise<boolean> {
+    if (state.hostPeerId !== from || !this.hostGone(session) ||
+      !await verifySuccession(state, session.room, session.pinnedDid) || this.session !== session) return false;
+    const last = session.last;
+    if (!last) return true;
+    const hosts = [...(state.succession ?? []).map(item => item.did), state.hostDid];
+    const term = last.succession?.length ?? 0;
+    if (hosts[term] === last.hostDid && hosts.length > term + 1) {
+      const next = hosts[term + 1];
+      return last.members.some(member => member.grant && member.did === next) &&
+        (hosts.length > term + 2 || this.followed(session, next) ||
+          !this.remaining(session).some(member => member.grant && member.did < next));
+    }
+    // The last host gave way to an earlier host, or to one that took over at the same time.
+    return !!last.succession?.some(item => item.did === state.hostDid) || (session.released && hosts.length === term + 1);
+  }
+
+  private async follow(session: Session, state: ListenRoomState): Promise<void> {
+    session.role = "member";
+    session.hostDid = state.hostDid;
+    session.state = session.last = state;
+    session.offsetMs = 0;
+    session.lostAt = undefined;
+    session.released = false;
+    session.samples = [];
+    session.pings.clear();
+    session.status = "waiting";
+    this.emit(session);
+    await this.sendJoin(session, "");
+    this.ping(session);
+  }
+
   private async receiveAsMember(session: Session, from: string, message: ListenMessage, received: number): Promise<void> {
-    if (message.t === "state") {
+    if (message.t === "join") {
       const did = await verifyListenProof(message.proof, session.room, from, session.identity.did);
-      // The invite names the host; nobody else in the room may drive playback.
-      if (did !== session.hostDid || message.state.hostDid !== session.hostDid || this.session !== session) return;
+      if (did) this.seen(session, from, did, message.host);
+    } else if (message.t === "state") {
+      const did = await verifyListenProof(message.proof, session.room, from, session.identity.did);
+      if (!did || message.state.hostDid !== did || this.session !== session) return;
+      // The invite names the host; another one may drive playback only after a valid handover.
+      if (did !== session.hostDid) {
+        if (await this.acceptsHost(session, from, message.state)) await this.follow(session, message.state);
+        return;
+      }
+      if (session.released) return;
       const first = !session.state;
       const next = applyListenState(session.state, message.state, from, did);
       if (!next || next === session.state) return;
-      session.state = next;
+      session.state = session.last = next;
+      session.lostAt = undefined;
       if (first) this.ping(session);
       this.emit(session);
-    } else if (from !== session.state?.hostPeerId) return;
-    else if (message.t === "pong") {
+    } else if (from !== session.state?.hostPeerId) {
+      if (message.t !== "leave") return;
+      session.present.delete(from);
+      if (session.last) session.last = { ...session.last, members: session.last.members.filter(member => member.peerId !== from) };
+    } else if (message.t === "pong") {
       if (!session.pings.delete(message.t0)) return;
       const sample = clockSample(message.t0, message.t1, message.t2, received);
       if (!sample) return;
       const first = !session.samples.length;
       session.samples = [...session.samples, sample].slice(-MAX_CLOCK_SAMPLES);
+      session.offsetMs = bestClockSample(session.samples)!.offsetMs;
       session.status = "synced";
       if (first) this.emit(session);
+    } else if (message.t === "leave" && message.handover && session.state.succession) {
+      session.released = true;
+      session.present.delete(from);
+      this.forgetPeers(session);
+      session.status = "waiting";
+      this.emit(session);
+      // A successor that was faster than this goodbye answers with its state.
+      await this.sendJoin(session, "");
+      await this.elect(session);
     } else if (message.t === "leave") {
       this.close(session);
       this.forgetPeers(session);
@@ -319,7 +575,8 @@ export class ListenRoom {
     const next = reduceListenRoom(session.state!, event);
     if (next === session.state) return false;
     session.state = next;
-    if (announce && (event.type === "join" || event.type === "leave")) this.emit(session);
+    if (!next.members.length) session.aloneSince ??= this.now();
+    if (announce && (event.type === "join" || event.type === "leave" || event.type === "control")) this.emit(session);
     return true;
   }
 
@@ -332,7 +589,9 @@ export class ListenRoom {
   }
 
   private async sendJoin(session: Session, to: string): Promise<void> {
-    this.send(session, to, { t: "join", v: 1, proof: await signListenProof(session.identity, session.room, this.peerId) });
+    const proof = await signListenProof(session.identity, session.room, this.peerId);
+    // This peer may have become host since the join was queued.
+    if (session.role === "member") this.send(session, to, { t: "join", v: 1, proof, host: session.hostDid });
   }
 
   private async sendState(session: Session, to: string): Promise<void> {
@@ -340,13 +599,15 @@ export class ListenRoom {
     this.send(session, to, { t: "state", v: 1, proof, state: session.state! });
   }
 
-  private send(session: Session, to: string, message: ListenMessage): void {
+  private send(session: Session, to: string, message: ListenMessage): boolean {
     const payload = session.ready && this.session === session ? encodeListenMessage(message) : undefined;
-    if (!payload) return;
+    if (!payload) return false;
     try {
       this.node.sendMessage(to, payload, DELIVERY_RELIABLE, session.room);
+      return true;
     } catch (error) {
       networkDiagnostics.record("p2p", "warn", () => ({ event: "send-failed", room: "listen", error }));
+      return false;
     }
   }
 
@@ -354,7 +615,8 @@ export class ListenRoom {
     if (this.session !== session) return;
     const best = bestClockSample(session.samples);
     this.changed({ role: session.role, status: session.status, selfDid: session.identity.did, hostDid: session.hostDid,
-      members: session.state?.members.map(member => member.did) ?? [] },
+      members: session.state?.members.map(member => member.did) ?? [],
+      ...(session.state?.guestControl ? { guestControl: true } : {}) },
     session.role === "member" && session.status === "synced" && session.state && best
       ? { state: session.state, offsetMs: best.offsetMs } : undefined);
   }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { LISTEN_INVITE_LIFETIME_MS } from "../shared/friends";
 import type { FriendReply, FriendState } from "../shared/friends";
 import { LISTEN_INVITE_DISPLAY_KEY, LISTEN_STORAGE_KEY, listenInviteInputKey } from "../shared/listen";
 import type { ListenDashboardRequest, ListenView } from "../shared/listen";
@@ -30,19 +31,40 @@ function useListenView(): ListenView | undefined {
   return view;
 }
 
+type ListenSend = (command: ListenDashboardRequest) => Promise<FriendReply | undefined>;
+
+/** Invites from friends, shown on every dashboard page. */
+export function ListenInvites({ state, pending, send }: { state: FriendState; pending: boolean; send: ListenSend }) {
+  return <>{state.listenInvites?.map(({ did, receivedAt }) => {
+    const friend = state.friends.find(item => item.did === did);
+    return friend && Date.now() - receivedAt < LISTEN_INVITE_LIFETIME_MS && <div class="notice panel" role="status" key={did}>
+      <p>{t("listenInvitedBy", friend.name)}</p>
+      <button type="button" class="filled" disabled={pending} onClick={() => void send({ type: "listen-accept", did })}>{t("listenJoin")}</button>
+      <button type="button" class="text" disabled={pending} onClick={() => void send({ type: "listen-dismiss", did })}>{t("listenDismiss")}</button>
+    </div>;
+  })}</>;
+}
+
 export function ListenPanel({ friends, pending, send }: {
   friends: FriendState["friends"];
   pending: boolean;
-  send: (command: ListenDashboardRequest) => Promise<FriendReply | undefined>;
+  send: ListenSend;
 }) {
   const view = useListenView();
   const [link, setLink] = useState("");
   const [inputError, setInputError] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
+  const [inviteStatus, setInviteStatus] = useState("");
   const feedback = useCopyFeedback();
   const joined = view !== undefined && view.status !== "closed";
   const invite = view?.role === "host" ? localStorage.getItem(LISTEN_INVITE_DISPLAY_KEY) : null;
-  useEffect(() => { setCopyStatus(""); feedback.reset(); }, [invite]);
+  useEffect(() => { setCopyStatus(""); setInviteStatus(""); feedback.reset(); }, [invite]);
+  const invitable = view?.role === "host" ? friends.filter(friend => friend.online && !view.members.includes(friend.did)) : [];
+
+  async function inviteFriend({ did, name }: FriendState["friends"][number]) {
+    setInviteStatus("");
+    if ((await send({ type: "listen-invite", did }))?.ok) setInviteStatus(t("listenInviteSent", name));
+  }
 
   async function join() {
     const inputId = crypto.randomUUID();
@@ -77,7 +99,23 @@ export function ListenPanel({ friends, pending, send }: {
         {copyStatus && <p class="description" role="status">{copyStatus}</p>}
       </div>}
       <ul class="friend-records" aria-label={t("listenParticipants")}>{[view.hostDid, ...view.members].map(person)}</ul>
-      <button type="button" disabled={pending} onClick={() => void send({ type: "listen-leave" })}>{t("listenLeave")}</button>
+      {view.role === "host" ? <>
+        {invitable.length > 0 && <ul class="friend-records" aria-label={t("listenInviteFriends")}>{invitable.map(friend => <li key={friend.did}>
+          <div><strong>{friend.name}</strong></div>
+          <button type="button" disabled={pending} aria-label={t("listenInviteFriend", friend.name)} onClick={() => void inviteFriend(friend)}>{t("listenInvite")}</button>
+        </li>)}</ul>}
+        {inviteStatus && <p class="description" role="status">{inviteStatus}</p>}
+        <label class="toggle-row"><input type="checkbox" role="switch" checked={view.guestControl === true} disabled={pending} onChange={event => {
+          const allowed = event.currentTarget.checked;
+          event.currentTarget.checked = view.guestControl === true;
+          void send({ type: "listen-guest-control", allowed });
+        }} />{t("listenGuestControl")}</label>
+      </> : view.guestControl && <p class="description">{t("listenGuestControlOn")}</p>}
+      <div class="actions">
+        <button type="button" disabled={pending} onClick={() => void send({ type: "listen-leave" })}>{t("listenLeave")}</button>
+        {view.role === "host" && <button type="button" class="danger text" disabled={pending} onClick={() => void send({ type: "listen-end" })}>{t("listenEnd")}</button>}
+      </div>
+      {view.role === "host" && <p class="description">{t("listenLeaveHelp")}</p>}
     </> : <>
       <button type="button" class="filled" disabled={pending} onClick={() => void send({ type: "listen-create" })}>{t("listenCreate")}</button>
       <form class="listen-join-form"onSubmit={event => { event.preventDefault(); void join(); }}>

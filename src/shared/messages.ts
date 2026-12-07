@@ -1,3 +1,4 @@
+import type { ListenAction } from "../core/listen-together";
 import type { SharedTrack, TasteProfile, Track } from "../core/types";
 import type { OverlayUi, Settings } from "./storage";
 import type { AiMessage, AiStatus, AiTaskId } from "./ai-config";
@@ -52,6 +53,8 @@ export interface PlayerView {
   onlinePeers: number;
   network: NetworkStatus;
   needsGesture: boolean;
+  /** The browser blocked playback that the listen-together host has started. */
+  listenBlocked?: boolean;
   videoLookupFailed?: boolean;
   /** Waiting for YouTube tab playback confirmation. */
   preparing?: boolean;
@@ -288,6 +291,7 @@ export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "friend-state"; state: FriendState }
   | { type: "friend-status"; status: FriendStatus }
   | { type: "listen-view"; view: ListenView | null; sync?: ListenSync }
+  | { type: "listen-propose"; action: ListenAction }
   | ({ type: "ai-providers"; roomId: string } & Required<Pick<AiStatus, "providers" | "roomStatus">>)
 );
 

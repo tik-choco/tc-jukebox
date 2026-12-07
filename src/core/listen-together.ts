@@ -4,7 +4,7 @@
  *
  *  Host
  *   createListenRoom(host)                  initial state (paused, no track, rev 0)
- *   reduceListenRoom(state, event)          play / pause / seek / track / join / leave.
+ *   reduceListenRoom(state, event)          play / pause / seek / track / join / leave / control.
  *                                           Returns the same object when nothing changed;
  *                                           otherwise rev + 1, so broadcast the new state.
  *                                           `at` is the host clock (ms).
@@ -28,16 +28,23 @@
  *   encodeListenMessage(message)            strips private track fields; undefined if invalid
  *   signListenProof / verifyListenProof     bind a DID to (room, peerId). Verify the proof of
  *                                           every "join" and "state" before using its DID.
- *   "leave" from a member removes them; "leave" from the host closes the room.
+ *   "leave" from a member removes them; "leave" from the host closes the room, unless it carries
+ *   `handover`: then the members continue under one of the successors the host signed for.
+ *   "propose" asks the host for a playback change. The host decides and broadcasts the result.
+ *
+ *  Handover
+ *   signHandover(host, room, term, did)     the host's permission for a member to be host after `term` handovers
+ *   verifySuccession(state, room, pinned)   checks every signed step from the invited host to state.hostDid
+ *   The optional wire fields are unknown to the first released version, which ignores them.
  *
  * All times are milliseconds. The host must use one clock for `at`, t1 and t2.
  * Only tracks with a YouTube or Spotify ID can be shared.
  */
-import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
+import { isEd25519DidKey, signStringWithDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
 import { signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
 import type { PeerDidProof } from "@tik-choco/mistseed/peer";
-import { parseProof } from "./peer-proof";
+import { decodeBase64url, parseProof } from "./peer-proof";
 import { sanitizeTrack, toWireTrack } from "./protocol";
 import type { Track } from "./types";
 
@@ -47,10 +54,19 @@ export const MAX_LISTEN_MESSAGE_BYTES = 16_384;
 export const MAX_LISTEN_MEMBERS = 16;
 export const MAX_LISTEN_POSITION_MS = 36_000_000;
 export const SEEK_THRESHOLD_MS = 250;
+/** A room that changed hosts this often is not handed over again. */
+export const MAX_LISTEN_HANDOVERS = 8;
 const MAX_PEER_ID = 128;
 const encoder = new TextEncoder();
 
-export interface ListenPeer { did: string; peerId: string }
+export interface ListenPeer {
+  did: string;
+  peerId: string;
+  /** The host's signature that lets this member host next. Absent for versions without handover. */
+  grant?: string;
+}
+/** An earlier host and its signature for the host that followed it. */
+export interface ListenHandover { did: string; sig: string }
 export type ListenPlayback = "playing" | "paused";
 
 export interface ListenRoomState {
@@ -65,7 +81,16 @@ export interface ListenRoomState {
   /** Position at the last playback change. Authoritative while paused. */
   positionMs: number;
   rev: number;
+  /** Earlier hosts, oldest first. Absent when the host's version does not support handover. */
+  succession?: ListenHandover[];
+  /** Present while the host lets members control playback. */
+  guestControl?: true;
 }
+
+export type ListenAction =
+  | { cmd: "play" | "pause" | "next" }
+  | { cmd: "seek"; positionMs: number }
+  | { cmd: "track"; track: Track };
 
 export type ListenHostEvent =
   | { type: "play"; at: number; positionMs?: number }
@@ -73,11 +98,14 @@ export type ListenHostEvent =
   | { type: "seek"; at: number; positionMs: number }
   | { type: "track"; at: number; track: Track | null; playing: boolean; positionMs?: number }
   | { type: "join"; member: ListenPeer }
-  | { type: "leave"; peerId: string };
+  | { type: "leave"; peerId: string }
+  | { type: "control"; allowed: boolean };
 
 export type ListenMessage =
-  | { t: "join"; v: 1; proof: PeerDidProof }
-  | { t: "leave"; v: 1 }
+  /** `host` is the DID the sender follows. Absent for versions without handover. */
+  | { t: "join"; v: 1; proof: PeerDidProof; host?: string }
+  | { t: "leave"; v: 1; handover?: true }
+  | { t: "propose"; v: 1; proof: PeerDidProof; action: ListenAction }
   | { t: "state"; v: 1; proof: PeerDidProof; state: ListenRoomState }
   | { t: "ping"; v: 1; t0: number }
   | { t: "pong"; v: 1; t0: number; t1: number; t2: number };
@@ -123,16 +151,48 @@ export function decideSync(targetMs: number, actualMs: number, thresholdMs = SEE
     ? { action: "seek", positionMs: targetMs } : { action: "keep" };
 }
 
+function validDid(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 128 && isEd25519DidKey(value);
+}
+
+function validSignature(value: unknown): value is string {
+  return typeof value === "string" && value.length === 86 && decodeBase64url(value)?.length === 64;
+}
+
 function parsePeer(value: unknown): ListenPeer | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { did, peerId } = value as Record<string, unknown>;
-  return typeof did === "string" && did.length <= 128 && isEd25519DidKey(did) &&
-    typeof peerId === "string" && peerId.length > 0 && peerId.length <= MAX_PEER_ID ? { did, peerId } : undefined;
+  const { did, peerId, grant } = value as Record<string, unknown>;
+  return validDid(did) && typeof peerId === "string" && peerId.length > 0 && peerId.length <= MAX_PEER_ID &&
+    (grant === undefined || validSignature(grant)) ? { did, peerId, ...(grant === undefined ? {} : { grant }) } : undefined;
 }
 
 function shareableTrack(value: unknown): Track | undefined {
   const track = sanitizeTrack(value);
   return track && toWireTrack(track);
+}
+
+function parseSuccession(value: unknown): ListenHandover[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_LISTEN_HANDOVERS) return undefined;
+  const succession: ListenHandover[] = [];
+  for (const item of value) {
+    if (!validDid(item?.did) || !validSignature(item.sig)) return undefined;
+    succession.push({ did: item.did, sig: item.sig });
+  }
+  return succession;
+}
+
+function parseAction(value: unknown): ListenAction | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const m = value as Record<string, unknown>;
+  switch (m.cmd) {
+    case "play": case "pause": case "next": return { cmd: m.cmd };
+    case "seek": return position(m.positionMs) ? { cmd: m.cmd, positionMs: m.positionMs } : undefined;
+    case "track": {
+      const track = shareableTrack(m.track);
+      return track && { cmd: m.cmd, track };
+    }
+    default: return undefined;
+  }
 }
 
 export function createListenRoom(host: ListenPeer): ListenRoomState {
@@ -162,6 +222,9 @@ export function reduceListenRoom(state: ListenRoomState, event: ListenHostEvent)
   if (event.type === "leave") {
     const members = state.members.filter((m) => m.peerId !== event.peerId);
     return members.length < state.members.length ? revise(state, { members }) : state;
+  }
+  if (event.type === "control") {
+    return event.allowed === !!state.guestControl ? state : revise(state, { guestControl: event.allowed || undefined });
   }
   if (!time(event.at) || (event.positionMs !== undefined && !position(event.positionMs))) return state;
   if (event.type === "track") {
@@ -214,8 +277,11 @@ function parseState(value: unknown): ListenRoomState | undefined {
   if (track === undefined || (m.playback !== "playing" && m.playback !== "paused") ||
     (track === null && m.playback === "playing") || !time(m.anchorMs) || !position(m.positionMs) ||
     typeof m.rev !== "number" || !Number.isSafeInteger(m.rev) || m.rev < 0) return undefined;
+  const succession = m.succession === undefined ? undefined : parseSuccession(m.succession);
+  if ((m.succession !== undefined && !succession) || (m.guestControl !== undefined && m.guestControl !== true)) return undefined;
   return { hostDid: host.did, hostPeerId: host.peerId, members, track, playback: m.playback,
-    anchorMs: m.anchorMs, positionMs: m.positionMs, rev: m.rev };
+    anchorMs: m.anchorMs, positionMs: m.positionMs, rev: m.rev,
+    ...(succession ? { succession } : {}), ...(m.guestControl ? { guestControl: true as const } : {}) };
 }
 
 /** Every listen-room message passes this byte limit and type boundary before dispatch. */
@@ -235,9 +301,15 @@ export function decodeListenMessage(payload: unknown): ListenMessage | undefined
     switch (m.t) {
       case "join": {
         const proof = parseProof(m.proof);
-        return proof ? { t: m.t, v: 1, proof } : undefined;
+        if (!proof || (m.host !== undefined && !validDid(m.host))) return undefined;
+        return { t: m.t, v: 1, proof, ...(m.host === undefined ? {} : { host: m.host }) };
       }
-      case "leave": return { t: m.t, v: 1 };
+      case "leave": return { t: m.t, v: 1, ...(m.handover === true ? { handover: true as const } : {}) };
+      case "propose": {
+        const proof = parseProof(m.proof);
+        const action = parseAction(m.action);
+        return proof && action ? { t: m.t, v: 1, proof, action } : undefined;
+      }
       case "state": {
         const proof = parseProof(m.proof);
         const state = parseState(m.state);
@@ -263,4 +335,26 @@ export function signListenProof(identity: DidIdentity, room: string, peerId: str
 export async function verifyListenProof(proof: unknown, room: string, from: string, selfDid?: string): Promise<string | undefined> {
   const verified = await verifyPeerProof(proof, { room, peerId: from, contexts: [LISTEN_CONTEXT] });
   return verified && verified.did !== selfDid ? verified.did : undefined;
+}
+
+function handoverPayload(room: string, term: number, did: string): string {
+  return `tc-jukebox/listen-handover/v1\n${room}\n${term}\n${did}`;
+}
+
+export function signHandover(host: DidIdentity, room: string, term: number, successor: string): Promise<string> {
+  return signStringWithDidIdentity(host, handoverPayload(room, term, successor));
+}
+
+/** True when `pinned` is the host, or an earlier host from which every later step is signed. */
+export async function verifySuccession(state: ListenRoomState, room: string, pinned: string): Promise<boolean> {
+  const succession = state.succession ?? [];
+  const hosts = [...succession.map(item => item.did), state.hostDid];
+  const start = hosts.indexOf(pinned);
+  if (start < 0) return false;
+  try {
+    for (let i = start; i < succession.length; i++) {
+      if (!await verifyStringWithDid(hosts[i], handoverPayload(room, i + 1, hosts[i + 1]), succession[i].sig)) return false;
+    }
+    return true;
+  } catch { return false; }
 }

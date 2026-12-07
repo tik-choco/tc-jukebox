@@ -37,7 +37,7 @@ import { AiSettingsPanel } from "./ai-settings";
 import { formatAiError, MistlOriginNotAllowedError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED } from "../shared/ai-errors";
 import { VaultSettingsPanel } from "./vault-settings";
 import { FriendsPanel } from "./friends";
-import { ListenPanel } from "./listen";
+import { ListenInvites, ListenPanel } from "./listen";
 import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
 import { AiSongsPanel } from "./ai-songs";
@@ -430,6 +430,7 @@ function App() {
         void send({ type: "start-playback" }, t("dashboardPlaybackRequested")).finally(() => setStarting(false));
       }}>{starting || playerState?.preparing ? t("dashboardPreparingYouTube") : t("dashboardPlay")}</button><button class="text" type="button" aria-label={t("dashboardOpenQueue")} onClick={openDashboardQueue}>{t("dashboardQueue")}</button></>}<span class="user-name">{data.settings.displayName}</span></header>
       {consentPending && tab && tab !== "onboardingWelcome" && tab !== "dashboardSettings" && <div class="notice panel"><p>{t("dashboardSetupNotice")}</p><button onClick={() => openPage("onboardingWelcome")}>{t("dashboardChoosePreferences")}</button></div>}
+      {!consentPending && data.friendState?.listenInvites && <ListenInvites state={data.friendState} pending={pending > 0} send={friendSend} />}
       {tab === "onboardingWelcome" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => {
         const saved = await send(request, success);
         if (saved) {

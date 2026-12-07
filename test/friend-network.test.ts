@@ -3,7 +3,7 @@ import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import type { DidIdentity, RoomEventHandler } from "@tik-choco/mistseed";
 import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
 import { FriendNetwork } from "../src/offscreen/friend-network";
-import { friendInviteDisplayKey } from "../src/shared/friends";
+import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS } from "../src/shared/friends";
 import type { FriendState } from "../src/shared/friends";
 import { deriveInviteRoom, derivePairRoom, encodeInvite, parseInvite, randomSecret, requestMac, signFriendProof } from "../src/offscreen/friend-protocol";
 import * as protocol from "../src/offscreen/friend-protocol";
@@ -485,6 +485,56 @@ describe("DID authenticated friend network", { timeout: 20_000 }, () => {
     });
     await waitForReceived(a);
     expect(bus.sent.slice(before).filter(item => item.to === c.id)).toHaveLength(0);
+  });
+
+  it("delivers a listen-together invite from an authenticated friend and keeps its secret out of snapshots", async () => {
+    const { bus, endpoints: [a, b, c], advance } = await setup(3);
+    const created = await invite(a);
+    await connect(a, b, created.link);
+    const secret = randomSecret();
+    expect(await a.network.inviteToListen(c.identity.did, secret)).toBe(false);
+    expect(await a.network.inviteToListen(b.identity.did, secret)).toBe(true);
+    await waitFor(() => expect(b.state.listenInvites).toEqual([{ did: a.identity.did, receivedAt: Date.now() }]));
+    for (const exposed of [b.state, bus.sent, [...b.values]]) expect(JSON.stringify(exposed)).not.toContain(secret);
+
+    // A different peer, a malformed secret and a quick repeat do not replace it.
+    const { pairKey } = JSON.parse(a.values.get("tc-jukebox:friends:v1")!).friends[0];
+    const pair = await derivePairRoom(a.identity.did, b.identity.did, pairKey);
+    const receive = b.handlers.get(pair)!;
+    const message = { t: "listen-invite", v: 1, secret: randomSecret() };
+    advance(6_000);
+    receive(EVENT_RAW, c.id, await sealed(pairKey, pair, c.id, message));
+    receive(EVENT_RAW, a.id, await sealed(pairKey, pair, a.id, { ...message, secret: "short" }));
+    receive(EVENT_RAW, a.id, JSON.stringify(message));
+    await waitForReceived(b);
+    expect(b.network.takeListenInvite(a.identity.did)).toBe(secret);
+    expect(b.state.listenInvites).toBeUndefined();
+    expect(b.network.takeListenInvite(a.identity.did)).toBeUndefined();
+
+    expect(await a.network.inviteToListen(b.identity.did, secret)).toBe(true);
+    expect(await a.network.inviteToListen(b.identity.did, message.secret)).toBe(true);
+    await waitFor(() => expect(b.state.listenInvites).toHaveLength(1));
+    await waitForReceived(b);
+    expect(b.network.takeListenInvite(a.identity.did)).toBe(secret);
+    expect(await a.network.inviteToListen(b.identity.did, secret)).toBe(true);
+    await waitForReceived(b);
+    expect(b.state.listenInvites).toBeUndefined();
+
+    advance(6_000);
+    expect(await a.network.inviteToListen(b.identity.did, secret)).toBe(true);
+    await waitFor(() => expect(b.state.listenInvites).toHaveLength(1));
+    advance(LISTEN_INVITE_LIFETIME_MS);
+    expect(b.network.takeListenInvite(a.identity.did)).toBeUndefined();
+  });
+
+  it("drops a listen-together invite when its sender is removed", async () => {
+    const { endpoints: [a, b] } = await setup();
+    await connect(a, b, (await invite(a)).link);
+    expect(await a.network.inviteToListen(b.identity.did, randomSecret())).toBe(true);
+    await waitFor(() => expect(b.state.listenInvites).toHaveLength(1));
+    expect(await b.network.command({ type: "remove", did: a.identity.did })).toEqual({ ok: true });
+    expect(b.state.listenInvites).toBeUndefined();
+    expect(b.network.takeListenInvite(a.identity.did)).toBeUndefined();
   });
 
   it("rate limits libraries per DID for 30 seconds, then refreshes a changed revision", async () => {

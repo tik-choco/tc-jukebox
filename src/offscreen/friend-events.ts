@@ -8,8 +8,12 @@ import { INTERVAL } from "./friend-store";
 import type { Received } from "./friend-store";
 import { recordRoomEvent, recordWire } from "./network-diagnostics";
 
+const LISTEN_INVITE_INTERVAL = 5_000;
+
 export abstract class FriendEvents extends FriendInvites {
   protected readonly replies = new Map<string, number>();
+  /** Kept after an invite is dismissed so that the sender cannot repeat it at once. */
+  private readonly listenInvited = new Map<string, number>();
 
   protected async event(received: Received): Promise<void> {
     if (!this.isCurrent(received)) return;
@@ -38,7 +42,7 @@ export abstract class FriendEvents extends FriendInvites {
       const opened = await openFriendPayload(room.key, id, from, message);
       if (!this.isCurrent(received)) return;
       message = opened && decodeFriendMessage(opened) || undefined;
-      if (!message || !["friend-hello", "lib-req", "lib", "rev", "friend-bye", "ai-song-offer", "ai-song-fetch", "ai-song-chunk", "ai-song-revoke", "ai-song-ack"].includes(message.t)) {
+      if (!message || !["friend-hello", "lib-req", "lib", "rev", "listen-invite", "friend-bye", "ai-song-offer", "ai-song-fetch", "ai-song-chunk", "ai-song-revoke", "ai-song-ack"].includes(message.t)) {
         recordWire("pair", from, "receive", payload, "authentication");
         return;
       }
@@ -138,6 +142,12 @@ export abstract class FriendEvents extends FriendInvites {
       this.awaiting.delete(did);
       this.saved.libraries[did] = { rev: message.rev, tracks: message.tracks, receivedAt: this.now() };
       this.persist();
+    } else if (message.t === "listen-invite") {
+      const last = this.listenInvited.get(did);
+      if (last !== undefined && this.now() - last < LISTEN_INVITE_INTERVAL) return;
+      this.listenInvited.set(did, this.now());
+      this.listenInvites.set(did, { secret: message.secret, receivedAt: this.now() });
+      this.emit();
     } else if (message.t === "friend-bye") {
       await this.remove(did, false);
       this.persist();

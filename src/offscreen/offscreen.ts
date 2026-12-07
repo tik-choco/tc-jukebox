@@ -32,9 +32,9 @@ import { networkDiagnostics } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticsRequest } from "../shared/network-diagnostics";
 import { routeMistlibWarnings } from "./mistlib-warnings";
 import { observePeerPaths } from "./peer-path";
-import { ListenRoom } from "./listen-room";
+import { encodeListenInvite, ListenRoom } from "./listen-room";
 import { LISTEN_INVITE_DISPLAY_KEY, listenInviteInputKey } from "../shared/listen";
-import type { ListenCommand, ListenOffscreenRequest } from "../shared/listen";
+import type { ListenCommand, ListenOffscreenRequest, ListenSync, ListenView } from "../shared/listen";
 
 networkDiagnostics.setSource("offscreen");
 // Must run before mistlib opens its first peer connection.
@@ -89,7 +89,7 @@ function resetFriendReady(): Promise<FriendNetwork> {
 }
 
 function stopListen(): void {
-  listen?.leave();
+  listen?.leave(true);
   listen = undefined;
   localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
 }
@@ -97,25 +97,49 @@ function stopListen(): void {
 async function listenCommand(command: ListenCommand): Promise<{ ok: true } | { ok: false; error: string }> {
   const room = listen;
   if (closing || !room) return { ok: false, error: t("listenPreparing") };
-  if (command.type === "leave") {
-    localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
-    room.leave();
-    return { ok: true };
+  let link: string | null = null;
+  switch (command.type) {
+    case "leave": case "end":
+      room.leave(command.type === "leave");
+      return { ok: true };
+    case "create":
+      await room.create();
+      return { ok: true };
+    case "guest-control":
+      room.allowGuestControl(command.allowed === true);
+      return { ok: true };
+    case "propose":
+      return await room.propose(command.action) ? { ok: true } : { ok: false, error: t("listenFailed") };
+    case "invite": {
+      const invite = room.invite();
+      return invite && await friends?.inviteToListen(command.did, invite.secret)
+        ? { ok: true } : { ok: false, error: t("listenInviteOffline") };
+    }
+    case "dismiss":
+      friends?.takeListenInvite(command.did);
+      return { ok: true };
+    case "accept": {
+      const secret = friends?.takeListenInvite(command.did);
+      if (!secret) return { ok: false, error: t("listenInviteExpired") };
+      link = encodeListenInvite({ did: command.did, secret });
+      break;
+    }
+    case "join": {
+      const key = listenInviteInputKey(command.inputId);
+      link = localStorage.getItem(key);
+      localStorage.removeItem(key);
+    }
   }
-  if (command.type === "create") {
-    localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
-    const link = await room.create();
-    // The background handles the new room's view only after this reply, so the link is in place by then.
-    if (link && room === listen) localStorage.setItem(LISTEN_INVITE_DISPLAY_KEY, link);
-    return { ok: true };
-  }
-  const key = listenInviteInputKey(command.inputId);
-  const link = localStorage.getItem(key);
-  localStorage.removeItem(key);
   const result = link ? await room.join(link) : "invalid";
-  if (result !== "ok") return { ok: false, error: t(result === "own" ? "listenOwnInvite" : "listenInvalidInvite") };
-  localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
-  return { ok: true };
+  return result === "ok" ? { ok: true } : { ok: false, error: t(result === "own" ? "listenOwnInvite" : "listenInvalidInvite") };
+}
+
+/** Keeps the displayed link in step with the room, also when this user becomes host in a handover. */
+function listenChanged(view: ListenView | null, sync?: ListenSync): void {
+  const link = listen?.invite()?.link;
+  if (link) localStorage.setItem(LISTEN_INVITE_DISPLAY_KEY, link);
+  else localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
+  void notify({ target: "background", type: "listen-view", view, ...(sync ? { sync } : {}) });
 }
 
 function stopFriends(): void {
@@ -274,7 +298,8 @@ async function start(message: PublishMessage): Promise<void> {
       void startFriends(node, friendGeneration);
       listen = new ListenRoom(node, sharedRooms,
         () => deadline(ensureSharedDidIdentity({ app: "tc-jukebox", storage: privateStorage.storage }), 30_000),
-        currentNodeId(), (view, sync) => { void notify({ target: "background", type: "listen-view", view, ...(sync ? { sync } : {}) }); });
+        currentNodeId(), listenChanged, undefined,
+        action => { void notify({ target: "background", type: "listen-propose", action }); });
       const parts = createVaultParts(undefined, undefined, privateStorage.isCurrent);
       host = new OffscreenHost(node, notify, sharedRooms, currentNodeId(), {
         read: song => parts.read(song.partId),

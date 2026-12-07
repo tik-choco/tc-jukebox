@@ -1,6 +1,7 @@
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import { trackKeys } from "../core/recommender";
 import { decideSync } from "../core/listen-together";
+import type { ListenAction } from "../core/listen-together";
 import type { ListenPlaybackReport } from "../shared/listen";
 import type { PlaySource, PlayerCommand, PlayerView, QueueRequest, QueueResult, YoutubeCommand, YoutubeInbound, YoutubeState } from "../shared/messages";
 import type { PlaylistStore } from "../shared/playlists";
@@ -123,6 +124,10 @@ export interface PlayerDependencies {
   onTabAdopted?(id: number): Promise<void>;
   /** Set while another listener's host controls playback. */
   following?(): { playing: boolean } | undefined;
+  /** The track that host is playing and its current position. */
+  followTarget?(): { track: Track; positionMs: number } | undefined;
+  /** Asks that host for a change; undefined unless the host allows it. */
+  propose?(): ((action: ListenAction) => Promise<void>) | undefined;
 }
 
 export function createPlayerController(initialDependencies: PlayerDependencies) {
@@ -163,6 +168,12 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   let positionAt = 0;
   function assertUnlocked() {
     if (dependencies.following?.()) throw new Error(t("listenHostOnly"));
+  }
+  /** Undefined when playback is controlled here. Throws when the host does not take proposals. */
+  function proposer() {
+    const propose = dependencies.following?.() && dependencies.propose?.();
+    if (!propose) assertUnlocked();
+    return propose;
   }
   const embed = createEmbedOutput();
   const preview = createPreviewPlayer(dependencies.changed);
@@ -811,7 +822,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       postTab({ type: "yt-cmd", cmd: wantsPlay ? "play" : "pause" });
     },
     async play(source: QueueSource = "mix", index = 0, trackId?: string, shuffle?: boolean, origin?: PlaybackOrigin) {
-      assertUnlocked();
+      const propose = proposer();
       const data = await dependencies.getData();
       const fullQueue = buildQueue(source, data.library, data.recommendations, data);
       const requested = trackId ? fullQueue.findIndex(track => track.id === trackId) : index;
@@ -829,6 +840,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const found = trackId ? queue.findIndex(track => track.id === trackId) : index - offset;
       if (trackId && found < 0) throw new Error(t("playerCouldNotFindTheTrackToPlay"));
       const queueIndex = Math.max(0, Math.min(found, queue.length - 1));
+      if (propose) return propose({ cmd: "track", track: queue[queueIndex] });
       const player = { queue, queueIndex, source, ...(playlistShuffled ? { playlistShuffled: true as const } : {}) };
       await dependencies.save({ player: data.settings.shuffled ? shuffleQueue(player, true) : player });
       await navigate({ origin });
@@ -855,7 +867,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       await settleDeparture();
       if (preparingTab()) return;
       // A follower may resume what the host is playing (for example after autoplay was blocked).
-      if (dependencies.following?.()?.playing === false) assertUnlocked();
+      if (dependencies.following?.()?.playing === false) return proposer()?.({ cmd: "play" });
       if (origin) tabOrigin = origin;
       if (preview.current) {
         if (!preview.current.state.playing) await preview.audio("play");
@@ -863,7 +875,9 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       }
       if (embed.available && output === "tab" && (!embedFailedVideo || embedFailedVideo !== playbackVideoId)) {
         const { player } = await dependencies.getData();
-        if (player.queue[player.queueIndex]) return navigate({ position: playback.position });
+        const current = player.queue[player.queueIndex];
+        const target = dependencies.followTarget?.();
+        if (current) return navigate({ position: target && sameTrack(current, target.track) ? target.positionMs / 1000 : playback.position });
       }
       if (playback.playing || wantsPlay) return;
       await this.command("toggle", undefined, origin);
@@ -875,7 +889,8 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       if (tab?.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
     },
     async playFriendTrack(track: Track, origin?: PlaybackOrigin) {
-      assertUnlocked();
+      const propose = proposer();
+      if (propose) return propose({ cmd: "track", track });
       await dependencies.save({ player: { queue: [track], queueIndex: 0, source: "friend" } });
       await navigate({ origin });
     },
@@ -909,11 +924,25 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         throw new Error(t("playerInvalidPlaybackCommand"));
       }
       const following = fromHost ? undefined : dependencies.following?.();
-      if (following && ["toggle", "next", "prev", "seek", "select"].includes(cmd)
-        && !(cmd === "toggle" && following.playing && !playback.playing)) assertUnlocked();
+      const resume = cmd === "toggle" && following?.playing === true && !playback.playing;
+      if (following && !resume && ["toggle", "next", "prev", "seek", "select"].includes(cmd)) {
+        const propose = proposer();
+        if (cmd === "toggle") return propose?.({ cmd: following.playing ? "pause" : "play" });
+        if (cmd === "next") return propose?.({ cmd });
+        if (cmd === "seek" && typeof value === "number" && Number.isFinite(value)) {
+          return propose?.({ cmd, positionMs: Math.round(Math.max(0, value) * 1000) });
+        }
+        assertUnlocked();
+      }
       if (["toggle", "next", "prev", "seek", "select"].includes(cmd)) await settleDeparture();
       if (cmd === "toggle" && preparingTab()) return;
       if (origin) tabOrigin = origin;
+      const target = resume && !wantsPlay ? dependencies.followTarget?.() : undefined;
+      if (target) {
+        // The blocked attempt used up the first start, which may bring the tab to the front to unlock playback.
+        if (output === "tab" && tabId !== undefined && !adoptedTab) firstTabPlay = true;
+        return this.followState(target.track, true, target.positionMs);
+      }
       const data = await dependencies.getData();
       if (cmd === "repeat") {
         const modes = ["off", "all", "one"] as const;
@@ -1011,6 +1040,26 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       if (awaitingPlayback || playback.playing && !positionAt) return undefined;
       return { track, playing: playback.playing, positionMs: Math.round(playback.position * 1000),
         at: playback.playing ? positionAt : now };
+    },
+    /** Applies a listen-together member's proposal on the host. It is not a skip by this user. */
+    async applyProposal(action: ListenAction): Promise<void> {
+      const { player } = await dependencies.getData();
+      if (preview.current) return;
+      if (action.cmd === "track") {
+        const index = Math.max(0, player.queueIndex + 1);
+        await this.queue({ type: "queue-add", tracks: [action.track], next: true });
+        await dependencies.save({ player: selectQueueIndex((await dependencies.getData()).player, index) });
+        return navigate();
+      }
+      if (!player.queue[player.queueIndex]) return;
+      if (action.cmd === "seek") return this.command("seek", action.positionMs / 1000);
+      if (action.cmd === "next") {
+        await settleDeparture();
+        return next(false);
+      }
+      const active = playback.playing || wantsPlay;
+      if (action.cmd === "play" && !active) await this.command("toggle");
+      else if (action.cmd === "pause" && active) await this.pause();
     },
     /** Applies a playback change made by the listen-together host. */
     async followState(track: Track | null, playing: boolean, positionMs: number): Promise<void> {
@@ -1201,7 +1250,8 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const previewState = viewing && { current: undefined, preview: { ...viewing.state }, playing: viewing.state.playing,
         position: viewing.state.position, duration: viewing.state.duration, needsGesture: viewing.needsGesture,
         sourceName: undefined, playlistSource: undefined };
-      return { ...state, ...previewState, videoLookupFailed: !viewing && state.videoLookupFailed, preparing: !viewing && preparingTab(), queueRevision, output: viewing ? "local" as const : output, panelOpen: embed.available, playerTabOpen: tabId !== undefined, playbackTarget: data.settings.playbackTarget };
+      const listenBlocked = !viewing && playback.needsGesture && dependencies.following?.()?.playing === true;
+      return { ...state, ...previewState, ...(listenBlocked ? { listenBlocked } : {}), videoLookupFailed: !viewing && state.videoLookupFailed, preparing: !viewing && preparingTab(), queueRevision, output: viewing ? "local" as const : output, panelOpen: embed.available, playerTabOpen: tabId !== undefined, playbackTarget: data.settings.playbackTarget };
     },
   };
 }

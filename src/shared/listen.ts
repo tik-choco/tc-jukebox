@@ -1,4 +1,4 @@
-import type { ListenRoomState } from "../core/listen-together";
+import type { ListenAction, ListenRoomState } from "../core/listen-together";
 import type { Track } from "../core/types";
 
 /** chrome.storage.session key of the room shown in the dashboard. */
@@ -18,6 +18,8 @@ export interface ListenView {
   hostDid: string;
   /** Participants, not including the host. */
   members: string[];
+  /** The host lets members control playback. */
+  guestControl?: boolean;
 }
 
 /** Sent only while this member knows both the host state and the host clock. */
@@ -35,7 +37,15 @@ export interface ListenPlaybackReport {
   at: number;
 }
 
-export type ListenCommand = { type: "create" } | { type: "join"; inputId: string } | { type: "leave" };
+export type ListenCommand =
+  | { type: "create" }
+  | { type: "join"; inputId: string }
+  /** "leave" passes a hosted room on to a member; "end" closes it for everyone. */
+  | { type: "leave" | "end" }
+  | { type: "guest-control"; allowed: boolean }
+  | { type: "propose"; action: ListenAction }
+  /** Invite a friend to the hosted room, or accept or dismiss a friend's invite. */
+  | { type: "invite" | "accept" | "dismiss"; did: string };
 
 export type ListenOffscreenRequest = { target: "offscreen"; nodeId: string } & (
   | { type: "listen-command"; command: ListenCommand }
@@ -43,5 +53,7 @@ export type ListenOffscreenRequest = { target: "offscreen"; nodeId: string } & (
 );
 
 export type ListenDashboardRequest =
-  | { type: "listen-create" | "listen-leave" }
-  | { type: "listen-join"; inputId: string };
+  | { type: "listen-create" | "listen-leave" | "listen-end" }
+  | { type: "listen-join"; inputId: string }
+  | { type: "listen-guest-control"; allowed: boolean }
+  | { type: "listen-invite" | "listen-accept" | "listen-dismiss"; did: string };

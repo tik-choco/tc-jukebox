@@ -4,6 +4,7 @@ import type { DashboardResult } from "./messages";
 export const MAX_FRIENDS = 50;
 export const MAX_FRIEND_TRACKS = 500;
 export const MAX_FRIEND_NAME = 40;
+export const LISTEN_INVITE_LIFETIME_MS = 10 * 60 * 1000;
 
 export interface FriendTrack {
   track: Track;
@@ -30,6 +31,8 @@ export interface FriendState {
   outgoing: { did: string; name: string; status: "pending" | "rejected" | "expired" | "failed" }[];
   libraries: Record<string, FriendLibrary>;
   removed: { did: string; name: string; at: number }[];
+  /** Friends who invited this user to listen together. */
+  listenInvites?: { did: string; receivedAt: number }[];
 }
 
 export function emptyFriendState(): FriendState {

@@ -423,6 +423,8 @@ const openPlayerTab = button(t("popupOpenPlayerTab"), () => {
     if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : t("overlayCouldNotOpenThePlayerTab"));
   }).catch(() => showResult(t("overlayCouldNotOpenThePlayerTab")));
 }, undefined, "open-tab");
+const joinListening = button(t("listenTapToJoin"), requestPlayback, undefined, "open-tab");
+joinListening.hidden = true;
 const openSourceTab = button(t("popupOpenSourceTab"), () => sendPageCommand("focus"), undefined, "open-tab source-tab");
 const empty = button(t("overlayAddTracksInTheDashboard"), () => send({ type: "open-dashboard" }), undefined, "empty");
 const addFeedback = element("div", "notice add-result");
@@ -442,7 +444,7 @@ const consentNotice = element("p", "consent-notice", t("overlayCompleteSetupBefo
 const welcome = button(t("popupGettingStarted"), () => send({ type: "open-dashboard", welcome: true }));
 consentNotice.append(welcome);
 consentNotice.hidden = true;
-body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, progressTime, controls, notice, openSourceTab, openPlayerTab, empty, add, urlPlaylistAdd, addFeedback);
+body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, progressTime, controls, notice, joinListening, openSourceTab, openPlayerTab, empty, add, urlPlaylistAdd, addFeedback);
 const footer = element("div", "footer");
 const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
@@ -827,7 +829,8 @@ function render(): void {
   notice.classList.toggle("motion-tide", preparing || globalPreview?.loading === true);
   notice.hidden = !preparing && (!state.needsGesture || preview) && !globalPreview;
   openPlayerTab.hidden = !state.playerTabOpen;
-  notice.textContent = preparing ? t("dashboardPreparingYouTube") : globalPreview ? globalPreview.loading ? t("popupPreviewLoading") : t("overlaySkippingTracksIsUnavailableDuringPreviews") : state.output === "local" ? t("overlayPressPlay") : state.output === "embed" ? t("overlayPressPlayInTheSidePanel")
+  joinListening.hidden = !state.listenBlocked || preparing || preview;
+  notice.textContent = preparing ? t("dashboardPreparingYouTube") : globalPreview ? globalPreview.loading ? t("popupPreviewLoading") : t("overlaySkippingTracksIsUnavailableDuringPreviews") : state.listenBlocked ? t("listenBlocked") : state.output === "local" ? t("overlayPressPlay") : state.output === "embed" ? t("overlayPressPlayInTheSidePanel")
     : t("overlayOpenThePlayerTabAndPressPlay");
   const displayed = globalPreview ? { title: globalPreview.title, artist: t("popupPreviewHint"), artwork: undefined } : preview ? visiblePage : current?.track;
   const trackKey = JSON.stringify([globalPreview ? undefined : preview ? pageKey(visiblePage) : current?.track.id,

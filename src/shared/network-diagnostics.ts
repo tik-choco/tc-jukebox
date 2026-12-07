@@ -73,7 +73,7 @@ const allowedStrings = {
   direction: ["in", "out", "receive", "send", "inbound", "outbound"],
   messageType: ["hello", "list-req", "list", "gai-list-req", "gai-list", "gai-fetch", "gai-chunk", "friend-hello",
     "friend-req", "friend-approved", "friend-sealed", "friend-ok", "friend-no", "friend-req-ack", "friend-bye",
-    "lib-req", "lib", "rev", "ai-song-offer", "ai-song-fetch", "ai-song-ack", "ai-song-chunk", "ai-song-cancel", "ai-song-revoke",
+    "lib-req", "lib", "rev", "listen-invite", "ai-song-offer", "ai-song-fetch", "ai-song-ack", "ai-song-chunk", "ai-song-cancel", "ai-song-revoke",
     "unknown"],
   reason: ["format", "version", "length", "sender", "queue-limit", "rate-limit", "invalid-relay-frame", "relay-disconnected", "rejoin-connected", "rejoin-cooldown", "authentication", "stale-revision", "join-timeout",
     "network-disabled", "start-failed", "lock-unavailable", "nostr-auto", "global-joining", "global-joined", "global-left", "global-join-failed",

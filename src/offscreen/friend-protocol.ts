@@ -32,6 +32,8 @@ export type FriendMessage =
   | { t: "lib-req"; v: 1 }
   | { t: "lib"; v: 1; rev: number; tracks: FriendTrack[] }
   | { t: "rev"; v: 1; rev: number }
+  /** Invites to the listen-together room that the authenticated sender hosts. */
+  | { t: "listen-invite"; v: 1; secret: string }
   | { t: "friend-bye"; v: 1 };
 
 export function validSecret(value: unknown): value is string {
@@ -209,6 +211,7 @@ export function decodeFriendMessage(payload: unknown): FriendMessage | undefined
       }
       case "lib-req": case "friend-bye": return { t: m.t, v: 1 };
       case "rev": return revision(m.rev) ? { t: m.t, v: 1, rev: m.rev } : undefined;
+      case "listen-invite": return validSecret(m.secret) ? { t: m.t, v: 1, secret: m.secret } : undefined;
       case "lib": {
         if (!revision(m.rev) || !Array.isArray(m.tracks) || m.tracks.length > MAX_FRIEND_TRACKS) return undefined;
         const tracks = m.tracks.map(parseLibraryTrack);

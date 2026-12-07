@@ -1,4 +1,5 @@
 import { targetPositionMs } from "../core/listen-together";
+import type { ListenAction } from "../core/listen-together";
 import type { Track } from "../core/types";
 import { LISTEN_STORAGE_KEY } from "../shared/listen";
 import type { ListenPlaybackReport, ListenSync, ListenView } from "../shared/listen";
@@ -10,6 +11,7 @@ export interface ListenPlayer {
   listenPlayback(): Promise<ListenPlaybackReport | undefined>;
   followState(track: Track | null, playing: boolean, positionMs: number): Promise<void>;
   followDrift(track: Track, positionMs: number): Promise<boolean>;
+  applyProposal(action: ListenAction): Promise<void>;
 }
 
 export function createListenController(dependencies: {
@@ -22,6 +24,7 @@ export function createListenController(dependencies: {
   let view: ListenView | undefined;
   let applied: string | undefined;
   let hostPlaying = false;
+  let latest: ListenSync | undefined;
   let seekedAt = -Infinity;
   let queued = false;
 
@@ -31,7 +34,8 @@ export function createListenController(dependencies: {
     if (playback) await dependencies.report(playback).catch(() => {});
   }
 
-  async function follow({ state, offsetMs }: ListenSync) {
+  async function follow(sync: ListenSync) {
+    const { state, offsetMs } = latest = sync;
     hostPlaying = state.playback === "playing";
     const target = targetPositionMs(state, offsetMs, now());
     // Membership changes raise the revision too; only a playback change is applied again.
@@ -47,7 +51,7 @@ export function createListenController(dependencies: {
   }
 
   async function set(next: ListenView | undefined) {
-    if (next?.status !== "synced" || next.role !== "member") applied = undefined;
+    if (next?.status !== "synced" || next.role !== "member") applied = latest = undefined;
     if (JSON.stringify(view) === JSON.stringify(next)) return;
     view = next;
     await chrome.storage.session?.set({ [LISTEN_STORAGE_KEY]: next ?? null });
@@ -57,6 +61,16 @@ export function createListenController(dependencies: {
     /** Set only while following a present host: the host alone controls playback then. */
     get following(): { playing: boolean } | undefined {
       return view?.role === "member" && view.status === "synced" ? { playing: hostPlaying } : undefined;
+    },
+    /** What the host is playing and where it is right now. */
+    get target(): { track: Track; positionMs: number } | undefined {
+      return latest?.state.track && latest.state.playback === "playing"
+        ? { track: latest.state.track, positionMs: targetPositionMs(latest.state, latest.offsetMs, now()) } : undefined;
+    },
+    get guestControl(): boolean { return view?.guestControl === true; },
+    /** A member's proposal. The resulting player change is reported to the room like the host's own. */
+    async proposed(action: ListenAction) {
+      if (view?.role === "host" && view.guestControl) await dependencies.player.applyProposal(action);
     },
     /** In someone else's room, whether or not the host is currently reachable. */
     get member(): boolean { return view?.role === "member" && view.status !== "closed"; },

@@ -3,7 +3,7 @@ import type { DidIdentity } from "@tik-choco/mistseed";
 import type { NodeTransport, RoomManager } from "./host";
 import { DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
 import type { FriendCommand, FriendReply, FriendState, FriendTrack } from "../shared/friends";
-import { friendInviteDisplayKey } from "../shared/friends";
+import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS } from "../shared/friends";
 import { derivePairRoom, decodeFriendMessage, fitFriendTracks } from "./friend-protocol";
 import type { FriendMessage } from "./friend-protocol";
 import { sealFriendPayload } from "./friend-crypto";
@@ -51,7 +51,27 @@ export class FriendNetwork extends FriendEvents {
       pending: this.pending.map(({ id, did, name, receivedAt }) => ({ id, did, name, receivedAt })),
       outgoing: this.saved.outgoing.map(({ invite, status }) => ({ did: invite.did, name: invite.name, status })),
       libraries: structuredClone(this.saved.libraries), removed: structuredClone(this.saved.removed),
+      ...(this.listenInvites.size ? { listenInvites: [...this.listenInvites].map(([did, { receivedAt }]) => ({ did, receivedAt })) } : {}),
     };
+  }
+
+  /** False when the friend is not connected. */
+  inviteToListen(did: string, secret: string): Promise<boolean> {
+    return this.enqueue(async () => {
+      const room = [...this.rooms.values()].find(item => item.kind === "friend" && item.did === did && item.ready);
+      if (this.stopped || !room || ![...this.authenticated.values()].includes(did)) return false;
+      await this.sendAuthenticated(room, { t: "listen-invite", v: 1, secret });
+      return true;
+    });
+  }
+
+  /** Removes the friend's invite and returns its secret. */
+  takeListenInvite(did: string): string | undefined {
+    const invite = this.listenInvites.get(did);
+    if (!invite) return undefined;
+    this.listenInvites.delete(did);
+    this.emit();
+    return this.now() - invite.receivedAt < LISTEN_INVITE_LIFETIME_MS ? invite.secret : undefined;
   }
 
   command(command: FriendCommand): Promise<FriendReply> {
@@ -96,6 +116,7 @@ export class FriendNetwork extends FriendEvents {
     }
     this.rooms.clear();
     this.authenticated.clear();
+    this.listenInvites.clear();
   }
 
   protected enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -112,6 +133,7 @@ export class FriendNetwork extends FriendEvents {
     if (sendBye && room) await this.sendAuthenticated(room, { t: "friend-bye", v: 1 });
     this.saved.friends = this.saved.friends.filter(item => item.did !== did);
     delete this.saved.libraries[did];
+    this.listenInvites.delete(did);
     this.saved.outgoing = this.saved.outgoing.filter(item => item.invite.did !== did);
     if (!sendBye) this.saved.removed = [...this.saved.removed, { did, name: friend.name, at: this.now() }].slice(-50);
     this.requests.delete(did);

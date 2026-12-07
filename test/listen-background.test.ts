@@ -30,6 +30,7 @@ function controller() {
     listenPlayback: vi.fn<ListenPlayer["listenPlayback"]>(async () => ({ track, playing: true, positionMs: 1_000, at: Date.now() })),
     followState: vi.fn<ListenPlayer["followState"]>(async () => {}),
     followDrift: vi.fn<ListenPlayer["followDrift"]>(async () => true),
+    applyProposal: vi.fn<ListenPlayer["applyProposal"]>(async () => {}),
   };
   const report = vi.fn<(playback: ListenPlaybackReport) => Promise<void>>(async () => {});
   // Like the background queue, run tasks later so that bursts can be coalesced.
@@ -80,6 +81,93 @@ it("reports the host's playback on room ticks and player changes until the room 
   listen.changed();
   expect(report).toHaveBeenCalledTimes(2);
   expect(player.followState).not.toHaveBeenCalled();
+});
+
+it("applies proposals only as a host that allows them", async () => {
+  const { player, listen } = controller();
+  for (const next of [view("host"), { ...view("member"), guestControl: true }]) {
+    await listen.receive(next);
+    await listen.proposed({ cmd: "pause" });
+  }
+  expect(player.applyProposal).not.toHaveBeenCalled();
+  await listen.receive({ ...view("host"), guestControl: true });
+  await listen.proposed({ cmd: "pause" });
+  expect(player.applyProposal).toHaveBeenCalledExactlyOnceWith({ cmd: "pause" });
+});
+
+it("knows where the host is now", async () => {
+  const { listen } = controller();
+  const sync = playing();
+  await listen.receive(view("member"), sync);
+  vi.advanceTimersByTime(3_000);
+  expect(listen.target).toEqual({ track: sync.state.track, positionMs: 23_500 });
+  await listen.receive(view("member", "waiting"));
+  expect(listen.target).toBeUndefined();
+});
+
+it("turns a follower's controls into proposals when the host allows them", async () => {
+  const entry = { track, liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 1 };
+  const data: PlayerData = { library: [entry], recommendations: [], settings: { ...defaultSettings }, player: { queue: [], queueIndex: -1, source: "mix" } };
+  const propose = vi.fn(async () => {});
+  const player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); },
+    changed: vi.fn(), following: () => ({ playing: false }), propose: () => propose });
+  await player.command("toggle");
+  await player.start();
+  await player.command("next");
+  await player.command("seek", 12.5);
+  await player.play("library");
+  expect(propose.mock.calls).toEqual([[{ cmd: "play" }], [{ cmd: "play" }], [{ cmd: "next" }],
+    [{ cmd: "seek", positionMs: 12_500 }], [{ cmd: "track", track }]]);
+  await expect(player.command("prev")).rejects.toThrow(t("listenHostOnly"));
+  await expect(player.queue({ type: "queue-clear" })).rejects.toThrow(t("listenHostOnly"));
+  expect(data.player.queue).toEqual([]);
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+});
+
+it("applies a proposed track and next on the host without counting a skip", async () => {
+  const other: Track = { ...track, id: "yt:bbbbbbbbbbb", youtubeId: "bbbbbbbbbbb", title: "Other" };
+  const proposed: Track = { ...track, id: "yt:ccccccccccc", youtubeId: "ccccccccccc", title: "Proposed" };
+  const library = [track, proposed].map(item => ({ track: item, liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 1 }));
+  const data: PlayerData = { library, recommendations: [], settings: { ...defaultSettings }, player: { queue: [track, other], queueIndex: 0, source: "mix" } };
+  session = { playerTabId: 7, playback: { playing: true, position: 10, duration: 100, needsGesture: false } };
+  const player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); }, changed: vi.fn() });
+  await player.initialize();
+  await player.applyProposal({ cmd: "track", track: proposed });
+  expect(data.player.queue.map(item => item.id)).toEqual([track.id, proposed.id, other.id]);
+  expect(data.player.queueIndex).toBe(1);
+  await player.handleYoutube(7, { type: "yt-state", videoId: "ccccccccccc", currentTime: 10, duration: 100, paused: false, ended: false });
+  await player.applyProposal({ cmd: "next" });
+  expect(data.player.queueIndex).toBe(2);
+  expect(data.library.map(entry => entry.skips)).toEqual([0, 0]);
+});
+
+it.each(["tab", "embed"] as const)("resumes a blocked follower at the host's current position in the %s", async output => {
+  const data: PlayerData = { library: [], recommendations: [], settings: { ...defaultSettings }, player: { queue: [], queueIndex: -1, source: "mix" } };
+  let positionMs = 30_000;
+  const player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); },
+    changed: vi.fn(), following: () => ({ playing: true }), followTarget: () => ({ track, positionMs }) });
+  const postMessage = vi.fn();
+  const port = { sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port;
+  if (output === "embed") await player.panelReady(port);
+  await player.followState(track, true, positionMs);
+  if (output === "tab") {
+    await player.connectYoutube(port);
+    await player.handleYoutube(7, { type: "yt-state", videoId: "abcdefghijk", currentTime: 30, duration: 100, paused: true, ended: false });
+    // Playback is not confirmed, so the start attempt expires.
+    await vi.advanceTimersByTimeAsync(10_000);
+  } else {
+    const { generation } = postMessage.mock.calls.map(([message]) => message).find(message => message.type === "embed-load");
+    await player.handleEmbed(port, generation, { type: "blocked" });
+  }
+  const options = { peers: {}, onlinePeerIds: new Set<string>(), network: "offline" as const };
+  expect(await player.view(options)).toMatchObject({ needsGesture: true, listenBlocked: true });
+
+  postMessage.mockClear();
+  positionMs = 45_000;
+  await player.start({ id: 3, windowId: 1 });
+  const type = output === "tab" ? "yt-cmd" : "embed-command";
+  expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type, cmd: "play" }));
+  expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type, cmd: "seek", value: 45 }));
 });
 
 it("loads, seeks and pauses the follower's player and leaves control to the host", async () => {

@@ -307,6 +307,11 @@ const player = createPlayerController({
   // A follower waits for the host's next track instead of advancing on its own.
   onEnded: async () => await sleepTimer.ended() || !!listen.following,
   following: () => listen.following,
+  followTarget: () => listen.target,
+  propose: () => listen.guestControl ? async action => {
+    const result = await sendListenCommand({ type: "propose", action });
+    if (!result.ok) throw new Error(result.error);
+  } : undefined,
   findReusableTab: (origin, allowRemote) => {
     // Use the same own/representative page priorities as the overlay/popup.
     // An own page can still be shown in its mini-player while another output
@@ -792,9 +797,10 @@ async function syncOffscreen(stopSharingOnFailure = false, manual = false): Prom
       await listen.reset();
       await globalAiCatalog.clear();
       await player.preview.stop();
-      if (local.friendState.friends.some(friend => friend.online)) await save({
-        friendState: { ...local.friendState, friends: local.friendState.friends.map(friend => ({ ...friend, online: false })) },
-      });
+      if (local.friendState.friends.some(friend => friend.online) || local.friendState.listenInvites) {
+        const { listenInvites: _invites, ...friendState } = local.friendState;
+        await save({ friendState: { ...friendState, friends: friendState.friends.map(friend => ({ ...friend, online: false })) } });
+      }
       if (blocked && offscreenRecovery) {
         await saveOffscreenRecovery({ attempts: offscreenRecovery.attempts, retryAt: offscreenRecovery.retryAt });
         await armOffscreenRetry();
@@ -1251,6 +1257,10 @@ async function handleOffscreen(event: OffscreenEvent, documentId?: string): Prom
   }
   if (event.type === "listen-view") {
     await listen.receive(event.view, event.sync);
+    return;
+  }
+  if (event.type === "listen-propose") {
+    await listen.proposed(event.action);
     return;
   }
   if (event.type === "offscreen-identity") {
@@ -2090,6 +2100,16 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       return sendListenCommand({ type: "join", inputId: message.inputId });
     case "listen-leave":
       return sendListenCommand({ type: "leave" });
+    case "listen-end":
+      return sendListenCommand({ type: "end" });
+    case "listen-guest-control":
+      return sendListenCommand({ type: "guest-control", allowed: message.allowed === true });
+    case "listen-invite":
+      return sendListenCommand({ type: "invite", did: message.did });
+    case "listen-accept":
+      return sendListenCommand({ type: "accept", did: message.did });
+    case "listen-dismiss":
+      return sendListenCommand({ type: "dismiss", did: message.did });
     case "friend-create-invite":
       return sendFriendCommand({ type: "create", name: friendDisplayName() });
     case "friend-preview-invite":

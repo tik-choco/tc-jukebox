@@ -1,4 +1,4 @@
-import { friendInviteDisplayKey } from "../shared/friends";
+import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS } from "../shared/friends";
 import { deriveInviteRoom, derivePairRoom } from "./friend-protocol";
 import { createFriendExchangeKey, importFriendPairKey } from "./friend-crypto";
 import { FriendAdmission } from "./friend-admission";
@@ -15,6 +15,8 @@ export abstract class FriendRooms extends FriendAdmission {
   protected readonly exchanges = new Map<string, Awaited<ReturnType<typeof createFriendExchangeKey>>>();
   protected readonly requestRetries = new Map<string, RequestRetry>();
   protected readonly rejectedRequests = new Map<string, string>();
+  /** The room secret stays in memory here; other extension pages see only who sent the invite and when. */
+  protected readonly listenInvites = new Map<string, { secret: string; receivedAt: number }>();
 
   protected abstract announce(room: Room, to?: string): Promise<void>;
 
@@ -111,6 +113,11 @@ export abstract class FriendRooms extends FriendAdmission {
     }
     await this.syncRooms();
     for (const room of this.rooms.values()) if (room.ready) await this.announce(room);
+    const invites = this.listenInvites.size;
+    for (const [did, invite] of this.listenInvites) {
+      if (this.now() - invite.receivedAt >= LISTEN_INVITE_LIFETIME_MS) this.listenInvites.delete(did);
+    }
     if (expired) this.persist();
+    else if (this.listenInvites.size !== invites) this.emit();
   }
 }

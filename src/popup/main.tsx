@@ -188,7 +188,8 @@ function App() {
           {data.playlists.map(({ id, name, trackCount }) => <button key={id} class="wide tonal motion-press playlist-row" disabled={pending || preparing || data.state.consentPending || trackCount === 0} onClick={() => void send({ target: "background", type: "play", source: `playlist:${id}`, playbackTarget: data.settings.playbackTarget, windowId: tab?.windowId }, t("popupPlaylistStarted"))}><span>{name}</span><span class="playlist-count">{t(trackCount === 1 ? "popupTrackCountOne" : "popupTrackCount").replace("$1", String(trackCount))}</span></button>)}
         </div> : <p class="hint">{t("popupNoPlaylists")}</p>}
       </section>}
-      {!preparing && data.state.needsGesture && <p class="hint">{data.state.output === "local" ? t("popupPressPlay") : data.state.output === "embed" ? t("popupPressPlayInPanel") : t("popupPressPlayInTab")}</p>}
+      {!preparing && data.state.listenBlocked && <button class="wide filled" disabled={pending} aria-describedby="listen-blocked" onClick={() => command("toggle")}>{t("listenTapToJoin")}</button>}
+      {!preparing && data.state.needsGesture && <p id={data.state.listenBlocked ? "listen-blocked" : undefined} class="hint">{data.state.listenBlocked ? t("listenBlocked") : data.state.output === "local" ? t("popupPressPlay") : data.state.output === "embed" ? t("popupPressPlayInPanel") : t("popupPressPlayInTab")}</p>}
       <div class="destinations">
         {data.state.playerTabOpen && <button class="player-tab text" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>{t("popupOpenPlayerTab")}</button>}
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>{t("popupOpenDashboard")}</button>

@@ -166,6 +166,12 @@ unavailable.id = "player-unavailable";
 unavailable.className = "description";
 nowPlaying.insertBefore(unavailable, seek);
 for (const control of [previous, toggle, next, like, seek, playlistAdd]) control.setAttribute("aria-describedby", "player-unavailable player-status");
+const joinListening = element("button", t("listenTapToJoin"));
+joinListening.type = "button";
+joinListening.className = "filled";
+joinListening.hidden = true;
+joinListening.addEventListener("click", () => command("toggle"));
+nowPlaying.insertBefore(joinListening, controls);
 const volume = createVolumeControl(command);
 controls.append(volume.element);
 const modes = createPlaybackModes(command);
@@ -260,9 +266,11 @@ function receive(message: PanelOutbound) {
     seek.max = String(state.duration);
     if (!seeking) seek.value = String(state.position);
     seek.disabled = state.preparing === true || (!state.current && !preview) || preview?.loading === true || state.duration <= 0;
+    joinListening.hidden = !state.listenBlocked || state.preparing === true;
     status.classList.toggle("motion-tide", state.preparing === true || preview?.loading === true);
     time.textContent = `${clock(state.position)} / ${clock(state.duration)}`;
-    status.textContent = state.preparing ? t("dashboardPreparingYouTube") : preview?.loading ? t("popupPreviewLoading") : state.needsGesture
+    status.textContent = state.preparing ? t("dashboardPreparingYouTube") : preview?.loading ? t("popupPreviewLoading") : state.listenBlocked
+      ? t("listenBlocked") : state.needsGesture
       ? state.output === "tab" ? t("sidePanelClickTheVideoInTheYouTubeTab") : t("popupPressPlay")
       : state.output === "tab" && state.current ? t("sidePanelPlaybackIsRoutedToTheYouTubeTab") : "";
     queue.hidden = !!preview;

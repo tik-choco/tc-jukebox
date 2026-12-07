@@ -4,8 +4,8 @@ import type { DidIdentity } from "@tik-choco/mistseed/identity";
 import type { PeerDidProof } from "@tik-choco/mistseed/peer";
 import {
   applyListenState, bestClockSample, clockSample, createListenRoom, decideSync, decodeListenMessage,
-  encodeListenMessage, MAX_LISTEN_MEMBERS, MAX_LISTEN_MESSAGE_BYTES, MAX_LISTEN_POSITION_MS,
-  reduceListenRoom, SEEK_THRESHOLD_MS, signListenProof, targetPositionMs, verifyListenProof,
+  encodeListenMessage, MAX_LISTEN_HANDOVERS, MAX_LISTEN_MEMBERS, MAX_LISTEN_MESSAGE_BYTES, MAX_LISTEN_POSITION_MS,
+  reduceListenRoom, SEEK_THRESHOLD_MS, signHandover, signListenProof, targetPositionMs, verifyListenProof, verifySuccession,
 } from "../src/core/listen-together";
 import type { ListenHostEvent, ListenMessage, ListenRoomState } from "../src/core/listen-together";
 import type { Track } from "../src/core/types";
@@ -198,6 +198,50 @@ describe("messages", () => {
       expect(decodeListenMessage({ t: "state", v: 1, proof: hostProof, state: { ...state, ...change } }),
         JSON.stringify(change)).toBeUndefined();
     }
+  });
+
+  it("round-trips the optional handover and control fields and rejects invalid ones", async () => {
+    const grant = await signHandover(host, ROOM, 1, guest.did);
+    const state: ListenRoomState = { ...playing(), members: [{ did: guest.did, peerId: "guest-1", grant }],
+      succession: [{ did: guest.did, sig: grant }], guestControl: true };
+    const messages: ListenMessage[] = [stateMessage(state), { t: "join", v: 1, proof: hostProof, host: guest.did },
+      { t: "leave", v: 1, handover: true }, { t: "propose", v: 1, proof: hostProof, action: { cmd: "seek", positionMs: 5 } }];
+    for (const message of messages) expect(decodeListenMessage(encodeListenMessage(message)!)).toEqual(message);
+    for (const change of [{ succession: {} }, { succession: [{ did: guest.did, sig: "x" }] }, { guestControl: false },
+      { succession: Array(MAX_LISTEN_HANDOVERS + 1).fill({ did: guest.did, sig: grant }) },
+      { members: [{ did: guest.did, peerId: "guest-1", grant: "x" }] }]) {
+      expect(decodeListenMessage({ ...stateMessage(state), state: { ...state, ...change } }), JSON.stringify(change)).toBeUndefined();
+    }
+    expect(decodeListenMessage({ t: "join", v: 1, proof: hostProof, host: "bad" })).toBeUndefined();
+    for (const action of [undefined, { cmd: "stop" }, { cmd: "seek", positionMs: -1 }, { cmd: "track", track: { title: "no id" } }]) {
+      expect(decodeListenMessage({ t: "propose", v: 1, proof: hostProof, action })).toBeUndefined();
+    }
+    const proposal = encodeListenMessage({ t: "propose", v: 1, proof: hostProof,
+      action: { cmd: "track", track: { ...track, localAudioId: "private-audio" } } });
+    expect(proposal).toBeDefined();
+    expect(proposal).not.toContain("private");
+  });
+
+  it("keeps every field the previous version requires, in the same form", () => {
+    const { succession: _succession, guestControl: _control, ...known } =
+      JSON.parse(encodeListenMessage(stateMessage({ ...playing(), succession: [], guestControl: true }))!).state;
+    const old = JSON.parse(encodeListenMessage(stateMessage(playing()))!).state;
+    expect(known).toEqual(old);
+    expect(Object.keys(old).sort()).toEqual(
+      ["anchorMs", "hostDid", "hostPeerId", "members", "playback", "positionMs", "rev", "track"]);
+  });
+
+  it("verifies every step of a succession from the invited host", async () => {
+    const third = await createDidIdentity();
+    const toGuest = { did: host.did, sig: await signHandover(host, ROOM, 1, guest.did) };
+    const toThird = { did: guest.did, sig: await signHandover(guest, ROOM, 2, third.did) };
+    const led = (did: string, succession: ListenRoomState["succession"]) => ({ ...playing(), hostDid: did, succession });
+    const state = led(third.did, [toGuest, toThird]);
+    for (const pinned of [host, guest, third]) expect(await verifySuccession(state, ROOM, pinned.did)).toBe(true);
+    expect(await verifySuccession(state, "other-room", host.did)).toBe(false);
+    expect(await verifySuccession(led(third.did, [toGuest]), ROOM, host.did)).toBe(false);
+    expect(await verifySuccession(led(third.did, [{ ...toThird, did: host.did }]), ROOM, host.did)).toBe(false);
+    expect(await verifySuccession(led(guest.did, undefined), ROOM, host.did)).toBe(false);
   });
 
   it("binds proofs to the room and peer ID", async () => {
