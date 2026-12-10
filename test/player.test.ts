@@ -32,6 +32,18 @@ describe("再生の純粋関数", () => {
     expect(buildQueue("mix:dummy-mix", [], [], saved)).toEqual([second, first]);
     expect(buildQueue("mix:removed", [], [], saved)).toEqual([]);
   });
+  it("気分のプリセットをその場で解決し、保存せずに名前を出す", () => {
+    const metal = { ...entry("metal"), track: { ...track("metal"), tags: ["metal"] } };
+    const ambient = { ...entry("ambient"), track: { ...track("ambient"), tags: ["ambient"] } };
+    const disliked = { ...entry("disliked"), disliked: true, track: { ...track("disliked"), tags: ["metal"] } };
+    expect(buildQueue("mood:workout", [metal, ambient, disliked], [])).toEqual([metal.track]);
+    expect(buildQueue("mood:chill", [metal, ambient], [])).toEqual([ambient.track]);
+    expect(buildQueue("mood:unknown" as never, [metal, ambient], [])).toEqual([]);
+    const data: PlayerData = { library: [metal], recommendations: [], settings: defaultSettings, player: { queue: [metal.track], queueIndex: 0, source: "mood:workout" } };
+    const view = createPlayerView(data, { playing: true, position: 0, duration: 0, needsGesture: false }, {}, new Set(), "online");
+    expect(view.sourceName).toBe("運動");
+    expect(view.playlistSource).toBe(true);
+  });
   it("80%ちょうどからスキップに数えず、不明な長さは加算しない", () => {
     expect(isSkip(79.99, 100)).toBe(true);
     expect(isSkip(80, 100)).toBe(false);

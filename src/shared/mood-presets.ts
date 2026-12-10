@@ -1,7 +1,7 @@
 import { knownTrackPosition } from "../core/features";
-import type { LibraryEntry, Vec3 } from "../core/types";
+import type { LibraryEntry, Track, Vec3 } from "../core/types";
 import type { MessageKey } from "./localized-message";
-import { smartMatches } from "./smart-playlists";
+import { SMART_TRACK_LIMIT, smartMatches } from "./smart-playlists";
 import type { SmartDefinition, SmartRule } from "./smart-playlists";
 
 export type MoodPresetId = "focus" | "workout" | "chill" | "upbeat" | "mellow" | "acoustic";
@@ -29,6 +29,26 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
   preset("acoustic", "moodPresetAcoustic", [{ field: "soundMax", value: -0.3 }]),
 ];
 export const moodPreset = (id: MoodPresetId): MoodPreset => MOOD_PRESETS.find(item => item.id === id)!;
+
+/** Play source for a preset resolved on the spot; nothing is saved. */
+export type MoodPresetSource = `mood:${MoodPresetId}`;
+export const moodPresetSource = (id: MoodPresetId): MoodPresetSource => `mood:${id}`;
+export function moodPresetFromSource(source: string): MoodPreset | undefined {
+  return source.startsWith("mood:") ? MOOD_PRESETS.find(item => item.id === source.slice("mood:".length)) : undefined;
+}
+/**
+ * The tracks a preset plays now: the matching tracks shuffled anew on every play, then cut to the preset's limit.
+ * Saved smart playlists keep their stable random order; only playing a preset picks again.
+ */
+export function resolveMoodPreset(preset: MoodPreset, library: readonly LibraryEntry[], random: () => number = Math.random,
+  now = Date.now()): Track[] {
+  const selected = smartMatches(preset.definition, library, now);
+  for (let index = selected.length - 1; index > 0; index--) {
+    const other = Math.min(index, Math.floor(random() * (index + 1)));
+    [selected[index], selected[other]] = [selected[other], selected[index]];
+  }
+  return selected.slice(0, Math.min(preset.definition.limit, SMART_TRACK_LIMIT)).map(entry => entry.track);
+}
 
 /** Below this many matching tracks a preset is shown as having few tracks. */
 export const MOOD_PRESET_FEW_TRACKS = 10;

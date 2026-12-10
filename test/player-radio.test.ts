@@ -18,10 +18,14 @@ const consent = { version: 1, decidedAt: 1, global: "receive" as const, autoImpo
 describe("ラジオの再生", () => {
   let data: PlayerData;
   let following: { playing: boolean } | undefined;
+  let propose: ((action: unknown) => Promise<void>) | undefined;
+  let random: () => number;
   let player: ReturnType<typeof createPlayerController>;
   const view = () => player.view({ peers: {}, onlinePeerIds: new Set(), network: "offline" });
   beforeEach(() => {
     following = undefined;
+    propose = undefined;
+    random = Math.random;
     data = { library: Array.from({ length: 30 }, (_, index) => entry(index)), recommendations: [],
       settings: { ...defaultSettings }, player: { queue: [], queueIndex: -1, source: "mix" } };
     const session: Record<string, unknown> = {};
@@ -32,7 +36,7 @@ describe("ラジオの再生", () => {
         update: vi.fn(async () => ({ id: 7 })), remove: vi.fn(async () => {}) },
     });
     player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); },
-      changed: vi.fn(), following: () => following });
+      changed: vi.fn(), following: () => following, propose: () => propose, random: () => random() });
   });
   /** A radio queue that is already playing `index`. */
   async function radioQueue(length: number, index = 0) {
@@ -255,6 +259,43 @@ describe("ラジオの再生", () => {
     data.library = [entry(1)];
     await player.play("library");
     expect((await view()).radioEnded).toBeUndefined();
+  });
+  it("ラジオ中に気分のプリセットを再生するとラジオを止める", async () => {
+    await player.startRadio({ kind: "taste" });
+    data.library.slice(0, 3).forEach(item => { item.track.tags = ["metal"]; });
+    await player.play("mood:workout");
+    expect(data.player.source).toBe("mood:workout");
+    expect(activeRadio(data)).toBeUndefined();
+    expect((await view()).radio).toBeUndefined();
+  });
+  it("追従中に気分のプリセットを再生すると、今までどおりホストへ曲を提案する", async () => {
+    await radioQueue(5);
+    data.library.forEach(item => { item.track.tags = ["ambient"]; });
+    data.library[4].track.tags = ["metal"];
+    following = { playing: true };
+    propose = vi.fn(async () => {});
+    await player.play("mood:workout");
+    expect(propose).toHaveBeenCalledWith({ cmd: "track", track: data.library[4].track });
+    expect(data.player.source).toBe("radio");
+  });
+  it("気分のプリセットは再生のたびに選び直し、50 曲までにする", async () => {
+    data.library = Array.from({ length: 60 }, (_, index) => entry(index));
+    data.library.forEach(item => { item.track.tags = ["metal"]; });
+    random = () => 0;
+    await player.play("mood:workout");
+    const first = data.player.queue.map(item => item.id);
+    random = () => 0.999;
+    await player.play("mood:workout");
+    const second = data.player.queue.map(item => item.id);
+    expect(first).toHaveLength(50);
+    expect(second).toHaveLength(50);
+    expect(second).not.toEqual(first);
+    const ids = new Set(data.library.map(item => item.track.id));
+    expect([...first, ...second].every(id => ids.has(id))).toBe(true);
+  });
+  it("知らない気分のプリセットは専用の理由で止め、今の再生を変えない", async () => {
+    await expect(player.play("mood:nope" as never)).rejects.toMatchObject({ code: "moodPresetsNotFound" });
+    expect(data.player.source).toBe("mix");
   });
   it("停止するとソースを mix に戻し、キューと再生を残す", async () => {
     await player.startRadio({ kind: "taste" });

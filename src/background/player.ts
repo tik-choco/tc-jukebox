@@ -19,6 +19,7 @@ import { canStartRadio, pickRadioTracks } from "../core/radio";
 import type { RadioSeed } from "../core/radio";
 import { activeRadio, addRadioHistory, parseRadioSeed, radioCandidates, radioHistoryKeys, RADIO_REFILL_COUNT, RADIO_REFILL_THRESHOLD } from "./radio";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
+import { moodPresetFromSource, resolveMoodPreset } from "../shared/mood-presets";
 import { localizedError, localizedMessage as t } from "../shared/localized-message";
 import { radioName } from "../shared/radio";
 import { parseYouTubeUrl } from "../shared/youtube";
@@ -58,7 +59,12 @@ export function buildMixQueue(library: readonly LibraryEntry[], recommendations:
   return result.filter((track, index) => result.findIndex(other => sameTrack(track, other)) === index);
 }
 
-export function buildQueue(source: QueueSource, library: readonly LibraryEntry[], recommendations: readonly Recommendation[], saved: SavedQueueData = {}): Track[] {
+export function buildQueue(source: QueueSource, library: readonly LibraryEntry[], recommendations: readonly Recommendation[], saved: SavedQueueData = {},
+  random: () => number = Math.random): Track[] {
+  if (source.startsWith("mood:")) {
+    const preset = moodPresetFromSource(source);
+    return preset ? resolveMoodPreset(preset, library, random) : [];
+  }
   if (source.startsWith("smart-playlist:")) {
     const id = source.slice("smart-playlist:".length);
     const items = saved.smartPlaylistsV1?.items;
@@ -96,6 +102,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
   const smartId = data.player.source.startsWith("smart-playlist:") ? data.player.source.slice("smart-playlist:".length) : undefined;
   const playlist = playlistId === undefined ? smartId && data.smartPlaylistsV1?.items[smartId] : savedPlaylist(data, playlistId);
   const radio = activeRadio(data);
+  const mood = moodPresetFromSource(data.player.source);
   return {
     current: track ? { track, liked: data.library.some(entry => entry.liked && sameTrack(entry.track, track)), likedBy } : undefined,
     playing: playback.playing,
@@ -109,9 +116,9 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
     queueLength: data.player.queue.length,
     repeat: data.settings.repeat ?? "off",
     shuffled: data.settings.shuffled === true,
-    sourceName: radio ? radioName(radio.seed) : playlist ? (playlist.name || t("playlistPickerUntitled"))
+    sourceName: radio ? radioName(radio.seed) : playlist ? (playlist.name || t("playlistPickerUntitled")) : mood ? t(mood.nameKey)
       : data.player.source.startsWith("mix:") ? data.mixes?.find(mix => mix.id === data.player.source.slice(4))?.name : undefined,
-    ...(playlist ? { playlistSource: true } : {}),
+    ...(playlist || mood ? { playlistSource: true } : {}),
     ...(radio ? { radio: { seed: radio.seed, startedAt: radio.startedAt } } : {}),
     nearbyPeers: Object.values(peers).filter(peer => peer.nearby && onlinePeerIds.has(peer.id)).length,
     onlinePeers: onlinePeerIds.size,
@@ -138,6 +145,8 @@ export interface PlayerDependencies {
   propose?(): ((action: ListenAction) => Promise<void>) | undefined;
   /** Called once each time a library play count increases. Must not throw or block playback. */
   playCounted?(track: Track): void;
+  /** Random numbers for picking a mood preset's tracks anew on each play. Defaults to Math.random. */
+  random?(): number;
 }
 
 const MAX_RECEIVED_KEYS = 2_000;
@@ -919,14 +928,15 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       postTab({ type: "yt-cmd", cmd: wantsPlay ? "play" : "pause" });
     },
     async play(source: QueueSource = "mix", index = 0, trackId?: string, shuffle?: boolean, origin?: PlaybackOrigin) {
+      if (source.startsWith("mood:") && !moodPresetFromSource(source)) throw localizedError("moodPresetsNotFound");
       const propose = proposer();
       const data = await dependencies.getData();
-      const fullQueue = buildQueue(source, data.library, data.recommendations, data);
+      const fullQueue = buildQueue(source, data.library, data.recommendations, data, dependencies.random ?? Math.random);
       const requested = trackId ? fullQueue.findIndex(track => track.id === trackId) : index;
       const offset = Math.max(0, requested - MAX_QUEUE_TRACKS + 1);
       const queue = fullQueue.slice(offset, offset + MAX_QUEUE_TRACKS);
       if (!queue.length) throw localizedError("playerThereAreNoPlayableTracksAddTracksTo");
-      const playlist = playlistSourceId(source) !== undefined || source.startsWith("smart-playlist:");
+      const playlist = playlistSourceId(source) !== undefined || source.startsWith("smart-playlist:") || source.startsWith("mood:");
       if (playlist && (!Number.isInteger(index) || index < 0 || index >= queue.length
         || (trackId !== undefined && (typeof trackId !== "string" || !trackId || trackId.length > 200))
         || (shuffle !== undefined && typeof shuffle !== "boolean") || (shuffle && (trackId !== undefined || index !== 0)))) {

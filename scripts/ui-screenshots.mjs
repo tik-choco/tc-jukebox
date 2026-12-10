@@ -35,6 +35,9 @@ const screenSize = (sessionId, width, height = 900) => call("Emulation.setDevice
   width, height, deviceScaleFactor: 1, mobile: false,
 }, sessionId);
 
+/** One dummy track per tag; focus and chill reach 10 tracks with the three seeded songs, the rest stay "few". */
+const MOOD_SCREENSHOT_TAGS = ["rock", "metal", "edm", "hip hop", "lo-fi", "study", "piano", "classical", "jazz", "pop", "sad", "ballad", "acoustic", "folk"];
+
 async function openPage(url, width, height, scheme) {
   const { targetId } = await call("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
@@ -221,6 +224,11 @@ async function captureAll() {
       id: 'yt:dummyVid00' + (index + 1), youtubeId: 'dummyVid00' + (index + 1), title,
       artist: ${JSON.stringify(mode === "--store" ? "架空のアーティスト" : "ローカルの表示用アーティスト")}, tags: index === 1 ? ["ambient", "chill"] : ["chill"],
     }));
+    // Dummy tracks whose dictionary tags give the mood presets on the playlists page something to count.
+    const moodTracks = ${mode === "--store" ? "[]" : JSON.stringify(MOOD_SCREENSHOT_TAGS)}.map((tag, index) => ({
+      id: 'yt:dummyVid1' + String(index).padStart(2, "0"), youtubeId: 'dummyVid1' + String(index).padStart(2, "0"),
+      title: "表示用の曲 " + (index + 1), artist: "ローカルの表示用アーティスト", tags: [tag],
+    }));
     const playlist = { id: "00000000-0000-4000-8000-000000000001", name: "午後のプレイリスト",
       tracks, createdAt: now, updatedAt: now, visibility: "private" };
     const songId = 'ai:' + 'a'.repeat(64);
@@ -237,9 +245,11 @@ async function captureAll() {
     };
     return chrome.storage.local.get("settings").then(({ settings }) => chrome.storage.local.set({
       settings: { ...settings, theme: "neon", appearance: "system" },
-      library: tracks.map((track, index) => ({ track, liked: index !== 1, disliked: false,
+      library: [...tracks.map((track, index) => ({ track, liked: index !== 1, disliked: false,
         plays: 12 - index * 4, skips: 0, addedAt: now - index * 86400000, lastPlayedAt: now - index * 3600000,
         shared: false, metadataPermission: "manual", metaCheckedAt: now })),
+        ...moodTracks.map((track, index) => ({ track, liked: false, disliked: false, plays: 0, skips: 0,
+          addedAt: now - (index + 3) * 86400000, shared: false, metadataPermission: "manual", metaCheckedAt: now }))],
       playlists: { items: { [playlist.id]: playlist }, deleted: {}, prunedBefore: 0 },
       aiSongs: { items: { [songId]: { id: songId, title: "雨上がりのメロディ", prompt: "",
         model: "dummy-model", mime: "audio/wav", bytes: 44, partId: 'f:' + 'a'.repeat(64),
@@ -279,7 +289,7 @@ async function captureAll() {
         await run(dashboard.sessionId, "document.querySelector('#library-search').focus(); document.querySelector('#library-search').select()");
         await call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }, dashboard.sessionId);
         await call("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 }, dashboard.sessionId);
-        await until(() => run(dashboard.sessionId, "document.querySelectorAll('.track-row').length === 3"), "cleared library search");
+        await until(() => run(dashboard.sessionId, `document.querySelectorAll('.track-row').length === ${3 + MOOD_SCREENSHOT_TAGS.length}`), "cleared library search");
         await verifyBrand(dashboard.sessionId, scheme, ".brand", "wordmark");
         await verifyGlass(dashboard.sessionId, ".sidebar");
         await capture(dashboard.sessionId, "dashboard-sidebar", scheme);
@@ -303,6 +313,17 @@ async function captureAll() {
         await until(() => run(dashboard.sessionId, "!!document.querySelector('.smart-playlist-editor')"), "smart playlist editor");
         await capture(dashboard.sessionId, "dashboard-smart-playlist-editor", scheme);
         await verifyWidth(dashboard.sessionId, 320, "smart playlist editor");
+        await run(dashboard.sessionId, `[...document.querySelectorAll('.smart-playlist-editor button')].find(button => button.textContent === 'キャンセル').click()`);
+        // A mood preset opened for saving shows the editable axis bounds.
+        await until(() => run(dashboard.sessionId, "!!document.querySelector('.mood-preset-card[data-preset=focus]')"), "mood presets");
+        await run(dashboard.sessionId, "document.querySelector('.mood-preset-card[data-preset=focus] button.text').click()");
+        await until(() => run(dashboard.sessionId, "document.querySelectorAll('.smart-playlist-editor .smart-rule input[type=number]').length === 4"), "mood preset editor");
+        await capture(dashboard.sessionId, "dashboard-mood-preset-editor", scheme);
+        await verifyWidth(dashboard.sessionId, 320, "mood preset editor");
+        // Axis values off any grid must pass the browser's own form check (step="any").
+        const valid = await run(dashboard.sessionId, `(() => { const input = document.querySelector('.smart-playlist-editor .smart-rule input[type=number]');
+          const before = input.value; input.value = '0.123'; const ok = input.form.checkValidity(); input.value = before; return ok; })()`);
+        if (valid !== true) throw new Error("mood preset editor: an axis value failed the browser form check");
         await run(dashboard.sessionId, `[...document.querySelectorAll('.smart-playlist-editor button')].find(button => button.textContent === 'キャンセル').click()`);
       }
       await verifyWidth(dashboard.sessionId, 640, name);

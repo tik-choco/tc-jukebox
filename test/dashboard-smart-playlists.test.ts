@@ -129,14 +129,15 @@ it("restores the authoritative smart deletion snapshot", async () => {
 it("offers every requested rule and prevents removal of the last condition", async () => {
   await mount(); await click("スマートプレイリストを作成");
   const select = container.querySelector<HTMLSelectElement>(".smart-rule select")!;
-  expect([...select.options].map(option => option.value)).toEqual(["tag", "tagNot", "liked", "excludeDisliked", "playsMin", "playsMax", "addedWithinDays", "source", "title", "artist"]);
+  expect([...select.options].map(option => option.value)).toEqual(["tag", "tagNot", "liked", "excludeDisliked", "playsMin", "playsMax", "addedWithinDays", "source", "title", "artist",
+    "energyMin", "energyMax", "moodMin", "moodMax", "soundMin", "soundMax"]);
   expect(button("条件を削除").disabled).toBe(true);
   await input(select, "source");
   const selects = container.querySelectorAll<HTMLSelectElement>(".smart-rule select");
   expect([...selects[1].options].map(option => option.value)).toEqual(["youtube", "spotify", "ai"]);
 });
 
-it("shows axis rules and rules from newer versions read-only and keeps them unchanged", async () => {
+it("edits axis rules as numbers, shows rules from newer versions read-only and keeps both unchanged", async () => {
   const definition = { mode: "and", sort: "added-desc", limit: 20, rules: [
     { field: "energyMin", value: 0.123456 }, { field: "tempoMin", value: 120 }, { field: "source", value: "local-file" }, { field: "liked", value: true },
   ] } as unknown as SmartPlaylist["definition"];
@@ -144,9 +145,16 @@ it("shows axis rules and rules from newer versions read-only and keeps them unch
   await detail(); await click("条件を編集");
   const rows = [...container.querySelectorAll<HTMLElement>(".smart-rule")];
   expect(rows.map(row => row.querySelector(".smart-rule-fixed-text")?.textContent ?? null))
-    .toEqual(["エネルギーが 0.12 以上", "この版では使えない条件です (削除だけできます)", "この版では使えない条件です (削除だけできます)", null]);
-  for (const row of rows.slice(0, 3)) expect(row.querySelectorAll("select, input")).toHaveLength(0);
-  // Editing another rule leaves the read-only rules exactly as stored.
+    .toEqual([null, "この版では使えない条件です (削除だけできます)", "この版では使えない条件です (削除だけできます)", null]);
+  for (const row of rows.slice(1, 3)) expect(row.querySelectorAll("select, input")).toHaveLength(0);
+  // The axis value shows two decimals but is stored unchanged until edited.
+  const axis = rows[0].querySelector<HTMLInputElement>('input[type="number"]')!;
+  expect(axis.value).toBe("0.12");
+  expect(axis.closest("label")!.textContent).toContain("エネルギー: 穏やか -1 ↔ +1 激しい");
+  // A stored value off the 0.05 grid must not block saving.
+  expect([axis.min, axis.max, axis.step]).toEqual(["-1", "1", "any"]);
+  expect(axis.closest("form")!.checkValidity()).toBe(true);
+  // Editing another rule leaves the other rules exactly as stored.
   await input(rows[3].querySelectorAll<HTMLSelectElement>("select")[1], "false");
   await click("条件を保存");
   expect(send).toHaveBeenLastCalledWith({ type: "smart-playlist-update", id: playlist.id, name: playlist.name,
@@ -157,4 +165,26 @@ it("shows axis rules and rules from newer versions read-only and keeps them unch
   await click("条件を保存");
   expect(send).toHaveBeenLastCalledWith({ type: "smart-playlist-update", id: playlist.id, name: playlist.name,
     definition: { ...definition, rules: [definition.rules[0], definition.rules[2], definition.rules[3]] } }, expect.any(String));
+});
+
+it("shows axis values outside -1..1 read-only and still saves other edits", async () => {
+  const definition = { mode: "and", sort: "added-desc", limit: 20, rules: [
+    { field: "energyMin", value: 1.5 }, { field: "moodMax", value: -2 }, { field: "soundMin", value: -1 }, { field: "liked", value: true },
+  ] } as unknown as SmartPlaylist["definition"];
+  store = { items: { [playlist.id]: { ...structuredClone(playlist), definition } }, deleted: {}, prunedBefore: 0 };
+  await detail(); await click("条件を編集");
+  const rows = [...container.querySelectorAll<HTMLElement>(".smart-rule")];
+  expect(rows.map(row => row.querySelector(".smart-rule-fixed-text")?.textContent ?? null))
+    .toEqual(["この版では使えない条件です (削除だけできます)", "この版では使えない条件です (削除だけできます)", null, null]);
+  for (const row of rows.slice(0, 2)) {
+    expect(row.querySelectorAll("select, input")).toHaveLength(0);
+    expect(row.querySelector<HTMLButtonElement>("button")!.disabled).toBe(false);
+  }
+  expect(rows[2].querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe("-1.00");
+  const form = container.querySelector<HTMLFormElement>(".smart-playlist-editor")!;
+  await input(form.querySelector<HTMLInputElement>('input[maxlength="80"]')!, "Dummy renamed");
+  // No hidden out-of-range field blocks the browser's own form check.
+  expect(form.checkValidity()).toBe(true);
+  await click("条件を保存");
+  expect(send).toHaveBeenLastCalledWith({ type: "smart-playlist-update", id: playlist.id, name: "Dummy renamed", definition }, expect.any(String));
 });

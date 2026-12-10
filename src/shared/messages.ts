@@ -14,13 +14,14 @@ import type { Consent, ConsentUpdate, GlobalMode } from "./consent";
 import type { GlobalAiCatalogView, GlobalAiPreviewView, GlobalAiSong } from "./global-ai";
 import type { SleepTimerRequest, SleepTimerView } from "./sleep-timer";
 import type { SmartPlaylistRequest } from "./smart-playlist-messages";
+import type { MoodPresetSource } from "./mood-presets";
 import type { ListenDashboardRequest, ListenSync, ListenView } from "./listen";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type OffscreenNetworkReason = "global-joining" | "global-joined" | "global-left" | "global-join-failed"
   | "offscreen-start-failed" | "lock-unavailable" | "all-connections-lost";
 export type FriendStatus = "starting" | "ready" | "error" | "unavailable";
-export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}` | `playlist:${string}` | `smart-playlist:${string}`;
+export type PlaySource = "mix" | "library" | "recommendations" | `mix:${string}` | `playlist:${string}` | `smart-playlist:${string}` | MoodPresetSource;
 export type PlayerCommand = "toggle" | "next" | "prev" | "like" | "seek" | "select" | "volume" | "mute" | "repeat" | "shuffle";
 export type RepeatMode = "off" | "all" | "one";
 export type QueueRequest =

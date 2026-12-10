@@ -8,8 +8,9 @@ import type { PlaylistSend } from "./playlist-picker";
 import { DELETE_UNDO_MS } from "./undo-delete";
 import { QueueTrackActions } from "./queue-track-actions";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
-import type { SmartPlaylist, SmartPlaylistStore } from "../shared/smart-playlists";
+import type { SmartDefinition, SmartPlaylist, SmartPlaylistStore } from "../shared/smart-playlists";
 import { SmartPlaylistDetail, SmartPlaylistEditor, SmartPlaylistUndo } from "./smart-playlists";
+import { MoodPresets } from "./mood-presets";
 
 function displayName(playlist: Playlist): string { return playlist.name || t("playlistPickerUntitled"); }
 function duration(playlist: Playlist): string {
@@ -17,18 +18,28 @@ function duration(playlist: Playlist): string {
   return t("playlists1Min2Sec", Math.floor(seconds / 60), Math.floor(seconds % 60));
 }
 
-export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library = [], pending, send }: {
+export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library = [], pending, send, following = false, openLibrary }: {
   playlists: PlaylistStore;
   smartPlaylists?: SmartPlaylistStore;
   readErrors?: LocalData["playlistReadErrors"];
   library?: LibraryEntry[];
   pending: boolean;
   send: PlaylistSend;
+  /** Set while following a listen-together host; mood presets then cannot start playback. */
+  following?: boolean;
+  openLibrary?: () => void;
 }) {
   const [selected, setSelected] = useState<{ id: string; smart: boolean }>();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [creatingSmart, setCreatingSmart] = useState(false);
+  // A new smart playlist may start from a mood preset; the editor key makes each opening start afresh.
+  const [smartInitial, setSmartInitial] = useState<{ key: number; initial?: { name: string; definition: Readonly<SmartDefinition> } }>({ key: 0 });
+  const openSmartEditor = (initial?: { name: string; definition: Readonly<SmartDefinition> }) => {
+    setSmartInitial(current => ({ key: current.key + 1, initial }));
+    setCreatingSmart(true);
+    setCreating(false);
+  };
   const [smartUndo, setSmartUndo] = useState<{ playlist: SmartPlaylist; deletedAt?: number }[]>([]);
   const [undoEntries, setUndoEntries] = useState<{ playlist: Playlist; deletedAt?: number }[]>([]);
   const undo = undoEntries[0];
@@ -51,7 +62,7 @@ export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library 
   }, [undo, pending]);
   return <div class="playlists-page">
     <div class="section-toolbar"><span>{items.length}{t("playlistsPlaylists")}</span><div class="actions">{!creating && <button class={playlist ? undefined : "filled"} disabled={pending || ordinaryLimit || !!readErrors?.playlists} aria-describedby={readErrors?.playlists ? "playlist-read-error" : ordinaryLimit ? "playlist-limit" : undefined} onClick={() => { setCreating(true); setCreatingSmart(false); }}>{t("playlistPickerNewPlaylist")}</button>}
-      {!creatingSmart && <button class="tonal" disabled={pending || smartLimit || !!readErrors?.smartPlaylistsV1} aria-describedby={readErrors?.smartPlaylistsV1 ? "smart-playlist-read-error" : smartLimit ? "smart-playlist-limit" : undefined} onClick={() => { setCreatingSmart(true); setCreating(false); }}>{t("playlistsCreateSmartPlaylist")}</button>}</div></div>
+      {!creatingSmart && <button class="tonal" disabled={pending || smartLimit || !!readErrors?.smartPlaylistsV1} aria-describedby={readErrors?.smartPlaylistsV1 ? "smart-playlist-read-error" : smartLimit ? "smart-playlist-limit" : undefined} onClick={() => openSmartEditor()}>{t("playlistsCreateSmartPlaylist")}</button>}</div></div>
     {readErrors?.playlists && <p class="status-error" role="alert" id="playlist-read-error">{readErrors.playlists}</p>}
     {readErrors?.smartPlaylistsV1 && <p class="status-error" role="alert" id="smart-playlist-read-error">{readErrors.smartPlaylistsV1}</p>}
     {ordinaryLimit && <p class="description" id="playlist-limit">{t("playlistsYouCanCreateUpTo200Playlists")}</p>}
@@ -60,7 +71,10 @@ export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library 
       if (await send({ type: "playlist-restore", playlist: undo.playlist, deletedAt: undo.deletedAt ?? playlists.deleted[undo.playlist.id] }, t("playlistsPlaylistRestored"))) setUndoEntries(entries => entries.filter(entry => entry !== undo));
     }}>{t("overlayUndo")}</button></div>}
     <SmartPlaylistUndo store={smartPlaylists} entry={smartUndo[0]} pending={pending} send={send} dismissed={() => setSmartUndo(entries => entries.slice(1))} />
-    {creatingSmart && !readErrors?.smartPlaylistsV1 && <SmartPlaylistEditor pending={pending} send={send} close={() => setCreatingSmart(false)} />}
+    {!smartPlaylist && !playlist && !creating && !creatingSmart && <MoodPresets library={library} pending={pending} following={following} send={send}
+      edit={openSmartEditor} openLibrary={openLibrary}
+      editBlockedBy={readErrors?.smartPlaylistsV1 ? "smart-playlist-read-error" : smartLimit ? "smart-playlist-limit" : undefined} />}
+    {creatingSmart && !readErrors?.smartPlaylistsV1 && <SmartPlaylistEditor key={smartInitial.key} initial={smartInitial.initial} pending={pending} send={send} close={() => setCreatingSmart(false)} />}
     {creating && !readErrors?.playlists && <form class="panel playlist-form" onSubmit={async event => {
       event.preventDefault();
       if (await send({ type: "playlist-create", name }, t("playlistPickerCreated"))) { setCreating(false); setName(""); }

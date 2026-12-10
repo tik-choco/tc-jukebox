@@ -6,19 +6,25 @@ import { resolveSmartPlaylist } from "../shared/smart-playlists";
 import type { SmartDefinition, SmartPlaylist, SmartPlaylistStore } from "../shared/smart-playlists";
 import type { PlaylistSend } from "./playlist-picker";
 import { QueueTrackActions } from "./queue-track-actions";
-import { SmartRules } from "./smart-rules";
+import { AXIS_RANGE_ERROR_ID, SmartRules, axisRangeConflict } from "./smart-rules";
 import { DELETE_UNDO_MS } from "./undo-delete";
 import "./smart-playlists.css";
 
 const initialDefinition = (): SmartDefinition => ({ mode: "and", rules: [{ field: "liked", value: true }], sort: "added-desc", limit: 100 });
 
-export function SmartPlaylistEditor({ playlist, pending, send, close }: {
-  playlist?: SmartPlaylist; pending: boolean; send: PlaylistSend; close: () => void;
+/** `initial` prefills a new smart playlist, for example from a mood preset; the preset itself is never changed. */
+export function SmartPlaylistEditor({ playlist, initial, pending, send, close }: {
+  playlist?: SmartPlaylist; initial?: { name: string; definition: Readonly<SmartDefinition> };
+  pending: boolean; send: PlaylistSend; close: () => void;
 }) {
-  const [name, setName] = useState(playlist?.name ?? "");
-  const [definition, setDefinition] = useState<SmartDefinition>(() => structuredClone(playlist?.definition ?? initialDefinition()));
+  const [name, setName] = useState(playlist?.name ?? initial?.name ?? "");
+  const [definition, setDefinition] = useState<SmartDefinition>(() => structuredClone(playlist?.definition ?? initial?.definition ?? initialDefinition()));
+  const [checked, setChecked] = useState(false);
+  const invalidAxes = checked ? axisRangeConflict(definition.mode, definition.rules) : [];
+  const rangeError = invalidAxes.length > 0;
   return <form class="panel playlist-form smart-playlist-editor" onSubmit={async event => {
     event.preventDefault();
+    if (axisRangeConflict(definition.mode, definition.rules).length) { setChecked(true); return; }
     const message = playlist ? { type: "smart-playlist-update" as const, id: playlist.id, name, definition }
       : { type: "smart-playlist-create" as const, name, definition };
     if (await send(message, t("smartPlaylistsSmartPlaylistSaved"))) close();
@@ -29,7 +35,8 @@ export function SmartPlaylistEditor({ playlist, pending, send, close }: {
     <label>{t("smartPlaylistsMatchRules")}<select disabled={pending} value={definition.mode} onChange={event => setDefinition({ ...definition, mode: event.currentTarget.value as SmartDefinition["mode"] })}>
       <option value="and">{t("smartPlaylistsMatchAllAND")}</option><option value="or">{t("smartPlaylistsMatchAnyOR")}</option>
     </select></label>
-    <SmartRules rules={definition.rules} pending={pending} change={rules => setDefinition({ ...definition, rules })} />
+    <SmartRules rules={definition.rules} pending={pending} invalidAxes={invalidAxes} change={rules => setDefinition({ ...definition, rules })} />
+    {rangeError && <p class="status-error" role="alert" id={AXIS_RANGE_ERROR_ID}>{t("smartRulesAxisRangeInvalid")}</p>}
     <div class="smart-sort-limit">
       <label>{t("smartPlaylistsSortOrder")}<select disabled={pending} value={definition.sort} onChange={event => setDefinition({ ...definition, sort: event.currentTarget.value as SmartDefinition["sort"] })}>
         <option value="added-desc">{t("smartPlaylistsRecentlyAddedFirst")}</option><option value="added-asc">{t("smartPlaylistsOldestAddedFirst")}</option>
@@ -37,7 +44,7 @@ export function SmartPlaylistEditor({ playlist, pending, send, close }: {
       </select></label>
       <label>{t("smartPlaylistsMaximumTracks")}<input required disabled={pending} type="number" min={1} max={Math.max(500, playlist?.definition.limit ?? 0)} value={definition.limit} onInput={event => setDefinition({ ...definition, limit: Number(event.currentTarget.value) })} /></label>
     </div>
-    <div class="actions"><button class="filled" disabled={pending}>{t("smartPlaylistsSaveRules")}</button><button type="button" disabled={pending} onClick={close}>{t("commonCancel")}</button></div>
+    <div class="actions"><button class="filled" disabled={pending} aria-describedby={rangeError ? AXIS_RANGE_ERROR_ID : undefined}>{t("smartPlaylistsSaveRules")}</button><button type="button" disabled={pending} onClick={close}>{t("commonCancel")}</button></div>
   </form>;
 }
 
