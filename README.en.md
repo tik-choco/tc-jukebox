@@ -106,6 +106,10 @@ In **Friends** → **Listen together**, select **Create a room** and share the `
 - If the browser blocks autoplay, guests can select **Tap to listen together** to resume from the host’s current position.
 - If the host selects **Leave** or disconnects for about 15 seconds or more without selecting **End for everyone**, host control passes to another participant (in rooms of 3 or more, taking over from a disconnected host requires a majority to be connected) with guest controls reset to off.
 
+### Create a playlist from text (AI)
+
+**Create from text** in Playlists sends a description of up to 500 characters and up to 300 library tracks to the AI you chose for the **Playlist from text** task (or your default model), and returns a proposed playlist of 10 to 50 tracks with a name and description. Every time, before anything is sent, a confirmation shows the destination, model, your text, how many of your library tracks are sent and what is not sent. Only your text and each candidate's title, artist and tags are sent; play counts, likes, timestamps, DIDs, display names, URLs and video IDs are not, and play counts and likes are not used to pick candidates. Disliked tracks are excluded, tracks hidden from friends are excluded when sending to an AI Network room, AI songs received from friends are never sent, and your own AI songs are sent without an artist. Returned tracks are matched against your library and anything else is dropped. You can reorder, remove and rename before saving it as a normal playlist. Your text is not saved, and closing the tab stops the request.
+
 ### Pick by mood
 
 **Pick by mood** in Playlists offers six presets (Focus, Workout, Chill, Upbeat, Mellow and Acoustic) and shows how many tracks match each. **Play** plays up to 50 matching tracks without saving anything and picks again each time. **Play as radio** starts a radio from your library, recommendations and friends' tracks within the preset's range. **Edit and save** creates a smart playlist with the preset's conditions.
