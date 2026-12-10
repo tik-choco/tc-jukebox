@@ -128,6 +128,10 @@ When two or fewer tracks remain after the current one, the radio adds 10 more. Y
 
 The record stays only on this device. It is never sent to friends, GLOBAL or AI, and is not included in vault backups, so it does not carry over when you reinstall or move to another device. Only the current and previous calendar year are kept, and you cannot move to periods before recording started or in the future. Turn it off with **Listening history** under Settings → Privacy (on by default); what was already recorded stays. To erase it, use **Clear history** in Recap. Your music library and play counts are not changed.
 
+### Credits
+
+Open **Credits** on a library track to look up its lyricist, composer, arranger, and producer on MusicBrainz. The lookup runs only when you open it or press **Fill in track info**, never in bulk. Only the title and artist are sent; the track length is used locally to pick the right match and is not sent. If nothing is found, the section is hidden. Results share the metadata cache (up to 500 entries, 30 days). Credits are not shown for AI-generated tracks or before you give consent.
+
 ### Visualizer
 
 In **Now Playing**, switching to **Visualizer** displays noise sphere, spray, or spectrum visuals with fullscreen, pause, motion, and flash controls. Audio-reactive analysis runs only while playing local audio sources and composed tracks. YouTube audio is never captured or analyzed; during YouTube playback, the visualizer gently animates in sync with playback position.
