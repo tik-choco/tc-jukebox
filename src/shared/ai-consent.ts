@@ -33,12 +33,12 @@ export function aiTargetRequiresApproval(previous: AiTarget | undefined, next: A
 export async function confirmAiUse(settings: AiSettings, onConfirm?: () => Promise<boolean>): Promise<boolean> {
   if (settings.mode === "none") return true;
   const destination = settings.mode === "room" ? t("aiSongsAINetworkRoom1", settings.roomId) : settings.baseUrl;
-  const items = [t("aiConsentTrackTitlesArtistsAndExistingTags"), t("aiConsentVideoTitlesAndChannelNamesForTitleAnalysis"), t("aiConsentDisplayNamesAndTopTagsForCreatingMixes"), t("aiConsentThePromptYouReviewBeforeComposing"), t("aiConsentTheTextYouEnterForPlaylists")];
+  const items = [t("aiConsentTrackTitlesArtistsAndExistingTags"), t("aiConsentVideoTitlesAndChannelNamesForTitleAnalysis"), t("aiConsentDisplayNamesAndTopTagsForCreatingMixes"), t("aiConsentThePromptYouReviewBeforeComposing"), t("aiConsentTheTextYouEnterForPlaylists"), t("aiConsentLyricsForTranslation")];
   if (settings.mode === "http" && settings.apiKey) items.push(t("aiConsentTheAPIKeyIsAlsoSentForAuthentication"));
   return confirmDialog({ title: t("aiConsentAllowSendingDataToTheAIEndpoint"), confirmLabel: t("aiConsentAllowSendingData"), onConfirm, sections: [
     { title: t("aiSongsRecipient"), items: [destination, t("aiSongsModel1", settings.model || t("aiConsentChosenByTheProvider"))] },
     { title: t("aiSongsDataToSend"), items },
-    { title: t("aiSongsPurpose"), items: [t("aiConsentDataIsSentToAnalyzeTitlesFillIn"), t("aiConsentPlaylistAndCompositionReviewEachTime")] },
+    { title: t("aiSongsPurpose"), items: [t("aiConsentDataIsSentToAnalyzeTitlesFillIn"), t("aiConsentPlaylistAndCompositionReviewEachTime"), t("aiConsentLyricsTranslationPurpose")] },
   ] });
 }
 

@@ -123,7 +123,7 @@ it("loads once per track and keeps position ticks local", async () => {
   await vi.waitFor(() => expect(control.element.querySelectorAll(".lyric-line")).toHaveLength(3));
   control.update({ ...player, position: 4 });
   control.update({ ...player, position: 5 });
-  expect(send.mock.calls.map(call => call[0].type)).toEqual(["lyrics-state", "lyrics-get"]);
+  expect(send.mock.calls.map(call => call[0].type)).toEqual(["lyrics-state", "lyrics-get", "lyrics-translation-state"]);
   expect(control.element.querySelector('[aria-current="true"]')?.textContent).toBe("Dummy second");
   control.destroy();
 });

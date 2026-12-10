@@ -48,6 +48,8 @@ export interface Settings extends ThemeSettings {
   listeningLogEnabled: boolean;
   /** 近くのピアの数など、開発者向けの情報をミニプレーヤーとダッシュボードに出す (既定 false)。 */
   showDeveloperInfo: boolean;
+  /** Offer AI translation and reading of the shown lyrics (default false). Each send is still confirmed. */
+  lyricsTranslationEnabled: boolean;
   spotifyClientId: string;
   ai: SharedLlmConfigV1;
   aiLocal: LlmLocalSettings;
@@ -201,6 +203,7 @@ export const defaultSettings: Settings = {
   aiTaggingEnabled: true,
   listeningLogEnabled: true,
   showDeveloperInfo: false,
+  lyricsTranslationEnabled: false,
   spotifyClientId: "",
   ai: emptyLlmConfig(),
   aiLocal: emptyAiLocalSettings(),
@@ -254,8 +257,9 @@ function readOverlayHiddenSites(value: unknown): string[] {
 }
 
 export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false, migratePeers = false, migrateAi = false } = {}): Promise<LocalData> {
-  const { overlayUi, lyricsCache: _lyricsCache, lyricsTranslationCache: _lyricsTranslationCache, ...everything } = await chrome.storage.local
-    .get<Partial<LocalData> & { lyricsCache?: unknown; lyricsTranslationCache?: unknown }>();
+  const { overlayUi, lyricsCache: _lyricsCache, lyricsTranslationCache: _lyricsTranslationCache,
+    lyricsTranslationView: _lyricsTranslationView, ...everything } = await chrome.storage.local
+    .get<Partial<LocalData> & { lyricsCache?: unknown; lyricsTranslationCache?: unknown; lyricsTranslationView?: unknown }>();
   // The listening log lives in its own keys and never enters LocalData, so nothing derived from LocalData can carry it.
   const stored = Object.fromEntries(Object.entries(everything).filter(([key]) => !isListeningLogKey(key))) as Partial<LocalData>;
   const consent = currentConsent(stored.consent);
@@ -312,6 +316,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     autoImport: consent?.autoImport ?? false,
     aiTaggingEnabled: savedSettings.aiTaggingEnabled !== false,
     listeningLogEnabled: savedSettings.listeningLogEnabled !== false,
+    lyricsTranslationEnabled: savedSettings.lyricsTranslationEnabled === true,
     ai,
     aiLocal,
   };

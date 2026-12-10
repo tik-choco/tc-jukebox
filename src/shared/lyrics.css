@@ -10,3 +10,15 @@
 .panel-lyrics summary { cursor: pointer; min-height: var(--target-size); align-content: center; font: var(--type-title-medium); }
 @media (max-width: 420px) { .lyrics-content { max-height: 20rem; } }
 @media (prefers-reduced-motion: reduce) { .lyrics-content { scroll-behavior: auto; } }
+/* Translation and reading: one compact row above the lyrics that fits a narrow side panel. */
+.lyrics-translation { display: flex; flex-wrap: nowrap; align-items: center; gap: .25rem; min-width: 0; margin-block-end: .5rem; }
+.lyrics-translation[hidden], .lyrics-translation > [hidden] { display: none; }
+.lyrics-translation > button { flex: none; min-height: var(--target-size); padding-inline: .75rem; white-space: nowrap; }
+.lyrics-translation-toggle[aria-pressed="true"] { background: var(--color-secondary-container); color: var(--color-on-secondary-container); }
+.lyrics-translation-status { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--type-label-medium); color: var(--color-on-surface-variant); }
+.lyrics-content .lyric-original, .lyrics-content .lyric-reading, .lyrics-content .lyric-translation { display: block; }
+.lyrics-content .lyric-reading { font: var(--type-label-medium); color: var(--color-on-surface-variant); }
+.lyrics-content .lyric-translation { margin-block-start: .125rem; font: var(--type-body-small); font-weight: normal; color: var(--color-primary); }
+.lyrics-content .lyric-line[aria-current="true"] .lyric-reading, .lyrics-content .lyric-line[aria-current="true"] .lyric-translation { color: inherit; opacity: .85; }
+.lyrics-hide-translation .lyric-translation, .lyrics-hide-reading .lyric-reading { display: none; }
+.lyrics-content .lyrics-plain-line { margin-block: 0 .5rem; white-space: pre-wrap; overflow-wrap: anywhere; }

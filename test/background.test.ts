@@ -3981,3 +3981,45 @@ describe("track credits", () => {
     expect(fetchTrackCredits).not.toHaveBeenCalled();
   });
 });
+
+describe("lyrics translation in the background", () => {
+  const cached = { [`${"a".repeat(64)}:ja:none`]: { at: Date.now(), accessedAt: Date.now(), lines: [{ i: 0, t: "訳" }] } };
+  const invoke = (chrome: Awaited<ReturnType<typeof startBackground>>["chrome"], url: string) => new Promise<unknown>(resolve => {
+    chrome.runtime.onMessage.emit({ target: "background", type: "lyrics-translation-state" } as unknown as DashboardRequest, { id: "test", url }, resolve);
+  });
+
+  it("is off by default, is limited to the dashboard and side panel, and stays unavailable without lyrics", async () => {
+    const { lyricsTranslationEnabled: _old, ...legacy } = aiHttpSettings;
+    const { chrome, data } = await startBackground({ settings: legacy as typeof aiHttpSettings });
+    expect(data.settings?.lyricsTranslationEnabled).toBeUndefined();
+    expect((await readLocal()).settings.lyricsTranslationEnabled).toBe(false);
+    const blocked = vi.fn();
+    expect(chrome.runtime.onMessage.emit({ target: "background", type: "lyrics-translation-state" } as unknown as DashboardRequest,
+      { id: "test", url: "https://www.youtube.com/", tab: { id: 95 } as chrome.tabs.Tab }, blocked)).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blocked).not.toHaveBeenCalled();
+    expect(await invoke(chrome, chrome.runtime.getURL("dashboard.html"))).toEqual({ available: false });
+    expect(await invoke(chrome, chrome.runtime.getURL("player.html"))).toEqual({ available: false });
+  });
+
+  it("erases cached translations on clear-data and when AI approval is withdrawn", async () => {
+    const first = await startBackground({ settings: { ...aiHttpSettings, lyricsTranslationEnabled: true } });
+    Object.assign(first.data, { lyricsTranslationCache: structuredClone(cached) });
+    expect(await first.dashboard({ type: "clear-data" })).toEqual({ ok: true });
+    expect(first.data).not.toHaveProperty("lyricsTranslationCache");
+
+    vi.clearAllTimers();
+    vi.resetModules();
+    const { dashboard, data } = await startBackground({ settings: aiHttpSettings });
+    Object.assign(data, { lyricsTranslationCache: structuredClone(cached) });
+    // Turning the feature on keeps the cache.
+    expect(await dashboard({ type: "settings-update", settings: { lyricsTranslationEnabled: true } })).toMatchObject({ ok: true });
+    expect(data.settings?.lyricsTranslationEnabled).toBe(true);
+    expect(data).toHaveProperty("lyricsTranslationCache");
+    const ai = structuredClone(aiHttpSettings.ai);
+    setDefaultModel(ai, { providerId: ai.defaultModel!.providerId, model: "other-fixture-model" });
+    expect(await dashboard({ type: "settings-update", settings: { ai }, aiApprovals: [aiTarget(ai)], aiRevision: data.settings!.ai.updatedAt }))
+      .toMatchObject({ ok: true });
+    expect(data).not.toHaveProperty("lyricsTranslationCache");
+  });
+});

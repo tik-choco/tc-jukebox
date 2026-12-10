@@ -21,6 +21,12 @@ import { isAiSongTrack } from "../shared/ai-songs";
 
 const nameLookupError = "errAiItunesNameFailed";
 
+interface ConfirmedRequestCodes { consent: MessageKey; canceled: MessageKey; unavailable: MessageKey; tooLong: MessageKey; invalid: MessageKey }
+const PLAYLIST_CODES: ConfirmedRequestCodes = { consent: "errTextPlaylistConsentRequired", canceled: "errTextPlaylistCanceled",
+  unavailable: "errTextPlaylistUnavailable", tooLong: "errTextPlaylistResponseTooLong", invalid: "errTextPlaylistResponseInvalid" };
+const LYRICS_CODES: ConfirmedRequestCodes = { consent: "errLyricsTranslationConsentRequired", canceled: "errLyricsTranslationCanceled",
+  unavailable: "errLyricsTranslationUnavailable", tooLong: "errLyricsTranslationResponseTooLong", invalid: "errLyricsTranslationResponseInvalid" };
+
 function aiFailureStatus(error: unknown, fallbackCode: MessageKey) {
   if (error instanceof AppError && !(error instanceof InvalidAiResponseError)) {
     return { lastFailureAt: Date.now(), error: error.code, errorCode: undefined };
@@ -170,36 +176,36 @@ export function createAiQueue(deps: QueueDeps) {
   }
 
   /**
-   * One text-to-playlist request on the "playlist" task's destination. Unlike mixes there is no local fallback,
-   * so every failure is thrown for the dashboard to show. Content is never logged.
+   * One listener-confirmed request on a task's destination (text-to-playlist, lyrics translation). Unlike mixes there
+   * is no local fallback, so every failure is thrown for the page to show. Content is never logged.
    */
-  async function requestPlaylist<T>(
-    messages: AiMessage[], parse: (content: string) => T | undefined, signal: AbortSignal,
+  async function requestConfirmed<T>(
+    task: AiTaskId, codes: ConfirmedRequestCodes, messages: AiMessage[], parse: (content: string) => T | undefined, signal: AbortSignal,
     /** The destination and AI settings revision the listener confirmed. */
     confirmed: { consentTarget: string; aiRevision: string },
   ): Promise<T> {
-    const settings = resolveAiTarget(data().settings, "playlist");
-    if (!settings || !hasAiConsent(data(), "playlist")) throw new AppError("errTextPlaylistConsentRequired");
+    const settings = resolveAiTarget(data().settings, task);
+    if (!settings || !hasAiConsent(data(), task)) throw new AppError(codes.consent);
     const shared = mixRequests.signal;
     const combined = AbortSignal.any([shared, signal]);
     const generation = deps.getGeneration();
-    const targetCurrent = () => generation === deps.getGeneration() && currentTarget(settings, "playlist")
+    const targetCurrent = () => generation === deps.getGeneration() && currentTarget(settings, task)
       && aiTarget(settings) === confirmed.consentTarget && data().settings.ai.updatedAt === confirmed.aiRevision;
     const isCurrent = () => !combined.aborted && targetCurrent();
     // The listener's own cancel differs from an interruption by a settings change (aiQueue.cancel).
-    const interrupted = () => signal.aborted ? new AppError("errTextPlaylistCanceled")
+    const interrupted = () => signal.aborted ? new AppError(codes.canceled)
       : shared.aborted || !targetCurrent() ? new AppError("aiSongsTheEndpointChangedDuringConfirmationPleaseTryAgain") : undefined;
     const status = () => ({ ...data().aiStatus, providers: data().aiStatus?.providers ?? [] });
     if (!targetCurrent()) throw new AppError("aiSongsTheEndpointChangedDuringConfirmationPleaseTryAgain");
     return serialize(async () => {
       try {
-        const content = await request(settings, "playlist", messages, combined, isCurrent);
+        const content = await request(settings, task, messages, combined, isCurrent);
         if (content === undefined || !isCurrent()) {
-          throw interrupted() ?? new AppError(reserveAiRequest(data().aiRequestTimes ?? [], Date.now()) ? "errTextPlaylistUnavailable" : "errAiHourlyLimit");
+          throw interrupted() ?? new AppError(reserveAiRequest(data().aiRequestTimes ?? [], Date.now()) ? codes.unavailable : "errAiHourlyLimit");
         }
-        if (content.length > AI_RESPONSE_LIMIT) throw new AppError("errTextPlaylistResponseTooLong");
+        if (content.length > AI_RESPONSE_LIMIT) throw new AppError(codes.tooLong);
         const result = parse(content);
-        if (result === undefined) throw new AppError("errTextPlaylistResponseInvalid");
+        if (result === undefined) throw new AppError(codes.invalid);
         await deps.run(async () => { if (isCurrent()) await deps.save({ aiStatus: { ...status(), lastSuccessAt: Date.now() } }); });
         return result;
       } catch (error) {
@@ -212,13 +218,18 @@ export function createAiQueue(deps: QueueDeps) {
         throw redactMistaiError(error) ?? new AppError("errAiRequestFailed");
       } finally {
         await deps.run(async () => {
-          if (generation === deps.getGeneration() && currentTarget(settings, "playlist") && data().aiStatus?.running) {
+          if (generation === deps.getGeneration() && currentTarget(settings, task) && data().aiStatus?.running) {
             await deps.save({ aiStatus: { ...data().aiStatus!, running: false } });
           }
         });
       }
     });
   }
+
+  const requestPlaylist = <T>(messages: AiMessage[], parse: (content: string) => T | undefined, signal: AbortSignal,
+    confirmed: { consentTarget: string; aiRevision: string }) => requestConfirmed("playlist", PLAYLIST_CODES, messages, parse, signal, confirmed);
+  const requestLyrics = <T>(messages: AiMessage[], parse: (content: string) => T | undefined, signal: AbortSignal,
+    confirmed: { consentTarget: string; aiRevision: string }) => requestConfirmed("lyrics", LYRICS_CODES, messages, parse, signal, confirmed);
 
   async function cacheTags(key: string | undefined, result: AiCachedTags): Promise<void> {
     if (!key) return;
@@ -512,7 +523,7 @@ export function createAiQueue(deps: QueueDeps) {
     active?.abort();
   }
 
-  return { schedule, requestMix, requestPlaylist, stopTagging, cancel: () => {
+  return { schedule, requestMix, requestPlaylist, requestLyrics, stopTagging, cancel: () => {
     stopTagging();
     mixRequests.abort();
     mixRequests = new AbortController();

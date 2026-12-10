@@ -25,7 +25,7 @@ export interface AiSettings {
 
 /** A resolved request destination. The old persisted transport shape is migration input only. */
 export type AiTarget = AiSettings & { mode: "room" | "http" };
-export type AiTaskId = "tagging" | "mix" | "composition" | "name" | "playlist";
+export type AiTaskId = "tagging" | "mix" | "composition" | "name" | "playlist" | "lyrics";
 const AI_REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 export const AI_TASKS: LlmSettingsTask[] = [
   { id: "tagging", label: t("aiConfigTagging"), reasoning: true },
@@ -33,6 +33,7 @@ export const AI_TASKS: LlmSettingsTask[] = [
   { id: "composition", label: t("aiSettingsAIComposition"), tip: t("aiConfigGenerateMusicUsingThePromptYouReview") },
   { id: "name", label: t("aiConfigTrackTitleSuggestions"), reasoning: true },
   { id: "playlist", label: t("aiConfigTextPlaylist"), tip: t("aiConfigTextPlaylistTip"), reasoning: true },
+  { id: "lyrics", label: t("aiConfigLyricsTranslation"), tip: t("aiConfigLyricsTranslationTip"), reasoning: true },
 ];
 
 /** Stored only for a migrated room whose provider chooses the model. Never sent as a model ID. */

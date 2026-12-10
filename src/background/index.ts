@@ -84,7 +84,10 @@ import type { SmartVaultRequest, SmartVaultResult } from "./smart-vault";
 import { reconcileSmartQueue } from "./smart-playback";
 import { emptySmartPlaylists } from "../shared/smart-playlists";
 import { createLyricsService } from "./lyrics";
-import type { LyricsRequest, LyricsResult } from "../shared/lyrics-types";
+import type { LyricsRequest, LyricsResult, LyricsTranslationRequest, LyricsTranslationResult, LyricsTranslationState } from "../shared/lyrics-types";
+import { createLyricsTranslationManager } from "./lyrics-translation";
+import type { LyricsTranslationCurrent } from "./lyrics-translation";
+import { createLyricsTranslationCache } from "../shared/lyrics-translation-cache";
 import { configureNetworkDiagnostics, initializeNetworkDiagnostics, networkDiagnostics } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticEntry, NetworkDiagnosticsRequest, NetworkDiagnosticsResult } from "../shared/network-diagnostics";
 
@@ -462,6 +465,31 @@ const aiQueue = createAiQueue({
 const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
 const playlists = createPlaylistManager({ run, save, getData: () => local });
 const textPlaylists = createTextPlaylistManager({ run, getData: () => local, requestAi: aiQueue.requestPlaylist, createPlaylist: playlists.handle });
+/** The only instance of the translation cache. */
+const lyricsTranslationCache = createLyricsTranslationCache();
+const lyricsTranslation = createLyricsTranslationManager({
+  getData: () => local, requestAi: aiQueue.requestLyrics, cache: lyricsTranslationCache, current: lyricsForTranslation,
+  isCurrent: id => !player.preview.current && local.player.queue[local.player.queueIndex]?.id === id,
+});
+
+/** The current track and the background's own lyrics for it. Pages never supply the lyrics text. */
+async function lyricsForTranslation(): Promise<LyricsTranslationCurrent> {
+  const view = await run(() => playerView());
+  const track = view.current?.track;
+  const preview = !!view.preview;
+  if (!track || preview || isAiSongTrack(track)) return { track, preview };
+  const result = await lyrics.get(view);
+  return { track, preview, lyrics: result.status === "ready" ? result.lyrics : undefined };
+}
+
+/** True when a destination approved before is no longer approved, or the lyrics task lost its destination. */
+function lyricsAiWithdrawn(settings: Settings, updates: Partial<LocalData>): boolean {
+  if (resolveAiTarget(local.settings, "lyrics") && !resolveAiTarget(settings, "lyrics")) return true;
+  if (!Object.hasOwn(updates, "aiConsent")) return false;
+  const approved = (consent: LocalData["aiConsent"]) => consent ? consent.targets ?? [consent.target] : [];
+  const next = approved(updates.aiConsent);
+  return approved(local.aiConsent).some(target => !next.includes(target));
+}
 const smartPlaylists = createSmartPlaylistManager({ run, save, getData: () => local });
 
 function queueOverlayState(): void {
@@ -1905,7 +1933,7 @@ async function updateSettings(patch: Partial<Settings>, request?: Extract<Dashbo
   }));
   if (typeof patch.displayName === "string") settings.displayName = [...patch.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("");
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
-  for (const key of ["shareByDefault", "overlayEnabled", "aiTaggingEnabled", "listeningLogEnabled", "showDeveloperInfo"] as const) {
+  for (const key of ["shareByDefault", "overlayEnabled", "aiTaggingEnabled", "listeningLogEnabled", "showDeveloperInfo", "lyricsTranslationEnabled"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
   if (patch.playbackTarget === "panel" || patch.playbackTarget === "tab") settings.playbackTarget = patch.playbackTarget;
@@ -1930,7 +1958,12 @@ async function updateSettings(patch: Partial<Settings>, request?: Extract<Dashbo
     updates.spotifyAuth = undefined;
   }
   if (taggingChanged && !settings.aiTaggingEnabled) aiQueue.stopTagging();
+  // Withdrawing AI approval or removing the destination also erases translated lyrics.
+  const withdrawn = lyricsAiWithdrawn(settings, updates);
+  // Turning the switch off stops a running translation; its reply is neither shown nor cached.
+  if (withdrawn || local.settings.lyricsTranslationEnabled && !settings.lyricsTranslationEnabled) lyricsTranslation.stop();
   await save(updates);
+  if (withdrawn) await lyricsTranslationCache.clear();
   if (aiChanged) await syncOffscreen();
   if (aiChanged || taggingChanged) aiQueue.schedule();
 }
@@ -1993,6 +2026,8 @@ async function updateConsent(request: ConsentUpdate): Promise<void> {
 
 async function clearData(): Promise<void> {
   await lyrics.clear();
+  lyricsTranslation.stop();
+  await lyricsTranslationCache.clear();
   spotifyGeneration++;
   spotifyError = undefined;
   dataGeneration++;
@@ -2619,7 +2654,7 @@ async function diagnosticRequest(message: NetworkDiagnosticsRequest): Promise<Ne
   return result([...networkDiagnostics.snapshot(), ...(offscreenEntries ?? [])].sort((left, right) => left.time - right.time));
 }
 
-chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | LibraryAddResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | TrackCreditsResult | EnrichResult | { version: number; count: number }[]) => void) => {
+chrome.runtime.onMessage.addListener((message: LyricsRequest | LyricsTranslationRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | LyricsTranslationState | LyricsTranslationResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | LibraryAddResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | TrackCreditsResult | EnrichResult | { version: number; count: number }[]) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -2722,6 +2757,11 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   if (message.type === "network-diagnostics") {
     if (page !== dashboardUrl || !["snapshot", "clear", "configure"].includes(message.action)) return;
     void run(() => diagnosticRequest(message)).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
+  if (message.type === "lyrics-translation-state" || message.type === "lyrics-translation-start" || message.type === "lyrics-translation-cancel") {
+    if (page !== dashboardUrl && page !== panelUrl) return;
+    void lyricsTranslation.handle(message).then(reply, error => reply(errorResult(error)));
     return true;
   }
   if (message.type === "lyrics-state" || message.type === "lyrics-consent" || message.type === "lyrics-get") {
@@ -2884,6 +2924,8 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.sender?.id !== chrome.runtime.id) return;
   // A running text-to-playlist request stops when its dashboard tab closes or reloads.
   if (port.sender.url?.split(/[?#]/, 1)[0] === dashboardUrl && textPlaylists.watchPort(port)) return;
+  // A running lyrics translation stops when its dashboard or side panel closes or reloads.
+  if ([dashboardUrl, panelUrl].includes(port.sender.url?.split(/[?#]/, 1)[0] ?? "") && lyricsTranslation.watchPort(port)) return;
   if (port.name === "global-ai-catalog" && port.sender.url?.split(/[?#]/, 1)[0] === dashboardUrl) {
     globalAiCatalog.connect(port);
     enqueue(async () => {});
@@ -3010,6 +3052,7 @@ chrome.alarms.onAlarm.addListener(({ name }) => {
     peerVersions.prune();
     scheduleMetadataBatch(true);
     void lyrics.prune().catch(() => {});
+    void lyricsTranslationCache.prune().catch(() => {});
   }
 });
 chrome.commands.onCommand.addListener((command, tab) => enqueue(() => shortcut(command, tab)));

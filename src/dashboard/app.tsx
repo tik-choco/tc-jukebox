@@ -12,7 +12,7 @@ import { installTheme } from "../shared/theme-runtime";
 import { BrandLogo } from "../shared/brand";
 import { PlayerBar } from "./player-bar";
 import { NowPlaying } from "./now-playing";
-import { LyricsSettings } from "./lyrics-settings";
+import { LyricsSettings, LyricsTranslationSettings } from "./lyrics-settings";
 import { NetworkDiagnosticsPanel } from "./network-diagnostics";
 import { PeerVersionCounts } from "./peer-versions";
 import { AboutSection } from "./about";
@@ -687,6 +687,7 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
     <SettingsTabPanel id="integrations" selected={selected}>
       <SpotifySettings clientId={settings.spotifyClientId} connected={connected} displayName={spotifyDisplayName} pending={pending} consentPending={!consent} consentSettingsHref="#settings/privacy" send={send} />
       <LyricsSettings />
+      <LyricsTranslationSettings data={{ settings, consent, aiConsent }} pending={pending} send={send} onAiSettings={() => onSelect("ai")} />
     </SettingsTabPanel>
     <SettingsTabPanel id="ai" selected={selected}>
       <AiSettingsPanel consentPending={!consent} aiConsent={aiConsent} settings={settings.ai} localSettings={settings.aiLocal} taggingEnabled={settings.aiTaggingEnabled} status={aiStatus} pending={pending} send={send} onSaved={onAiSettingsSaved} onCopied={onAiOriginCopied} />
