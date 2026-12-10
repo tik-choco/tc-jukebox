@@ -1419,5 +1419,9 @@
   "smartRulesSoundScale": {"message":"サウンド: アコースティック -1 ↔ +1 エレクトロニック"},
   "smartRulesAxisRangeInvalid": {"message":"「全て満たす」では、同じ軸の下限を上限以下にしてください。"},
   "smartRulesAxisValueLabel": {"message":"条件 $1: $2 ($3)"},
-  "moodPresetsNotFound": {"message":"このプリセットは見つかりません。"}
+  "moodPresetsNotFound": {"message":"このプリセットは見つかりません。"},
+  "moodPresetsRadio": {"message":"ラジオで聴く"},
+  "moodPresetsRadioLabel": {"message":"「$1」をラジオで聴く"},
+  "radioNameOfPreset": {"message":"$1のラジオ"},
+  "moodPresetsRadioUnavailable": {"message":"ラジオに使える曲が足りません。"}
 }

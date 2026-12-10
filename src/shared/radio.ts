@@ -6,6 +6,7 @@ import { recommendationsAllowed } from "./consent";
 import type { FriendState } from "./friends";
 import type { ListenView } from "./listen";
 import { localizedMessage as t } from "./localized-message";
+import { isMoodPresetId, moodPreset, moodPresetAxesMatch } from "./mood-presets";
 import type { PlayerView } from "./messages";
 
 /** Radio end notices older than this are not shown when a page opens later. */
@@ -14,7 +15,18 @@ export const RADIO_ENDED_NOTICE_MS = 60_000;
 /** Display name of a radio, shown where a playlist name would be. */
 export function radioName(seed: RadioSeed): string {
   if (seed.kind === "taste") return t("radioForYou");
+  if (seed.kind === "preset") {
+    const preset = isMoodPresetId(seed.id) ? moodPreset(seed.id) : undefined;
+    return preset ? t("radioNameOfPreset", t(preset.nameKey)) : t("radioForYou");
+  }
   return t("radioNameOf", seed.kind === "artist" ? seed.artist : seed.track.title);
+}
+
+/** Adds a preset radio's filter: only candidates whose dictionary position lies in the preset's axis ranges are picked. */
+export function withRadioFilter<T extends object>(seed: RadioSeed | undefined, sources: T): T & Pick<RadioCandidateInput, "accept"> {
+  if (seed?.kind !== "preset") return sources;
+  const preset = isMoodPresetId(seed.id) ? moodPreset(seed.id) : undefined;
+  return { ...sources, accept: (track: Track) => preset !== undefined && moodPresetAxesMatch(preset, track) };
 }
 
 /** Candidates the radio may draw from: consented recommendations and current friends' libraries only. */

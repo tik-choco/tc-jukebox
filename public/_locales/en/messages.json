@@ -1419,5 +1419,9 @@
   "smartRulesSoundScale": {"message":"Sound: acoustic -1 ↔ +1 electronic"},
   "smartRulesAxisRangeInvalid": {"message":"With \"Match all\", each axis's minimum must not be above its maximum."},
   "smartRulesAxisValueLabel": {"message":"Rule $1: $2 ($3)"},
-  "moodPresetsNotFound": {"message":"This preset can't be found."}
+  "moodPresetsNotFound": {"message":"This preset can't be found."},
+  "moodPresetsRadio": {"message":"Play as radio"},
+  "moodPresetsRadioLabel": {"message":"Play $1 as radio"},
+  "radioNameOfPreset": {"message":"$1 radio"},
+  "moodPresetsRadioUnavailable": {"message":"Not enough tracks for a radio."}
 }

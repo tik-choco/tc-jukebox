@@ -1419,5 +1419,9 @@
   "smartRulesSoundScale": {"message":"声音：原声 -1 ↔ +1 电子"},
   "smartRulesAxisRangeInvalid": {"message":"选择“满足全部规则”时，同一维度的下限不能高于上限。"},
   "smartRulesAxisValueLabel": {"message":"条件 $1：$2（$3）"},
-  "moodPresetsNotFound": {"message":"找不到此预设。"}
+  "moodPresetsNotFound": {"message":"找不到此预设。"},
+  "moodPresetsRadio": {"message":"以电台收听"},
+  "moodPresetsRadioLabel": {"message":"以电台收听“$1”"},
+  "radioNameOfPreset": {"message":"$1电台"},
+  "moodPresetsRadioUnavailable": {"message":"可用于电台的歌曲不足。"}
 }

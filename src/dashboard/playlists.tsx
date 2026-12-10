@@ -11,6 +11,7 @@ import { resolveSmartPlaylist } from "../shared/smart-playlists";
 import type { SmartDefinition, SmartPlaylist, SmartPlaylistStore } from "../shared/smart-playlists";
 import { SmartPlaylistDetail, SmartPlaylistEditor, SmartPlaylistUndo } from "./smart-playlists";
 import { MoodPresets } from "./mood-presets";
+import type { MoodPresetId } from "../shared/mood-presets";
 
 function displayName(playlist: Playlist): string { return playlist.name || t("playlistPickerUntitled"); }
 function duration(playlist: Playlist): string {
@@ -18,7 +19,7 @@ function duration(playlist: Playlist): string {
   return t("playlists1Min2Sec", Math.floor(seconds / 60), Math.floor(seconds % 60));
 }
 
-export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library = [], pending, send, following = false, openLibrary }: {
+export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library = [], pending, send, following = false, presetRadioAvailable = {}, openLibrary }: {
   playlists: PlaylistStore;
   smartPlaylists?: SmartPlaylistStore;
   readErrors?: LocalData["playlistReadErrors"];
@@ -27,6 +28,8 @@ export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library 
   send: PlaylistSend;
   /** Set while following a listen-together host; mood presets then cannot start playback. */
   following?: boolean;
+  /** Whether each preset has enough radio candidates (canStartRadio); missing means it cannot start. */
+  presetRadioAvailable?: Partial<Record<MoodPresetId, boolean>>;
   openLibrary?: () => void;
 }) {
   const [selected, setSelected] = useState<{ id: string; smart: boolean }>();
@@ -71,7 +74,7 @@ export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library 
       if (await send({ type: "playlist-restore", playlist: undo.playlist, deletedAt: undo.deletedAt ?? playlists.deleted[undo.playlist.id] }, t("playlistsPlaylistRestored"))) setUndoEntries(entries => entries.filter(entry => entry !== undo));
     }}>{t("overlayUndo")}</button></div>}
     <SmartPlaylistUndo store={smartPlaylists} entry={smartUndo[0]} pending={pending} send={send} dismissed={() => setSmartUndo(entries => entries.slice(1))} />
-    {!smartPlaylist && !playlist && !creating && !creatingSmart && <MoodPresets library={library} pending={pending} following={following} send={send}
+    {!smartPlaylist && !playlist && !creating && !creatingSmart && <MoodPresets library={library} pending={pending} following={following} radioAvailable={presetRadioAvailable} send={send}
       edit={openSmartEditor} openLibrary={openLibrary}
       editBlockedBy={readErrors?.smartPlaylistsV1 ? "smart-playlist-read-error" : smartLimit ? "smart-playlist-limit" : undefined} />}
     {creatingSmart && !readErrors?.smartPlaylistsV1 && <SmartPlaylistEditor key={smartInitial.key} initial={smartInitial.initial} pending={pending} send={send} close={() => setCreatingSmart(false)} />}

@@ -6,6 +6,7 @@ import { PlaylistsPanel } from "../src/dashboard/playlists";
 import type { PlaylistSend } from "../src/dashboard/playlist-picker";
 import { emptyPlaylists } from "../src/shared/playlists";
 import { MOOD_PRESETS, moodPreset, moodPresetsAvailability } from "../src/shared/mood-presets";
+import type { MoodPresetId } from "../src/shared/mood-presets";
 import type { SmartPlaylist, SmartPlaylistStore } from "../src/shared/smart-playlists";
 import type { LibraryEntry } from "../src/core/types";
 
@@ -35,14 +36,17 @@ beforeEach(() => {
 });
 afterEach(() => { render(null, container); container.remove(); });
 
-async function mount(props: { library?: LibraryEntry[]; following?: boolean; pending?: boolean } = {}) {
+const radioReady = { workout: true, chill: true };
+async function mount(props: { library?: LibraryEntry[]; following?: boolean; pending?: boolean; radio?: Partial<Record<MoodPresetId, boolean>> } = {}) {
   await act(async () => render(h(PlaylistsPanel, { playlists: emptyPlaylists(), smartPlaylists: smart, library: props.library ?? library,
-    pending: props.pending ?? false, following: props.following ?? false, send, openLibrary }), container));
+    pending: props.pending ?? false, following: props.following ?? false, presetRadioAvailable: props.radio ?? radioReady, send, openLibrary }), container));
 }
 const card = (id: string) => container.querySelector<HTMLElement>(`.mood-preset-card[data-preset="${id}"]`)!;
 const status = (id: string) => card(id).querySelector("p")!.textContent;
 const play = (id: string) => card(id).querySelector<HTMLButtonElement>("button.tonal")!;
-const edit = (id: string) => card(id).querySelector<HTMLButtonElement>("button.text")!;
+const cardButton = (id: string, text: string) => [...card(id).querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === text)!;
+const edit = (id: string) => cardButton(id, "編集して保存");
+const radio = (id: string) => cardButton(id, "ラジオで聴く");
 async function input(element: HTMLInputElement | HTMLSelectElement, value: string, event = element instanceof HTMLSelectElement ? "change" : "input") {
   await act(async () => { element.value = value; element.dispatchEvent(new Event(event, { bubbles: true })); });
 }
@@ -89,13 +93,31 @@ it("plays a preset on the spot, including a small one, without saving it", async
 
 it("keeps presets focusable but inactive while following a host", async () => {
   await mount({ following: true });
-  const button = play("workout");
-  expect(button.disabled).toBe(false);
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  const reasons = button.getAttribute("aria-describedby")!.split(" ").map(id => document.getElementById(id)!.textContent);
-  expect(reasons).toContain("一緒に聴いている間は、ホストだけが再生を始められます。");
-  await act(async () => button.click());
+  for (const button of [play("workout"), radio("workout")]) {
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    const reasons = button.getAttribute("aria-describedby")!.split(" ").map(id => document.getElementById(id)!.textContent);
+    expect(reasons).toContain("一緒に聴いている間は、ホストだけが再生を始められます。");
+    await act(async () => button.click());
+  }
   expect(send).not.toHaveBeenCalled();
+});
+
+it("starts a radio from a preset card only when the radio has enough candidates, and says why not", async () => {
+  // With an empty library, recommendations and friends may still be enough for a radio.
+  await mount({ library: [], radio: { focus: true } });
+  expect(radio("focus").disabled).toBe(false);
+  expect(radio("focus").getAttribute("aria-label")).toBe("「集中」をラジオで聴く");
+  await act(async () => radio("focus").click());
+  expect(send).toHaveBeenLastCalledWith({ type: "radio-start", seed: { kind: "preset", id: "focus" } }, "ラジオを始めました。");
+  // Library matches alone do not make a radio available.
+  await mount({ radio: { workout: false } });
+  for (const id of ["workout", "acoustic"]) {
+    expect(radio(id).disabled).toBe(true);
+    expect(document.getElementById(radio(id).getAttribute("aria-describedby")!)!.textContent).toBe("ラジオに使える曲が足りません。");
+  }
+  await act(async () => radio("workout").click());
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 it("opens a new smart playlist prefilled from a preset without changing the preset", async () => {

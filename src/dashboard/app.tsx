@@ -44,7 +44,8 @@ import { FriendsPanel } from "./friends";
 import { ListenInvites, ListenPanel, useListenView } from "./listen";
 import { canStartRadio } from "../core/radio";
 import type { RadioSeed } from "../core/radio";
-import { createRadioEndedNotice, listenFollowing, radioCandidateSources } from "../shared/radio";
+import { createRadioEndedNotice, listenFollowing, radioCandidateSources, withRadioFilter } from "../shared/radio";
+import { MOOD_PRESETS } from "../shared/mood-presets";
 import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
 import { AiSongsPanel } from "./ai-songs";
@@ -372,6 +373,15 @@ function App() {
   const tasteRadioAvailable = useMemo(() => canStartRadio({ seed: { kind: "taste" }, ...radioCandidateSources({
     library: visibleLibrary, recommendations: data.recommendations, consent: data.consent, friendState: data.friendState,
   }) }), [visibleLibrary, data.recommendations, data.consent, data.friendState]);
+  // Checked the same way as the taste radio, only while the playlists page shows the preset cards.
+  const presetRadioAvailable = useMemo(() => {
+    if (tab !== "dashboardPlaylists") return {};
+    const sources = radioCandidateSources({ library: visibleLibrary, recommendations: data.recommendations, consent: data.consent, friendState: data.friendState });
+    return Object.fromEntries(MOOD_PRESETS.map(preset => {
+      const seed = { kind: "preset" as const, id: preset.id };
+      return [preset.id, canStartRadio({ seed, ...withRadioFilter(seed, sources) })];
+    }));
+  }, [tab, visibleLibrary, data.recommendations, data.consent, data.friendState]);
   const startRadio = (seed: RadioSeed) => void send({ type: "radio-start", seed }, t("radioStarted"));
   const openLibraryAdd = () => {
     focusLibraryUrl.current = true;
@@ -528,7 +538,7 @@ function App() {
       {tab === "dashboardFriends" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track, "track")}</TrackRow>} />}
       {tab === "dashboardMixes" && <MixesPanel mixes={visibleMixes} deleteMix={mix => deletion.remove(`mix:${mix.id}`, mix.name, () => send({ type: "mix-delete", id: mix.id }, t("dashboardDeletedMix")))} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={displayNameOrDefault(data.settings.displayName)} pending={pending > 0 || consentPending} consentPending={consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "dashboardPlaylists" && <PlaylistsPanel playlists={data.playlists} smartPlaylists={data.smartPlaylistsV1} readErrors={data.playlistReadErrors} library={visibleLibrary} pending={pending > 0} send={send}
-        following={following} openLibrary={() => openPage("dashboardLibrary")} />}
+        following={following} presetRadioAvailable={presetRadioAvailable} openLibrary={() => openPage("dashboardLibrary")} />}
       {tab === "dashboardSummary" && <ListeningSummaryPanel library={visibleLibrary} enabled={data.settings.listeningLogEnabled !== false}
         pending={pending > 0} send={send} onSettings={() => openSettings("privacy")} />}
       {tab === "dashboardCompose" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => openSettings("ai")} playlistAction={playlistAction} />}

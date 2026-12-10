@@ -1,7 +1,8 @@
 import { RADIO_MAX_ARTIST_LENGTH, radioTrackKeys } from "../core/radio";
 import type { RadioCandidateInput, RadioSeed } from "../core/radio";
 import type { LibraryEntry, Track } from "../core/types";
-import { radioCandidateSources } from "../shared/radio";
+import { radioCandidateSources, withRadioFilter } from "../shared/radio";
+import { isMoodPresetId } from "../shared/mood-presets";
 import type { LocalData, RadioState } from "../shared/storage";
 import { localizedError } from "../shared/localized-message";
 import { validatePlaylistTrack } from "./playlist-validation";
@@ -20,12 +21,16 @@ export function activeRadio(data: Pick<RadioData, "player" | "radio">): RadioSta
   const radio = data.radio;
   if (data.player.source !== "radio" || !radio || typeof radio !== "object" || !Array.isArray(radio.history)) return;
   const kind = radio.seed?.kind;
-  return kind === "track" || kind === "artist" || kind === "taste" ? radio : undefined;
+  // A seed of an unknown kind or preset (from a newer version) is treated as no radio.
+  return kind === "track" || kind === "artist" || kind === "taste" || (kind === "preset" && isMoodPresetId(radio.seed.id)) ? radio : undefined;
 }
 
-/** Stored candidates the radio may use: consented recommendations and current friends' libraries only. */
-export function radioCandidates(data: RadioData): Pick<RadioCandidateInput, "library" | "recommendations" | "friends"> {
-  return radioCandidateSources(data);
+/**
+ * Stored candidates the radio may use: consented recommendations and current friends' libraries only.
+ * A preset radio also gets a filter that picks only candidates in the preset's axis ranges.
+ */
+export function radioCandidates(data: RadioData, seed?: RadioSeed): Pick<RadioCandidateInput, "library" | "recommendations" | "friends" | "accept"> {
+  return withRadioFilter(seed, radioCandidateSources(data));
 }
 
 /** Identity keys used in the radio history, with the matching library entry's alias keys. */
@@ -54,5 +59,6 @@ export function parseRadioSeed(value: unknown): RadioSeed {
     return { kind: "artist", artist };
   }
   if (raw.kind === "track") return { kind: "track", track: validatePlaylistTrack(raw.track) };
+  if (raw.kind === "preset" && isMoodPresetId(raw.id)) return { kind: "preset", id: raw.id };
   throw localizedError("radioInvalidSeed");
 }

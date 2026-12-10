@@ -8,10 +8,15 @@ import type { LibraryEntry, Recommendation, Track } from "./types";
  * track, an artist, or the listener's overall taste, using stored candidates only.
  */
 
+/** IDs of the fixed mood presets (defined in shared/mood-presets). */
+export type MoodPresetId = "focus" | "workout" | "chill" | "upbeat" | "mellow" | "acoustic";
+
 export type RadioSeed =
   | { kind: "track"; track: Track }
   | { kind: "artist"; artist: string }
-  | { kind: "taste" };
+  | { kind: "taste" }
+  /** Ranked like "taste"; `accept` limits which candidates are picked to the preset's axis ranges. */
+  | { kind: "preset"; id: MoodPresetId };
 
 /** Minimal shape of a friend's shared track (structurally compatible with shared FriendTrack). */
 export interface RadioFriendTrack {
@@ -26,6 +31,11 @@ export interface RadioInput {
   recommendations: readonly Recommendation[];
   /** Current friends only. */
   friends: readonly { tracks: readonly RadioFriendTrack[] }[];
+  /**
+   * Narrows which candidates may be picked (a preset radio). Rejected tracks still bridge and block their copies like disliked ones:
+   * a track in the library is judged by its library copies only, other tracks by their merged tags.
+   */
+  accept?: (track: Track) => boolean;
   /** One entry per track this radio already played (its identity keys), oldest first (max 500). */
   history: readonly (readonly string[])[];
   /** Last tracks of the current queue (max 3), used for artist spacing across refills. */
@@ -148,6 +158,10 @@ export function rankRadioCandidates(input: RadioCandidateInput): RadioCandidate[
       || SOURCE_ORDER[a.source] - SOURCE_ORDER[b.source]
       || compare(a.track.id, b.track.id))[0];
     const track = { ...representative.track, tags: [...new Set(members.flatMap(item => item.track.tags))] };
+    if (input.accept) {
+      const own = members.filter(item => item.source === "library");
+      if (own.length ? !own.every(item => input.accept!(item.track)) : !input.accept(track)) continue;
+    }
     const plays = members.reduce((sum, item) => sum + Math.max(0, item.plays || 0), 0);
     const skips = members.reduce((sum, item) => sum + Math.max(0, item.skips || 0), 0);
     let score = Math.max(0, cosine(seedVector, trackVector(track)));
@@ -245,7 +259,8 @@ export function pickRadioTracks(input: RadioInput): RadioResult {
 
 function radioSeedVector(seed: RadioSeed, library: readonly LibraryEntry[], friends: RadioInput["friends"]): number[] {
   if (seed.kind === "track") return trackVector(seed.track);
-  if (seed.kind === "taste") return tasteProfile(library).vector;
+  // A preset radio ranks its already narrowed candidates by the listener's taste among them.
+  if (seed.kind === "taste" || seed.kind === "preset") return tasteProfile(library).vector;
   const artist = normalizeTag(seed.artist);
   const tracks = [
     ...library.filter(entry => !entry.disliked).map(entry => entry.track),

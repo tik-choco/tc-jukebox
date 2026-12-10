@@ -316,7 +316,7 @@ async function captureAll() {
         await run(dashboard.sessionId, `[...document.querySelectorAll('.smart-playlist-editor button')].find(button => button.textContent === 'キャンセル').click()`);
         // A mood preset opened for saving shows the editable axis bounds.
         await until(() => run(dashboard.sessionId, "!!document.querySelector('.mood-preset-card[data-preset=focus]')"), "mood presets");
-        await run(dashboard.sessionId, "document.querySelector('.mood-preset-card[data-preset=focus] button.text').click()");
+        await run(dashboard.sessionId, "[...document.querySelectorAll('.mood-preset-card[data-preset=focus] button')].find(button => button.textContent === '編集して保存').click()");
         await until(() => run(dashboard.sessionId, "document.querySelectorAll('.smart-playlist-editor .smart-rule input[type=number]').length === 4"), "mood preset editor");
         await capture(dashboard.sessionId, "dashboard-mood-preset-editor", scheme);
         await verifyWidth(dashboard.sessionId, 320, "mood preset editor");

@@ -56,6 +56,20 @@ describe("radio helpers", () => {
     expect(radioName({ kind: "track", track })).toBe("夜の曲 のラジオ");
     expect(radioName({ kind: "artist", artist: "ダミー歌手" })).toBe("ダミー歌手 のラジオ");
     expect(radioName({ kind: "taste" })).toBe("あなた向けラジオ");
+    expect(radioName({ kind: "preset", id: "chill" })).toBe("落ち着きのラジオ");
+    expect(radioName({ kind: "preset", id: "dummy-newer" } as never)).toBe("あなた向けラジオ");
+  });
+
+  it("names preset radios in the display language", () => {
+    const original = globalThis.chrome;
+    try {
+      vi.stubGlobal("chrome", { ...original, i18n: { getUILanguage: () => "en" } });
+      expect(radioName({ kind: "preset", id: "workout" })).toBe("Workout radio");
+      vi.stubGlobal("chrome", { ...original, i18n: { getUILanguage: () => "zh-CN" } });
+      expect(radioName({ kind: "preset", id: "workout" })).toBe("运动电台");
+    } finally {
+      vi.stubGlobal("chrome", original);
+    }
   });
 
   it("reports each radio end once within a page without session storage, and skips old ends", async () => {

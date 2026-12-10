@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryEntry, Recommendation, Track } from "../src/core/types";
 import { createPlayerController, type PlayerData } from "../src/background/player";
 import { activeRadio, addRadioHistory, MAX_RADIO_HISTORY, parseRadioSeed, radioCandidates } from "../src/background/radio";
+import { rankRadioCandidates } from "../src/core/radio";
 import { emptyFriendState } from "../src/shared/friends";
 import { defaultSettings } from "../src/shared/storage";
 import type { RadioState } from "../src/shared/storage";
@@ -73,6 +74,9 @@ describe("ラジオの再生", () => {
   it("不正な起点を拒否する", async () => {
     await expect(player.startRadio({ kind: "artist", artist: " " })).rejects.toMatchObject({ code: "radioInvalidSeed" });
     await expect(player.startRadio({ kind: "nope" } as never)).rejects.toMatchObject({ code: "radioInvalidSeed" });
+    await expect(player.startRadio({ kind: "preset", id: "dummy-unknown" } as never)).rejects.toMatchObject({ code: "radioInvalidSeed" });
+    await expect(player.startRadio({ kind: "preset" } as never)).rejects.toMatchObject({ code: "radioInvalidSeed" });
+    expect(parseRadioSeed({ kind: "preset", id: "chill", extra: 1 })).toEqual({ kind: "preset", id: "chill" });
     expect(() => parseRadioSeed({ kind: "track", track: { id: "" } })).toThrow();
   });
   it("同意がないとき、受信済みのおすすめを使わない", async () => {
@@ -297,6 +301,82 @@ describe("ラジオの再生", () => {
     await expect(player.play("mood:nope" as never)).rejects.toMatchObject({ code: "moodPresetsNotFound" });
     expect(data.player.source).toBe("mix");
   });
+  it("気分のプリセットから始めると、軸の範囲に入る曲だけを流し、プリセット名で表示する", async () => {
+    data.library.forEach((item, index) => { item.track.tags = index < 6 ? ["metal"] : index < 12 ? [] : ["ambient"]; });
+    await player.startRadio({ kind: "preset", id: "workout" });
+    expect(data.radio?.seed).toEqual({ kind: "preset", id: "workout" });
+    const allowed = new Set(data.library.slice(0, 6).map(item => item.track.id));
+    expect(data.player.queue.length).toBeGreaterThan(0);
+    expect(data.player.queue.every(item => allowed.has(item.id))).toBe(true);
+    const state = await view();
+    expect(state.sourceName).toBe("運動のラジオ");
+    expect(state.radio).toEqual({ seed: { kind: "preset", id: "workout" }, startedAt: data.radio!.startedAt });
+  });
+  it("気分のプリセットのラジオは補充しても範囲内の曲だけを足す", async () => {
+    data.library.forEach((item, index) => { item.track.tags = index < 6 ? ["metal"] : ["ambient"]; });
+    await player.startRadio({ kind: "preset", id: "workout" });
+    for (let step = 0; step < 12; step++) await player.command("next");
+    const allowed = new Set(data.library.slice(0, 6).map(item => item.track.id));
+    expect(data.player.queue.length).toBeGreaterThan(10);
+    expect(data.player.queue.every(item => allowed.has(item.id))).toBe(true);
+  });
+  it("好みでない曲は、フレンドが範囲内のタグで持っていても流さない", async () => {
+    data.library.forEach((item, index) => { item.track.tags = index < 6 ? ["metal"] : ["ambient"]; });
+    data.library[0].disliked = true;
+    const state = emptyFriendState();
+    state.friends.push({ did: "did:key:dummy-a", name: "a", addedAt: 1, online: true });
+    state.libraries["did:key:dummy-a"] = { rev: 1, receivedAt: 1, tracks: [{ track: { ...track(0), tags: ["metal"] }, liked: true, plays: 1 }] };
+    data.friendState = state;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await player.startRadio({ kind: "preset", id: "workout" });
+      expect(data.player.queue.map(item => item.id)).not.toContain(track(0).id);
+    }
+  });
+  it("ライブラリが空でも、同意したおすすめとフレンドで足りればプリセットのラジオを始める", async () => {
+    data.library = [];
+    data.consent = { ...consent, global: "share" };
+    data.recommendations = [100, 101, 102].map(index => ({ ...recommendation(index), track: { ...track(index), tags: ["metal"] } }))
+      .concat([{ ...recommendation(103), track: { ...track(103), tags: ["ambient"] } }]);
+    const state = emptyFriendState();
+    state.friends.push({ did: "did:key:dummy-a", name: "a", addedAt: 1, online: true });
+    state.libraries["did:key:dummy-a"] = { rev: 1, receivedAt: 1, tracks: [104, 105].map(index => ({ track: { ...track(index), tags: ["metal"] }, liked: true, plays: 1 }))
+      .concat([{ track: { ...track(106), tags: [] }, liked: true, plays: 1 }]) };
+    data.friendState = state;
+    await player.startRadio({ kind: "preset", id: "workout" });
+    expect(data.player.source).toBe("radio");
+    expect(new Set(data.player.queue.map(item => item.id))).toEqual(new Set([100, 101, 102, 104, 105].map(index => track(index).id)));
+    data.friendState = emptyFriendState();
+    await expect(player.startRadio({ kind: "preset", id: "workout" })).rejects.toMatchObject({ code: "radioNotEnoughTracks" });
+  });
+  it("気分のプリセットに当てはまる曲が 5 曲未満なら開始しない", async () => {
+    data.library.forEach((item, index) => { item.track.tags = index < 4 ? ["metal"] : ["ambient"]; });
+    await expect(player.startRadio({ kind: "preset", id: "workout" })).rejects.toMatchObject({ code: "radioNotEnoughTracks" });
+    expect(data.player.source).toBe("mix");
+    expect(data.radio).toBeUndefined();
+  });
+  it("気分のプリセットのラジオも、選べる曲がなくなれば終える", async () => {
+    data.player = { queue: [track(100), track(101)], queueIndex: 1, source: "radio" };
+    data.radio = { seed: { kind: "preset", id: "workout" }, startedAt: 1, history: [] };
+    await player.command("toggle");
+    data.library.forEach(item => { item.track.tags = ["ambient"]; });
+    await player.command("next");
+    expect(data.radio).toBeUndefined();
+    expect((await view()).radioEnded).toEqual({ reason: "exhausted", at: expect.any(Number) });
+  });
+  it("保存されたラジオの知らない種類やプリセットは、ラジオでないものとして扱う", async () => {
+    data.player = { queue: [track(1), track(2)], queueIndex: 0, source: "radio" };
+    data.radio = { seed: { kind: "preset", id: "dummy-newer" } as never, startedAt: 1, history: [] };
+    expect(activeRadio(data)).toBeUndefined();
+    expect((await view()).radio).toBeUndefined();
+    data.radio = { seed: { kind: "dummy-newer" } as never, startedAt: 1, history: [] };
+    expect(activeRadio(data)).toBeUndefined();
+    await player.command("next");
+    expect(data.player.queue).toHaveLength(2);
+  });
+  it("追従中は気分のプリセットのラジオも開始しない", async () => {
+    following = { playing: true };
+    await expect(player.startRadio({ kind: "preset", id: "workout" })).rejects.toMatchObject({ code: "listenHostOnly" });
+  });
   it("停止するとソースを mix に戻し、キューと再生を残す", async () => {
     await player.startRadio({ kind: "taste" });
     const queue = data.player.queue;
@@ -333,6 +413,28 @@ describe("ラジオの候補と履歴", () => {
     const base = { library: [], recommendations: [recommendation(3)], player: { queue: [], queueIndex: -1, source: "mix" as const }, friendState: state };
     expect(radioCandidates(base)).toEqual({ library: [], recommendations: [], friends: [{ tracks: state.libraries["did:key:dummy-a"].tracks }] });
     expect(radioCandidates({ ...base, consent: { ...consent, global: "share" } }).recommendations).toHaveLength(1);
+  });
+  it("気分のプリセットでは、位置が軸の範囲に入る候補だけを選び、ライブラリの判定と好みでない曲の除外を優先する", () => {
+    const tagged = (index: number, tags: string[]) => ({ ...track(index), tags });
+    const state = emptyFriendState();
+    state.friends.push({ did: "did:key:dummy-a", name: "a", addedAt: 1, online: true });
+    // Friend copies of library tracks 5 (disliked) and 6 (out of range) are tagged in range, yet must not be picked.
+    state.libraries["did:key:dummy-a"] = { rev: 1, receivedAt: 1, tracks: [
+      { track: tagged(1, ["metal"]), liked: true, plays: 1 }, { track: tagged(2, ["ambient"]), liked: true, plays: 1 },
+      { track: tagged(5, ["metal"]), liked: true, plays: 1 }, { track: tagged(6, ["metal"]), liked: true, plays: 1 }] };
+    const library = [{ ...entry(3), track: tagged(3, ["metal"]) }, { ...entry(4), track: tagged(4, []) },
+      { ...entry(5), track: tagged(5, ["metal"]), disliked: true }, { ...entry(6), track: tagged(6, ["ambient"]) },
+      { ...entry(9), track: tagged(9, ["ambient", "rock"]) }];
+    const recommendations = [{ ...recommendation(7), track: tagged(7, ["metal"]) }, { ...recommendation(8), track: tagged(8, ["unknown-dummy-tag"]) }];
+    const data = { library, recommendations, consent: { ...consent, global: "share" as const }, friendState: state,
+      player: { queue: [], queueIndex: -1, source: "mix" as const } };
+    const seed = { kind: "preset" as const, id: "workout" as const };
+    const ranked = rankRadioCandidates({ seed, ...radioCandidates(data, seed) });
+    expect(ranked.map(item => item.track.id).sort()).toEqual([track(1).id, track(3).id, track(7).id]);
+    // Ranked by the same taste as the taste radio, computed from the whole library.
+    const taste = new Map(rankRadioCandidates({ seed: { kind: "taste" }, ...radioCandidates(data) }).map(item => [item.track.id, item.score]));
+    for (const item of ranked) expect(item.score).toBe(taste.get(item.track.id));
+    expect(radioCandidates(data, { kind: "taste" })).toEqual(radioCandidates(data));
   });
   it("重複を足さず、500 曲を超えたら古い方を落とす", () => {
     expect(addRadioHistory([["a", "b"]], ["b", "c"])).toBeUndefined();

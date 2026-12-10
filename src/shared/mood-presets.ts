@@ -1,10 +1,11 @@
 import { knownTrackPosition } from "../core/features";
+import type { MoodPresetId } from "../core/radio";
 import type { LibraryEntry, Track, Vec3 } from "../core/types";
 import type { MessageKey } from "./localized-message";
-import { SMART_TRACK_LIMIT, smartMatches } from "./smart-playlists";
+import { SMART_TRACK_LIMIT, isSmartAxisField, smartMatches } from "./smart-playlists";
 import type { SmartDefinition, SmartRule } from "./smart-playlists";
 
-export type MoodPresetId = "focus" | "workout" | "chill" | "upbeat" | "mellow" | "acoustic";
+export type { MoodPresetId };
 export interface MoodPreset {
   readonly id: MoodPresetId;
   readonly nameKey: MessageKey;
@@ -29,6 +30,19 @@ export const MOOD_PRESETS: readonly MoodPreset[] = [
   preset("acoustic", "moodPresetAcoustic", [{ field: "soundMax", value: -0.3 }]),
 ];
 export const moodPreset = (id: MoodPresetId): MoodPreset => MOOD_PRESETS.find(item => item.id === id)!;
+export const isMoodPresetId = (value: unknown): value is MoodPresetId => MOOD_PRESETS.some(item => item.id === value);
+
+/**
+ * Whether a track's dictionary position lies in the preset's axis ranges. Tracks without one never match.
+ * Library-only rules (such as excluding disliked tracks) are left out: the radio handles those for every source.
+ * Used as the preset radio's candidate filter (shared/radio withRadioFilter).
+ */
+export function moodPresetAxesMatch(preset: MoodPreset, track: Track): boolean {
+  const position = knownTrackPosition(track);
+  if (!position) return false;
+  const definition = { ...preset.definition, rules: preset.definition.rules.filter(rule => isSmartAxisField(rule.field)) };
+  return smartMatches(definition, [{ track, liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: 0 }], 0, () => position).length > 0;
+}
 
 /** Play source for a preset resolved on the spot; nothing is saved. */
 export type MoodPresetSource = `mood:${MoodPresetId}`;

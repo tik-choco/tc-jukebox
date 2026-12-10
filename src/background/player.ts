@@ -574,7 +574,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     const current = player.queue[player.queueIndex];
     // Tracks still waiting in the queue count as newest history, so a refill does not repeat them.
     const upcoming = player.queue.slice(Math.max(0, player.queueIndex)).map(track => radioHistoryKeys(track, data.library));
-    const { tracks } = pickRadioTracks({ seed: radio.seed, ...radioCandidates(data), history: [...radio.history, ...upcoming],
+    const { tracks } = pickRadioTracks({ seed: radio.seed, ...radioCandidates(data, radio.seed), history: [...radio.history, ...upcoming],
       queueTail: player.queue.slice(-3), current, count: RADIO_REFILL_COUNT, random: Math.random });
     if (!tracks.length) return 0;
     let next = appendRadioTracks(player, tracks);
@@ -1294,7 +1294,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         && !data.library.some(entry => entry.track.localAudioId === seed.track.localAudioId)) {
         throw localizedError("playerChooseAnAITrackSavedInYourLibrary");
       }
-      const candidates = radioCandidates(data);
+      const candidates = radioCandidates(data, seed);
       if (!canStartRadio({ seed, ...candidates })) throw localizedError("radioNotEnoughTracks");
       const first = seed.kind === "track" ? [seed.track] : [];
       const { tracks } = pickRadioTracks({ seed, ...candidates, history: [], queueTail: first,
