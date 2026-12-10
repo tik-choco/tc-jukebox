@@ -98,4 +98,20 @@ When GLOBAL is set to receive only or share anonymously, Home, empty Recommendat
 4. Check why tracks were recommended in 「おすすめ」 (Recommendations), then select 「おすすめミックスを再生」 (Play recommended mix) to play liked and recommended tracks. When the localized label is shown, it reads **Play recommended mix**. Use 「ピア」 (Peers) and 「好みマップ」 (Taste map) to see similarity and positions in taste space.
 5. By default, the mini player in the lower-right corner of a web page acts as a remote control for a background YouTube tab. If there is already a playback tab, the next track plays there too. Otherwise, the extension checks the page playback recognized by the mini player or pop-up and uses the chosen tab if it is on `www.youtube.com`. It prioritizes the page the controls were used from, then active and recent playback. It skips YouTube Music and other sites. If there is no eligible tab, it opens one pinned tab in the background. Under 「再生のしかた」 (Playback method) in the pop-up or dashboard, you can choose 「裏の YouTube タブ (ミニプレーヤーから操作)」 (Background YouTube tab, controlled from the mini player) or 「サイドパネル」 (Side panel). If a side panel is already open, playback uses it.
 
+### Listen together
+
+In **Friends** → **Listen together**, select **Create a room** and share the `tcjb://listen/v1/…` invite link only with people you trust. Anyone with the link (up to 16 guests besides the host) can paste it and select **Join**, or you can directly **Invite** online friends (friend invites expire in about 10 minutes). Guests’ playback queues are replaced with the host’s track and stay synced to the host’s play, pause, seek, and track changes. Tracks with a YouTube or Spotify track ID can be shared, and guests need a YouTube video ID to play them.
+
+- Guests can still adjust volume and likes locally, and can control shared playback only when the host enables **Allow participants to control playback** (off by default).
+- If the browser blocks autoplay, guests can select **Tap to listen together** to resume from the host’s current position.
+- If the host selects **Leave** or disconnects for about 15 seconds or more without selecting **End for everyone**, host control passes to another participant (in rooms of 3 or more, taking over from a disconnected host requires a majority to be connected) with guest controls reset to off.
+
+### Visualizer
+
+In **Now Playing**, switching to **Visualizer** displays noise sphere, spray, or spectrum visuals with fullscreen, pause, motion, and flash controls. Audio-reactive analysis runs only while playing local audio sources and composed tracks. YouTube audio is never captured or analyzed; during YouTube playback, the visualizer gently animates in sync with playback position.
+
+The visualizer is inspired by [keijiro (Keijiro Takahashi)](https://github.com/keijiro)'s work (Lasp, Reaktion, NoiseShader, KvantSpray, Kino), with audio analysis, rendering code, and shaders implemented independently.
+
+---
+
 The full guide is available in the [Japanese README](README.md).
