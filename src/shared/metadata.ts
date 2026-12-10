@@ -138,6 +138,9 @@ export interface MetaCacheEntry {
   tags: string[];
   itunesComplete?: boolean;
   musicBrainzComplete?: boolean;
+  /** Credits are fetched on demand and never count toward the legacy completion guess. */
+  credits?: TrackCredits;
+  creditsComplete?: boolean;
 }
 export type MetaCache = Record<string, MetaCacheEntry>;
 interface CacheStorage {
@@ -153,6 +156,17 @@ export function pruneMetaCache(cache: MetaCache, now: number): MetaCache {
   return Object.fromEntries(Object.entries(cache)
     .filter(([, entry]) => entry && Number.isFinite(entry.checkedAt) && now - entry.checkedAt < META_CACHE_TTL && entry.checkedAt <= now && Array.isArray(entry.tags))
     .sort(([, a], [, b]) => b.accessedAt - a.accessedAt).slice(0, 500));
+}
+
+/** Identifies the trusted match values that the credit search uses. */
+function creditsQueryKey(match: ItunesMatch | undefined): string {
+  return match?.trusted ? JSON.stringify([match.title, match.artist, match.durationSec ?? null]) : "";
+}
+
+/** Finds an entry by its own key, or by a trusted canonical match that normalizes to the key. */
+function selectCacheEntry(cache: MetaCache, key: string): readonly [string, MetaCacheEntry] | undefined {
+  return cache[key] ? [key, cache[key]] as const
+    : Object.entries(cache).find(([, item]) => item.match?.trusted && metadataCacheKey(item.match.artist, item.match.title) === key);
 }
 
 export function createMetadataDeps(options: { fetchImpl?: FetchImpl; storage?: CacheStorage; now?: () => number; sleep?: Sleep } = {}) {
@@ -184,8 +198,7 @@ export async function enrichKeyless(track: Track, deps: MetadataDeps = defaultDe
     if (!deps.storage) return;
     const stored = await deps.storage.get("metaCache");
     const cache = pruneMetaCache((stored.metaCache ?? {}) as MetaCache, deps.now());
-    const selected = cache[key] ? [key, cache[key]] as const
-      : Object.entries(cache).find(([, item]) => item.match?.trusted && metadataCacheKey(item.match.artist, item.match.title) === key);
+    const selected = selectCacheEntry(cache, key);
     const entry = selected?.[1];
     if (selected) cacheKey = selected[0];
     if (entry) entry.accessedAt = deps.now();
@@ -200,6 +213,7 @@ export async function enrichKeyless(track: Track, deps: MetadataDeps = defaultDe
   };
   let failure: MetadataError | undefined;
   let updated = false;
+  const previousCreditsQuery = creditsQueryKey(metadata.match);
   if (!metadata.itunesComplete) {
     try {
       metadata.match = await deps.itunesQueue(() => lookupItunes(track.artist, track.title, deps.fetchImpl));
@@ -225,7 +239,13 @@ export async function enrichKeyless(track: Track, deps: MetadataDeps = defaultDe
     await deps.cacheQueue(async () => {
       if (!deps.storage) return;
       const stored = await deps.storage.get("metaCache");
-      await deps.storage.set({ metaCache: pruneMetaCache({ ...(stored.metaCache as MetaCache ?? {}), [cacheKey]: metadata }, deps.now()) });
+      const cache = { ...(stored.metaCache as MetaCache ?? {}) };
+      // Credits may have been saved while this lookup ran. They are kept unless the canonical match changed.
+      const current = cache[cacheKey];
+      const { credits: _credits, creditsComplete: _creditsComplete, ...entry } = metadata;
+      cache[cacheKey] = current?.creditsComplete === true && creditsQueryKey(metadata.match) === previousCreditsQuery
+        ? { ...entry, credits: current.credits, creditsComplete: true } : entry;
+      await deps.storage.set({ metaCache: pruneMetaCache(cache, deps.now()) });
     });
   }
   const match = metadata.match?.trusted ? metadata.match : undefined;
@@ -240,4 +260,190 @@ export async function enrichKeyless(track: Track, deps: MetadataDeps = defaultDe
     throw failure;
   }
   return result;
+}
+
+export const CREDIT_ROLES = ["lyricist", "composer", "writer", "arranger", "producer"] as const;
+export type CreditRole = typeof CREDIT_ROLES[number];
+export type TrackCredits = { role: CreditRole; names: string[] }[];
+export const MAX_CREDIT_NAMES_PER_ROLE = 8;
+export const MAX_CREDITS_TOTAL = 24;
+const MAX_CREDIT_NAME_LENGTH = 80;
+const CREDIT_DURATION_TOLERANCE_SEC = 7;
+const CREDIT_MIN_SCORE = 90;
+const MBID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RECORDING_ROLES: Record<string, CreditRole> = { arranger: "arranger", producer: "producer" };
+const WORK_ROLES: Record<string, CreditRole> = { lyricist: "lyricist", composer: "composer", writer: "writer", arranger: "arranger" };
+
+function normalizeCreditMatch(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function escapeLucene(value: string): string {
+  return value.replace(/[\\"]/g, "\\$&");
+}
+
+/** Removes control characters, collapses spaces and keeps at most 80 code points. */
+export function cleanCreditName(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const collapsed = value.replace(/[\x09-\x0D\x85\p{Zl}\p{Zp}]+/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").replace(/\s+/g, " ").trim();
+  return Array.from(collapsed).slice(0, MAX_CREDIT_NAME_LENGTH).join("").trim();
+}
+
+/** Groups names by role in the fixed role order, deduplicates and applies the per-role and total limits. */
+export function buildTrackCredits(pairs: Iterable<readonly [CreditRole, unknown]>): TrackCredits {
+  const grouped = new Map<CreditRole, string[]>();
+  const seen = new Map<CreditRole, Set<string>>();
+  for (const [role, raw] of pairs) {
+    const name = cleanCreditName(raw);
+    if (!name) continue;
+    const keys = seen.get(role) ?? new Set<string>();
+    const key = normalizeCreditMatch(name);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    seen.set(role, keys);
+    grouped.set(role, [...grouped.get(role) ?? [], name]);
+  }
+  const credits: TrackCredits = [];
+  let total = 0;
+  for (const role of CREDIT_ROLES) {
+    const names = (grouped.get(role) ?? []).slice(0, Math.min(MAX_CREDIT_NAMES_PER_ROLE, MAX_CREDITS_TOTAL - total));
+    if (!names.length) continue;
+    credits.push({ role, names });
+    total += names.length;
+  }
+  return credits;
+}
+
+/** Returns sanitized credits from storage, or undefined when the stored value is malformed. */
+export function readStoredCredits(value: unknown): TrackCredits | undefined {
+  if (!Array.isArray(value)) return;
+  const pairs: [CreditRole, unknown][] = [];
+  for (const item of value) {
+    const entry = record(item);
+    if (!CREDIT_ROLES.includes(entry.role as CreditRole) || !Array.isArray(entry.names)) return;
+    if (!entry.names.every((name) => typeof name === "string")) return;
+    for (const name of entry.names) pairs.push([entry.role as CreditRole, name]);
+  }
+  return buildTrackCredits(pairs);
+}
+
+function creditArtistNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const names: string[] = [];
+  let joined = "";
+  for (const item of value.map(record)) {
+    const name = typeof item.name === "string" ? item.name : "";
+    const artistName = record(item.artist).name;
+    if (name) names.push(name);
+    if (typeof artistName === "string") names.push(artistName);
+    joined += `${name || (typeof artistName === "string" ? artistName : "")}${typeof item.joinphrase === "string" ? item.joinphrase : ""}`;
+  }
+  if (joined) names.push(joined);
+  return names;
+}
+
+/**
+ * Searches one MusicBrainz recording for credit lookup. The duration is never sent and only selects
+ * among candidates. Returns undefined when no candidate is reliable enough.
+ */
+export async function searchRecordingForCredits(title: string, artist: string, durationSec: number | undefined, fetchImpl: FetchImpl = fetch): Promise<string | undefined> {
+  const normalizedTitle = normalizeCreditMatch(title);
+  const normalizedArtist = normalizeCreditMatch(artist);
+  if (!normalizedTitle || !normalizedArtist) return;
+  const query = new URLSearchParams({
+    query: `recording:"${escapeLucene(title.trim())}" AND artist:"${escapeLucene(artist.trim())}"`, limit: "5", fmt: "json",
+  });
+  const data = record(await requestJson("MusicBrainz", `https://musicbrainz.org/ws/2/recording?${query}`, fetchImpl));
+  if (!Array.isArray(data.recordings)) throw new MetadataError("MusicBrainz");
+  const knownDuration = typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0 ? durationSec : undefined;
+  const candidates = data.recordings.map(record).flatMap((item) => {
+    const id = item.id;
+    const score = typeof item.score === "number" ? item.score : Number(item.score);
+    if (typeof id !== "string" || !MBID_PATTERN.test(id) || !Number.isFinite(score) || score < CREDIT_MIN_SCORE) return [];
+    if (typeof item.title !== "string" || normalizeCreditMatch(item.title) !== normalizedTitle) return [];
+    if (!creditArtistNames(item["artist-credit"]).some((name) => normalizeCreditMatch(name) === normalizedArtist)) return [];
+    const length = typeof item.length === "number" && Number.isFinite(item.length) && item.length > 0 ? item.length / 1000 : undefined;
+    const difference = knownDuration !== undefined && length !== undefined ? Math.abs(length - knownDuration) : Infinity;
+    if (difference !== Infinity && difference > CREDIT_DURATION_TOLERANCE_SEC) return [];
+    return [{ id: id.toLowerCase(), score, difference }];
+  });
+  candidates.sort((a, b) => a.difference === b.difference ? b.score - a.score : a.difference - b.difference);
+  return candidates[0]?.id;
+}
+
+function relationName(relation: Record<string, unknown>): unknown {
+  const credited = relation["target-credit"];
+  if (typeof credited === "string" && credited.trim()) return credited;
+  return record(relation.artist).name;
+}
+
+function artistRelations(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(record).filter((relation) => relation["target-type"] === "artist" || (relation.artist && typeof relation.artist === "object"));
+}
+
+/** Fetches writer, arranger and producer credits of one recording. Performers and engineers are ignored. */
+export async function lookupRecordingCredits(mbid: string, fetchImpl: FetchImpl = fetch): Promise<TrackCredits> {
+  if (!MBID_PATTERN.test(mbid)) throw new MetadataError("MusicBrainz");
+  const query = new URLSearchParams({ inc: "artist-rels work-rels work-level-rels", fmt: "json" });
+  const data = record(await requestJson("MusicBrainz", `https://musicbrainz.org/ws/2/recording/${mbid.toLowerCase()}?${query}`, fetchImpl));
+  if (!Array.isArray(data.relations)) throw new MetadataError("MusicBrainz");
+  const pairs: [CreditRole, unknown][] = [];
+  for (const relation of artistRelations(data.relations)) {
+    const role = typeof relation.type === "string" ? RECORDING_ROLES[relation.type] : undefined;
+    if (role) pairs.push([role, relationName(relation)]);
+  }
+  for (const relation of data.relations.map(record)) {
+    const work = record(relation.work);
+    for (const workRelation of artistRelations(work.relations)) {
+      const role = typeof workRelation.type === "string" ? WORK_ROLES[workRelation.type] : undefined;
+      if (role) pairs.push([role, relationName(workRelation)]);
+    }
+  }
+  return buildTrackCredits(pairs);
+}
+
+/**
+ * Returns cached credits, or searches and fetches them once and caches the result, including an empty one.
+ * Failures are not cached and are not retried here.
+ */
+export async function fetchTrackCredits(track: Track, deps: MetadataDeps = defaultDeps): Promise<TrackCredits> {
+  if (track.localAudioId) return [];
+  const key = metadataCacheKey(track.artist, track.title);
+  const cached = await deps.cacheQueue(async () => {
+    if (!deps.storage) return;
+    const stored = await deps.storage.get("metaCache");
+    const cache = pruneMetaCache((stored.metaCache ?? {}) as MetaCache, deps.now());
+    const selected = selectCacheEntry(cache, key);
+    if (selected) selected[1].accessedAt = deps.now();
+    await deps.storage.set({ metaCache: cache });
+    return selected;
+  });
+  const cacheKey = cached?.[0] ?? key;
+  const entry = cached?.[1];
+  if (entry?.creditsComplete === true) {
+    const credits = readStoredCredits(entry.credits);
+    if (credits) return credits;
+  }
+  const match = entry?.match?.trusted ? entry.match : undefined;
+  const title = match?.title ?? track.title;
+  const artist = match?.artist ?? track.artist;
+  const durationSec = match?.durationSec ?? track.durationSec;
+  const mbid = await deps.musicBrainzQueue(() => searchRecordingForCredits(title, artist, durationSec, deps.fetchImpl));
+  const credits = mbid ? await deps.musicBrainzQueue(() => lookupRecordingCredits(mbid, deps.fetchImpl)) : [];
+  // An empty result from library values is not final: a later canonical match may find the recording.
+  if (!match && !credits.length) return credits;
+  await deps.cacheQueue(async () => {
+    if (!deps.storage) return;
+    const stored = await deps.storage.get("metaCache");
+    const cache = { ...(stored.metaCache as MetaCache ?? {}) };
+    const current = cache[cacheKey];
+    const now = deps.now();
+    // A new entry states that iTunes and MusicBrainz tags are still missing, so it is not mistaken for a legacy entry.
+    cache[cacheKey] = current
+      ? { ...current, accessedAt: now, credits, creditsComplete: true }
+      : { checkedAt: now, accessedAt: now, tags: [], itunesComplete: false, musicBrainzComplete: false, credits, creditsComplete: true };
+    await deps.storage.set({ metaCache: pruneMetaCache(cache, now) });
+  });
+  return credits;
 }

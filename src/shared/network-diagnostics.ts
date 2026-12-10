@@ -89,7 +89,7 @@ const allowedStrings = {
   host: ["accounts.spotify.com", "api.spotify.com", "open.spotify.com", "www.youtube.com", "itunes.apple.com", "musicbrainz.org",
     "lrclib.net", "data.tik-choco.com", "api.openai.com", "custom-endpoint", "local-endpoint"],
   path: ["spotify-token", "spotify-profile", "spotify-top-tracks", "spotify-embed", "youtube-oembed", "youtube-search", "itunes-search",
-    "musicbrainz-artist", "lyrics-get", "lyrics-search", "relay-list", "ai-models", "ai-chat", "other"],
+    "musicbrainz-artist", "musicbrainz-recording", "lyrics-get", "lyrics-search", "relay-list", "ai-models", "ai-chat", "other"],
   method: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "OTHER"],
 };
 const numericFields = ["bytes", "count", "delayMs", "durationMs", "statusCode", "suppressed"];

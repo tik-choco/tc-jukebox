@@ -16,6 +16,7 @@ function requestMetadata(resource: RequestInfo | URL, init?: RequestInit) {
     else if (host === "www.youtube.com" && pathname === "/oembed") path = "youtube-oembed";
     else if (host === "itunes.apple.com" && pathname === "/search") path = "itunes-search";
     else if (host === "musicbrainz.org" && pathname === "/ws/2/artist") path = "musicbrainz-artist";
+    else if (host === "musicbrainz.org" && /^\/ws\/2\/recording(?:\/[0-9a-f-]+)?$/.test(pathname)) path = "musicbrainz-recording";
     else if (host === "lrclib.net" && pathname === "/api/get") path = "lyrics-get";
     else if (host === "lrclib.net" && pathname === "/api/search") path = "lyrics-search";
     else if (host === "data.tik-choco.com" && pathname === "/server/relays.json") path = "relay-list";
