@@ -1,4 +1,5 @@
 import { sha256 as songHash } from "@tik-choco/mistvault";
+import { AppError } from "../shared/app-error";
 import { validateAiAudio } from "../shared/ai-song-response";
 import { decodeSongBytes, encodeSongBytes, SONG_MAX_BYTES, type SongOffer } from "./ai-song-wire";
 
@@ -15,9 +16,9 @@ export async function encryptSong(bytes: Uint8Array): Promise<{ key: string; box
   return { key: encodeSongBytes(raw), box };
 }
 export async function decryptSong(offer: SongOffer, box: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  if (box.length !== offer.bytes + 28 || box.length > SONG_MAX_BYTES + 28) throw new Error("音声サイズが不正です");
+  if (box.length !== offer.bytes + 28 || box.length > SONG_MAX_BYTES + 28) throw new AppError("errAiSongCipherSize");
   const key = await crypto.subtle.importKey("raw", decodeSongBytes(offer.key), "AES-GCM", false, ["decrypt"]);
   const bytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(box.subarray(0, 12)) }, key, new Uint8Array(box.subarray(12))));
-  if (validateAiAudio(bytes) !== offer.mime || await songHash(bytes) !== offer.sha256) throw new Error("音声の検証に失敗しました");
+  if (validateAiAudio(bytes) !== offer.mime || await songHash(bytes) !== offer.sha256) throw new AppError("errAiSongCipherVerify");
   return bytes;
 }

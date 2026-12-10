@@ -1,4 +1,6 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { isLocalizedError, isMessageKey, localizedError, localizedMessage as t } from "../shared/localized-message";
+import { AppError, formatAppError } from "../shared/app-error";
+import { MistaiError } from "@tik-choco/mistai";
 import { classifyLibraryUrl, type LibraryAddDetailsFailure, type LibraryAddResult } from "../shared/library-add";
 import { globalConnectionState } from "../shared/global-connection";
 import { connectionRetryDelay } from "../shared/connection-retry";
@@ -26,11 +28,11 @@ import { MAX_FRIEND_NAME } from "../shared/friends";
 import { AI_TASKS, defaultAiSettings, MISTL_BASE_URL, normalizeAiBaseUrl, parseAiConfig, parseAiLocalSettings, parseAiSettings, resolveAiTarget } from "../shared/ai-config";
 import type { AiEnrichment, AiStatus, AiTarget, AiTaskId } from "../shared/ai-config";
 import { aiTarget, aiTargetRequiresApproval, hasAiConsent } from "../shared/ai-consent";
-import { AiConsentRequiredError, aiRpcFailure } from "../shared/ai-errors";
+import { AiConsentRequiredError, aiRpcFailure, MistlOriginNotAllowedError } from "../shared/ai-errors";
 import { listAiModels } from "../shared/ai-http";
 import { isYouTubeMusicMetadata } from "../shared/listening";
 import { createMetadataDeps, enrichKeyless, MetadataError } from "../shared/metadata";
-import { connectSpotify, importSpotifyUrl, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError } from "../shared/spotify";
+import { connectSpotify, importSpotifyUrl, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError, spotifyLoginLocalizedError } from "../shared/spotify";
 import { resolveSpotifyClientId } from "../shared/spotify-config";
 import { parseSpotifyUrl } from "../shared/spotify-url";
 import { anonymousPeerName, anonymousShareMigration, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
@@ -201,12 +203,35 @@ function run<T>(task: () => Promise<T>): Promise<T> {
 let librarySyncQueued = false;
 
 function enqueue(task: () => Promise<unknown>): void {
-  void run(task).catch(() => console.warn("TC Jukebox の処理を完了できませんでした。"));
+  void run(task).catch(() => console.warn("Could not finish processing a TC Jukebox background task."));
 }
 
 function errorResult(error: unknown): Extract<DashboardResult, { ok: false }> {
-  const message = error instanceof Error ? error.message : "";
-  return { ok: false, error: /[\u3000-\u9fff]/.test(message) ? message : "処理に失敗しました。時間をおいてお試しください。" };
+  if (error instanceof AppError) {
+    return {
+      ok: false,
+      errorCode: error.code,
+      ...(error.params.length ? { errorParams: [...error.params] } : {}),
+      ...(error.detailCode ? { errorDetailCode: error.detailCode } : {}),
+      error: formatAppError(error),
+    };
+  }
+  if (isLocalizedError(error)) {
+    const params = Array.isArray(error.params) ? error.params : [];
+    return {
+      ok: false,
+      errorCode: error.code,
+      ...(params.length ? { errorParams: [...params] } : {}),
+      error: t(error.code, ...params),
+    };
+  }
+  if (error instanceof MistaiError || error instanceof MistlOriginNotAllowedError || error instanceof AiConsentRequiredError) {
+    return aiRpcFailure(error, t("errActionFailed"));
+  }
+  if (error instanceof Error && isMessageKey(error.message)) {
+    return { ok: false, errorCode: error.message, error: t(error.message) };
+  }
+  return { ok: false, errorCode: "errActionFailed", error: t("errActionFailed") };
 }
 
 type NetworkChangeReason = OffscreenNetworkReason | "offscreen-start" | "offscreen-sync-failed" | "offscreen-reported" | "global-disabled";
@@ -288,7 +313,7 @@ async function save(patch: Partial<LocalData>, fromVault = false, networkReason?
       // run() can reject before the task starts (failed initialization); clear the flag there too so later edits still publish.
       void run(async () => { librarySyncQueued = false; await syncOffscreen(); }).catch(() => {
         librarySyncQueued = false;
-        console.warn("TC Jukebox の処理を完了できませんでした。");
+        console.warn("Could not finish processing a TC Jukebox background task.");
       });
     }
   }
@@ -613,7 +638,7 @@ function connectPanel(port: chrome.runtime.Port): void {
         case "panel-hidden": await player.panelHidden(port); break;
         case "panel-event": await player.handleEmbed(port, message.generation, message.event); break;
         case "panel-command":
-          if (message.cmd === "select") throw new Error("キューの操作が不正です。");
+          if (message.cmd === "select") throw new AppError("errQueueInvalid");
           await player.command(message.cmd, message.value);
           break;
         case "sleep-timer": await sleepTimer.set(message.value); break;
@@ -815,10 +840,10 @@ async function syncOffscreen(stopSharingOnFailure = false, manual = false): Prom
       await armOffscreenRetry();
       await chrome.offscreen.createDocument({
         url: "offscreen.html", reasons: [chrome.offscreen.Reason.WEB_RTC],
-        justification: "WebRTC でピアに接続し、共有と保管庫の同期を維持するため",
+        justification: "Maintain peer connections for sharing and vault synchronization via WebRTC",
       });
       context = await findOffscreen();
-      if (!context) throw new Error("ピア接続の準備ができませんでした。");
+      if (!context) throw new AppError("errPeerInitFailed");
     }
     if (offscreenContext && offscreenContext.contextId !== context.contextId) {
       resetPublish();
@@ -898,7 +923,7 @@ async function publish(): Promise<void> {
   const serialized = JSON.stringify(message);
   if (lastPublish === serialized) return;
   const response: { ok?: boolean } | undefined = await chrome.runtime.sendMessage(message);
-  if (!response?.ok) throw new Error("ピア接続の設定を反映できませんでした。");
+  if (!response?.ok) throw new AppError("errPeerSyncFailed");
   lastPublish = serialized;
 }
 
@@ -1393,22 +1418,22 @@ function addEntries(tracks: Track[], { liked = false, aiVideoSource, userYouTube
 
 async function addCurrent(tabId: number): Promise<boolean> {
   const generation = await run(async () => {
-    if (tabId === player.tabId) throw new Error("再生タブ以外の YouTube 動画から追加してください。");
+    if (tabId === player.tabId) throw new AppError("errYouTubeNotOtherTab");
     return dataGeneration;
   });
   const tab = await chrome.tabs.get(tabId);
   const url = tab.url ? new URL(tab.url) : undefined;
   const videoId = url?.pathname === "/watch" ? parseYouTubeUrl(url.href) : undefined;
-  if (!videoId) throw new Error("追加する曲の YouTube 視聴ページを開いてください。");
+  if (!videoId) throw new AppError("errYouTubeWatchRequired");
   const video = await fetchYouTubeTrack(videoId);
   const track = sanitizeTrack(video);
-  if (!track) throw new Error("動画の情報を取得できませんでした。");
+  if (!track) throw new AppError("errVideoInfoFailed");
   return Boolean(await saveAddedTracks([track], generation, { aiVideoSource: video.aiVideoSource, userYouTubeId: videoId }));
 }
 
 async function saveAddedTracks(tracks: Track[], generation: number, options: LibraryAddOptions = {}): Promise<string | undefined> {
   return run(async () => {
-    if (generation !== dataGeneration) throw new Error("ライブラリが初期化されました。再度追加してください。");
+    if (generation !== dataGeneration) throw new AppError("errLibraryResetRetry");
     const library = addEntries(tracks, options);
     const added = library.slice(local.library.length);
     const duplicate = added.length === 0 ? findEntryByKeys(tracks[0], library) : undefined;
@@ -1454,7 +1479,7 @@ function newListenedEntry(track: Track, source: string, now: number): LibraryEnt
 async function addPageTrack(receiver: PageReceiver, liked?: boolean, pageTarget?: string): Promise<boolean> {
   const page = pageTarget !== undefined ? (await requireSelectedPage(receiver, pageTarget)).page
     : receiver.kind === "overlay" ? pagePlaybackForOverlay(receiver.sender, receiver.sender?.tab?.id) : undefined;
-  if (!page) throw new Error("このページの曲情報を取得できませんでした。曲を再生してからお試しください。");
+  if (!page) throw new AppError("errPageTrackNotFound");
   const existing = findListenedEntry(page.track);
   if (!existing) {
     await saveManualEntries([...local.library, { ...newListenedEntry(page.track, page.site, Date.now()), liked: liked === true }]);
@@ -1569,13 +1594,13 @@ type OverlayAdd = Extract<OverlayInbound, { type: "add-current" | "add-page" | "
 async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise<boolean> {
   const generation = await run(async () => {
     if (tabId === player.tabId || !port.sender || nowPlayingSource(port.sender) !== "Spotify") {
-      throw new Error("追加する Spotify のページを開いてください。");
+      throw new AppError("errSpotifyOpenPage");
     }
     return dataGeneration;
   });
   // The port's sender is captured at connection time. Read the tab's latest URL after SPA navigation.
   const { url } = await chrome.tabs.get(tabId);
-  if (!url || !parseSpotifyUrl(url)) throw new Error("追加する Spotify の曲・アルバム・プレイリストのページを開いてください。");
+  if (!url || !parseSpotifyUrl(url)) throw new AppError("errSpotifySupportedPage");
   return Boolean(await saveAddedTracks(await resolveSpotifyUrl(url), generation));
 }
 
@@ -1597,7 +1622,7 @@ async function setOverlaySiteVisibility(host: string, hidden: boolean): Promise<
   const sites = local.settings.overlayHiddenSites;
   if (sites.includes(host) === hidden) return false;
   if (hidden && sites.length >= MAX_OVERLAY_HIDDEN_SITES) {
-    throw new Error("表示しないサイトは 200 件までです。設定から再表示するサイトを選んでください。");
+    throw new AppError("errHiddenSitesLimit");
   }
   await save({ settings: { ...local.settings, overlayHiddenSites: hidden ? [...sites, host] : sites.filter(site => site !== host) } });
   return true;
@@ -1618,7 +1643,7 @@ async function changeOverlayVisibility(port: chrome.runtime.Port, message: Overl
   try {
     if (!overlays.has(port)) return;
     const tabId = port.sender?.tab?.id;
-    if (tabId === undefined) throw new Error("このタブを確認できませんでした。");
+    if (tabId === undefined) throw new AppError("errTabUnavailable");
     const changed = await setOverlayTabHidden(tabId, message.type === "overlay-hide");
     postOverlay(port, { ...response, ok: true, changed });
   } catch (error) {
@@ -1673,7 +1698,7 @@ async function overlayMessage(port: chrome.runtime.Port, message: Exclude<Overla
 }
 
 function verifySpotifyGeneration(generation: number): void {
-  if (generation !== spotifyGeneration) throw new Error("Spotify の設定が変更されました。再度お試しください。");
+  if (generation !== spotifyGeneration) throw new AppError("errSpotifySettingsChangedRetry");
 }
 
 async function refreshSpotifyAuth(clientId: string, generation: number, auth: SpotifyAuth): Promise<SpotifyAuth> {
@@ -1695,7 +1720,7 @@ async function spotifyCall<T>(call: (token: string) => Promise<T>): Promise<{ re
   const { clientId, generation, auth } = await run(async () => ({
     clientId: resolveSpotifyClientId(local.settings.spotifyClientId), generation: spotifyGeneration, auth: local.spotifyAuth,
   }));
-  if (!auth || !clientId) throw new Error("設定から Spotify に接続してください。");
+  if (!auth || !clientId) throw new AppError("errSpotifyConnectRequired");
   const current = auth.expiresAt <= Date.now() + 30_000 ? await refreshSpotifyAuth(clientId, generation, auth) : auth;
   try { return { result: await call(current.accessToken), generation }; }
   catch (error) {
@@ -1712,7 +1737,7 @@ async function resolveSpotifyUrl(url: string): Promise<Track[]> {
 }
 
 async function spotifyConnect(): Promise<void> {
-  if (spotifyConnecting) throw new Error("Spotify に接続中です。");
+  if (spotifyConnecting) throw new AppError("errSpotifyConnecting");
   spotifyConnecting = true;
   let connectingGeneration: number | undefined;
   try {
@@ -1726,25 +1751,25 @@ async function spotifyConnect(): Promise<void> {
     const auth = await connectSpotify(clientId);
     await run(async () => {
       if (clientId !== resolveSpotifyClientId(local.settings.spotifyClientId) || generation !== spotifyGeneration) {
-        throw new Error("Spotify の設定が変更されました。再度接続してください。");
+        throw new AppError("errSpotifySettingsChangedReconnect");
       }
       await save({ spotifyAuth: { ...auth, clientId } });
       spotifyGeneration++;
     });
   } catch (error) {
-    const message = spotifyLoginError(error);
+    const localized = spotifyLoginLocalizedError(error);
     await run(async () => {
       if (connectingGeneration !== spotifyGeneration) return;
-      spotifyError = message;
+      spotifyError = localized.message;
       await chrome.storage.session.set({ spotifyError });
       notifyPopupState();
     });
-    throw new Error(message);
+    throw localized;
   } finally { spotifyConnecting = false; }
 }
 
 function assertAiRevision(revision: string | undefined): void {
-  if (revision !== local.settings.ai.updatedAt) throw new Error("AI の設定が変更されました。もう一度確認してください。");
+  if (revision !== local.settings.ai.updatedAt) throw new AppError("errAiSettingsChangedConfirm");
 }
 
 function configuredAiTargets(settings: Settings): AiTarget[] {
@@ -1776,7 +1801,7 @@ async function updateAiSettings(settings: Settings, request: Extract<DashboardRe
       })),
     }) === JSON.stringify(previous.ai);
   if (!keyRemoval && targets.some(target => !local.consent || newlyApproved(target) && !approvals.includes(aiTarget(target)))) {
-    throw new Error("AI への送信内容と接続先を確認してください。");
+    throw new AppError("errAiConfirmDestination");
   }
   const origins = new Set(targets.filter(target => !keyRemoval && target.mode === "http" && newlyApproved(target)).map(target => target.baseUrl));
   for (const provider of settings.ai.providers) {
@@ -1839,12 +1864,12 @@ async function updateSettings(patch: Partial<Settings>, request?: Extract<Dashbo
 
 async function updateConsent(request: ConsentUpdate): Promise<void> {
   if (!isGlobalMode(request.global) || typeof request.autoImport !== "boolean" || typeof request.allSites !== "boolean") {
-    throw new Error("プライバシー設定を選択してください。");
+    throw new AppError("errPrivacySelect");
   }
   const previous = local.consent;
   const newShare = request.global === "share" && previous?.global !== "share";
   if (newShare && request.shareLibrary !== "all" && request.shareLibrary !== "selected") {
-    throw new Error("ライブラリの共有範囲を選択してください。");
+    throw new AppError("errShareRangeSelect");
   }
   const updates: Partial<LocalData> = {
     consent: { version: CONSENT_VERSION, decidedAt: Date.now(), global: request.global,
@@ -1917,7 +1942,7 @@ async function clearData(): Promise<void> {
   try {
     if (!await findOffscreen()) {
       await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: [chrome.offscreen.Reason.LOCAL_STORAGE],
-        justification: "拡張機能のローカルデータを消去するため" });
+        justification: "Clear local extension data stored in offscreen storage" });
     }
     const result: DashboardResult | undefined = await chrome.runtime.sendMessage(message);
     offscreenCleared = result?.ok === true;
@@ -1943,17 +1968,17 @@ async function clearData(): Promise<void> {
   queueOverlayState();
   await openDashboard("#welcome");
   if (!offscreenCleared || otherStores.some(result => result.status === "rejected")) {
-    throw new Error("一部のデータを消去できませんでした。もう一度消去してください。");
+    throw new AppError("errClearDataPartial");
   }
 }
 
 async function globalAiDashboard(message: Extract<GlobalAiDashboardRequest, { peer: string }>): Promise<DashboardResult> {
   const plan = await run(async () => {
     if (!recommendationsEnabled() || typeof message.peer !== "string" || typeof message.gid !== "string") {
-      throw new Error("試聴できる曲が見つかりません。");
+      throw new AppError("errPreviewTrackNotFound");
     }
     const offer = globalAiCatalog.find(message.peer, message.gid);
-    if (!offer) throw new Error("試聴できる曲が見つかりません。");
+    if (!offer) throw new AppError("errPreviewTrackNotFound");
     if (message.type === "global-ai-hide") {
       await globalAiCatalog.hide(offer);
       return;
@@ -1966,7 +1991,7 @@ async function globalAiDashboard(message: Extract<GlobalAiDashboardRequest, { pe
   });
   if (!plan || (await plan.result)?.ok === true) return { ok: true };
   await run(() => player.preview.finish(plan.token));
-  return { ok: false, error: "試聴の音声を取得または再生できませんでした。" };
+  return { ok: false, errorCode: "errPreviewAudioFailed", error: t("errPreviewAudioFailed") };
 }
 
 type NetworkDashboardRequest = Extract<DashboardRequest, { type: "spotify-connect" | "spotify-import" | "enrich" | "library-add" }>;
@@ -1977,7 +2002,7 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       if (message.url === undefined) {
         await run(async () => {
           const track = sanitizeTrack(message.track);
-          if (!track) throw new Error("追加する曲を確認できませんでした。");
+          if (!track) throw new AppError("errAddTrackInvalid");
           await saveManualEntries(addEntries([track], { liked: message.liked === true }));
         });
         break;
@@ -2011,11 +2036,11 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       }
     }
     case "spotify-connect":
-      await run(async () => { if (!local.consent) throw new Error("はじめにの設定を完了してください。"); });
+      await run(async () => { if (!local.consent) throw new AppError("errSetupRequired"); });
       await spotifyConnect();
       break;
     case "spotify-import": {
-      await run(async () => { if (!local.consent) throw new Error("はじめにの設定を完了してください。"); });
+      await run(async () => { if (!local.consent) throw new AppError("errSetupRequired"); });
       const { result, generation } = await spotifyCall(importTopTracks);
       await run(async () => {
         verifySpotifyGeneration(generation);
@@ -2027,14 +2052,14 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       const { entry, generation, signal } = await run(async () => {
         const current = local.library.find(item => item.track.id === message.trackId);
         if (!current || (!local.consent && current.metadataPermission !== "manual")) {
-          throw new Error("はじめにの設定を完了し、ライブラリの曲を選んでください。");
+          throw new AppError("errEnrichSetupRequired");
         }
         const entry: LocalLibraryEntry = current.metadataPermission === "manual" ? current : { ...current, metadataPermission: "explicit" };
         if (entry !== current) await save({ library: local.library.map(item => item === current ? entry : item) });
         return { entry, generation: dataGeneration, signal: metadataRequests.signal };
       });
       await enrichEntry(entry, generation, signal, true);
-      if (signal.aborted) throw new Error("プライバシー設定の変更により曲情報の補完を中断しました。");
+      if (signal.aborted) throw new AppError("errEnrichAbortedByPrivacy");
       aiQueue.schedule();
       break;
     }
@@ -2042,21 +2067,21 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
 }
 
 async function sendFriendCommand(command: FriendOffscreenCommand): Promise<FriendReply> {
-  if (!local.consent) throw new Error(t("vaultErrorSetup"));
+  if (!local.consent) throw localizedError("vaultErrorSetup");
   const context = await findOffscreen();
   if (!context || context.contextId !== offscreenContext?.contextId) await syncOffscreen();
   const request: FriendOffscreenRequest = { target: "offscreen", type: "friend-command", nodeId: local.nodeId!, command };
   const response: FriendReply | undefined = await chrome.runtime.sendMessage(request);
-  return response ?? { ok: false, error: t("friendsPreparing") };
+  return response ?? { ok: false, errorCode: "friendsPreparing", error: t("friendsPreparing") };
 }
 
 async function sendListenCommand(command: ListenCommand): Promise<FriendReply> {
-  if (!local.consent) throw new Error(t("vaultErrorSetup"));
+  if (!local.consent) throw localizedError("vaultErrorSetup");
   const context = await findOffscreen();
   if (!context || context.contextId !== offscreenContext?.contextId) await syncOffscreen();
   const request: ListenOffscreenRequest = { target: "offscreen", type: "listen-command", nodeId: local.nodeId!, command };
   const response: FriendReply | undefined = await chrome.runtime.sendMessage(request);
-  return response ?? { ok: false, error: t("listenPreparing") };
+  return response ?? { ok: false, errorCode: "listenPreparing", error: t("listenPreparing") };
 }
 
 function friendDisplayName(): string {
@@ -2129,7 +2154,7 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       const track = state.friends.some(friend => friend.did === message.did)
         ? state.libraries[message.did]?.tracks.find(item => item.track.id === message.trackId)?.track
         : undefined;
-      if (!track) throw new Error(t("friendsTrackMissing"));
+      if (!track) throw localizedError("friendsTrackMissing");
       await player.playFriendTrack(track, origin);
       break;
     }
@@ -2145,13 +2170,13 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
     case "overlay-hide":
     case "overlay-unhide": {
       const host = normalizeOverlaySite(message.host);
-      if (message.scope !== "site" || !host) throw new Error("表示設定を変更するサイトを確認できませんでした。");
+      if (message.scope !== "site" || !host) throw new AppError("errOverlaySiteInvalid");
       await setOverlaySiteVisibility(host, message.type === "overlay-hide");
       break;
     }
     case "ai-tag-now":
-      if (!hasAiConsent(local, "tagging") && !hasAiConsent(local, "name")) throw new Error("設定で AI の接続先と送信内容を確認してください。");
-      if (!local.settings.aiTaggingEnabled) throw new Error("設定で AI タグ付けを有効にしてください。");
+      if (!hasAiConsent(local, "tagging") && !hasAiConsent(local, "name")) throw new AppError("errAiTaggingConfirmSettings");
+      if (!local.settings.aiTaggingEnabled) throw new AppError("errAiTaggingEnableSetting");
       // Tagging runs when the info check finishes, so newly added songs are counted as targets.
       manualTaggingRequested = true;
       scheduleMetadataBatch(true);
@@ -2173,13 +2198,13 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
 
 async function dashboardAiModels(request: Extract<DashboardRequest, { type: "ai-probe-mistl" | "ai-models" }>): Promise<AiModelsResult> {
   const signal = await run(async () => {
-    if (!local.consent || request.consent !== true) throw new Error("AI の接続先を確認してください。");
+    if (!local.consent || request.consent !== true) throw new AppError("errAiCheckEndpoint");
     assertAiRevision(request.aiRevision);
     return aiDiscovery.signal;
   });
   const probe = request.type === "ai-probe-mistl";
   const baseUrl = probe ? MISTL_BASE_URL : normalizeAiBaseUrl(request.baseUrl);
-  if (!baseUrl) throw new Error("API の Base URL を確認してください。");
+  if (!baseUrl) throw new AppError("errAiCheckBaseUrl");
   const { apiKey } = parseAiSettings({ mode: "none", apiKey: probe ? undefined : request.apiKey });
   await requireAiHost(baseUrl);
   assertAiRevision(request.aiRevision);
@@ -2275,10 +2300,10 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin, from
       if (!isTabId(message.tabId) || typeof message.visible !== "boolean") break;
       const tab = await chrome.tabs.get(message.tabId).catch(() => undefined);
       const host = overlaySiteFromUrl(tab?.url);
-      if (!host) throw new Error("ミニプレーヤーを切り替えるサイトを確認できませんでした。");
+      if (!host) throw new AppError("errPopupOverlaySiteUnavailable");
       if (message.scope === "tab") await setOverlayTabHidden(message.tabId, !message.visible);
       else if (message.scope === "site") {
-        if (host !== message.host) throw new Error("表示中のサイトが変わりました。ポップアップを開き直してください。");
+        if (host !== message.host) throw new AppError("errPopupSiteChangedReopen");
         await setOverlaySiteVisibility(host, !message.visible);
       }
       else break;
@@ -2309,7 +2334,7 @@ async function popupMessage(message: PopupRequest, origin?: PlaybackOrigin, from
       if (message.settings === "privacy") return openDashboard("#settings/privacy");
       return openDashboard(message.settings === true ? "#settings-overlay" : "");
   }
-  throw new Error("ポップアップの操作を確認できませんでした。");
+  throw new AppError("errPopupActionInvalid");
 }
 
 function isPlaylistMutation(request: { type: string }): request is PlaylistRequest {
@@ -2319,7 +2344,7 @@ function isPlaylistMutation(request: { type: string }): request is PlaylistReque
   ].includes(request.type);
 }
 
-const pageChanged = () => new Error("再生元のタブまたは曲が変わりました。もう一度お試しください。");
+const pageChanged = () => new AppError("errSourceTabChanged");
 
 function popupPageReceiver(tabId?: number): PageReceiver {
   if (tabId !== undefined && !isTabId(tabId)) throw pageChanged();
@@ -2376,7 +2401,7 @@ async function commandPage(receiver: PageReceiver, message: Pick<Extract<Overlay
 }
 
 async function preparePlaylistPageTrack(sender: chrome.runtime.MessageSender, trackId: string, pageTarget?: string, tabId?: number) {
-  const unavailable = () => new Error("このページの曲が変わりました。もう一度お試しください。");
+  const unavailable = () => new AppError("errPageTrackChanged");
   const id = sender.tab?.id;
   const host = overlaySenderSite(sender);
   const fromPopup = sender.url?.split(/[?#]/, 1)[0] === popupUrl;
@@ -2413,7 +2438,7 @@ async function preparePlaylistPageTrack(sender: chrome.runtime.MessageSender, tr
     track = trackId.startsWith("sp:") ? (await resolveSpotifyUrl(plan.url)).find(item => item.spotifyId === trackId.slice(3))
       : sanitizeTrack(await fetchYouTubeTrack(trackId.slice(3)));
   }
-  if (!track) throw new Error("このページの曲情報を取得できませんでした。");
+  if (!track) throw new AppError("errPageTrackInfoFailed");
   return async () => {
     if (plan.generation !== dataGeneration) throw unavailable();
     if (plan.url) await requireUrl();
@@ -2492,7 +2517,7 @@ async function diagnosticRequest(message: NetworkDiagnosticsRequest): Promise<Ne
   const request: NetworkDiagnosticsRequest = { target: "offscreen", type: "network-diagnostics", action: clear ? "clear" : "snapshot" };
   const offscreen: { entries?: NetworkDiagnosticEntry[] } | undefined = await chrome.runtime.sendMessage(request).catch(() => undefined);
   const offscreenEntries = Array.isArray(offscreen?.entries) ? offscreen.entries : undefined;
-  if (clear && !offscreenEntries && await findOffscreen()) throw new Error("オフスクリーン側のネットワークログを消去できませんでした。");
+  if (clear && !offscreenEntries && await findOffscreen()) throw new AppError("errOffscreenLogClearFailed");
   if (clear || !networkDiagnostics.enabled || networkDiagnostics.generation !== generation) return result();
   return result([...networkDiagnostics.snapshot(), ...(offscreenEntries ?? [])].sort((left, right) => left.time - right.time));
 }
@@ -2529,15 +2554,15 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   if (message.type === "vault-snapshot" || message.type === "vault-apply") {
     if (sender.url !== offscreenUrl || sender.tab) return;
     void run(async () => {
-      if (!local.consent) throw new Error(t("vaultErrorSetup"));
+      if (!local.consent) throw localizedError("vaultErrorSetup");
       return vault.handle(message);
-    }).then(reply, () => reply({ ok: false, error: "保管庫のデータを処理できませんでした。" }));
+    }).then(reply, () => reply({ ok: false, errorCode: "errVaultProcessFailed", error: t("errVaultProcessFailed") }));
     return true;
   }
   if (message.type === "smart-vault-snapshot" || message.type === "smart-vault-apply") {
     if (sender.url !== offscreenUrl || sender.tab) return;
     void run(async () => {
-      if (!local.consent) throw new Error(t("vaultErrorSetup"));
+      if (!local.consent) throw localizedError("vaultErrorSetup");
       return smartVault.handle(message);
     }).then(reply, error => reply(errorResult(error)));
     return true;
@@ -2632,7 +2657,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
       if (!settings || typeof settings !== "object" || Array.isArray(settings) || Object.keys(settings).length !== 1
         || !Object.prototype.hasOwnProperty.call(settings, "playbackTarget")
         || (settings.playbackTarget !== "tab" && settings.playbackTarget !== "panel")) {
-        throw new Error("再生方法を確認してください。");
+        throw new AppError("errPlaybackTargetInvalid");
       }
       await updateSettings({ playbackTarget: settings.playbackTarget });
     }).then(() => reply({ ok: true }), error => reply(errorResult(error)));
@@ -2645,7 +2670,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   }
   if (page === dashboardUrl && isAiSongDashboardRequest(message)) {
     void aiSongs.dashboard(message).then(reply, error =>
-      reply(error instanceof AiConsentRequiredError ? aiRpcFailure(error, error.message) : errorResult(error)));
+      reply(error instanceof AiConsentRequiredError ? aiRpcFailure(error, t("errActionFailed")) : errorResult(error)));
     return true;
   }
   if (page === panelUrl && message.type === "open-dashboard" && message.welcome === true) {
@@ -2709,7 +2734,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     void run(async () => {
       const generation = await getHighScoreGeneration(message.type === "beat-lock-high-score");
       if (message.type === "beat-lock-high-score") {
-        if (generation === undefined) throw new Error("最高得点を読み込めませんでした。");
+        if (generation === undefined) throw new AppError("errHighScoreLoadFailed");
         return { ok: true as const, score: validBeatLockScore(local.beatLockHighScore), generation };
       }
       // Erasure invalidates requests already queued by the old dashboard session.
@@ -2723,11 +2748,11 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   const request = message as DashboardRequest;
   if (request.type === "playback-retry-link") {
     void run(() => player.retryWithYouTubeLink(request.trackId, request.url, playbackOrigin(sender.tab)))
-      .then(reply, () => reply({ ok: false, error: t("playbackLinkFailed") }));
+      .then(reply, () => reply({ ok: false, errorCode: "playbackLinkFailed", error: t("playbackLinkFailed") }));
     return true;
   }
   if (request.type === "ai-probe-mistl" || request.type === "ai-models") {
-    void dashboardAiModels(request).then(reply, error => reply(aiRpcFailure(error, "AI のモデル一覧を取得できませんでした。")));
+    void dashboardAiModels(request).then(reply, error => reply(aiRpcFailure(error, t("errAiSongModelsFailed"))));
     return true;
   }
   if (request.type === "mix-create" || request.type === "mix-remake" || request.type === "mix-rename" || request.type === "mix-delete") {

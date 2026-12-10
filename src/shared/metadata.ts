@@ -1,3 +1,4 @@
+import { AppError } from "./app-error";
 import { diagnosticFetch } from "./diagnostic-fetch";
 import { normalizeTag, normalizeTags } from "../core/features";
 import type { Track } from "../core/types";
@@ -5,9 +6,9 @@ import type { Track } from "../core/types";
 type FetchImpl = typeof fetch;
 type Sleep = (milliseconds: number) => Promise<void>;
 
-export class MetadataError extends Error {
+export class MetadataError extends AppError {
   constructor(public readonly provider: string, public readonly status?: number, public partial?: Track) {
-    super(`${provider} から曲情報を取得できませんでした。時間をおいて再試行してください。`);
+    super("errMetadataFetchFailed", provider);
     this.name = "MetadataError";
   }
 }

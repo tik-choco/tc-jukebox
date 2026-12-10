@@ -1,3 +1,4 @@
+import { AppError } from "../shared/app-error";
 import type { AiSongContextQuery, AiSongContextReply } from "../shared/ai-song-messages";
 import type { AiTaskId } from "../shared/ai-config";
 
@@ -6,12 +7,12 @@ async function readContext(request: AiSongContextQuery) {
     target: "background", type: "ai-song-context", ...request,
   });
   if (result?.ok) return result;
-  throw new Error("AI 曲の設定を取得できませんでした。");
+  throw new AppError("errAiSongContextFailed");
 }
 
 export async function readAiSongAiContext(task: AiTaskId = "composition") {
   const { ai } = await readContext({ scope: "ai", task });
-  if (!ai) throw new Error("AI 曲の設定を取得できませんでした。");
+  if (!ai) throw new AppError("errAiSongContextFailed");
   return ai;
 }
 

@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { AppError, appErrorReply } from "../shared/app-error";
 import type { DidIdentity } from "@tik-choco/mistseed";
 import type { NodeTransport, RoomManager } from "./host";
 import { DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
@@ -76,9 +76,9 @@ export class FriendNetwork extends FriendEvents {
 
   command(command: FriendCommand): Promise<FriendReply> {
     return this.enqueue(async () => {
-      if (this.stopped) return { ok: false, error: t("friendsConnectionStopped") };
+      if (this.stopped) return appErrorReply(undefined, "friendsConnectionStopped");
       try { return await this.execute(command); }
-      catch { return { ok: false, error: t("friendsActionFailed") }; }
+      catch { return appErrorReply(undefined, "friendsActionFailed"); }
     });
   }
 
@@ -92,7 +92,7 @@ export class FriendNetwork extends FriendEvents {
 
   async clear(): Promise<void> {
     await this.enqueue(async () => {
-      if (this.stopped) throw new Error(t("friendsConnectionStopped"));
+      if (this.stopped) throw new AppError("friendsConnectionStopped");
       for (const friend of [...this.saved.friends]) await this.remove(friend.did, true);
       for (const invite of this.saved.invites) this.storage.removeItem(friendInviteDisplayKey(invite.id));
       this.saved = { friends: [], invites: [], outgoing: [], libraries: {}, removed: [] };

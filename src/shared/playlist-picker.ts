@@ -1,6 +1,7 @@
 import type { Track } from "../core/types";
 import { playlistTrackSnapshot } from "./playlist-track";
 import { localizedMessage as t } from "./localized-message";
+import { formatAppError } from "./app-error";
 
 interface PickerPlaylist { id: string; name: string; containsTrack: boolean }
 type PickerTarget = Track[] | { page: true; trackId: string; pageTarget?: string; tabId?: number };
@@ -65,7 +66,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
   });
   const request = async (message: object) => {
     const reply = await chrome.runtime.sendMessage({ target: "background", ...message });
-    if (!reply?.ok) throw new Error(reply?.error ?? t("playlistPickerActionFailed"));
+    if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "playlistPickerActionFailed") : t("playlistPickerActionFailed"));
     return reply;
   };
   const add = async (message: object) => {
@@ -92,7 +93,7 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
       : { type: "playlist-create", name: name.value, tracks }).then(() => {
       report(t("playlistPickerCreated"), true);
       finish();
-    }).catch(error => { report(error instanceof Error ? error.message : t("playlistPickerCreateFailed")); create.disabled = false; create.textContent = t("playlistPickerCreate"); });
+    }).catch(error => { report(formatAppError(error, "playlistPickerCreateFailed")); create.disabled = false; create.textContent = t("playlistPickerCreate"); });
   });
   form.append(name, create);
   dialog.append(heading, list, form, close, status);
@@ -123,11 +124,11 @@ export async function openPlaylistPicker(root: HTMLElement | ShadowRoot, target:
             ? t("playlistPickerAddedTo").replace("$1", () => playlistName) : t("playlistPickerAdded");
           report(message, true);
         })
-          .catch(error => { checkbox.checked = false; checkbox.disabled = false; report(error instanceof Error ? error.message : t("playlistPickerAddFailed")); });
+          .catch(error => { checkbox.checked = false; checkbox.disabled = false; report(formatAppError(error, "playlistPickerAddFailed")); });
       });
       const labelText = playlist.containsTrack ? t("playlistPickerAlreadyIn").replace("$1", () => playlistName) : playlistName;
       label.append(checkbox, document.createTextNode(labelText));
       list.append(label);
     }
-  } catch (error) { report(error instanceof Error ? error.message : t("playlistPickerListFailed")); }
+  } catch (error) { report(formatAppError(error, "playlistPickerListFailed")); }
 }

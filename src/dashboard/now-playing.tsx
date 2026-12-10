@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { Music, Pause, Play, SkipBack, SkipForward } from "lucide";
 import { Icon } from "../shared/icons";
 import { MotionIcon } from "../shared/motion-icon";
@@ -59,8 +60,8 @@ export function NowPlaying({ state, library, recommendations, send }: {
     setError("");
     try {
       const reply = await chrome.runtime.sendMessage({ target: "background", ...message });
-      if (!reply?.ok) throw new Error(reply?.error ?? t("nowPlayingPlaybackCommandFailed"));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : t("nowPlayingPlaybackCommandFailed")); }
+      if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "nowPlayingPlaybackCommandFailed") : t("nowPlayingPlaybackCommandFailed"));
+    } catch (reason) { setError(formatAppError(reason, "nowPlayingPlaybackCommandFailed")); }
   };
   const command = async (cmd: PlayerCommand, value?: number) => {
     if (preparing && ["toggle", "next", "prev", "seek"].includes(cmd)) return;

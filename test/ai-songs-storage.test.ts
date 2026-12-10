@@ -45,7 +45,7 @@ describe("AI song metadata and privacy", () => {
     patchProvider(data.settings.ai, providerId, { baseUrl: "http://localhost:9000/v1" });
     data.settings.aiLocal = { tasks: { composition: { ref: { providerId, model: "dummy-music" }, reasoningEffort: "none" } }, roomProvide: {}, recentModels: [] };
     const target = JSON.stringify(["http", "http://localhost:9000/v1", "dummy-music"]);
-    await expect(act({ ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt })).rejects.toThrow("同意");
+    await expect(act({ ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt })).rejects.toThrow("AI_CONSENT_REQUIRED");
     expect(send).not.toHaveBeenCalled();
     data.aiConsent = { at: 1, target };
     await act({ ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt, consentTarget: target });
@@ -58,9 +58,9 @@ describe("AI song metadata and privacy", () => {
     const target = aiTarget(data.settings.ai);
     ensure.mockImplementation(async () => { data.settings.ai.updatedAt = "dummy-changed-revision"; });
     await expect(act({ ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt,
-      consentTarget: target, aiRevision: data.settings.ai.updatedAt })).rejects.toThrow("キャンセル");
+      consentTarget: target, aiRevision: data.settings.ai.updatedAt })).rejects.toThrow("errAiCompositionCancelled");
     expect(send).not.toHaveBeenCalled();
-    await expect(act({ ...background, type: "ai-song-models", consentTarget: "dummy-other" })).rejects.toThrow("キャンセル");
+    await expect(act({ ...background, type: "ai-song-models", consentTarget: "dummy-other" })).rejects.toThrow("errAiCompositionCancelled");
     expect(send).not.toHaveBeenCalled();
   });
   it("keeps generated songs private by default and updates local references on rename and delete", async () => {
@@ -100,18 +100,18 @@ describe("AI song metadata and privacy", () => {
     const { data, send, act } = fixture();
     const compose = { ...background, type: "ai-song-compose", model: song.model, prompt: song.prompt } as const;
     data.consent!.version = 0;
-    await expect(act(compose)).rejects.toThrow("同意");
+    await expect(act(compose)).rejects.toThrow("AI_CONSENT_REQUIRED");
     expect(send).not.toHaveBeenCalled();
     data.aiSongs = { items: { [song.id]: song }, deleted: {} };
-    await expect(act({ ...background, type: "ai-song-visibility", id: song.id, visibility: "friends" })).rejects.toThrow("同意");
+    await expect(act({ ...background, type: "ai-song-visibility", id: song.id, visibility: "friends" })).rejects.toThrow("AI_CONSENT_REQUIRED");
     data.consent!.version = CONSENT_VERSION;
     data.aiSongs = undefined;
     let reply!: (value: AiSongReply) => void;
     send.mockImplementationOnce(() => new Promise(resolve => { reply = resolve; }));
     const active = act(compose);
-    const cancelled = expect(active).rejects.toThrow("キャンセル");
+    const cancelled = expect(active).rejects.toThrow("errAiCompositionCancelled");
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
-    await expect(act(compose)).rejects.toThrow("進行中");
+    await expect(act(compose)).rejects.toThrow("errAiCompositionInProgress");
     await act({ ...background, type: "ai-song-cancel" });
     expect(send).toHaveBeenLastCalledWith({ ...offscreen, type: "ai-song-cancel", requestId: expect.any(String) });
     reply({ ok: true, song });
@@ -124,12 +124,12 @@ describe("AI song metadata and privacy", () => {
     const { did } = await createDidIdentity();
     const received = { ...song, source: { did, name: "試験フレンド", id: song.id } };
     const incoming = { ...background, type: "ai-song-received", song: received } as const;
-    await expect(manager.internal(incoming)).rejects.toThrow("認証済み");
+    await expect(manager.internal(incoming)).rejects.toThrow("errAiSongUnverifiedFriend");
     data.friendState.friends.push({ did, name: "試験フレンド", online: true, addedAt: 1 });
     await manager.internal(incoming);
     const id = song.id;
     expect(data.aiSongs?.items[id].visibility).toBe("private");
-    await expect(act({ ...background, type: "ai-song-visibility", id, visibility: "friends" })).rejects.toThrow("再共有");
+    await expect(act({ ...background, type: "ai-song-visibility", id, visibility: "friends" })).rejects.toThrow("errAiSongReshareForbidden");
     await manager.internal({ ...background, type: "ai-song-revoked", did: "unknown", id });
     expect(data.aiSongs?.items[id]).toBeDefined();
     await manager.internal({ ...background, type: "ai-song-revoked", did, id });

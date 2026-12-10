@@ -76,50 +76,32 @@ it("has translated messages for every onboarding key", () => {
 });
 
 
-// Existing text outside the translated UI includes search vocabulary, request
-// prompts, stored metadata, and service errors. Keep the allowance per file so
-// new UI files and all translated screens start with zero hard-coded text.
+// Existing text outside the translated UI includes search vocabulary, AI
+// prompt instructions, theme ID defaults, and legacy friend track prefix. Keep
+// the allowance per file so background, offscreen, UI, and non-allowlisted shared
+// files remain completely free of hard-coded Japanese literals.
 const existingJapanese = {
-  "background/ai-queue.ts": 9,
-  "background/ai-songs.ts": 15,
-  "background/clear-data.ts": 1,
-  "background/embed-referrer.ts": 1,
-  "background/index.ts": 50,
   "core/features.ts": 25,
   "core/lexicon.ts": 3,
-  "core/recommender.ts": 4,
   "core/tag-vocabulary-data.ts": 112,
-  "offscreen/ai-composition-sse.ts": 2,
-  "offscreen/ai-composition-transport.ts": 4,
-  "offscreen/ai-composition.ts": 38,
-  "offscreen/ai-song-cipher.ts": 2,
-  "offscreen/ai-song-context.ts": 2,
-  "offscreen/ai-song-delivery.ts": 1,
-  "offscreen/ai-song-friends.ts": 1,
-  "offscreen/ai-song-revisions.ts": 1,
-  "offscreen/ai-song-rpc.ts": 8,
-  "offscreen/ai-song-sharing.ts": 4,
-  "offscreen/ai-song-store.ts": 4,
-  "offscreen/ai-song-wire.ts": 1,
-  "offscreen/friend-crypto.ts": 5,
-  "offscreen/friend-invites.ts": 1,
-  "offscreen/friend-network.ts": 1,
-  "offscreen/friend-protocol.ts": 5,
-  "offscreen/global-ai-preview.ts": 2,
-  "offscreen/global-ai-songs.ts": 2,
-  "offscreen/host.ts": 1,
-  "offscreen/local-audio.ts": 4,
-  "offscreen/offscreen.ts": 8,
-  "shared/ai-song-prompt.ts": 13,
-  "shared/ai-song-response.ts": 7,
-  "shared/ai-songs.ts": 7,
-  "shared/ai-tagging.ts": 9,
-  "shared/friend-recommendations.ts": 2,
-  "shared/metadata.ts": 3,
-  "shared/storage.ts": 2,
+  "shared/ai-songs.ts": 2,
+  "shared/ai-tagging.ts": 7,
+  "shared/metadata.ts": 2,
   "shared/theme-colors.ts": 2,
-  "shared/youtube.ts": 3
 };
+
+it("keeps every err* locale key translated and placeholder-aligned across locales", () => {
+  const errKeys = Object.keys(messages.ja).filter(key => key.startsWith("err"));
+  expect(errKeys.length).toBeGreaterThan(0);
+  for (const key of errKeys) {
+    expect(messages.en[key]?.message, `en.${key}`).not.toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
+    expect(messages.zh_CN[key]?.message, `zh_CN.${key}`).not.toMatch(/[\p{Script=Hiragana}\p{Script=Katakana}]/u);
+    expect(messages.en[key].message.match(/\$\d+/g), `en.${key} placeholders`)
+      .toEqual(messages.ja[key].message.match(/\$\d+/g));
+    expect(messages.zh_CN[key].message.match(/\$\d+/g), `zh_CN.${key} placeholders`)
+      .toEqual(messages.ja[key].message.match(/\$\d+/g));
+  }
+});
 
 it("rejects hard-coded Japanese in translated screens and new Japanese literals elsewhere", () => {
   const root = new URL("../src/", import.meta.url);

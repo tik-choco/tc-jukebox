@@ -597,8 +597,8 @@ describe("DID authenticated friend network", { timeout: 20_000 }, () => {
     const changes = { name: { name: "改ざんされた名前" }, did: { did: b.identity.did },
       exp: { exp: created.parsed.exp - 60_000 }, secret: { secret: randomSecret() } };
     const altered = encodeInvite({ ...created.parsed, ...changes[field as keyof typeof changes] });
-    expect(await b.network.command({ type: "preview", link: altered })).toEqual({ ok: false, error: "招待リンクが壊れているか改ざんされています" });
-    expect(await b.network.command({ type: "request", name: "申請者", link: altered })).toEqual({ ok: false, error: "招待リンクが壊れているか改ざんされています" });
+    expect(await b.network.command({ type: "preview", link: altered })).toEqual({ ok: false, errorCode: "friendsInvalidInvite", error: "friendsInvalidInvite" });
+    expect(await b.network.command({ type: "request", name: "申請者", link: altered })).toEqual({ ok: false, errorCode: "friendsInvalidInvite", error: "friendsInvalidInvite" });
     expect(a.state.pending).toHaveLength(0);
     expect(b.state.outgoing).toHaveLength(0);
     expect(b.state.friends).toHaveLength(0);

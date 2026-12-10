@@ -1,3 +1,5 @@
+import { AppError } from "../shared/app-error";
+
 export interface SongRevision { revision: number; revoked: boolean; reoffer?: boolean }
 type Store = Pick<Storage, "getItem" | "setItem">;
 
@@ -22,7 +24,7 @@ export class SongRevisions {
   sender(id: string, revoked: boolean): number {
     const key = `tc-jukebox:ai-song-version:${id}`, prior = this.get(key);
     const revision = prior ? prior.revision + Number(prior.revoked !== revoked) : 1;
-    if (!Number.isSafeInteger(revision)) throw new Error("共有の版番号が上限に達しました。");
+    if (!Number.isSafeInteger(revision)) throw new AppError("errAiSongRevisionLimit");
     this.set(key, { revision, revoked });
     return revision;
   }

@@ -1,11 +1,13 @@
 import { diagnosticFetch } from "../shared/diagnostic-fetch";
 import { sanitizeDiagnosticCode } from "../shared/network-diagnostics";
-import { createRoomConsumers, formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
+import { createRoomConsumers, MistaiError } from "@tik-choco/mistai";
 import type { RoomConsumers } from "@tik-choco/mistai";
 import { createMemoryLlmConfigStore } from "@tik-choco/mistai/llm-config";
 import { createSharedMistaiNode } from "@tik-choco/mistseed";
 import { normalizeAiBaseUrl } from "../shared/ai-config";
 import type { AiSettings } from "../shared/ai-config";
+import { AppError } from "../shared/app-error";
+import type { MessageKey } from "../shared/localized-message";
 import { AiSongResponseError, MAX_AI_AUDIO_BYTES } from "../shared/ai-song-response";
 import type { MusicModelEntry } from "../shared/ai-song-response";
 import { readCompositionSse } from "./ai-composition-sse";
@@ -31,10 +33,7 @@ export class CompositionRequestError extends Error {
 }
 
 function defaultTransportError(options?: { status?: number; code?: string }): CompositionRequestError {
-  return new CompositionRequestError(
-    formatMistaiError(undefined, MESSAGES_JA, "AI の作曲応答を取得できませんでした。"),
-    options,
-  );
+  return new CompositionRequestError("errAiCompositionNoResponse", options);
 }
 
 export function extractSafeErrorCode(raw: unknown): string | undefined {
@@ -135,10 +134,10 @@ async function readBoundedBytes(
   response: Response,
   limit: number,
   signal: AbortSignal,
-  overflowMessage?: string,
+  overflowCode?: MessageKey,
 ): Promise<Uint8Array> {
   if (Number(response.headers.get("content-length")) > limit) {
-    throw overflowMessage ? new Error(overflowMessage) : defaultTransportError({ status: response.status });
+    throw overflowCode ? new AppError(overflowCode) : defaultTransportError({ status: response.status });
   }
   if (!response.body) {
     throw defaultTransportError({ status: response.status });
@@ -153,7 +152,7 @@ async function readBoundedBytes(
       if (chunk.done) break;
       total += chunk.value.byteLength;
       if (total > limit) {
-        throw overflowMessage ? new Error(overflowMessage) : defaultTransportError({ status: response.status });
+        throw overflowCode ? new AppError(overflowCode) : defaultTransportError({ status: response.status });
       }
       chunks.push(chunk.value);
     }
@@ -187,10 +186,7 @@ function normalizeCompositionError(error: unknown): Error {
     || error instanceof URIError || error instanceof EvalError || error instanceof AggregateError
     || error instanceof DOMException) return error;
   if (error instanceof SyntaxError) return new AiSongResponseError(undefined);
-  if (error instanceof AiSongResponseError || error instanceof CompositionRequestError || error instanceof MistaiError || error instanceof MistlOriginNotAllowedError) {
-    return error;
-  }
-  if (error instanceof Error && (error.message === "音声は 32 MiB 以下にしてください。" || error.message === "音声のストリームが途中で切れました。")) {
+  if (error instanceof AppError || error instanceof CompositionRequestError || error instanceof MistaiError || error instanceof MistlOriginNotAllowedError) {
     return error;
   }
   return defaultTransportError();
@@ -265,7 +261,7 @@ export async function compositionHttpBytes(
       const code = await readSafeHttpErrorCode(response, signal);
       throw defaultTransportError({ status: response.status, code });
     }
-    return await readBoundedBytes(response, MAX_AI_AUDIO_BYTES, signal, "音声は 32 MiB 以下にしてください。");
+    return await readBoundedBytes(response, MAX_AI_AUDIO_BYTES, signal, "errAiAudioTooLarge");
   } catch (error) {
     throw normalizeCompositionError(error);
   }

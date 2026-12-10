@@ -1,4 +1,5 @@
 import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { Check, Heart, ListMusic, Minus, Pause, Play, Plus, SkipBack, SkipForward, Users, X, type IconNode } from "lucide";
 import { createIcon } from "../shared/icons";
 import uiCss from "../shared/ui.css?raw";
@@ -412,7 +413,7 @@ function requestPlayback(): void {
   playbackRequested = true;
   render();
   void chrome.runtime.sendMessage({ target: "background", type: "start-playback", playbackTarget: state?.playbackTarget }).then(reply => {
-    if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : t("overlayCouldNotStartPlayback"));
+    if (!reply?.ok) showResult(reply ? formatAppError(reply, "overlayCouldNotStartPlayback") : t("overlayCouldNotStartPlayback"));
   }).catch(() => showResult(t("overlayCouldNotStartPlayback"))).finally(() => {
     playbackRequested = false;
     render();
@@ -420,7 +421,7 @@ function requestPlayback(): void {
 }
 const openPlayerTab = button(t("popupOpenPlayerTab"), () => {
   void chrome.runtime.sendMessage({ target: "background", type: "open-player-tab" }).then(reply => {
-    if (!reply?.ok) showResult(typeof reply?.error === "string" ? reply.error : t("overlayCouldNotOpenThePlayerTab"));
+    if (!reply?.ok) showResult(reply ? formatAppError(reply, "overlayCouldNotOpenThePlayerTab") : t("overlayCouldNotOpenThePlayerTab"));
   }).catch(() => showResult(t("overlayCouldNotOpenThePlayerTab")));
 }, undefined, "open-tab");
 const joinListening = button(t("listenTapToJoin"), requestPlayback, undefined, "open-tab");
@@ -1210,7 +1211,7 @@ window.addEventListener("pagehide", () => {
 }, { signal: lifecycle.signal });
 function receive(message: OverlayOutbound): void {
   if (message.type === "page-command-result") {
-    if (!message.ok) showResult(message.error);
+    if (!message.ok) showResult(formatAppError(message, "overlayCouldNotControlTheSourceTab"));
     return;
   }
   if (message.type === "overlay-ui-saved") {
@@ -1220,7 +1221,7 @@ function receive(message: OverlayOutbound): void {
   if (message.type === "overlay-visibility-result") {
     if (!pendingVisibility || message.request !== pendingVisibility.type || message.scope !== pendingVisibility.scope) return;
     if (!message.ok) {
-      failVisibility(message.error);
+      failVisibility(formatAppError(message, "overlayCouldNotChangeMiniPlayerVisibility"));
       return;
     }
     pendingVisibility = undefined;
@@ -1237,7 +1238,7 @@ function receive(message: OverlayOutbound): void {
       finishAdd(message.ok, message.ok && message.alreadyAdded);
       return;
     }
-    showResult(message.ok ? message.alreadyAdded ? t("overlayAlreadyAdded") : t("overlayAdded") : message.error);
+    showResult(message.ok ? message.alreadyAdded ? t("overlayAlreadyAdded") : t("overlayAdded") : formatAppError(message, "dashboardFailed"));
     return;
   }
   if (message.type !== "state" || !message.state) return;

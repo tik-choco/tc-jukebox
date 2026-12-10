@@ -35,6 +35,6 @@ it("attempts the known vault database even when discovery returns no databases",
 
 it("reports blocked database deletion instead of confirming complete erasure", async () => {
   const { factory, stored } = databaseFactory(["tc-jukebox-parts"], true);
-  await expect(deleteExtensionDatabases(factory)).rejects.toThrow("消去をやり直してください");
+  await expect(deleteExtensionDatabases(factory)).rejects.toThrow("errClearDataBlocked");
   expect(stored.has("tc-jukebox-parts")).toBe(true);
 });

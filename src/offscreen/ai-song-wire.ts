@@ -1,4 +1,5 @@
 import { base64ToBytes } from "@tik-choco/mistai";
+import { AppError } from "../shared/app-error";
 import { AI_SONG_ID, AI_SONG_MIMES, MAX_AI_SONG_BYTES } from "../shared/ai-songs";
 import type { AiSongMime } from "../shared/ai-songs";
 
@@ -17,7 +18,7 @@ export type SongMessage =
 export const validSongId = (id: unknown): id is string => typeof id === "string" && AI_SONG_ID.test(id);
 export { bytesToBase64 as encodeSongBytes } from "@tik-choco/mistai";
 export function decodeSongBytes(value: string): Uint8Array<ArrayBuffer> {
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) throw new Error("音声データが不正です");
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) throw new AppError("errAiAudioInvalidData");
   return base64ToBytes(value);
 }
 export function parseSongMessage(m: Record<string, unknown>): SongMessage | undefined {

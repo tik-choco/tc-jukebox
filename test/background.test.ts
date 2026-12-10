@@ -389,7 +389,7 @@ it.each([
   const reply = vi.fn();
   chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings } as DashboardRequest,
     { id: "test", url: chrome.runtime.getURL("player.html") }, reply);
-  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: false, error: expect.any(String) }));
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: false, errorCode: "errPlaybackTargetInvalid", error: expect.any(String) })));
   expect(data.settings).toEqual(previous);
   expect(chrome.storage.local.set).not.toHaveBeenCalled();
 });
@@ -400,7 +400,7 @@ it("returns a panel storage failure and preserves the saved playback target", as
   const reply = vi.fn();
   chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } },
     { id: "test", url: chrome.runtime.getURL("player.html") }, reply);
-  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: false, error: "保存できませんでした。" }));
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: false, errorCode: "errActionFailed", error: "処理に失敗しました。時間をおいてお試しください。" }));
   expect(data.settings.playbackTarget).toBe("tab");
 });
 
@@ -1152,7 +1152,7 @@ it("blocks outbound AI calls at the persisted hourly limit", async () => {
   vi.stubGlobal("fetch", request);
   const history = Array(60).fill(Date.now());
   const { data } = await startBackground({ settings: aiHttpSettings, library: [eligibleEntry], aiRequestTimes: history });
-  await vi.waitFor(() => expect(data.aiStatus?.error).toContain("上限"));
+  await vi.waitFor(() => expect(data.aiStatus?.error).toBe("errAiHourlyLimit"));
   expect(request).not.toHaveBeenCalled();
   expect(data.library?.[0].aiCheckedAt).toBeUndefined();
 });
@@ -1339,7 +1339,7 @@ it("discards authorization from a different app on startup", async () => {
 it("keeps Spotify login failure available when the popup is reopened and clears it on logout", async () => {
   vi.mocked(connectSpotify).mockRejectedValue(new Error(SPOTIFY_TRIAL_ERROR));
   const { popup, chrome } = await startBackground();
-  expect(await popup({ type: "spotify-connect" })).toEqual({ ok: false, error: SPOTIFY_TRIAL_ERROR });
+  expect(await popup({ type: "spotify-connect" })).toEqual({ ok: false, errorCode: "spotifyTheAppIsInSpotifyTrialModeAnd", error: SPOTIFY_TRIAL_ERROR });
   expect(chrome.storage.session.set).toHaveBeenCalledWith({ spotifyError: SPOTIFY_TRIAL_ERROR });
   expect(await popup({ type: "popup-state" })).toMatchObject({ spotify: { error: SPOTIFY_TRIAL_ERROR } });
   expect(await popup({ type: "spotify-disconnect" })).toEqual({ ok: true });
@@ -1364,7 +1364,7 @@ it("normalizes raw Spotify login failures before persisting or returning popup f
   vi.mocked(connectSpotify).mockRejectedValue(new Error("dummy-secret-provider-body"));
   const { popup, chrome } = await startBackground();
   const result = await popup({ type: "spotify-connect" });
-  expect(result).toEqual({ ok: false, error: "Spotify の接続を完了できませんでした。時間をおいて再度お試しください。" });
+  expect(result).toEqual({ ok: false, errorCode: "spotifyCouldNotConnectToSpotifyTryAgainLater", error: "Spotify の接続を完了できませんでした。時間をおいて再度お試しください。" });
   expect(JSON.stringify(chrome.storage.session.set.mock.calls)).not.toContain("dummy-secret-provider-body");
   expect(await popup({ type: "popup-state" })).toMatchObject({ spotify: { error: "Spotify の接続を完了できませんでした。時間をおいて再度お試しください。" } });
 });
@@ -3675,4 +3675,29 @@ it("clears the sleep deadline and alarm during complete data deletion", async ()
   expect(await dashboard({ type: "clear-data" })).toEqual({ ok: true });
   expect(chrome.alarms.clear).toHaveBeenCalledWith("player-sleep-timer");
   expect(await popup({ type: "popup-state" })).toMatchObject({ ok: true, state: { sleepTimer: undefined } });
+});
+
+it("preserves LocalizedError and AppError across en/zh_CN while redacting raw CJK Error messages", async () => {
+  const { chrome, dashboard } = await startBackground();
+  (chrome as unknown as { i18n?: { getUILanguage: () => string } }).i18n = { getUILanguage: () => "en" };
+  expect(await dashboard({ type: "playlist-delete", id: "missing-playlist" })).toEqual({
+    ok: false,
+    errorCode: "playlistsPlaylistNotFound",
+    error: "Playlist not found.",
+  });
+
+  (chrome as unknown as { i18n?: { getUILanguage: () => string } }).i18n = { getUILanguage: () => "zh_CN" };
+  expect(await dashboard({ type: "playlist-delete", id: "missing-playlist" })).toEqual({
+    ok: false,
+    errorCode: "playlistsPlaylistNotFound",
+    error: "未找到播放列表。",
+  });
+
+  chrome.storage.local.set.mockRejectedValueOnce(new Error("raw internal エラー detail"));
+  const redacted = await dashboard({ type: "settings-update", settings: { playbackTarget: "panel" } });
+  expect(redacted).toEqual({
+    ok: false,
+    errorCode: "errActionFailed",
+    error: "操作失败，请稍后重试。",
+  });
 });

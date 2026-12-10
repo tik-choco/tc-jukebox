@@ -4,6 +4,7 @@ import type { OverlayUi, Settings } from "./storage";
 import type { AiMessage, AiStatus, AiTaskId } from "./ai-config";
 import type { AiConsent } from "./ai-consent";
 import type { AiRpcFailure } from "./ai-errors";
+import type { MessageKey } from "./localized-message";
 import type { FriendOffscreenCommand, FriendState, FriendTrack } from "./friends";
 import type { MixCount } from "./mixes";
 import type { Playlist } from "./playlists";
@@ -144,7 +145,15 @@ export interface OverlayState {
   page?: OverlayPage;
 }
 
-export type DashboardResult = { ok: true } | { ok: false; error: string };
+export type DashboardResult =
+  | { ok: true }
+  | {
+    ok: false;
+    error: string;
+    errorCode?: MessageKey;
+    errorParams?: (string | number)[];
+    errorDetailCode?: MessageKey;
+  };
 export type AiSettingsUpdateResult = { ok: true; aiRevision: string; aiConsent?: AiConsent } | Extract<DashboardResult, { ok: false }>;
 export type PopupSettings = Pick<Settings, "overlayEnabled" | "overlayHiddenSites" | "playbackTarget" |
   "autoImport" | "shareByDefault" | "aiTaggingEnabled"> & { aiConfigured: boolean; consent?: Consent; spotifyClientId?: string };

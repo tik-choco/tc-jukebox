@@ -26,6 +26,6 @@ export function ensureEmbedReferrer(): Promise<void> {
     await api.updateDynamicRules({ removeRuleIds: [RULE_ID], addRules: [embedReferrerRule(chrome.runtime.id)] });
   })().catch(() => {
     installing = undefined;
-    console.warn("TC Jukebox の埋め込み用 Referer を設定できませんでした。");
+    console.warn("Could not install the TC Jukebox embed Referer rule.");
   });
 }

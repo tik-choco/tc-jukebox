@@ -1,4 +1,5 @@
 import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { VAULT_SETTING_FIELDS } from "../shared/vault-settings-fields";
 import { createVaultProxy } from "./vault-proxy";
@@ -51,7 +52,7 @@ export function VaultSettingsPanel({ active = true }: { active?: boolean; childr
   }, [revealed, clearSecrets]);
   useEffect(() => {
     const unsubscribe = proxy.subscribe(setView);
-    void proxy.refresh().catch(error => setMessage(error instanceof Error ? error.message : t("vaultErrorLoad")));
+    void proxy.refresh().catch(error => setMessage(formatAppError(error, "vaultErrorLoad")));
     return () => { unsubscribe(); proxy.dispose(); };
   }, [proxy]);
   useEffect(() => setRoom(view.room), [view.room]);
@@ -59,7 +60,7 @@ export function VaultSettingsPanel({ active = true }: { active?: boolean; childr
     setPending(true);
     setMessage("");
     try { await action(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : t("vaultErrorOperation")); }
+    catch (error) { setMessage(formatAppError(error, "vaultErrorOperation")); }
     finally { setPending(false); }
   };
   const enabled = view.mode !== "off";
@@ -75,7 +76,7 @@ export function VaultSettingsPanel({ active = true }: { active?: boolean; childr
       void run(() => proxy.setAppEnabled(checked));
     }} />{t("vaultSettingsSaveTCJukeboxData")}</label>
     {!enabled && <p id="vault-disabled" class="description">{t("vaultSettingsEnableEncryptedBackupAndSyncToSaveYour")}</p>}
-    <p id="vault-status" role="status" class="description">{message || view.error || (pending && view.status !== "saving" && view.status !== "restoring" ? t("vaultSettingsProcessingVault") : view.status === "error" ? t("vaultErrorStatus") : statusLabels[view.status])}</p>
+    <p id="vault-status" role="status" class="description">{message || (view.error ? view.error.split("\n").map(line => formatAppError(line, "vaultErrorStatus")).join("\n") : "") || (pending && view.status !== "saving" && view.status !== "restoring" ? t("vaultSettingsProcessingVault") : view.status === "error" ? t("vaultErrorStatus") : statusLabels[view.status])}</p>
     {enabled && <>
       <details><summary>{t("vaultSettingsStorageRoomSettings")}</summary><form onSubmit={event => {
         event.preventDefault();

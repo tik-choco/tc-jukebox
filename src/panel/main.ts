@@ -1,4 +1,5 @@
 import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { Heart, Music, Pause, Play, Plus, SkipBack, SkipForward, type IconNode } from "lucide";
 import { createIcon } from "../shared/icons";
 import { animateIcon, animateLike, bindSliderMotion } from "../shared/motion";
@@ -81,7 +82,7 @@ const time = element("p", "0:00 / 0:00");
 const queueEditor = createQueueEditor({ request: request => {
   void chrome.runtime.sendMessage({ target: "background", ...request }).then(async reply => {
     if (!reply?.ok) {
-      status.textContent = reply?.error ?? t("sidePanelCouldNotUpdateTheQueue");
+      status.textContent = reply ? formatAppError(reply, "sidePanelCouldNotUpdateTheQueue") : t("sidePanelCouldNotUpdateTheQueue");
       const latest = await chrome.runtime.sendMessage({ target: "background", type: "queue-state" });
       if (latest?.ok) queueEditor.update(latest.queue, latest.queueIndex, latest.revision);
     }
@@ -177,7 +178,7 @@ controls.append(volume.element);
 const modes = createPlaybackModes(command);
 const sleep = createSleepControl(value => {
   void chrome.runtime.sendMessage({ target: "background", type: "sleep-timer", value }).then(reply => {
-    if (!reply?.ok) status.textContent = reply?.error ?? t("sidePanelCouldNotChangeTheTimer");
+    if (!reply?.ok) status.textContent = reply ? formatAppError(reply, "sidePanelCouldNotChangeTheTimer") : t("sidePanelCouldNotChangeTheTimer");
   }).catch(() => { status.textContent = t("sidePanelCouldNotChangeTheTimer"); });
 });
 nowPlaying.append(modes.element, sleep.element);
@@ -216,7 +217,7 @@ function receive(message: PanelOutbound) {
   } else if (message.type === "embed-command") {
     if (message.generation === generation) embed.command(message.cmd, message.value);
   } else if (message.type === "panel-result") {
-    if (!message.ok) status.textContent = message.error;
+    if (!message.ok) status.textContent = formatAppError(message, "nowPlayingPlaybackCommandFailed");
   } else if (message.type === "state") {
     const priorState = state;
     state = message.state;

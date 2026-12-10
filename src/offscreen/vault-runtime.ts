@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { AppError } from "../shared/app-error";
 import { createVault, exposeVaultController } from "@tik-choco/mistvault";
 import type { VaultController } from "@tik-choco/mistvault";
 import { createVaultAdapter } from "./vault-adapter";
@@ -55,7 +55,7 @@ export function createVaultRuntime(
         error: [view.error, smartView.error].filter(Boolean).join("\n") || undefined };
     };
     const guardCurrent = () => {
-      if (!persistence.isCurrent()) throw new Error(t("vaultErrorRefresh"));
+      if (!persistence.isCurrent()) throw new AppError("vaultErrorRefresh");
     };
     const exposed: VaultController = {
       getView,

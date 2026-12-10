@@ -13,7 +13,8 @@ import { readLocal, type LocalData } from "../shared/storage";
 import { resolveAiTarget } from "../shared/ai-config";
 import type { AiModelInfo, AiSettings } from "../shared/ai-config";
 import { resolveModel } from "@tik-choco/mistai/llm-config";
-import { aiErrorFromCode, formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
+import { formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
+import { formatAppError } from "../shared/app-error";
 import { AiSongRow } from "./ai-songs-row";
 import type { GlobalAiOffer } from "../shared/global-ai";
 import { GlobalAiSongs } from "./global-ai-songs";
@@ -134,7 +135,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
           return false;
         }
         setStructure(reply?.structure);
-        setMessage(formatAiError(aiErrorFromCode(reply?.code), reply?.error || undefined));
+        setMessage(formatAppError(reply, "errAiSongOperationFailed"));
         return false;
       }
       if (reply.models) {
@@ -148,7 +149,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       else if (request.type === "ai-song-visibility") setMessage(request.visibility === "friends" ? t("aiSongsSharingWithFriendsEnabled") : t("aiSongsSharingWithFriendsDisabled"));
       return true;
     } catch (error) {
-      if (expectedGeneration === undefined || expectedGeneration === generation.current) setMessage(formatAiError(error));
+      if (expectedGeneration === undefined || expectedGeneration === generation.current) setMessage(formatAppError(error, "aiErrorFallback"));
       return false;
     }
   };

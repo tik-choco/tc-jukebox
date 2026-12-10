@@ -13,6 +13,7 @@ import { PlayerExtras } from "../shared/player-extras";
 import { openDashboardQueue } from "./queue-dialog";
 import type { Track } from "../core/types";
 import { localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 
 function YouTubeLinkRecovery({ trackId, refresh }: { trackId: string; refresh: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
@@ -29,7 +30,7 @@ function YouTubeLinkRecovery({ trackId, refresh }: { trackId: string; refresh: (
       if (reply?.ok) {
         setOpen(false);
         await refresh();
-      } else setError(reply?.error ?? t("playbackLinkFailed"));
+      } else setError(reply ? formatAppError(reply, "playbackLinkFailed") : t("playbackLinkFailed"));
     } catch { setError(t("playbackLinkFailed")); }
     finally { setPending(false); }
   };
@@ -85,7 +86,7 @@ export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, hidden
       const request = ++latestLoad;
       const reply: PopupStateResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "popup-state" });
       if (!active || request !== latestLoad) return;
-      if (!reply?.ok) throw new Error(reply && !reply.ok ? reply.error : t("playerBarCouldNotLoadPlaybackStatus"));
+      if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "playerBarCouldNotLoadPlaybackStatus") : t("playerBarCouldNotLoadPlaybackStatus"));
       setData(reply);
     };
     refresh.current = load;
@@ -119,9 +120,9 @@ export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, hidden
     setError("");
     try {
       const reply = await chrome.runtime.sendMessage(request);
-      if (!reply?.ok) throw new Error(reply?.error ?? t("popupNoReply"));
+      if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "popupNoReply") : t("popupNoReply"));
       await refresh.current();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : t("nowPlayingPlaybackCommandFailed")); }
+    } catch (reason) { setError(formatAppError(reason, "nowPlayingPlaybackCommandFailed")); }
   };
   const command = async (cmd: PlayerCommand, value?: number) => {
     if ((starting || data?.state.preparing) && ["toggle", "next", "prev", "seek"].includes(cmd)) return;

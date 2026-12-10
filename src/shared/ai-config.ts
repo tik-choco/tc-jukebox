@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "./localized-message";
+import { localizedError, localizedMessage as t } from "./localized-message";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import {
   createProvider, createRoomProvider, emptyLlmConfig, isModelRef, isNetworkProviderBaseUrl,
@@ -70,16 +70,16 @@ export function resolveAiTarget(settings: AiConfiguration, taskId?: AiTaskId): A
 export function parseAiRoomId(value: unknown): string {
   const roomId = typeof value === "string" ? value.trim() : "";
   if (!roomId || roomId.length > 128 || roomId === JUKEBOX_ROOM_ID || /[\s\x00-\x1f\x7f]/.test(roomId)) {
-    throw new Error(t("aiConfigEnterARoomIDDedicatedToAI"));
+    throw localizedError("aiConfigEnterARoomIDDedicatedToAI");
   }
   return roomId;
 }
 
 export function parseAiConfig(value: unknown): SharedLlmConfigV1 {
-  if (!value || typeof value !== "object") throw new Error(t("aiConfigCheckTheAIConfigurationFormat"));
+  if (!value || typeof value !== "object") throw localizedError("aiConfigCheckTheAIConfigurationFormat");
   const input = value as SharedLlmConfigV1;
   if (input.v !== 1 || !Array.isArray(input.providers) || typeof input.updatedAt !== "string") {
-    throw new Error(t("aiConfigCheckTheAIConfigurationFormat"));
+    throw localizedError("aiConfigCheckTheAIConfigurationFormat");
   }
   const config = emptyLlmConfig();
   const ids = new Set<string>();
@@ -89,13 +89,13 @@ export function parseAiConfig(value: unknown): SharedLlmConfigV1 {
       || provider.enabled !== undefined && typeof provider.enabled !== "boolean"
       || provider.models !== undefined && (!Array.isArray(provider.models) || provider.models.some(model => typeof model !== "string" || model.length > 200 || /[\x00-\x1f\x7f]/.test(model)))
       || provider.modelsFetchedAt !== undefined && typeof provider.modelsFetchedAt !== "string") {
-      throw new Error(t("aiConfigCheckTheAIConnectionSettings"));
+      throw localizedError("aiConfigCheckTheAIConnectionSettings");
     }
     ids.add(provider.id);
     const room = isNetworkProviderBaseUrl(provider.baseUrl);
     const baseUrl = room ? `mist-network://${parseAiRoomId(roomIdFromBaseUrl(provider.baseUrl))}`
       : provider.baseUrl.trim() ? normalizeAiBaseUrl(provider.baseUrl) : "";
-    if (baseUrl === undefined) throw new Error(t("aiConfigCheckTheAIAPIURL"));
+    if (baseUrl === undefined) throw localizedError("aiConfigCheckTheAIAPIURL");
     const { apiKey } = parseAiSettings({ mode: "none", apiKey: provider.apiKey });
     const modelInfo = normalizeModelInfo(provider.modelInfo, provider.models);
     config.providers.push({ id: provider.id, label: provider.label, baseUrl, apiKey: room ? "" : apiKey,
@@ -105,14 +105,14 @@ export function parseAiConfig(value: unknown): SharedLlmConfigV1 {
       ...(provider.modelsFetchedAt !== undefined ? { modelsFetchedAt: provider.modelsFetchedAt } : {}) });
   }
   if (input.defaultModel !== undefined) {
-    if (!validAiModelRef(input.defaultModel)) throw new Error(t("aiConfigCheckTheDefaultAIModel"));
+    if (!validAiModelRef(input.defaultModel)) throw localizedError("aiConfigCheckTheDefaultAIModel");
     setDefaultModel(config, { providerId: input.defaultModel.providerId, model: input.defaultModel.model });
   }
   config.presets = Array.isArray(input.presets) ? input.presets.map(preset => {
     if (!preset || typeof preset.id !== "string" || typeof preset.label !== "string" || !validAiModelRef(preset)
       || preset.temperature !== undefined && (typeof preset.temperature !== "number" || !Number.isFinite(preset.temperature))
       || preset.reasoningEffort !== undefined && typeof preset.reasoningEffort !== "string") {
-      throw new Error(t("aiConfigCheckThePreviousAISettings"));
+      throw localizedError("aiConfigCheckThePreviousAISettings");
     }
     return { id: preset.id, label: preset.label, providerId: preset.providerId, model: preset.model,
       ...(preset.temperature !== undefined ? { temperature: preset.temperature } : {}),
@@ -128,7 +128,7 @@ export function parseAiConfig(value: unknown): SharedLlmConfigV1 {
       || voice.providerId !== undefined && typeof voice.providerId !== "string"
       || voice.voice !== undefined && typeof voice.voice !== "string"
       || voice.speed !== undefined && (typeof voice.speed !== "number" || !Number.isFinite(voice.speed))) {
-      throw new Error(t("aiConfigCheckTheAIAudioSettings"));
+      throw localizedError("aiConfigCheckTheAIAudioSettings");
     }
     config[kind] = { model: voice.model,
       ...(voice.providerId !== undefined ? { providerId: voice.providerId } : {}),
@@ -154,7 +154,7 @@ export function parseAiLocalSettings(value: unknown): LlmLocalSettings {
     const entry = input.tasks?.[task.id];
     if (!entry) continue;
     if (!AI_REASONING_EFFORTS.includes(entry.reasoningEffort) || entry.ref !== undefined && !validAiModelRef(entry.ref)) {
-      throw new Error(t("aiConfigCheckTheAITaskSettings"));
+      throw localizedError("aiConfigCheckTheAITaskSettings");
     }
     local.tasks[task.id] = { reasoningEffort: entry.reasoningEffort,
       ...(entry.ref ? { ref: { providerId: entry.ref.providerId, model: entry.ref.model } } : {}) };
@@ -252,18 +252,18 @@ export function aiHttpsPermission(baseUrl: string): string | undefined {
 export function parseAiSettings(value: unknown): AiSettings {
   const input = value as Partial<AiSettings> | null;
   if (!input || (input.mode !== "none" && input.mode !== "room" && input.mode !== "http")) {
-    throw new Error(t("aiConfigCheckTheAIConnectionMethod"));
+    throw localizedError("aiConfigCheckTheAIConnectionMethod");
   }
   const roomId = typeof input.roomId === "string" ? input.roomId.trim() : "";
   const model = typeof input.model === "string" ? input.model.trim() : "";
   const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
   const baseUrl = normalizeAiBaseUrl(input.baseUrl);
   if (input.mode === "room" && (!roomId || roomId.length > 128 || roomId === JUKEBOX_ROOM_ID || /[\s\x00-\x1f\x7f]/.test(roomId))) {
-    throw new Error(t("aiConfigEnterARoomIDDedicatedToAI"));
+    throw localizedError("aiConfigEnterARoomIDDedicatedToAI");
   }
-  if (input.mode === "http" && (!baseUrl || !model)) throw new Error(t("aiConfigChooseAnAPIBaseURLAndModel"));
+  if (input.mode === "http" && (!baseUrl || !model)) throw localizedError("aiConfigChooseAnAPIBaseURLAndModel");
   if (model.length > 200 || /[\x00-\x1f\x7f]/.test(model) || apiKey.length > 4096 || /[^\x21-\x7e]/.test(apiKey)) {
-    throw new Error(t("aiConfigCheckTheAIModelNameOrAPIKey"));
+    throw localizedError("aiConfigCheckTheAIModelNameOrAPIKey");
   }
   return { mode: input.mode, roomId: roomId.slice(0, 128), baseUrl: baseUrl ?? MISTL_BASE_URL, model, apiKey,
     ...(input.reasoningEffort && AI_REASONING_EFFORTS.includes(input.reasoningEffort) ? { reasoningEffort: input.reasoningEffort } : {}) };

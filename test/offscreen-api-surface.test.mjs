@@ -21,3 +21,13 @@ it("offscreen code calls no extension API other than chrome.runtime", () => {
   }
   expect(found).toEqual([]);
 });
+
+it("offscreen code does not invoke runtime i18n message helpers", () => {
+  const dir = new URL("../src/offscreen/", import.meta.url);
+  const found = [];
+  for (const file of readdirSync(dir).filter(name => name.endsWith(".ts"))) {
+    const source = readFileSync(new URL(file, dir), "utf8");
+    if (/\b(?:localizedMessage|localizedLanguage|localizedError)\b/.test(source)) found.push(file);
+  }
+  expect(found).toEqual([]);
+});

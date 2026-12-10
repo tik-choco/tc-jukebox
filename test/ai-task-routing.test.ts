@@ -109,7 +109,7 @@ describe("AI task routing", () => {
     const { data, queue, fetchImpl, apply } = fixture();
     data.aiRequestTimes = Array.from({ length: 59 }, () => Date.now());
     queue.schedule();
-    await vi.waitFor(() => expect(data.aiStatus?.error).toContain("上限"));
+    await vi.waitFor(() => expect(data.aiStatus?.error).toBe("errAiHourlyLimit"));
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(apply).toHaveBeenCalledOnce();
     expect(data.aiRequestTimes).toHaveLength(60);

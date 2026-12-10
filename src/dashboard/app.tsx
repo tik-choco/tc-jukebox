@@ -1,4 +1,5 @@
 import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { classifyLibraryUrl, type LibraryAddDetailsFailure, type LibraryAddError, type LibraryAddResult } from "../shared/library-add";
 import { GlobalConnectionNotice, useGlobalConnection } from "../shared/global-connection-notice";
 import { Heart, Music } from "lucide";
@@ -288,11 +289,11 @@ function App() {
     try {
       const reply: FriendReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error(t("dashboardNoResponse"));
-      if (!reply.ok) throw new Error(reply.error);
+      if (!reply.ok) throw new Error(formatAppError(reply, "dashboardFailed"));
       setStatus({ text: t("dashboardDone") });
       return reply;
     } catch (error) {
-      setStatus({ text: error instanceof Error ? error.message : t("dashboardFailed"), error: true });
+      setStatus({ text: formatAppError(error, "dashboardFailed"), error: true });
     } finally { setPending(value => value - 1); }
   }, [data.settings.playbackTarget]);
 
@@ -321,7 +322,7 @@ function App() {
     try {
       const reply: (DashboardResult | PlaylistMutationResult | SmartMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error(t("dashboardNoResponse"));
-      if (!reply.ok) throw new Error(reply.error);
+      if (!reply.ok) throw new Error(formatAppError(reply, "dashboardFailed"));
       setStatus({ text: success });
       if (message.type === "clear-data") {
         setShowFirstSong(false);
@@ -335,7 +336,7 @@ function App() {
       });
       return true;
     } catch (error) {
-      setStatus({ text: error instanceof Error ? error.message : t("dashboardFailed"), error: true });
+      setStatus({ text: formatAppError(error, "dashboardFailed"), error: true });
       return false;
     } finally { setPending(value => value - 1); }
   }, [data.settings.playbackTarget]);

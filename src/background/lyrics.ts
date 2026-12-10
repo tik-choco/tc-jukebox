@@ -29,8 +29,8 @@ export function createLyricsService(options: { storage: Pick<chrome.storage.Stor
     cancel();
     const consentGeneration = generation;
     if (request.enabled !== false && (request.enabled !== true || request.confirmed !== true
-      || !await options.permissions.contains({ origins: [LYRICS_ORIGIN] }))) return { ok: false, error: t("lyricsConsentAndAccessPermissionAreRequiredForLyrics") };
-    if (consentGeneration !== generation) return { ok: false, error: t("lyricsLyricsSettingsChanged") };
+      || !await options.permissions.contains({ origins: [LYRICS_ORIGIN] }))) return { ok: false, errorCode: "lyricsConsentAndAccessPermissionAreRequiredForLyrics", error: t("lyricsConsentAndAccessPermissionAreRequiredForLyrics") };
+    if (consentGeneration !== generation) return { ok: false, errorCode: "lyricsLyricsSettingsChanged", error: t("lyricsLyricsSettingsChanged") };
     await options.storage.set({ lyricsConsent: { version: LYRICS_CONSENT_VERSION, decidedAt: now(), enabled: request.enabled } });
     return { ok: true };
   }

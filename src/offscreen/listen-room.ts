@@ -15,7 +15,7 @@ import { decodeBase64url } from "../core/peer-proof";
 import { sanitizeTrack } from "../core/protocol";
 import { connectionRetryDelay, MAX_CONNECTION_RETRIES } from "../shared/connection-retry";
 import type { ListenPlaybackReport, ListenSync, ListenView } from "../shared/listen";
-import { localizedMessage as t } from "../shared/localized-message";
+import { AppError } from "../shared/app-error";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import { randomSecret, validSecret } from "./friend-protocol";
 import { deadline, STABLE_CONNECTION_MS } from "./host";
@@ -53,7 +53,7 @@ export function parseListenInvite(link: unknown): ListenInvite | undefined {
 }
 
 export async function deriveListenRoom(secret: string): Promise<string> {
-  if (!validSecret(secret)) throw new Error(t("listenInvalidInvite"));
+  if (!validSecret(secret)) throw new AppError("listenInvalidInvite");
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`tc-jukebox/listen-room/v1\n${secret}`)));
   return "tcjb-l-" + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }

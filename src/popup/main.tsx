@@ -1,4 +1,5 @@
 import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { GlobalConnectionNotice, useGlobalConnection } from "../shared/global-connection-notice";
 import { Check, Heart, Pause, Play, Plus, SkipBack, SkipForward } from "lucide";
 import { Icon } from "../shared/icons";
@@ -57,7 +58,7 @@ function App() {
       const request = ++latestLoad;
       const reply: PopupStateResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "popup-state", tabId: currentTab?.id });
       if (!active || request !== latestLoad) return;
-      if (!reply?.ok) throw new Error(reply && !reply.ok ? reply.error : t("popupLoadFailed"));
+      if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "popupLoadFailed") : t("popupLoadFailed"));
       setData(reply);
     };
     refresh.current = load;
@@ -88,12 +89,12 @@ function App() {
     setCompletion(undefined);
     try {
       const reply = await chrome.runtime.sendMessage(request);
-      if (!reply?.ok) throw new Error(reply?.error ?? t("popupNoReply"));
+      if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "popupNoReply") : t("popupNoReply"));
       await refresh.current();
       if (success) setCompletion({ message: success });
       return true;
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : t("popupActionFailed"));
+      setStatus(formatAppError(error, "popupActionFailed"));
       return false;
     } finally { if (startsTab) setStarting(false); setPending(false); }
   };
@@ -177,9 +178,9 @@ function App() {
       <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
         try {
           const reply = await chrome.runtime.sendMessage({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
-          if (!reply?.ok) throw new Error(reply?.error ?? t("popupNoReply"));
+          if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "popupNoReply") : t("popupNoReply"));
           await refresh.current();
-        } catch (error) { setStatus(error instanceof Error ? error.message : t("popupVolumeFailed")); }
+        } catch (error) { setStatus(formatAppError(error, "popupVolumeFailed")); }
       }} />
       <PlayerExtras state={data.state} command={(cmd, value) => { void send({ target: "background", type: "player-command", cmd: cmd as Exclude<typeof cmd, "seek" | "select">, value }); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
       {!preview && <section aria-labelledby="playlists-heading">

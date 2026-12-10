@@ -39,15 +39,15 @@ describe("offscreen の曲情報と音声の読み込み", () => {
   it("曲がなければ読み込みを拒否する", async () => {
     sendMessage.mockResolvedValue({ ok: true });
     const player = createLocalAudio(vi.fn(), undefined, () => audio);
-    await expect(player.command(load)).rejects.toThrow("曲が見つかりません");
+    await expect(player.command(load)).rejects.toThrow("errLocalAudioNotFound");
     expect(read).not.toHaveBeenCalled();
   });
   it("形式とバイト数の不一致を拒否する", async () => {
     const player = createLocalAudio(vi.fn(), undefined, () => audio);
     sendMessage.mockResolvedValue({ ok: true, song: { ...song, mime: "audio/wav" } });
-    await expect(player.command(load)).rejects.toThrow("音声データを読み込めません");
+    await expect(player.command(load)).rejects.toThrow("errLocalAudioLoadFailed");
     sendMessage.mockResolvedValue({ ok: true, song: { ...song, bytes: 4 } });
-    await expect(player.command(load)).rejects.toThrow("音声データを読み込めません");
+    await expect(player.command(load)).rejects.toThrow("errLocalAudioLoadFailed");
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
 });

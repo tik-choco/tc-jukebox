@@ -1,4 +1,3 @@
-import { localizedMessage as t } from "../shared/localized-message";
 import { connectVisualizerSource } from "../content/visualizer-source";
 import init from "@tik-choco/mistlib";
 import { MistaiError } from "@tik-choco/mistai";
@@ -16,7 +15,7 @@ import { connectionRetryDelay, MAX_CONNECTION_RETRIES } from "../shared/connecti
 import { resolveRelaySignaling } from "./relays";
 import { createVaultRuntime } from "./vault-runtime";
 import { hasAiConsent } from "../shared/ai-consent";
-import { aiRpcFailure } from "../shared/ai-errors";
+import { AppError, aiErrorReply, appErrorReply } from "../shared/app-error";
 import { resolveAiTarget } from "../shared/ai-config";
 import { readAiSongAiContext, readAiSongSharingContext } from "./ai-song-context";
 import { createPrivateStorage } from "./private-storage";
@@ -96,7 +95,7 @@ function stopListen(): void {
 
 async function listenCommand(command: ListenCommand): Promise<{ ok: true } | { ok: false; error: string }> {
   const room = listen;
-  if (closing || !room) return { ok: false, error: t("listenPreparing") };
+  if (closing || !room) return appErrorReply(undefined, "listenPreparing");
   let link: string | null = null;
   switch (command.type) {
     case "leave": case "end":
@@ -109,18 +108,18 @@ async function listenCommand(command: ListenCommand): Promise<{ ok: true } | { o
       room.allowGuestControl(command.allowed === true);
       return { ok: true };
     case "propose":
-      return await room.propose(command.action) ? { ok: true } : { ok: false, error: t("listenFailed") };
+      return await room.propose(command.action) ? { ok: true } : appErrorReply(undefined, "listenFailed");
     case "invite": {
       const invite = room.invite();
       return invite && await friends?.inviteToListen(command.did, invite.secret)
-        ? { ok: true } : { ok: false, error: t("listenInviteOffline") };
+        ? { ok: true } : appErrorReply(undefined, "listenInviteOffline");
     }
     case "dismiss":
       friends?.takeListenInvite(command.did);
       return { ok: true };
     case "accept": {
       const secret = friends?.takeListenInvite(command.did);
-      if (!secret) return { ok: false, error: t("listenInviteExpired") };
+      if (!secret) return appErrorReply(undefined, "listenInviteExpired");
       link = encodeListenInvite({ did: command.did, secret });
       break;
     }
@@ -131,7 +130,7 @@ async function listenCommand(command: ListenCommand): Promise<{ ok: true } | { o
     }
   }
   const result = link ? await room.join(link) : "invalid";
-  return result === "ok" ? { ok: true } : { ok: false, error: t(result === "own" ? "listenOwnInvite" : "listenInvalidInvite") };
+  return result === "ok" ? { ok: true } : appErrorReply(undefined, result === "own" ? "listenOwnInvite" : "listenInvalidInvite");
 }
 
 /** Keeps the displayed link in step with the room, also when this user becomes host in a handover. */
@@ -148,7 +147,7 @@ function stopFriends(): void {
   clearTimeout(friendRetry);
   friendRetry = undefined;
   friendRetryAttempt = 0;
-  rejectFriends(new Error("フレンド接続が停止しました"));
+  rejectFriends(new AppError("errOffscreenFriendsStopped"));
   friends?.stop();
   friends = undefined;
   friendFailed = false;
@@ -186,7 +185,7 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
     friends = undefined;
     friendFailed = true;
     const exhausted = friendRetryAttempt >= MAX_CONNECTION_RETRIES;
-    rejectFriends(new Error(t(exhausted ? "friendsConnectionUnavailable" : "friendsRetrying")));
+    rejectFriends(new AppError(exhausted ? "friendsConnectionUnavailable" : "friendsRetrying"));
     notify({ target: "background", type: "friend-status", status: exhausted ? "unavailable" : "error" });
     if (exhausted) return;
     const delayMs = connectionRetryDelay(friendRetryAttempt++, 5_000);
@@ -352,7 +351,7 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
   }
   if (message.type === "local-audio") {
     void localAudio.command(message).then(() => sendResponse({ ok: true }),
-      () => sendResponse({ ok: false, error: "ローカル音声を読み込めませんでした。" }));
+      () => sendResponse(appErrorReply(undefined, "errLocalAudioLoadFailed")));
     return true;
   }
   if (message.type === "global-ai-audio") {
@@ -362,13 +361,13 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
   }
   if (message.type === "ai-song-share" || message.type === "ai-song-revoke") {
     void deadline(friendReady, 3000).then(async network => {
-      if (closing) throw new Error("共有操作を終了しました。");
+      if (closing) throw new AppError("errOffscreenShareStopped");
       if (message.type === "ai-song-share") {
-        if (!(await readAiSongSharingContext()).enabled) throw new Error("AI への送信に同意してください。");
+        if (!(await readAiSongSharingContext()).enabled) throw new AppError("errOffscreenAiConsentRequired");
         await network.shareSong(message.id);
       } else if ((await getAiSong(message.id))?.visibility !== "friends") await network.revokeSong(message.id);
       return { ok: true };
-    }).then(sendResponse, () => sendResponse({ ok: false, error: "フレンドへの AI 曲の共有操作を完了できませんでした。" }));
+    }).then(sendResponse, () => sendResponse(appErrorReply(undefined, "errOffscreenFriendShareFailed")));
     return true;
   }
   if (message.type === "ai-approval-changed") {
@@ -382,10 +381,10 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
   if (message.type === "friend-command" || message.type === "friend-publish" || message.type === "friend-clear") {
     if (message.type === "friend-clear") {
       void clearPrivateData().then(() => sendResponse({ ok: true }),
-        () => sendResponse({ ok: false, error: "端末内の秘密データを消去できませんでした" }));
+        () => sendResponse(appErrorReply(undefined, "errOffscreenClearFailed")));
       return true;
     }
-    if (message.nodeId !== latest?.nodeId) { sendResponse({ ok: false, error: t("friendsPreparing") }); return; }
+    if (message.nodeId !== latest?.nodeId) { sendResponse(appErrorReply(undefined, "friendsPreparing")); return; }
     if (message.type === "friend-publish") {
       friendPublication = { rev: message.rev, tracks: message.tracks };
       friends?.publish(message.rev, message.tracks);
@@ -393,7 +392,7 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
       return;
     }
     if (friendFailed) {
-      sendResponse({ ok: false, error: t(friendRetry === undefined ? "friendsConnectionUnavailable" : "friendsRetrying") });
+      sendResponse(appErrorReply(undefined, friendRetry === undefined ? "friendsConnectionUnavailable" : "friendsRetrying"));
       return;
     }
     void deadline(friendReady, 3000).then(async network => {
@@ -402,27 +401,27 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
       if (command.type === "preview" || command.type === "request") {
         if (!("inputId" in command) || typeof command.inputId !== "string" ||
           !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(command.inputId)) {
-          return { ok: false, error: t("friendsInviteProcessError") };
+          return appErrorReply(undefined, "friendsInviteProcessError");
         }
         const key = friendInviteInputKey(command.inputId);
         const link = localStorage.getItem(key);
         localStorage.removeItem(key);
-        if (!link) return { ok: false, error: t("friendsInviteInputMissing") };
+        if (!link) return appErrorReply(undefined, "friendsInviteInputMissing");
         internalCommand = command.type === "preview" ? { type: "preview", link }
           : { type: "request", link, name: command.name };
       } else internalCommand = command;
       return network.command(internalCommand);
-    }).then(sendResponse, () => sendResponse({ ok: false, error: t("friendsConnectionUnavailable") }));
+    }).then(sendResponse, () => sendResponse(appErrorReply(undefined, "friendsConnectionUnavailable")));
     return true;
   }
   if (message.type === "listen-command" || message.type === "listen-playback") {
-    if (message.nodeId !== latest?.nodeId) { sendResponse({ ok: false, error: t("listenPreparing") }); return; }
+    if (message.nodeId !== latest?.nodeId) { sendResponse(appErrorReply(undefined, "listenPreparing")); return; }
     if (message.type === "listen-playback") {
       listen?.playback(message);
       sendResponse({ ok: true });
       return;
     }
-    void listenCommand(message.command).then(sendResponse, () => sendResponse({ ok: false, error: t("listenFailed") }));
+    void listenCommand(message.command).then(sendResponse, () => sendResponse(appErrorReply(undefined, "listenFailed")));
     return true;
   }
   if (message.type === "ai-cancel") {
@@ -431,9 +430,8 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
     return;
   }
   if (message.type === "ai-request") {
-    const failure = "AI の応答を取得できませんでした";
     if (closing || !host || message.nodeId !== latest?.nodeId || aiRequests.has(message.requestId)) {
-      sendResponse(aiRpcFailure(new MistaiError("PROVIDER_DISCONNECTED", ""), failure));
+      sendResponse(aiErrorReply(new MistaiError("PROVIDER_DISCONNECTED", ""), "errAiResponseFailed"));
       return;
     }
     const controller = new AbortController();
@@ -445,14 +443,14 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
       if (closing || !host || !hasAiConsent(data, task) || target?.mode !== "room"
         || target.roomId !== message.roomId || target.model !== (message.model ?? "")
         || (target.reasoningEffort ?? "none") !== (message.reasoningEffort ?? "none")) {
-        throw new Error("AI への送信に同意してください");
+        throw new AppError("errOffscreenAiConsentRequired");
       }
       return host.requestAi(message.roomId, message.messages, message.model, controller.signal, message.reasoningEffort);
     }).finally(() => {
       aiRequests.delete(message.requestId);
     }).then(
       content => sendResponse({ ok: true, content }),
-      error => sendResponse(aiRpcFailure(error, failure)),
+      error => sendResponse(aiErrorReply(error, "errAiResponseFailed")),
     );
     return true;
   }

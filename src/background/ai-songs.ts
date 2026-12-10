@@ -1,5 +1,6 @@
 import { localizedMessage as t } from "../shared/localized-message";
 import { AiConsentRequiredError } from "../shared/ai-errors";
+import { AppError, appErrorReply } from "../shared/app-error";
 import type { Track } from "../core/types";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { resolveAiTarget } from "../shared/ai-config";
@@ -20,7 +21,7 @@ interface Deps {
 }
 
 function title(value: unknown): string {
-  if (typeof value !== "string" || value.length > 80 || !value.trim()) throw new Error("曲名は 1～80 文字で入力してください。");
+  if (typeof value !== "string" || value.length > 80 || !value.trim()) throw new AppError("errAiSongTitleLength");
   return value.trim();
 }
 
@@ -58,7 +59,7 @@ export function createAiSongManager(deps: Deps) {
   const songs = () => getData().aiSongs ?? emptyAiSongs();
   const copy = () => ({ items: { ...songs().items }, deleted: { ...songs().deleted } });
   const success = { ok: true } as const;
-  const cancelled = () => new Error("作曲をキャンセルしました。");
+  const cancelled = () => new AppError("errAiCompositionCancelled");
   let active: { id: string; cancelled: boolean } | undefined;
 
   async function update(next: AiSongs) {
@@ -107,15 +108,15 @@ export function createAiSongManager(deps: Deps) {
   };
 
   async function compose(message: Extract<AiSongDashboardRequest, { type: "ai-song-compose" }>): Promise<AiSongReply> {
-    if (active) throw new Error("作曲が進行中です。");
+    if (active) throw new AppError("errAiCompositionInProgress");
     if (typeof message.prompt !== "string" || !message.prompt.trim() || message.prompt.length > 500) {
-      throw new Error("作曲用プロンプトは 1～500 文字で入力してください。");
+      throw new AppError("errAiPromptLength");
     }
     if (typeof message.model !== "string" || !message.model.trim() || message.model.length > 200) {
-      throw new Error("作曲用モデルを選択してください。");
+      throw new AppError("errAiCompositionModelRequired");
     }
     if (message.requestId !== undefined && (typeof message.requestId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(message.requestId))) {
-      throw new Error("作曲の指定が不正です。");
+      throw new AppError("errAiCompositionInvalidRequest");
     }
     const request = { id: message.requestId ?? crypto.randomUUID(), cancelled: false };
     active = request;
@@ -142,7 +143,7 @@ export function createAiSongManager(deps: Deps) {
           title: typeof reply.song.title === "string" && reply.song.title.trim() ? reply.song.title : t("aiSongUntitled"),
         };
         const song = candidate && parseAiSong(candidate, candidate.id);
-        if (!song || song.source) throw new Error("AI 曲を保存できませんでした。");
+        if (!song || song.source) throw new AppError("errAiSongSaveFailed");
         return { ...success, song: await insert(song) };
       });
     } finally {
@@ -166,13 +167,13 @@ export function createAiSongManager(deps: Deps) {
         });
         requireConnection({ consentTarget: plan.target, aiRevision: plan.revision });
         return await send({ target: "offscreen", type: "ai-song-models", consentTarget: plan.target,
-          aiRevision: plan.revision }) ?? { ok: false, error: "モデル一覧を取得できませんでした。" };
+          aiRevision: plan.revision }) ?? appErrorReply(undefined, "errAiSongModelsFailed");
       }
-      if (!("id" in message) || typeof message.id !== "string" || !AI_SONG_ID.test(message.id)) throw new Error("曲の指定が不正です。");
+      if (!("id" in message) || typeof message.id !== "string" || !AI_SONG_ID.test(message.id)) throw new AppError("errAiSongInvalidTrack");
       const id = message.id;
       const delivery = await run(async () => {
         const song = songs().items[id];
-        if (!song) throw new Error("AI 曲が見つかりませんでした。");
+        if (!song) throw new AppError("errAiSongNotFound");
         if (message.type === "ai-song-play") await deps.play(aiSongTrack(song));
         if (message.type === "ai-song-add-library" && !getData().library.some(entry => entry.track.localAudioId === id)) {
           const entry = { track: aiSongTrack(song), liked: false, disliked: false, shared: false, plays: 0, skips: 0, addedAt: Date.now() };
@@ -180,9 +181,9 @@ export function createAiSongManager(deps: Deps) {
         }
         if (message.type === "ai-song-delete") { await remove(song); return song.visibility === "friends" ? "ai-song-revoke" : undefined; }
         if (message.type === "ai-song-global-share") {
-          if (typeof message.globalShare !== "boolean") throw new Error("公開範囲が不正です。");
+          if (typeof message.globalShare !== "boolean") throw new AppError("errAiSongInvalidVisibility");
           if (message.globalShare && (getData().consent?.global !== "share" || song.source || song.bytes > MAX_GLOBAL_AI_SONG_BYTES)) {
-            throw new Error("この AI 曲は GLOBAL に公開できません。");
+            throw new AppError("errAiSongGlobalUnavailable");
           }
           if (message.globalShare === (song.globalShare === true)) return;
           const next = copy();
@@ -198,10 +199,10 @@ export function createAiSongManager(deps: Deps) {
           const updated = { ...song, updatedAt: Math.max(Date.now(), song.updatedAt + 1) };
           if (message.type === "ai-song-rename") updated.title = title(message.title);
           else {
-            if (message.visibility !== "friends" && message.visibility !== "private") throw new Error("公開範囲が不正です。");
+            if (message.visibility !== "friends" && message.visibility !== "private") throw new AppError("errAiSongInvalidVisibility");
             if (message.visibility === "friends") {
               if (!hasAiConsent(getData())) throw new AiConsentRequiredError();
-              if (song.source) throw new Error("受け取った AI 曲は再共有できません。");
+              if (song.source) throw new AppError("errAiSongReshareForbidden");
             }
             updated.visibility = message.visibility;
           }
@@ -221,7 +222,7 @@ export function createAiSongManager(deps: Deps) {
         } else if (message.type === "ai-song-received") {
           const song = message.song && parseAiSong(message.song, message.song.id);
           if (!song?.source || !hasAiConsent(getData()) || !getData().friendState.friends.some(friend => friend.did === song.source!.did)) {
-            throw new Error("認証済みフレンドの AI 曲を確認できませんでした。");
+            throw new AppError("errAiSongUnverifiedFriend");
           }
           await insert(song, message.reoffer === true);
         } else {

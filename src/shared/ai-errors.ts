@@ -1,5 +1,5 @@
 import { MESSAGES_JA, MistaiError, type MistaiErrorCode } from "@tik-choco/mistai";
-import { localizedMessage } from "./localized-message";
+import { localizedMessage, type MessageKey } from "./localized-message";
 
 export const MISTL_ORIGIN_HELP_HREF = "#settings/ai/mistl-origin";
 export const MISTL_ORIGIN_NOT_ALLOWED = "MISTL_ORIGIN_NOT_ALLOWED";
@@ -17,13 +17,20 @@ export class AiConsentRequiredError extends Error {
   readonly code = "AI_CONSENT_REQUIRED" as const;
 
   constructor() {
-    super(localizedMessage("aiError_AI_CONSENT_REQUIRED"));
+    super("AI_CONSENT_REQUIRED");
     this.name = "AiConsentRequiredError";
   }
 }
 
 export type AiErrorCode = MistaiErrorCode | MistlOriginNotAllowedError["code"] | AiConsentRequiredError["code"];
-export type AiRpcFailure = { ok: false; code?: AiErrorCode; error: string };
+export type AiRpcFailure = {
+  ok: false;
+  code?: AiErrorCode;
+  errorCode?: MessageKey;
+  errorParams?: (string | number)[];
+  errorDetailCode?: MessageKey;
+  error: string;
+};
 
 export function extensionOrigin(): string {
   const origin = typeof location === "undefined" ? "" : location.origin;
@@ -80,6 +87,11 @@ async function readMistlOriginDenied(response: Response, signal?: AbortSignal): 
       reader.releaseLock();
     }
   }
+}
+
+export function isAiErrorCode(code: unknown): code is AiErrorCode {
+  return code === "AI_CONSENT_REQUIRED" || code === MISTL_ORIGIN_NOT_ALLOWED
+    || (typeof code === "string" && Object.hasOwn(MESSAGES_JA.errors, code));
 }
 
 export function aiErrorFromCode(code: unknown): MistaiError | MistlOriginNotAllowedError | AiConsentRequiredError | undefined {

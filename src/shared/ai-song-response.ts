@@ -1,4 +1,6 @@
 import { base64ToBytes } from "@tik-choco/mistai";
+import { AppError } from "./app-error";
+import type { MessageKey } from "./localized-message";
 import { MAX_AI_SONG_BYTES } from "./ai-songs";
 import type { AiSongMime } from "./ai-songs";
 import type { AiModelInfo } from "./ai-config";
@@ -30,9 +32,9 @@ export function detectAudioMime(bytes: Uint8Array): AudioMime | undefined {
 }
 
 export function validateAiAudio(bytes: Uint8Array): AudioMime {
-  if (bytes.byteLength > MAX_AI_AUDIO_BYTES) throw new Error("音声は 32 MiB 以下にしてください。");
+  if (bytes.byteLength > MAX_AI_AUDIO_BYTES) throw new AppError("errAiAudioTooLarge");
   const mime = detectAudioMime(bytes);
-  if (!mime) throw new Error("対応していない音声形式です。MP3・WAV・OGG・FLAC・M4A を使用してください。");
+  if (!mime) throw new AppError("errAiAudioUnsupportedFormat");
   return mime;
 }
 
@@ -49,10 +51,10 @@ export function aiResponseStructure(value: unknown): string {
   return JSON.stringify(shape(value, 0));
 }
 
-export class AiSongResponseError extends Error {
+export class AiSongResponseError extends AppError {
   readonly structure: string;
-  constructor(raw: unknown, message = "この AI の応答形式には対応していません") {
-    super(message);
+  constructor(raw: unknown, code: MessageKey = "errAiSongUnsupportedResponse") {
+    super(code);
     this.name = "AiSongResponseError";
     this.structure = aiResponseStructure(raw);
   }
@@ -60,10 +62,10 @@ export class AiSongResponseError extends Error {
 
 function decodeAudio(data: string): AiAudio {
   const base64 = data.replace(/[\r\n\t ]/g, "");
-  if (base64.length > Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4) throw new Error("音声は 32 MiB 以下にしてください。");
-  if (!base64 || base64.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new Error("音声の base64 データが壊れています。");
+  if (base64.length > Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4) throw new AppError("errAiAudioTooLarge");
+  if (!base64 || base64.length % 4 === 1 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new AppError("errAiAudioInvalidBase64");
   let bytes: Uint8Array;
-  try { bytes = base64ToBytes(base64); } catch { throw new Error("音声の base64 データが壊れています。"); }
+  try { bytes = base64ToBytes(base64); } catch { throw new AppError("errAiAudioInvalidBase64"); }
   return { bytes, mime: validateAiAudio(bytes) };
 }
 
@@ -100,9 +102,7 @@ export function parseAiSongResponse(raw: unknown): AiAudio {
       return typeof entry?.url === "string" || [entry?.audio, entry?.output_audio, entry?.input_audio]
         .some(audio => typeof object(audio)?.url === "string");
     });
-  throw new AiSongResponseError(raw, urlOnly
-    ? "音声の URL だけを返す AI には対応していません。音声データを直接返すモデルを選んでください。"
-    : undefined);
+  throw new AiSongResponseError(raw, urlOnly ? "errAiSongUrlOnlyUnsupported" : "errAiSongUnsupportedResponse");
 }
 
 function isValidModelId(model: unknown): model is string {

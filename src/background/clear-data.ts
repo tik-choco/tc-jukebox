@@ -1,3 +1,5 @@
+import { AppError } from "../shared/app-error";
+
 export async function deleteExtensionDatabases(factory: IDBFactory | undefined = globalThis.indexedDB): Promise<void> {
   if (!factory) return;
   const names = new Set(["tc-jukebox-parts"]);
@@ -6,6 +8,6 @@ export async function deleteExtensionDatabases(factory: IDBFactory | undefined =
     const request = factory.deleteDatabase(name);
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error("データベースを使用中の拡張機能のページを閉じ、消去をやり直してください。"));
+    request.onblocked = () => reject(new AppError("errClearDataBlocked"));
   })));
 }

@@ -1,4 +1,5 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { AppError } from "../shared/app-error";
+import { isMessageKey } from "../shared/localized-message";
 import { createVault, loadAppState, saveAppState } from "@tik-choco/mistvault";
 import type { VaultAdapter, VaultController } from "@tik-choco/mistvault";
 import type { SmartPlaylistStore } from "../shared/smart-playlists";
@@ -15,15 +16,23 @@ export function createSmartVaultRuntime(main: VaultController, storage: Storage,
     app: SMART_VAULT_APP, schema: SMART_VAULT_SCHEMA,
     async snapshot() {
       const result = await chrome.runtime.sendMessage({ target: "background", type: "smart-vault-snapshot" });
-      if (!result?.ok || typeof result.revision !== "string") throw new Error(result?.error || t("vaultErrorSmartSnapshot"));
+      if (!result?.ok || typeof result.revision !== "string") {
+  const code = isMessageKey(result?.errorCode) ? result.errorCode
+    : isMessageKey(result?.error) ? result.error : "vaultErrorSmartSnapshot";
+  throw new AppError(code);
+}
       revision = result.revision;
       return parseSmartVault(result.state);
     },
     parse: parseSmartVault, merge: (local, remote) => parseSmartVault(mergeSmartPlaylists(local, remote)),
     async apply(state) {
-      if (!isCurrent() || !revision) throw new Error(t("vaultErrorRefresh"));
+      if (!isCurrent() || !revision) throw new AppError("vaultErrorRefresh");
       const result = await chrome.runtime.sendMessage({ target: "background", type: "smart-vault-apply", state, revision });
-      if (!result?.ok) throw new Error(result?.error || t("vaultErrorSmartRestore"));
+      if (!result?.ok) {
+  const code = isMessageKey(result?.errorCode) ? result.errorCode
+    : isMessageKey(result?.error) ? result.error : "vaultErrorSmartRestore";
+  throw new AppError(code);
+}
     },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };

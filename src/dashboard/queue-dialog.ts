@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { createQueueEditor } from "../shared/queue-editor";
 import type { QueueRequest, QueueResult } from "../shared/messages";
 
@@ -17,20 +18,20 @@ export function openDashboardQueue() {
     const request = ++sequence;
     const result: QueueResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "queue-state" });
     if (!active || request !== sequence) return;
-    if (!result?.ok) throw new Error(result && !result.ok ? result.error : t("nowPlayingCouldNotLoadTheQueue"));
+    if (!result?.ok) throw new Error(result ? formatAppError(result, "nowPlayingCouldNotLoadTheQueue") : t("nowPlayingCouldNotLoadTheQueue"));
     editor.update(result.queue, result.queueIndex, result.revision);
   };
-  const reload = () => { void load().catch(error => { if (active) status.textContent = error instanceof Error ? error.message : t("nowPlayingCouldNotLoadTheQueue"); }); };
+  const reload = () => { void load().catch(error => { if (active) status.textContent = formatAppError(error, "nowPlayingCouldNotLoadTheQueue"); }); };
   const send = async (request: QueueRequest) => {
     status.textContent = "";
     try {
       const result = await chrome.runtime.sendMessage({ target: "background", ...request });
       if (!result?.ok) {
         reload();
-        throw new Error(result?.error ?? t("queueDialogQueueOperationFailed"));
+        throw new Error(result ? formatAppError(result, "queueDialogQueueOperationFailed") : t("queueDialogQueueOperationFailed"));
       }
       await load();
-    } catch (error) { if (active) status.textContent = error instanceof Error ? error.message : t("queueDialogQueueOperationFailed"); }
+    } catch (error) { if (active) status.textContent = formatAppError(error, "queueDialogQueueOperationFailed"); }
   };
   const editor = createQueueEditor({ request: request => { void send(request); } });
   const close = document.createElement("button");

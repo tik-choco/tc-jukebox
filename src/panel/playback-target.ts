@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import type { Settings } from "../shared/storage";
 
 /** The same saved playback choice exposed by the popup. */
@@ -36,12 +37,12 @@ export function createPlaybackTarget(notify: (message: string) => void) {
       for (const control of buttons.values()) control.disabled = true;
       try {
         const reply = await chrome.runtime.sendMessage({ target: "background", type: "settings-update", settings: { playbackTarget: value } });
-        if (!reply?.ok) throw new Error(reply?.error ?? t("popupNoReply"));
+        if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "popupNoReply") : t("popupNoReply"));
         reflect(value);
         errorMessage.textContent = "";
         errorMessage.hidden = true;
       } catch (error) {
-        showError(error instanceof Error ? error.message : t("playbackTargetCouldNotSaveThePlaybackMethod"));
+        showError(formatAppError(error, "playbackTargetCouldNotSaveThePlaybackMethod"));
       } finally {
         pending = false;
         group.removeAttribute("aria-busy");

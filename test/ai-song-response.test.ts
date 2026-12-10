@@ -19,14 +19,14 @@ describe("AI song audio validation", () => {
 
   it.each(["", "RIFF", "RIFF....nope", "ftyp", "....ftyp", "dummy", "<html>dummy</html>", "\xff\xf1dummy", "\xff\xfbd"])("rejects unsupported and truncated bytes %s", data => {
     expect(detectAudioMime(bytes(data))).toBeUndefined();
-    expect(() => validateAiAudio(bytes(data))).toThrow("対応していない音声形式");
+    expect(() => validateAiAudio(bytes(data))).toThrow("errAiAudioUnsupportedFormat");
   });
 
   it("accepts exactly 32 MiB and refuses one byte more", () => {
     const maximum = new Uint8Array(MAX_AI_AUDIO_BYTES);
     maximum.set(bytes("ID3"));
     expect(validateAiAudio(maximum)).toBe("audio/mpeg");
-    expect(() => validateAiAudio(new Uint8Array(MAX_AI_AUDIO_BYTES + 1))).toThrow("32 MiB");
+    expect(() => validateAiAudio(new Uint8Array(MAX_AI_AUDIO_BYTES + 1))).toThrow("errAiAudioTooLarge");
   });
 });
 
@@ -55,26 +55,26 @@ describe("AI song response parsing", () => {
     const raw = response({ audio: { data: "https://audio.example.invalid/demo" },
       content: [{ type: "audio", data: "!invalid!" }, { type: "output_audio", data: base64("OggS") }] });
     expect(parseAiSongResponse(raw)).toEqual({ bytes: bytes("OggS"), mime: "audio/ogg" });
-    expect(() => parseAiSongResponse(response({ audio: { data: "https://audio.example.invalid/demo" } }))).toThrow("URL だけ");
+    expect(() => parseAiSongResponse(response({ audio: { data: "https://audio.example.invalid/demo" } }))).toThrow("errAiSongUrlOnlyUnsupported");
   });
 
   it("bounds base64 before allocating decoded audio", () => {
     const oversized = "A".repeat(Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4 + 4);
-    expect(() => parseAiSongResponse(response({ audio: { data: oversized } }))).toThrow("32 MiB");
+    expect(() => parseAiSongResponse(response({ audio: { data: oversized } }))).toThrow("errAiAudioTooLarge");
   });
 
   it("explains URL-only responses without exposing the URL", () => {
     try { parseAiSongResponse(response({ content: "https://audio.example.invalid/private-dummy" })); }
     catch (error) {
       expect(error).toBeInstanceOf(AiSongResponseError);
-      expect((error as Error).message).toContain("URL だけ");
+      expect((error as Error).message).toBe("errAiSongUrlOnlyUnsupported");
       expect(JSON.stringify(error)).not.toContain("private-dummy");
     }
   });
 
   it("reports only bounded keys and types for unsupported shapes", () => {
     const raw = { choices: [{ message: { content: "private prompt", secret: 12345, enabled: true, extra: null } }] };
-    expect(() => parseAiSongResponse(raw)).toThrow("この AI の応答形式には対応していません");
+    expect(() => parseAiSongResponse(raw)).toThrow("errAiSongUnsupportedResponse");
     const structure = aiResponseStructure(raw);
     expect(structure).toContain('"content":"string"');
     expect(structure).toContain('"secret":"number"');

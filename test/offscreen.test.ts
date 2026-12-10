@@ -989,7 +989,7 @@ describe("offscreen のブラウザー入口", () => {
     expect(browser.sendMessage).toHaveBeenCalledWith({ target: "background", type: "net-status", status: "online", reason: "global-joined", nodeId: "local" });
     browser.respond.mockClear();
     browser.receive({ target: "offscreen", type: "friend-command", nodeId: "local", command: { type: "create", name: "dummy" } }, { id: "extension-id" });
-    expect(browser.respond).toHaveBeenCalledWith({ ok: false, error: "フレンド機能を開始できませんでした。再試行中…" });
+    expect(browser.respond).toHaveBeenCalledWith({ ok: false, errorCode: "friendsRetrying", error: "friendsRetrying" });
     await vi.advanceTimersByTimeAsync(4999);
     expect(browser.identity).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -1009,7 +1009,7 @@ describe("offscreen のブラウザー入口", () => {
     browser.receive({ target: "offscreen", type: "friend-command", nodeId: "local", command: { type: "create", name: "dummy" } }, { id: "extension-id" });
     fail(new Error("dummy startup failure"));
     await vi.advanceTimersByTimeAsync(0);
-    expect(browser.respond).toHaveBeenCalledExactlyOnceWith({ ok: false, error: "フレンド接続を準備できませんでした" });
+    expect(browser.respond).toHaveBeenCalledExactlyOnceWith({ ok: false, errorCode: "friendsConnectionUnavailable", error: "friendsConnectionUnavailable" });
     expect(browser.networks[0].stop).toHaveBeenCalledTimes(1);
     expect(browser.networks[0].command).not.toHaveBeenCalled();
     browser.friendStart.mockImplementationOnce(async () => { expect(browser.networks[0].stop).toHaveBeenCalledTimes(1); });
@@ -1081,7 +1081,7 @@ describe("offscreen のブラウザー入口", () => {
     browser.boundRoomJoins(node);
     browser.boundRoomJoins(node);
     const pending = node.joinRoomAsync("dummy-room");
-    const rejected = expect(pending).rejects.toThrow("タイムアウト");
+    const rejected = expect(pending).rejects.toThrow("errRoomJoinTimeout");
     await vi.advanceTimersByTimeAsync(30_000);
     await rejected;
     await node.joinRoomAsync("dummy-room");

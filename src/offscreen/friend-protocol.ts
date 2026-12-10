@@ -6,6 +6,7 @@ import type { PeerDidProof } from "@tik-choco/mistseed/peer";
 import { decodeBase64url, parseProof } from "../core/peer-proof";
 import { sanitizeTrack, toWireTrack } from "../core/protocol";
 import { MAX_FRIEND_NAME, MAX_FRIEND_TRACKS } from "../shared/friends";
+import { AppError } from "../shared/app-error";
 import type { FriendTrack } from "../shared/friends";
 import { MAX_FRIEND_PLAINTEXT_BYTES } from "./friend-crypto";
 import type { FriendKeyOffer, FriendSealed } from "./friend-crypto";
@@ -57,9 +58,9 @@ async function inviteSigningPayload(invite: Pick<FriendInvite, "did" | "name" | 
 }
 
 export async function createInvite(identity: DidIdentity, name: string, now = Date.now()): Promise<FriendInvite> {
-  if (!isEd25519DidKey(identity.did) || !validName(name) || !revision(now)) throw new Error("招待情報が不正です");
+  if (!isEd25519DidKey(identity.did) || !validName(name) || !revision(now)) throw new AppError("errFriendInviteInvalidData");
   const invite = { v: 1 as const, did: identity.did, name: name.trim(), secret: randomSecret(), exp: now + INVITE_LIFETIME_MS };
-  if (!revision(invite.exp)) throw new Error("招待情報が不正です");
+  if (!revision(invite.exp)) throw new AppError("errFriendInviteInvalidData");
   return { ...invite, sig: await signStringWithDidIdentity(identity, await inviteSigningPayload(invite)) };
 }
 
@@ -91,12 +92,12 @@ async function hashRoom(prefix: string, payload: string): Promise<string> {
 }
 
 export function deriveInviteRoom(secret: string): Promise<string> {
-  if (!validSecret(secret)) throw new Error("招待情報が不正です");
+  if (!validSecret(secret)) throw new AppError("errFriendInviteInvalidData");
   return hashRoom("tcjb-inv-", `tc-jukebox/invite/v1\n${secret}`);
 }
 
 export function derivePairRoom(a: string, b: string, pairKey: string): Promise<string> {
-  if (!validSecret(pairKey) || !isEd25519DidKey(a) || !isEd25519DidKey(b) || a === b) throw new Error("フレンド情報が不正です");
+  if (!validSecret(pairKey) || !isEd25519DidKey(a) || !isEd25519DidKey(b) || a === b) throw new AppError("errFriendInvalidData");
   return hashRoom("tcjb-f-", `tc-jukebox/pair/v1\n${[a, b].sort().join("\n")}\n${pairKey}`);
 }
 
@@ -115,7 +116,7 @@ function macPayload(did: string, room: string): Uint8Array<ArrayBuffer> {
 
 async function macKey(secret: string): Promise<CryptoKey> {
   const bytes = decodeBase64url(secret);
-  if (!bytes || bytes.length !== 32) throw new Error("招待情報が不正です");
+  if (!bytes || bytes.length !== 32) throw new AppError("errFriendInviteInvalidData");
   return crypto.subtle.importKey("raw", new Uint8Array(bytes), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 

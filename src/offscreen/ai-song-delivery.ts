@@ -1,3 +1,5 @@
+import { AppError } from "../shared/app-error";
+
 type Task = {
   did: string; id: string; revision?: number; deadline: number;
   run: (ready: (revision: number) => boolean) => Promise<void>;
@@ -13,7 +15,7 @@ export class SongDelivery {
   enqueue(did: string, id: string, run: Task["run"]): Promise<void> {
     const key = `${did}\n${id}`;
     const existing = this.tasks.get(key); if (existing) return existing.started;
-    if (this.tasks.size >= 1000) throw new Error("フレンドへの曲の送信待ちが上限に達しました。");
+    if (this.tasks.size >= 1000) throw new AppError("errAiSongDeliveryQueueFull");
     let resolve!: () => void;
     const promise = new Promise<void>(done => { resolve = done; });
     let startResolve!: () => void;

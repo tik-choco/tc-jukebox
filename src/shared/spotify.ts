@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "./localized-message";
+import { LocalizedError, localizedError, localizedMessage as t, type MessageKey } from "./localized-message";
 import { diagnosticFetch } from "./diagnostic-fetch";
 import { sanitizeArtwork, sanitizeTrack } from "../core/protocol";
 import type { Track } from "../core/types";
@@ -21,9 +21,36 @@ const safeLoginErrors = new Set([
   t("spotifySpotifySettingsChangedConnectAgain"),
 ]);
 
+const SAFE_LOGIN_ERROR_CODES: ReadonlySet<MessageKey> = new Set([
+  "spotifyTheAppIsInSpotifyTrialModeAnd",
+  "spotifySaveYourSpotifyClientIDInSettings",
+  "spotifyCouldNotRefreshSpotifyAuthorizationReconnectInSettings",
+  "spotifySpotifyDidNotReturnTheInformationRequiredFor",
+  "spotifyCouldNotConnectToSpotifyCheckYourClient",
+  "spotifySpotifyConnectionCanceled",
+  "spotifyCouldNotVerifyTheSpotifyAuthorizationResponse",
+  "spotifySpotifyAccessWasNotAuthorized",
+  "spotifySpotifySettingsChangedConnectAgain",
+]);
+
 export function spotifyLoginError(error: unknown): string {
-  if (error instanceof SpotifyApiError || (error instanceof Error && safeLoginErrors.has(error.message))) return error.message;
+  if (error instanceof SpotifyApiError) return error.message;
+  if (error instanceof LocalizedError && SAFE_LOGIN_ERROR_CODES.has(error.code)) {
+    return t(error.code, ...error.params);
+  }
+  if (error instanceof Error && safeLoginErrors.has(error.message)) return error.message;
   return t("spotifyCouldNotConnectToSpotifyTryAgainLater");
+}
+
+export function spotifyLoginLocalizedError(error: unknown): LocalizedError {
+  if (error instanceof SpotifyApiError) return error;
+  if (error instanceof LocalizedError && SAFE_LOGIN_ERROR_CODES.has(error.code)) return error;
+  if (error instanceof Error) {
+    for (const code of SAFE_LOGIN_ERROR_CODES) {
+      if (error.message === t(code)) return localizedError(code);
+    }
+  }
+  return localizedError("spotifyCouldNotConnectToSpotifyTryAgainLater");
 }
 
 function isUnregisteredError(message: string): boolean {
@@ -56,19 +83,19 @@ async function tokenRequest(params: Record<string, string>, oldRefreshToken?: st
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) {
-    if (isUnregisteredError(await errorMessage(response))) throw new Error(SPOTIFY_TRIAL_ERROR);
-    throw new Error(t("spotifyCouldNotRefreshSpotifyAuthorizationReconnectInSettings"));
+    if (isUnregisteredError(await errorMessage(response))) throw localizedError("spotifyTheAppIsInSpotifyTrialModeAnd");
+    throw localizedError("spotifyCouldNotRefreshSpotifyAuthorizationReconnectInSettings");
   }
   const data = await response.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
   const refreshToken = data.refresh_token || oldRefreshToken;
   if (!data.access_token || !refreshToken || !data.expires_in || !Number.isFinite(data.expires_in)) {
-    throw new Error(t("spotifySpotifyDidNotReturnTheInformationRequiredFor"));
+    throw localizedError("spotifySpotifyDidNotReturnTheInformationRequiredFor");
   }
   return { clientId: params.client_id, accessToken: data.access_token, refreshToken, expiresAt: Date.now() + data.expires_in * 1000 };
 }
 
 export async function connectSpotify(clientId: string): Promise<SpotifyAuth> {
-  if (!clientId.trim()) throw new Error(t("spotifySaveYourSpotifyClientIDInSettings"));
+  if (!clientId.trim()) throw localizedError("spotifySaveYourSpotifyClientIDInSettings");
   const verifier = randomToken();
   const state = randomToken();
   const redirectUri = chrome.identity.getRedirectURL("spotify");
@@ -85,21 +112,21 @@ export async function connectSpotify(clientId: string): Promise<SpotifyAuth> {
   try {
     result = await chrome.identity.launchWebAuthFlow({ url: `${ACCOUNTS}/authorize?${query}`, interactive: true });
   } catch (error) {
-    if (error instanceof Error && isUnregisteredError(error.message)) throw new Error(SPOTIFY_TRIAL_ERROR);
-    throw new Error(t("spotifyCouldNotConnectToSpotifyCheckYourClient"));
+    if (error instanceof Error && isUnregisteredError(error.message)) throw localizedError("spotifyTheAppIsInSpotifyTrialModeAnd");
+    throw localizedError("spotifyCouldNotConnectToSpotifyCheckYourClient");
   }
-  if (!result) throw new Error(t("spotifySpotifyConnectionCanceled"));
+  if (!result) throw localizedError("spotifySpotifyConnectionCanceled");
   const redirect = new URL(result);
   const expected = new URL(redirectUri);
   if (redirect.origin !== expected.origin || redirect.pathname !== expected.pathname ||
       redirect.searchParams.get("state") !== state) {
-    throw new Error(t("spotifyCouldNotVerifyTheSpotifyAuthorizationResponse"));
+    throw localizedError("spotifyCouldNotVerifyTheSpotifyAuthorizationResponse");
   }
   const code = redirect.searchParams.get("code");
   if (isUnregisteredError(`${redirect.searchParams.get("error") ?? ""} ${redirect.searchParams.get("error_description") ?? ""}`)) {
-    throw new Error(SPOTIFY_TRIAL_ERROR);
+    throw localizedError("spotifyTheAppIsInSpotifyTrialModeAnd");
   }
-  if (!code) throw new Error(t("spotifySpotifyAccessWasNotAuthorized"));
+  if (!code) throw localizedError("spotifySpotifyAccessWasNotAuthorized");
   const auth = await tokenRequest({
     client_id: clientId,
     grant_type: "authorization_code",
@@ -128,11 +155,15 @@ export function refreshSpotify(clientId: string, refreshToken: string): Promise<
   }, refreshToken);
 }
 
-export class SpotifyApiError extends Error {
+export class SpotifyApiError extends LocalizedError {
   constructor(readonly status: number) {
-    super(status === 401 ? t("spotifySpotifyAuthorizationExpiredReconnectInSettings")
-      : status === 429 ? t("spotifyTooManyRequestsToSpotifyTryAgainLater")
-      : t("spotifyCouldNotGetInformationFromSpotify1", status));
+    super(
+      status === 401 ? "spotifySpotifyAuthorizationExpiredReconnectInSettings"
+        : status === 429 ? "spotifyTooManyRequestsToSpotifyTryAgainLater"
+          : "spotifyCouldNotGetInformationFromSpotify1",
+      status === 401 || status === 429 ? [] : [status],
+    );
+    this.name = "SpotifyApiError";
   }
 }
 
@@ -142,7 +173,7 @@ async function get<T>(path: string, token: string): Promise<T> {
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) {
-    if (isUnregisteredError(await errorMessage(response))) throw new Error(SPOTIFY_TRIAL_ERROR);
+    if (isUnregisteredError(await errorMessage(response))) throw localizedError("spotifyTheAppIsInSpotifyTrialModeAnd");
     throw new SpotifyApiError(response.status);
   }
   return await response.json() as T;
@@ -185,7 +216,7 @@ type SpotifyTrackPage<T> = { items: T[]; next?: string | null };
 
 export async function importSpotifyUrl(input: string, token: string): Promise<Track[]> {
   const url = parseSpotifyUrl(input);
-  if (!url) throw new Error(t("spotifyEmbedEnterASpotifyTrackAlbumOrPlaylistURL"));
+  if (!url) throw localizedError("spotifyEmbedEnterASpotifyTrackAlbumOrPlaylistURL");
   type Item = Partial<SpotifyTrack>;
   let items: (Item | null)[];
   let albumArtwork: string | undefined;
@@ -223,6 +254,6 @@ function spotifyUrlTracks(items: (Partial<SpotifyTrack> | null)[], albumArtwork?
     });
     if (track?.artist && !tracks.has(track.id)) tracks.set(track.id, track);
   }
-  if (!tracks.size) throw new Error(t("spotifyCouldNotGetInformationFromSpotify1", 404));
+  if (!tracks.size) throw localizedError("spotifyCouldNotGetInformationFromSpotify1", 404);
   return [...tracks.values()];
 }

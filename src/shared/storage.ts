@@ -1,4 +1,4 @@
-import { isLegacyDefaultDisplayName, localizedLanguage, localizedMessage as t } from "./localized-message";
+import { isLegacyDefaultDisplayName, LocalizedError, localizedError, localizedLanguage, localizedMessage as t } from "./localized-message";
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import { FEATURE_DIM, PROTOCOL_VERSION } from "../core/constants";
 import { recommend } from "../core/recommender";
@@ -126,38 +126,50 @@ export interface LocalData {
 
 type PlaylistStorageKey = "playlists" | "smartPlaylistsV1";
 
+export class PlaylistReadError extends LocalizedError {
+  constructor(key: PlaylistStorageKey, detail: string, overrideMessage = false) {
+    super(key === "playlists" ? "vaultErrorPlaylistRead" : "vaultErrorSmartPlaylistRead");
+    this.name = "PlaylistReadError";
+    this.message = overrideMessage ? detail : playlistReadErrorText(key, detail);
+  }
+}
+
 export function assertPlaylistStoreReadable(data: LocalData, key: PlaylistStorageKey): void {
   const error = data.playlistReadErrors?.[key];
-  if (error) throw new Error(error);
+  if (error) throw new PlaylistReadError(key, error, true);
 }
 
 function readPlaylistStore(value: unknown): PlaylistStore {
   const dictionary = (item: unknown): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item);
   const timestamp = (item: unknown): item is number => typeof item === "number" && Number.isFinite(item) && item >= 0;
   if (!dictionary(value) || !dictionary(value.items) || !dictionary(value.deleted)
-    || value.prunedBefore !== undefined && !timestamp(value.prunedBefore)) throw new Error(t("vaultErrorPlaylistFormat"));
+    || value.prunedBefore !== undefined && !timestamp(value.prunedBefore)) throw localizedError("vaultErrorPlaylistFormat");
   for (const [id, raw] of Object.entries(value.items)) {
     if (!dictionary(raw) || raw.id !== id || typeof raw.name !== "string" || !Array.isArray(raw.tracks)
       || !timestamp(raw.createdAt) || !timestamp(raw.updatedAt) || raw.updatedAt < raw.createdAt
       || raw.description !== undefined && typeof raw.description !== "string"
-      || raw.visibility !== undefined && raw.visibility !== "private") throw new Error(t("vaultErrorPlaylistFormat"));
+      || raw.visibility !== undefined && raw.visibility !== "private") throw localizedError("vaultErrorPlaylistFormat");
     for (const track of raw.tracks) {
       if (!dictionary(track) || typeof track.id !== "string" || !track.id || typeof track.title !== "string"
         || typeof track.artist !== "string" || !Array.isArray(track.tags) || track.tags.some(tag => typeof tag !== "string")
         || ["youtubeId", "spotifyId", "localAudioId", "artwork"].some(key => track[key] !== undefined && typeof track[key] !== "string")
         || track.durationSec !== undefined && (typeof track.durationSec !== "number" || !Number.isFinite(track.durationSec))) {
-        throw new Error(t("vaultErrorPlaylistTrack"));
+        throw localizedError("vaultErrorPlaylistTrack");
       }
     }
   }
-  if (Object.values(value.deleted).some(time => !timestamp(time))) throw new Error(t("vaultErrorPlaylistDeletedAt"));
+  if (Object.values(value.deleted).some(time => !timestamp(time))) throw localizedError("vaultErrorPlaylistDeletedAt");
   return { ...value, prunedBefore: value.prunedBefore ?? 0 } as unknown as PlaylistStore;
 }
 
-function playlistReadError(key: PlaylistStorageKey, error: unknown): string {
+function playlistReadErrorText(key: PlaylistStorageKey, reason: string): string {
   const message = t(key === "playlists" ? "vaultErrorPlaylistRead" : "vaultErrorSmartPlaylistRead");
-  const reason = error instanceof Error ? error.message : String(error);
   return localizedLanguage() === "ja" ? message + reason : `${message} ${reason}`;
+}
+
+function playlistReadError(key: PlaylistStorageKey, error: unknown): string {
+  const reason = error instanceof Error ? error.message : String(error);
+  return playlistReadErrorText(key, reason);
 }
 
 export const defaultSettings: Settings = {
@@ -343,7 +355,7 @@ export async function writeLocal(patch: Partial<LocalData>): Promise<Partial<Loc
       try {
         if (key === "playlists") readPlaylistStore(stored[key]);
         else parseSmartPlaylists(stored[key]);
-      } catch (error) { throw new Error(playlistReadError(key, error)); }
+      } catch (error) { throw new PlaylistReadError(key, error instanceof Error ? error.message : String(error)); }
     }
   }
   if (patch.peers !== undefined) patch = { ...patch, peersProtocol: PROTOCOL_VERSION };

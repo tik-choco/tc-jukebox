@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { appErrorReply } from "../shared/app-error";
 import type { FriendCommand, FriendReply, FriendTrack } from "../shared/friends";
 import { friendInviteDisplayKey, MAX_FRIENDS, shortDid } from "../shared/friends";
 import { parseInvite, deriveInviteRoom, createInvite, encodeInvite, randomSecret, signFriendProof, requestMac, verifyFriendProof, verifyRequestMac } from "./friend-protocol";
@@ -21,12 +21,12 @@ export abstract class FriendInvites extends FriendRooms {
   protected async execute(command: FriendCommand): Promise<FriendReply> {
     if (command.type === "preview" || command.type === "request") {
       const invite = await parseInvite(command.link, this.now());
-      if (!invite) return { ok: false, error: t("friendsInvalidInvite") };
-      if (invite.did === this.identity.did) return { ok: false, error: t("friendsOwnInvite") };
+      if (!invite) return appErrorReply(undefined, "friendsInvalidInvite");
+      if (invite.did === this.identity.did) return appErrorReply(undefined, "friendsOwnInvite");
       if (command.type === "preview") return { ok: true, invite: { did: invite.did, name: invite.name, exp: invite.exp } };
-      if (typeof command.name !== "string" || [...command.name].length > 40) return { ok: false, error: t("friendsInvalidName") };
+      if (typeof command.name !== "string" || [...command.name].length > 40) return appErrorReply(undefined, "friendsInvalidName");
       const name = command.name.trim() || shortDid(this.identity.did);
-      if (this.saved.friends.length >= MAX_FRIENDS && !this.saved.friends.some(friend => friend.did === invite.did)) return { ok: false, error: t("friendsLimitError") };
+      if (this.saved.friends.length >= MAX_FRIENDS && !this.saved.friends.some(friend => friend.did === invite.did)) return appErrorReply(undefined, "friendsLimitError");
       if (!this.saved.outgoing.some(item => item.invite.secret === invite.secret)) {
         if (this.saved.outgoing.length >= 50) this.saved.outgoing.shift();
         this.saved.outgoing.push({ invite, name, priorPairKey: this.saved.friends.find(friend => friend.did === invite.did)?.pairKey, status: "pending" });
@@ -39,8 +39,8 @@ export abstract class FriendInvites extends FriendRooms {
       }
       if (room?.ready) await this.announce(room);
     } else if (command.type === "create") {
-      if (typeof command.name !== "string" || [...command.name].length > 40) return { ok: false, error: t("friendsInvalidName") };
-      if (this.saved.invites.length >= 50) return { ok: false, error: t("friendsInviteLimit") };
+      if (typeof command.name !== "string" || [...command.name].length > 40) return appErrorReply(undefined, "friendsInvalidName");
+      if (this.saved.invites.length >= 50) return appErrorReply(undefined, "friendsInviteLimit");
       const invite = await createInvite(this.identity, command.name.trim() || shortDid(this.identity.did), this.now());
       const id = crypto.randomUUID();
       this.saved.invites.push({ ...invite, id, createdAt: this.now() });
@@ -57,9 +57,9 @@ export abstract class FriendInvites extends FriendRooms {
       await this.syncRooms();
     } else if (command.type === "approve" || command.type === "reject") {
       const pending = this.pending.find(item => item.id === command.id);
-      if (!pending || !this.rooms.has(pending.room)) return { ok: false, error: t("friendsRequestUnavailable") };
+      if (!pending || !this.rooms.has(pending.room)) return appErrorReply(undefined, "friendsRequestUnavailable");
       const invite = this.inviteForRoom(pending.room);
-      if (!invite) return { ok: false, error: t("friendsRequestUnavailable") };
+      if (!invite) return appErrorReply(undefined, "friendsRequestUnavailable");
       const room = this.rooms.get(pending.room)!;
       const proof = await signFriendProof(this.identity, room.id, this.peerId);
       if (command.type === "reject") {
@@ -69,7 +69,7 @@ export abstract class FriendInvites extends FriendRooms {
       }
       else {
         const existing = this.saved.friends.find(friend => friend.did === pending.did);
-        if (!existing && this.saved.friends.length >= MAX_FRIENDS) return { ok: false, error: t("friendsLimitError") };
+        if (!existing && this.saved.friends.length >= MAX_FRIENDS) return appErrorReply(undefined, "friendsLimitError");
         const friend = { did: pending.did, name: pending.name, pairKey: existing?.pairKey ?? randomSecret(), addedAt: existing?.addedAt ?? this.now() };
         this.saveFriend(friend);
         this.persist();

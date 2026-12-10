@@ -5,6 +5,7 @@ import { CONSENT_VERSION } from "../src/shared/consent";
 import { migrateAiSettings, resolveAiTarget } from "../src/shared/ai-config";
 import { createAiSongRpc } from "../src/offscreen/ai-song-rpc";
 import { MistlOriginNotAllowedError } from "../src/shared/ai-errors";
+import { formatAppError } from "../src/shared/app-error";
 
 const mocks = vi.hoisted(() => ({
   createComposer: vi.fn(), start: vi.fn(), cancel: vi.fn(), dispose: vi.fn(), listModelEntries: vi.fn(),
@@ -63,7 +64,7 @@ it("aborts the composer and discards late progress and audio after cancellation"
   expect(mocks.cancel).toHaveBeenCalledOnce();
   onProgress({ stage: "completed", bytesReceived: 8 } as OaiMediaProgress);
   finish({ bytes: new Uint8Array(8), mime: "audio/mpeg" });
-  expect(await pending).toMatchObject({ ok: false, error: expect.stringContaining("キャンセル") });
+  expect(await pending).toMatchObject({ ok: false, errorCode: "errAiCompositionCancelled" });
   expect(mocks.send).not.toHaveBeenCalled();
   expect(mocks.store).not.toHaveBeenCalled();
 });
@@ -83,8 +84,10 @@ it.each(["ai-song-compose", "ai-song-models"] as const)("passes safe origin perm
   mocks.start.mockRejectedValue(error);
   mocks.listModelEntries.mockRejectedValue(error);
   const response = await rpc.handle(type === "ai-song-compose" ? request : { target: "offscreen", type });
-  expect(response).toEqual({ ok: false, code: "MISTL_ORIGIN_NOT_ALLOWED",
-    error: `mistl がこの拡張機能からの接続を許可していません。mistl の ai.api_allowed_origins に chrome-extension://${extensionId} を追加してください` });
+  expect(response).toEqual({ ok: false, code: "MISTL_ORIGIN_NOT_ALLOWED", error: "MISTL_ORIGIN_NOT_ALLOWED" });
+  expect(formatAppError(response)).toBe(
+    `mistl がこの拡張機能からの接続を許可していません。mistl の ai.api_allowed_origins に chrome-extension://${extensionId} を追加してください`,
+  );
   expect(mocks.store).not.toHaveBeenCalled();
   expect(JSON.stringify(response)).not.toContain(request.prompt);
 });

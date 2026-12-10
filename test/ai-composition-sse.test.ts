@@ -28,10 +28,10 @@ describe("OpenRouter composition stream", () => {
   });
 
   it("refuses truncated streams, malformed fragments and disallowed audio", async () => {
-    await expect(readCompositionSse(response(event(btoa("ID3dummy"))), signal())).rejects.toThrow("途中");
+    await expect(readCompositionSse(response(event(btoa("ID3dummy"))), signal())).rejects.toThrow("errAiAudioStreamTruncated");
     await expect(readCompositionSse(response(event("!malformed!") + "data: [DONE]\n"), signal())).rejects.toThrow();
     const unsupported = await readCompositionSse(response(event(btoa("dummy")) + "data: [DONE]"), signal());
-    expect(() => parseAiSongResponse(unsupported)).toThrow("対応していない音声形式");
+    expect(() => parseAiSongResponse(unsupported)).toThrow("errAiAudioUnsupportedFormat");
   });
 
   it("bounds announced wire size before reading", async () => {
@@ -88,7 +88,7 @@ describe("OpenRouter composition stream", () => {
     const roomClient = { requestMusic, deleteJob: vi.fn() };
     const ensureRoomNode = vi.fn(async () => { data.aiConsent.at = 0; });
     const composition = createAiComposition({ getData: () => data, roomClient, ensureRoomNode });
-    await expect(composition.start("dummy-lyria", "dummy")).rejects.toThrow("キャンセル");
+    await expect(composition.start("dummy-lyria", "dummy")).rejects.toThrow("errAiCompositionCancelled");
     expect(ensureRoomNode).toHaveBeenCalledOnce();
     expect(requestMusic).not.toHaveBeenCalled();
   });

@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedError, localizedMessage as t } from "../shared/localized-message";
 import type { AiMessage } from "../shared/ai-config";
 import { hasAiConsent } from "../shared/ai-consent";
 import type { MixDashboardRequest } from "../shared/messages";
@@ -23,12 +23,12 @@ interface MixDeps {
 function getMembers(data: LocalData, requested: string[]): MixMember[] {
   const members: MixMember[] = [{ id: "self", name: displayNameOrDefault(data.settings.displayName), library: publicMusicLibrary(data.library) }];
   if (!Array.isArray(requested) || requested.length < 2 || !requested.includes("self") || new Set(requested).size !== requested.length) {
-    throw new Error(t("mixesSelectYourselfAndAtLeastOneFriend"));
+    throw localizedError("mixesSelectYourselfAndAtLeastOneFriend");
   }
   for (const id of requested) {
     if (id === "self") continue;
     const friend = data.friendState.friends.find(item => item.did === id);
-    if (!friend) throw new Error(t("mixesCouldNotCreateTheMixBecauseItIncludes"));
+    if (!friend) throw localizedError("mixesCouldNotCreateTheMixBecauseItIncludes");
     members.push({ id: friend.did, name: friend.name, library: data.friendState.libraries[friend.did]?.tracks ?? [] });
   }
   return members;
@@ -47,7 +47,7 @@ export function createMixManager(deps: MixDeps) {
 
   function requireMix(id: string): Mix {
     const mix = findMix(id);
-    if (!mix) throw new Error(t("mixesMixNotFound"));
+    if (!mix) throw localizedError("mixesMixNotFound");
     return mix;
   }
 
@@ -56,13 +56,13 @@ export function createMixManager(deps: MixDeps) {
       const data = getData();
       const previous = request.type === "mix-remake" ? requireMix(request.id) : undefined;
       const count = request.type === "mix-create" ? request.count : data.mixTracks[request.id]?.count;
-      if (count === undefined || !MIX_COUNTS.includes(count)) throw new Error(t("mixesChoose2030Or50Tracks"));
+      if (count === undefined || !MIX_COUNTS.includes(count)) throw localizedError("mixesChoose2030Or50Tracks");
       const members = getMembers(data, request.type === "mix-create" ? request.members : previous!.members);
       return { members, count, previous, generation: getGeneration(), ai: hasAiConsent(data, "mix") };
     });
     const { members, count, previous } = plan;
     const candidates = buildMixCandidates(members);
-    if (!candidates.length) throw new Error(t("mixesTheSelectedMembersHaveNoEligibleTracksIn"));
+    if (!candidates.length) throw localizedError("mixesTheSelectedMembersHaveNoEligibleTracksIn");
     const target = Math.min(count, candidates.length);
     const id = previous?.id ?? crypto.randomUUID();
     const draft: Mix = { id, name: "", createdAt: previous?.createdAt ?? Date.now(), members: members.map(member => member.id), trackKeys: [], ai: false };
@@ -75,12 +75,12 @@ export function createMixManager(deps: MixDeps) {
     ) : undefined;
     const seed = reply?.order ?? [];
     const ordered = selectMixTracks(candidates, members, target, seed);
-    if (!ordered.length) throw new Error(t("mixesCouldNotSelectTracksForThisMix"));
+    if (!ordered.length) throw localizedError("mixesCouldNotSelectTracksForThisMix");
     const trackKeys = ordered.map(candidate => candidate.key);
     const tracks = Object.fromEntries(ordered.map(candidate => [candidate.key, candidate.track]));
 
     await run(async () => {
-      if (!isCurrent()) throw new Error(t("mixesTheMixOrItsMembersChangedPleaseTry"));
+      if (!isCurrent()) throw localizedError("mixesTheMixOrItsMembersChangedPleaseTry");
       const data = getData();
       const mix: Mix = {
         ...draft, trackKeys, ai: seed.length > 0,
@@ -101,7 +101,7 @@ export function createMixManager(deps: MixDeps) {
       const { mixes, mixTracks } = getData();
       if (request.type === "mix-rename") {
         const name = cleanMixText(request.name, 40);
-        if (!name) throw new Error(t("mixesEnterAMixName"));
+        if (!name) throw localizedError("mixesEnterAMixName");
         await save({ mixes: mixes.map(item => item === mix ? { ...mix, name } : item) });
       } else {
         const snapshots = { ...mixTracks };

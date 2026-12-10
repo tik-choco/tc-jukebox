@@ -38,7 +38,7 @@ export async function deadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   try {
     return await Promise.race([promise, new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        const error = new Error("ルーム参加がタイムアウトしました");
+        const error = new Error("errRoomJoinTimeout");
         error.name = "TimeoutError";
         reject(error);
       }, ms);

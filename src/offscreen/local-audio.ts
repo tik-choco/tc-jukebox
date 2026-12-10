@@ -7,9 +7,9 @@ export function createLocalAudio(
   notify: (event: LocalAudioEvent) => void,
   read = async (id: string) => {
     const song = await getAiSong(id);
-    if (!song) throw new Error("曲が見つかりません。");
+    if (!song) throw new Error("errLocalAudioNotFound");
     const bytes = await createVaultParts().read(song.partId);
-    if (!bytes || bytes.byteLength !== song.bytes || validateAiAudio(bytes) !== song.mime) throw new Error("音声データを読み込めませんでした。");
+    if (!bytes || bytes.byteLength !== song.bytes || validateAiAudio(bytes) !== song.mime) throw new Error("errLocalAudioLoadFailed");
     return new Blob([new Uint8Array(bytes)], { type: song.mime });
   },
   makeAudio = () => new Audio(),
@@ -56,7 +56,7 @@ export function createLocalAudio(
       if (!Number.isSafeInteger(message.generation) || message.generation < generation) return;
       if (message.cmd === "stop") { generation = message.generation; stop(); return; }
       if (message.cmd === "load") {
-        if (!isValidId(message.id)) throw new Error("曲の識別子が不正です。");
+        if (!isValidId(message.id)) throw new Error("errLocalAudioInvalidId");
         stop();
         generation = message.generation;
         id = message.id;
@@ -103,7 +103,7 @@ export function createLocalAudio(
         state();
         return;
       }
-      if (!audio) throw new Error("音声を読み直してください。");
+      if (!audio) throw new Error("errLocalAudioReload");
       if (message.cmd === "play") { wantsPlay = true; await play(audio); }
       if (message.cmd === "pause") { wantsPlay = false; audio.pause(); }
       if (message.cmd === "seek" && Number.isFinite(message.value)) {

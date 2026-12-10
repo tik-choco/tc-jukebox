@@ -1,3 +1,4 @@
+import { AppError } from "../shared/app-error";
 import { AiSongResponseError, MAX_AI_AUDIO_BYTES } from "../shared/ai-song-response";
 
 const MAX_BASE64_CHARS = Math.ceil(MAX_AI_AUDIO_BYTES / 3) * 4;
@@ -34,7 +35,7 @@ export async function readCompositionSse(response: Response, signal: AbortSignal
     if (fragment === undefined) return;
     if (typeof fragment !== "string" || !/^[A-Za-z0-9+/=]*$/.test(fragment)) throw new Error();
     audioChars += fragment.length;
-    if (audioChars > MAX_BASE64_CHARS) throw new Error("音声は 32 MiB 以下にしてください。");
+    if (audioChars > MAX_BASE64_CHARS) throw new AppError("errAiAudioTooLarge");
     audio.push(fragment);
   }
 
@@ -69,7 +70,7 @@ export async function readCompositionSse(response: Response, signal: AbortSignal
       if (!done) line(fragments.join("").replace(/\r$/, ""));
     }
     signal.throwIfAborted();
-    if (!done) throw new Error("音声のストリームが途中で切れました。");
+    if (!done) throw new AppError("errAiAudioStreamTruncated");
     if (!audioChars) throw new AiSongResponseError(last);
     return { choices: [{ message: { audio: { data: audio.join("") } } }] };
   } finally {

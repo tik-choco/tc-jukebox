@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { connectVaultController } from "@tik-choco/mistvault";
 import type { VaultChannel, VaultMode, VaultView } from "@tik-choco/mistvault";
 import { VAULT_CHANNEL_NAME, broadcastVaultChannel } from "../shared/vault-channel";
@@ -99,7 +100,7 @@ export function createVaultProxy(
     if (error instanceof Error) {
       if (error.message === "Vault controller disposed") return new Error(t("vaultErrorClosed"));
       if (CONNECTION_RPC_ERRORS.has(error.message)) return new Error(t("vaultErrorConnection"));
-      return error;
+      return new Error(formatAppError(error, "vaultErrorConnection"));
     }
     return new Error(t("vaultErrorConnection"));
   }
@@ -135,7 +136,7 @@ export function createVaultProxy(
         update(msg.result);
       } else {
         const detail = msg.ok === false && typeof msg.error === "string" && msg.error && !CONNECTION_RPC_ERRORS.has(msg.error)
-          ? msg.error : t("vaultErrorConnection");
+          ? formatAppError(msg.error, "vaultErrorConnection") : t("vaultErrorConnection");
         rejectWaiter(new Error(detail), msg.id);
       }
     });

@@ -1,3 +1,4 @@
+import { AppError } from "../shared/app-error";
 import { decryptSong, encryptSong, songHash } from "./ai-song-cipher";
 import { decodeSongBytes, encodeSongBytes, SONG_FRAGMENT_BYTES, SONG_MAX_BYTES, type SongMessage, type SongOffer } from "./ai-song-wire";
 import { SongRevisions } from "./ai-song-revisions";
@@ -57,9 +58,9 @@ export class SongSharing {
     const song = await this.hooks.get(id);
     if (!song || song.visibility !== "friends" || song.source || !await this.hooks.enabled()) return;
     await Promise.all(dids.map(did => this.delivery.enqueue(did, id, async ready => {
-      if (!await this.canSend(did, id)) throw new Error("共有を終了しました。");
+      if (!await this.canSend(did, id)) throw new AppError("errAiSongShareEnded");
       const outgoing = await this.prepare(song);
-      if (!outgoing || !await this.canSend(did, id)) throw new Error("共有を終了しました。");
+      if (!outgoing || !await this.canSend(did, id)) throw new AppError("errAiSongShareEnded");
       outgoing.offer = { ...outgoing.offer, title: song.title };
       if (!ready(outgoing.offer.revision)) return;
       const offered = this.offered.get(did) ?? new Set<string>();
@@ -279,10 +280,10 @@ export class SongSharing {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let abort: (() => void) | undefined;
     try { return await Promise.race([pending, new Promise<never>((_, reject) => {
-      abort = () => reject(new Error("音声転送を中断しました"));
+      abort = () => reject(new AppError("errAiSongTransferAborted"));
       if (signal?.aborted) { abort(); return; }
       signal?.addEventListener("abort", abort, { once: true });
-      if (timeoutMs) timer = setTimeout(() => reject(new Error("音声転送がタイムアウトしました")), timeoutMs);
+      if (timeoutMs) timer = setTimeout(() => reject(new AppError("errAiSongTransferTimeout")), timeoutMs);
     })]); }
     finally { clearTimeout(timer); if (abort) signal?.removeEventListener("abort", abort); }
   }

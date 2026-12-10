@@ -1,3 +1,4 @@
+import { AppError } from "./app-error";
 import { shortDid } from "./friends";
 import { localizedMessage as t } from "./localized-message";
 import type { Track } from "../core/types";
@@ -78,16 +79,16 @@ export function readAiSongs(value: unknown, strict = false): AiSongs {
   const deleted = object(store?.deleted);
   const result = emptyAiSongs();
   if (!items || !deleted) {
-    if (strict) throw new Error("AI 曲の保管庫データ形式が不正です。");
+    if (strict) throw new AppError("errAiSongsVaultFormat");
     return result;
   }
   for (const [id, time] of Object.entries(deleted)) {
     if (AI_SONG_ID.test(id) && timestamp(time)) result.deleted[id] = time;
-    else if (strict) throw new Error("AI 曲の削除情報が不正です。");
+    else if (strict) throw new AppError("errAiSongsDeletedFormat");
   }
   for (const [id, value] of Object.entries(items)) {
     const song = parseAiSong(value, id);
-    if (!song && strict) throw new Error("AI 曲の情報が不正です。");
+    if (!song && strict) throw new AppError("errAiSongsItemFormat");
     if (song && song.updatedAt > (result.deleted[id] ?? -1)) {
       result.items[id] = song;
       delete result.deleted[id];

@@ -4,6 +4,7 @@ import { CHAT_COMPOSITION_TIMEOUT_MS, CompositionRequestError, compositionRoomTr
 import { createRoomConsumers, MistaiError, OAI_MEDIA_TIMEOUT_MS, resolveOaiEndpoint, routeOaiProviders } from "@tik-choco/mistai";
 import type { JobHandle, OaiMediaRequestOptions, RoomConsumers } from "@tik-choco/mistai";
 import { AiSongResponseError, MAX_AI_AUDIO_BYTES } from "../src/shared/ai-song-response";
+import { AppError, CompositionAppError, formatAppError } from "../src/shared/app-error";
 import { aiTarget } from "../src/shared/ai-consent";
 import { defaultAiSettings } from "../src/shared/ai-config";
 import { CONSENT_VERSION } from "../src/shared/consent";
@@ -61,7 +62,7 @@ describe("AI composition public media API", () => {
     if (kind === "missing") data.aiConsent.at = 0;
     if (kind === "stale") data.consent.version--;
     if (kind === "mismatch") data.aiConsent.target = "dummy-other";
-    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow("送信同意");
+    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow("AI_CONSENT_REQUIRED");
     expect(requestMusic).not.toHaveBeenCalled();
   });
 
@@ -102,9 +103,9 @@ describe("AI composition public media API", () => {
     });
     const pending = composition.start("dummy-music", "dummy");
     await vi.waitFor(() => expect(requestMusic).toHaveBeenCalledOnce());
-    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow("進行中");
+    await expect(composition.start("dummy-music", "dummy")).rejects.toThrow("errAiCompInProgress");
     composition.cancel();
-    await expect(pending).rejects.toThrow("キャンセル");
+    await expect(pending).rejects.toThrow("errAiCompositionCancelled");
     expect(passedSignal?.aborted).toBe(true);
     await vi.waitFor(() => expect(deleteJob).toHaveBeenCalledWith(job, { signal: expect.any(AbortSignal) }));
     expect(vi.mocked(deleteJob).mock.calls[0][1]?.signal?.aborted).toBe(false);
@@ -115,11 +116,11 @@ describe("AI composition public media API", () => {
     vi.useFakeTimers();
     const { composition, requestMusic } = fixture();
     const caller = new AbortController(); caller.abort();
-    await expect(composition.start("dummy", "dummy", caller.signal)).rejects.toThrow("キャンセル");
+    await expect(composition.start("dummy", "dummy", caller.signal)).rejects.toThrow("errAiCompositionCancelled");
     expect(requestMusic).not.toHaveBeenCalled();
     requestMusic.mockImplementation(() => new Promise(() => {}));
     const pending = composition.start("dummy", "dummy");
-    const rejected = expect(pending).rejects.toThrow("3 時間");
+    const rejected = expect(pending).rejects.toThrow("errAiCompTimeout3h");
     await vi.advanceTimersByTimeAsync(OAI_MEDIA_TIMEOUT_MS + 1);
     expect(requestMusic).toHaveBeenCalledOnce();
     await rejected;
@@ -169,7 +170,7 @@ describe("AI composition public media API", () => {
 
   it.each([
     [new AiSongResponseError({ secret: "private-body" }), "response-format", undefined],
-    [new Error("音声の base64 データが壊れています。"), "audio-validation", "Error"],
+    [new AppError("errAiAudioInvalidBase64"), "audio-validation", undefined],
     [new TypeError("private-message"), "type-error", "TypeError"],
     [new Error("作曲 private-message"), "other", "Error"],
     [new DOMException("private-message", "AbortError"), "aborted", "AbortError"],
@@ -184,7 +185,8 @@ describe("AI composition public media API", () => {
     expect(details).toEqual({ event: "composition-error", errorKind, ...(errorType ? { errorType } : {}) });
     expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
     if (errorKind === "other" || errorKind === "type-error") {
-      expect(error.message).toContain("(詳細は開発者モードのネットワークログ)");
+      expect(error.message).toBe("errAiCompFailedHelp");
+      expect(formatAppError(error)).toContain("(詳細は開発者モードのネットワークログ)");
     }
     expect(error.message).not.toContain("private-");
   });
@@ -195,7 +197,9 @@ describe("AI composition public media API", () => {
     const failure = new TypeError("音声の private-message");
     failure.name = "private-name";
     requestMusic.mockRejectedValueOnce(failure);
-    await expect(composition.start("dummy", "dummy")).rejects.toThrow("詳細は開発者モード");
+    const rejectedError = await composition.start("dummy", "dummy").catch(error => error);
+    expect(rejectedError.message).toBe("errAiCompFailedHelp");
+    expect(formatAppError(rejectedError)).toContain("詳細は開発者モード");
     expect(networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details)
       .toEqual({ event: "composition-error", errorKind: "type-error", errorType: "TypeError" });
     expect(JSON.stringify(networkDiagnostics.snapshot())).not.toContain("private-");
@@ -205,9 +209,9 @@ describe("AI composition public media API", () => {
     const { composition, requestMusic } = fixture();
     for (const status of [undefined, 99, 600, 502.5]) {
       requestMusic.mockRejectedValueOnce(new CompositionRequestError("AI の作曲応答を取得できませんでした。", { status, code: "unauthorized" }));
-      await expect(composition.start("dummy", "dummy")).rejects.toThrow(
-        "AI の作曲応答を取得できませんでした。 認証を確認してください。",
-      );
+      const error = await composition.start("dummy", "dummy").catch(reason => reason);
+      expect(error).toBeInstanceOf(CompositionAppError);
+      expect(formatAppError(error)).toBe("AI の作曲応答を取得できませんでした。 認証を確認してください。");
     }
   });
 
@@ -220,7 +224,7 @@ describe("AI composition public media API", () => {
       return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
     });
     const pending = composition.start("dummy", "dummy");
-    const rejected = expect(pending).rejects.toThrow("キャンセル");
+    const rejected = expect(pending).rejects.toThrow("errAiCompositionCancelled");
     await vi.waitFor(() => expect(requestMusic).toHaveBeenCalledOnce());
     if (change === "consent") data.aiConsent.at = 0;
     if (change === "destination") data.settings.ai.roomId = "another-room";
@@ -238,18 +242,18 @@ describe("AI composition public media API", () => {
   it("rechecks destination after node preparation before calling requestMusic", async () => {
     const { data, client, requestMusic } = fixture();
     const composition = createAiComposition({ getData: () => data, roomClient: client, ensureRoomNode: async () => { data.settings.ai.roomId = "changed-room"; } });
-    await expect(composition.start("dummy", "dummy")).rejects.toThrow("キャンセル");
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("errAiCompositionCancelled");
     expect(requestMusic).not.toHaveBeenCalled();
   });
 
   it("enforces the 32 MiB limit and inspects the actual format after the SDK returns", async () => {
     const { composition, requestMusic } = fixture();
     requestMusic.mockResolvedValueOnce({ job, providerId: job.providerId, status: { status: "completed" }, contentType: "audio/mpeg", body: new Uint8Array(MAX_AI_AUDIO_BYTES + 1) });
-    await expect(composition.start("dummy", "dummy")).rejects.toThrow("32 MiB");
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("errAiAudioTooLarge");
     requestMusic.mockResolvedValueOnce({ job, providerId: job.providerId, status: { status: "completed" }, contentType: "audio/mpeg", body: new TextEncoder().encode("unrecognized") });
-    await expect(composition.start("dummy", "dummy")).rejects.toThrow("対応していない音声形式");
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("errAiAudioUnsupportedFormat");
     requestMusic.mockRejectedValueOnce(new MistaiError("REQUEST_TOO_LARGE", "secret-content"));
-    await expect(composition.start("dummy", "dummy")).rejects.toThrow("32 MiB");
+    await expect(composition.start("dummy", "dummy")).rejects.toThrow("errAiAudioTooLarge");
   });
 
   it("redacts SDK remote errors and never resubmits a music creation", async () => {
@@ -263,9 +267,11 @@ describe("AI composition public media API", () => {
     vi.useFakeTimers();
     const { composition, requestMusic, disconnectRoom } = fixture();
     requestMusic.mockRejectedValue(new MistaiError("PROVIDER_NOT_FOUND", "dummy-provider"));
-    const rejected = expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("プロバイダー");
+    const rejected = composition.start("dummy-music", "dummy-prompt").catch(error => error);
     await vi.advanceTimersByTimeAsync(HELLO_REPLY_INTERVAL_MS * 2);
-    await rejected;
+    const error = await rejected;
+    expect(error).toMatchObject({ code: "PROVIDER_NOT_FOUND" });
+    expect(formatAppError(error)).toContain("プロバイダー");
     expect(createRoomConsumers).toHaveBeenCalledOnce();
     expect(requestMusic).toHaveBeenCalledTimes(2);
     expect(disconnectRoom).toHaveBeenCalledExactlyOnceWith("dummy-room");
@@ -278,7 +284,9 @@ describe("AI composition public media API", () => {
       options?.onProgress?.({ job, stage: "polling", status: { status: "queued" }, bytesReceived: 0 });
       throw new MistaiError("PROVIDER_NOT_FOUND", "dummy-provider");
     });
-    await expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("プロバイダー");
+    const error = await composition.start("dummy-music", "dummy-prompt").catch(reason => reason);
+    expect(error).toMatchObject({ code: "PROVIDER_NOT_FOUND" });
+    expect(formatAppError(error)).toContain("プロバイダー");
     await vi.advanceTimersByTimeAsync(HELLO_REPLY_INTERVAL_MS);
     expect(requestMusic).toHaveBeenCalledOnce();
   });
@@ -287,7 +295,7 @@ describe("AI composition public media API", () => {
     vi.useFakeTimers();
     const { composition, data, requestMusic, disconnectRoom } = fixture();
     requestMusic.mockRejectedValueOnce(new MistaiError("PROVIDER_NOT_FOUND", "dummy-provider"));
-    const rejected = expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("キャンセル");
+    const rejected = expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("errAiCompositionCancelled");
     await vi.advanceTimersByTimeAsync(0);
     expect(requestMusic).toHaveBeenCalledOnce();
     if (change === "consent") data.aiConsent.at = 0;
@@ -303,7 +311,7 @@ describe("AI composition public media API", () => {
     vi.useFakeTimers();
     const { composition, requestMusic, disconnectRoom } = fixture();
     requestMusic.mockRejectedValueOnce(new MistaiError("PROVIDER_NOT_FOUND", "dummy-provider"));
-    const rejected = expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("キャンセル");
+    const rejected = expect(composition.start("dummy-music", "dummy-prompt")).rejects.toThrow("errAiCompositionCancelled");
     await vi.advanceTimersByTimeAsync(0);
     composition.cancel();
     await rejected;
@@ -355,8 +363,8 @@ describe("AI composition public media API", () => {
 
 describe("HTTP composition compatibility", () => {
   it.each([
-    ["ace-step", OAI_MEDIA_TIMEOUT_MS, "3 時間"],
-    ["dummy-chat-music", CHAT_COMPOSITION_TIMEOUT_MS, "5 分"],
+    ["ace-step", OAI_MEDIA_TIMEOUT_MS, "errAiCompTimeout3h"],
+    ["dummy-chat-music", CHAT_COMPOSITION_TIMEOUT_MS, "errAiCompTimeout5m"],
   ] as const)("uses the appropriate whole-operation deadline for %s", async (model, timeout, message) => {
     vi.useFakeTimers();
     const { data } = fixture("http");
@@ -393,9 +401,9 @@ describe("HTTP composition compatibility", () => {
     networkDiagnostics.setEnabled(true);
     const composition = createAiComposition({ getData: () => data,
       fetchImpl: vi.fn(async () => Response.json({ error: { code, message: "private-message", stack: "private-stack", body: "private-body" } }, { status: 502 })) });
-    await expect(composition.start("ace-step", "private-prompt")).rejects.toThrow(
-      `AI の作曲応答を取得できませんでした。 (HTTP 502) ${translation}`,
-    );
+    const error = await composition.start("ace-step", "private-prompt").catch(reason => reason);
+    expect(error).toBeInstanceOf(CompositionAppError);
+    expect(formatAppError(error)).toBe(`AI の作曲応答を取得できませんでした。 (HTTP 502) ${translation}`);
     const details = networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details;
     expect(details).toEqual({ event: "composition-error", code: code === "private_code" ? "other" : code,
       statusCode: 502, errorKind: "composition-request" });
@@ -421,9 +429,9 @@ describe("HTTP composition compatibility", () => {
     networkDiagnostics.setEnabled(true);
     const fetchImpl = vi.fn(async () => Response.json({ error: { code: "unsupported_path", message: "private-message" } }, { status: 501 }));
     const composition = createAiComposition({ getData: () => data, fetchImpl });
-    await expect(composition.start("ace-step", "dummy")).rejects.toThrow(
-      "AI の作曲応答を取得できませんでした。 (HTTP 501) この作曲 API には対応していません。",
-    );
+    const error = await composition.start("ace-step", "dummy").catch(reason => reason);
+    expect(error).toBeInstanceOf(CompositionAppError);
+    expect(formatAppError(error)).toBe("AI の作曲応答を取得できませんでした。 (HTTP 501) この作曲 API には対応していません。");
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(networkDiagnostics.snapshot().find(entry => entry.details.event === "composition-error")?.details)
       .toEqual({ event: "composition-error", code: "unsupported_path", statusCode: 501, errorKind: "composition-request" });
@@ -489,13 +497,13 @@ describe("HTTP composition compatibility", () => {
     const oversized = createAiComposition({ getData: () => data, fetchImpl: vi.fn(async input => String(input).endsWith("/music")
       ? Response.json({ id: "http-job", status: "completed" }, { status: 202 })
       : new Response(new Uint8Array(1), { headers: { "content-length": String(MAX_AI_AUDIO_BYTES + 1) } })) });
-    await expect(oversized.start("ace-step", "dummy")).rejects.toThrow("32 MiB");
+    await expect(oversized.start("ace-step", "dummy")).rejects.toThrow("errAiAudioTooLarge");
     calls.length = 0;
     const cancellable = createAiComposition({ getData: () => data, fetchImpl, pollIntervalMs: 1_000 });
     const pending = cancellable.start("ace-step", "dummy");
     await vi.waitFor(() => expect(calls).toContain("POST /v1/music"));
     cancellable.cancel();
-    await expect(pending).rejects.toThrow("キャンセル");
+    await expect(pending).rejects.toThrow("errAiCompositionCancelled");
     await vi.waitFor(() => expect(calls).toContain("DELETE /v1/music/http-job"));
   });
 

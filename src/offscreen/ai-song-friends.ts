@@ -1,4 +1,5 @@
 import { nodeStorageBackend } from "@tik-choco/mistseed";
+import { AppError } from "../shared/app-error";
 import { readAiSongSharingContext } from "./ai-song-context";
 import { getAiSong, revokeReceivedAiSong, saveReceivedAiSong } from "./ai-song-store";
 import { createVaultParts } from "./vault-parts";
@@ -27,7 +28,7 @@ export function configureSongSharing(network: FriendNetwork, isCurrent: () => bo
     revoke: revokeReceivedAiSong,
     store: async bytes => {
       const backend = await nodeStorageBackend();
-      if (!backend || !isCurrent()) throw new Error("共有ストレージを利用できません。");
+      if (!backend || !isCurrent()) throw new AppError("errAiSongShareStorageUnavailable");
       return backend.store(bytes);
     },
     retrieve: async (cid, signal) => {

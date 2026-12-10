@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { useState } from "preact/hooks";
 import type { GlobalAiOffer } from "../shared/global-ai";
 
@@ -16,10 +17,10 @@ export function GlobalAiSongs({ songs }: { songs: GlobalAiOffer[] }) {
     setMessage(type === "global-ai-preview" ? t("popupPreviewLoading") : "");
     try {
       const reply = await chrome.runtime.sendMessage({ target: "background", type, peer: song.peer, gid: song.gid });
-      if (!reply?.ok) throw new Error(reply?.error || t("dashboardFailed"));
+      if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "dashboardFailed") : t("dashboardFailed"));
       setMessage(type === "global-ai-preview" ? t("globalAiSongsPreviewStarted") : t("globalAiSongsTrackHidden"));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : t("dashboardFailed"));
+      setMessage(formatAppError(error, "dashboardFailed"));
     } finally { setBusy(false); }
   };
   return <section class="global-ai-songs panel" aria-labelledby="global-ai-heading">

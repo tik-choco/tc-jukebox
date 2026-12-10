@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { formatAppError } from "../shared/app-error";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { emptyLlmConfig, isNetworkProviderBaseUrl, roomIdFromBaseUrl } from "@tik-choco/mistai/llm-config";
 import type { LlmConfigStore, SharedLlmConfigV1 } from "@tik-choco/mistai/llm-config";
@@ -191,7 +192,7 @@ export function useAiSettingsStore(options: Options) {
           const reply: AiSettingsUpdateResult | undefined = await chrome.runtime.sendMessage({
             target: "background", type: "settings-update", settings: { ai, aiLocal }, aiApprovals, aiRevision: base.ai.updatedAt,
           });
-          if (reply?.ok === false) throw new Error(reply.error);
+          if (reply?.ok === false) throw new Error(formatAppError(reply));
           if (!reply?.ok || typeof reply.aiRevision !== "string") throw new Error(saveFailed);
           saved.current = { ai: { ...ai, updatedAt: reply.aiRevision }, aiLocal, aiConsent: reply.aiConsent };
           if (reply.aiRevision !== base.ai.updatedAt) unobservedRevisions.current.add(reply.aiRevision);
@@ -207,7 +208,7 @@ export function useAiSettingsStore(options: Options) {
       if (!state.staged) publish(saved.current);
     } catch (error) {
       restore();
-      latest.current.setNotice(error instanceof Error && error.message ? error.message : saveFailed);
+      latest.current.setNotice(error instanceof Error && error.message ? formatAppError(error) : saveFailed);
     } finally {
       state.running = false;
     }

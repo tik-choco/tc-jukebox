@@ -9,6 +9,7 @@ import { MistaiError, createModelCatalog, releaseRoomConsumersForCatalog } from 
 import type { MistaiErrorCode, ModelCatalog, ModelListFetcher } from "@tik-choco/mistai";
 import { AI_ROOM_DEFAULT_MODEL, AI_TASKS, MISTL_BASE_URL, MISTL_DEFAULT_ALLOWED_ORIGINS, normalizeAiBaseUrl, resolveAiTarget } from "../shared/ai-config";
 import { aiErrorFromCode, extensionOrigin, formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
+import { formatAppError } from "../shared/app-error";
 import { aiTarget, confirmAiModels } from "../shared/ai-consent";
 import type { AiConsent } from "../shared/ai-consent";
 import type { DashboardRequest } from "../shared/messages";
@@ -84,8 +85,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
   const unchanged = (snapshot: ReturnType<typeof get>) => !current.current.consentPending && get() === snapshot;
   const report = (error: unknown) => {
     setOriginFailure(error instanceof MistlOriginNotAllowedError);
-    setNotice(error instanceof MistaiError || error instanceof MistlOriginNotAllowedError
-      ? formatAiError(error) : error instanceof Error ? error.message : t("aiErrorCheckSettings"));
+    setNotice(formatAppError(error, "aiErrorCheckSettings"));
   };
   const copy = async (text: string, showCopied: () => void) => {
     try { await navigator.clipboard.writeText(text); showCopied(); onCopied?.(); }
@@ -145,7 +145,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
       if (current.current.consentPending || !latestProvider || latestProvider.baseUrl !== provider.baseUrl || latestProvider.apiKey !== provider.apiKey || latestProvider.enabled === false) return;
       const result = modelCatalog.status(provider);
       if (result?.phase === "error") {
-        setNotice(result.error ?? t("aiSettingsCouldNotFetchModelsCheckTheEndpoint"));
+        setNotice(result.error ? formatAppError(result.error, "aiSettingsCouldNotFetchModelsCheckTheEndpoint") : t("aiSettingsCouldNotFetchModelsCheckTheEndpoint"));
         setOriginFailure(modelOriginFailure.current);
       }
       else if (result?.phase === "ok") setNotice(t("aiSettingsFetched1Models", latestProvider.models?.length ?? 0));
@@ -290,7 +290,7 @@ export function AiSettingsPanel({ settings, localSettings, taggingEnabled = true
         {t("aiSettings2Of1Processed", status.tagging.total, status.tagging.processed)}</p>}
       {status?.running && !status.tagging && <p>{t("aiSettingsAIIsProcessing")}</p>}
       {status?.lastSuccessAt && <p>{t("aiSettingsLastSuccess")}{new Date(status.lastSuccessAt).toLocaleString(localizedLanguage())}</p>}
-      {status?.lastFailureAt && <p>{t("aiSettingsLastFailure")}{new Date(status.lastFailureAt).toLocaleString(localizedLanguage())}{status.error ? t("aiSettings1", formatAiError(aiErrorFromCode(status.errorCode), status.error)) : ""}{status.errorCode === MISTL_ORIGIN_NOT_ALLOWED && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{t("aiErrorOriginHelp")}</a></>}</p>}
+      {status?.lastFailureAt && <p>{t("aiSettingsLastFailure")}{new Date(status.lastFailureAt).toLocaleString(localizedLanguage())}{status.error ? t("aiSettings1", formatAppError({ code: status.errorCode, error: status.error })) : ""}{status.errorCode === MISTL_ORIGIN_NOT_ALLOWED && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{t("aiErrorOriginHelp")}</a></>}</p>}
       {notice && <p>{notice}{originFailure && <> <a href={MISTL_ORIGIN_HELP_HREF} onClick={reopenOriginHelp}>{t("aiErrorOriginHelp")}</a></>}</p>}
       {saveNotice && <p>{saveNotice}</p>}
     </div>

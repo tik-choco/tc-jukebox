@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedError } from "../shared/localized-message";
 import { createVaultSnapshot, parseVaultData, protectVaultChanges } from "../shared/vault-data";
 import type { VaultData } from "../shared/vault-data";
 import { pruneLibraryTombstones } from "../shared/library-tombstones";
@@ -50,7 +50,7 @@ export function createVaultBridge({ getData, save }: VaultBridgeDeps) {
       return { ok: true, state, revision };
     }
     const base = snapshots.get(request.revision);
-    if (!base) throw new Error(t("vaultErrorRefreshBeforeRestore"));
+    if (!base) throw localizedError("vaultErrorRefreshBeforeRestore");
     const now = Date.now();
     const current = createVaultSnapshot(data, now);
     const merged = protectVaultChanges(base, current, parseVaultData(request.state));

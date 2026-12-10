@@ -4,6 +4,7 @@ import { encodeSongBytes, SONG_FRAGMENT_BYTES } from "./ai-song-wire";
 import { GlobalAiLimits } from "./global-ai-limits";
 import { GlobalAiPreviews } from "./global-ai-preview";
 import { detectAudioMime } from "../shared/ai-song-response";
+import { AppError } from "../shared/app-error";
 import { recordWire } from "./network-diagnostics";
 
 export interface GlobalAiOptions {
@@ -48,7 +49,7 @@ export class GlobalAiSongs {
   cancelPreview(): void { this.previews.cancel(); }
   preview(peer: string, gid: string) {
     const offer = this.catalog.find(item => item.peer === peer && item.gid === gid);
-    if (!this.joined || this.consent === "off" || !offer) return Promise.reject(new Error("試聴できる曲が見つかりません。"));
+    if (!this.joined || this.consent === "off" || !offer) return Promise.reject(new AppError("errPreviewTrackNotFound"));
     return this.previews.fetch(offer);
   }
   peerConnected(peer: string): void { if (peer) this.peers.add(peer); }

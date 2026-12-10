@@ -16,7 +16,7 @@ import type { GlobalAiOffer } from "../shared/global-ai";
 import { createPreviewPlayer } from "./preview-player";
 import { limitQueue, MAX_QUEUE_TRACKS, mutateQueue, shuffleQueue } from "./player-queue";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedError, localizedMessage as t } from "../shared/localized-message";
 import { parseYouTubeUrl } from "../shared/youtube";
 
 export type QueueSource = PlaySource;
@@ -167,7 +167,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   // When playback.position was last true; unknown (0) after a worker restart.
   let positionAt = 0;
   function assertUnlocked() {
-    if (dependencies.following?.()) throw new Error(t("listenHostOnly"));
+    if (dependencies.following?.()) throw localizedError("listenHostOnly");
   }
   /** Undefined when playback is controlled here. Throws when the host does not take proposals. */
   function proposer() {
@@ -290,7 +290,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         if (result?.ok === true) result = await chrome.runtime.sendMessage(message);
       }
     }
-    if (result?.ok !== true) throw new Error(t("playerCouldNotPlayLocalAudio"));
+    if (result?.ok !== true) throw localizedError("playerCouldNotPlayLocalAudio");
   }
   async function sendCommand(cmd: "play" | "pause" | "seek", value?: number) {
     if (output === "local") { await localCommand({ target: "offscreen", type: "local-audio", generation, cmd, value }); return; }
@@ -337,7 +337,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
           return media.every(element => element.paused);
         } }).catch(() => undefined);
         if (!result?.some(frame => frame.result === true) && await chrome.tabs.get(previousId).catch(() => undefined)) {
-          throw new Error(t("playerCouldNotConfirmThatPlaybackInTheYouTube"));
+          throw localizedError("playerCouldNotConfirmThatPlaybackInTheYouTube");
         }
       }
       postTab({ type: "yt-observe", active: false });
@@ -353,7 +353,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     catch {
       // Missing tabs are already stopped. Any other failure must not start a second output.
       if (await chrome.tabs.get(previousId).catch(() => undefined)) {
-        throw new Error(t("playerCouldNotConfirmThatPlaybackInTheYouTube"));
+        throw localizedError("playerCouldNotConfirmThatPlaybackInTheYouTube");
       }
     }
     const port = ports.get(previousId);
@@ -506,7 +506,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         adoptedTab = false;
         firstTabPlay = true;
       }
-      if (tabId === undefined) throw new Error(t("playerCouldNotOpenTheYouTubeTab"));
+      if (tabId === undefined) throw localizedError("playerCouldNotOpenTheYouTubeTab");
       if (wantsPlay) {
         const first = firstTabPlay;
         firstTabPlay = false;
@@ -610,7 +610,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     preview,
     async prepareGlobalPreview(offer: GlobalAiOffer) {
       assertUnlocked();
-      if (preview.current?.state.loading) throw new Error(t("playerFetchingPreviewAudio"));
+      if (preview.current?.state.loading) throw localizedError("playerFetchingPreviewAudio");
       await preview.stop();
       const keepCompletion = completedGeneration === generation;
       const token = ++generation;
@@ -828,17 +828,17 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const requested = trackId ? fullQueue.findIndex(track => track.id === trackId) : index;
       const offset = Math.max(0, requested - MAX_QUEUE_TRACKS + 1);
       const queue = fullQueue.slice(offset, offset + MAX_QUEUE_TRACKS);
-      if (!queue.length) throw new Error(t("playerThereAreNoPlayableTracksAddTracksTo"));
+      if (!queue.length) throw localizedError("playerThereAreNoPlayableTracksAddTracksTo");
       const playlist = playlistSourceId(source) !== undefined || source.startsWith("smart-playlist:");
       if (playlist && (!Number.isInteger(index) || index < 0 || index >= queue.length
         || (trackId !== undefined && (typeof trackId !== "string" || !trackId || trackId.length > 200))
         || (shuffle !== undefined && typeof shuffle !== "boolean") || (shuffle && (trackId !== undefined || index !== 0)))) {
-        throw new Error(t("playerInvalidPlaylistPosition"));
+        throw localizedError("playerInvalidPlaylistPosition");
       }
       const playlistShuffled = playlist && shuffle === true;
       if (playlistShuffled) shufflePlaylist(queue);
       const found = trackId ? queue.findIndex(track => track.id === trackId) : index - offset;
-      if (trackId && found < 0) throw new Error(t("playerCouldNotFindTheTrackToPlay"));
+      if (trackId && found < 0) throw localizedError("playerCouldNotFindTheTrackToPlay");
       const queueIndex = Math.max(0, Math.min(found, queue.length - 1));
       if (propose) return propose({ cmd: "track", track: queue[queueIndex] });
       const player = { queue, queueIndex, source, ...(playlistShuffled ? { playlistShuffled: true as const } : {}) };
@@ -846,15 +846,15 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       await navigate({ origin });
     },
     async retryWithYouTubeLink(trackId: string, url: string, origin?: PlaybackOrigin) {
-      if (dependencies.following?.()) return { ok: false as const, error: t("listenHostOnly") };
+      if (dependencies.following?.()) return { ok: false as const, errorCode: "listenHostOnly" as const, error: t("listenHostOnly") };
       const data = await dependencies.getData();
       const track = data.player.queue[data.player.queueIndex];
       if (!track || track.id !== trackId || track.id !== playback.unresolvedTrackId
         || track.youtubeId || track.localAudioId || preview.current) {
-        return { ok: false as const, error: t("playbackLinkTrackChanged") };
+        return { ok: false as const, errorCode: "playbackLinkTrackChanged" as const, error: t("playbackLinkTrackChanged") };
       }
       const youtubeId = typeof url === "string" ? parseYouTubeUrl(url) : undefined;
-      if (!youtubeId) return { ok: false as const, error: t("playbackLinkInvalid") };
+      if (!youtubeId) return { ok: false as const, errorCode: "playbackLinkInvalid" as const, error: t("playbackLinkInvalid") };
       const matches = (item: Track) => item.id === trackId && !item.youtubeId && !item.localAudioId;
       const library = data.library.map(entry => matches(entry.track)
         ? { ...entry, userYouTubeId: youtubeId, track: { ...entry.track, youtubeId } } : entry);
@@ -883,7 +883,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       await this.command("toggle", undefined, origin);
     },
     async openTab() {
-      if (tabId === undefined) throw new Error(t("playerThePlayerTabIsClosed"));
+      if (tabId === undefined) throw localizedError("playerThePlayerTabIsClosed");
       await tabStart.stay();
       const tab = await chrome.tabs.update(tabId, { active: true });
       if (tab?.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
@@ -896,7 +896,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     },
     async playLocalTrack(track: Track) {
       if (!track.localAudioId || !/^ai:[a-f0-9]{64}$/.test(track.localAudioId) || track.id !== track.localAudioId) {
-        throw new Error(t("playerInvalidLocalTrackID"));
+        throw localizedError("playerInvalidLocalTrackID");
       }
       assertUnlocked();
       await dependencies.save({ player: { queue: [track], queueIndex: 0, source: "library" } });
@@ -921,7 +921,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     },
     async command(cmd: PlayerCommand, value?: number, origin?: PlaybackOrigin, fromHost = false) {
       if (!["toggle", "next", "prev", "like", "seek", "select", "volume", "mute", "repeat", "shuffle"].includes(cmd)) {
-        throw new Error(t("playerInvalidPlaybackCommand"));
+        throw localizedError("playerInvalidPlaybackCommand");
       }
       const following = fromHost ? undefined : dependencies.following?.();
       const resume = cmd === "toggle" && following?.playing === true && !playback.playing;
@@ -946,19 +946,19 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const data = await dependencies.getData();
       if (cmd === "repeat") {
         const modes = ["off", "all", "one"] as const;
-        if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 2)) throw new Error(t("playerInvalidRepeatSetting"));
+        if (value !== undefined && (!Number.isInteger(value) || value < 0 || value > 2)) throw localizedError("playerInvalidRepeatSetting");
         const repeat = modes[value ?? (modes.indexOf(data.settings.repeat ?? "off") + 1) % 3];
         await dependencies.save({ settings: { ...data.settings, repeat } });
         return;
       }
       if (cmd === "shuffle") {
-        if (value !== undefined && value !== 0 && value !== 1) throw new Error(t("playerInvalidShuffleSetting"));
+        if (value !== undefined && value !== 0 && value !== 1) throw localizedError("playerInvalidShuffleSetting");
         const shuffled = value === undefined ? !data.settings.shuffled : value === 1;
         await dependencies.save({ settings: { ...data.settings, shuffled }, player: shuffleQueue(data.player, shuffled) });
         return;
       }
       if (cmd === "volume") {
-        if (!isVolume(value)) throw new Error(t("playerSetTheVolumeBetween0And100"));
+        if (!isVolume(value)) throw localizedError("playerSetTheVolumeBetween0And100");
         return updateAudio(data.settings, { volume: value, muted: data.settings.muted });
       }
       if (cmd === "mute") return updateAudio(data.settings, { volume: data.settings.volume, muted: !data.settings.muted });
@@ -968,7 +968,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         return;
       }
       if (cmd === "select") {
-        if (value === undefined || !Number.isInteger(value) || value < 0 || value >= data.player.queue.length) throw new Error(t("playerInvalidTrackPosition"));
+        if (value === undefined || !Number.isInteger(value) || value < 0 || value >= data.player.queue.length) throw localizedError("playerInvalidTrackPosition");
         if (value !== data.player.queueIndex) await record(false);
         await dependencies.save({ player: selectQueueIndex(data.player, value) });
         return navigate();
@@ -980,7 +980,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         return navigate();
       }
       if (cmd === "seek") {
-        if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(t("playerInvalidPlaybackPosition"));
+        if (typeof value !== "number" || !Number.isFinite(value)) throw localizedError("playerInvalidPlaybackPosition");
         if (typeof value === "number" && Number.isFinite(value)) {
           const position = Math.max(0, playback.duration > 0 ? Math.min(value, playback.duration) : value);
           if (output === "local" || output === "embed" && embed.available) {
@@ -1132,7 +1132,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const data = await dependencies.getData();
       if (request.type === "queue-state") return { ok: true as const, queue: data.player.queue, queueIndex: data.player.queueIndex, revision: queueRevision };
       assertUnlocked();
-      if (request.type !== "queue-add" && request.revision !== queueRevision) throw new Error(t("playerQueueInvalidQueueOperation"));
+      if (request.type !== "queue-add" && request.revision !== queueRevision) throw localizedError("playerQueueInvalidQueueOperation");
       if (request.type === "queue-select") {
         await this.command("select", request.index, origin);
         return this.queue({ type: "queue-state" });
@@ -1142,7 +1142,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         for (const track of request.tracks) {
           if (track.localAudioId && !data.aiSongs?.items[track.localAudioId]
             && !data.library.some(entry => entry.track.localAudioId === track.localAudioId)) {
-            throw new Error(t("playerChooseAnAITrackSavedInYourLibrary"));
+            throw localizedError("playerChooseAnAITrackSavedInYourLibrary");
           }
         }
       }

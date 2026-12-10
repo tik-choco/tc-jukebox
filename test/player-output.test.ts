@@ -59,10 +59,10 @@ describe("再生先の切り替え", () => {
       current: { track: original }, queueIndex: 0, queueLength: 2, preparing: false, videoLookupFailed: true,
     });
     await expect(controller.retryWithYouTubeLink(original.id, "https://example.com/video"))
-      .resolves.toEqual({ ok: false, error: "有効な YouTube 動画のリンクを入力してください。" });
+      .resolves.toEqual({ ok: false, errorCode: "playbackLinkInvalid", error: "有効な YouTube 動画のリンクを入力してください。" });
     expect(data.library[0].track).toEqual(original);
     await expect(controller.retryWithYouTubeLink(data.library[1].track.id, "https://youtu.be/dummyVid003"))
-      .resolves.toEqual({ ok: false, error: "選択中の曲が変わりました。" });
+      .resolves.toEqual({ ok: false, errorCode: "playbackLinkTrackChanged", error: "選択中の曲が変わりました。" });
 
     await controller.retryWithYouTubeLink(original.id, "https://youtu.be/dummyVid003");
     const updated = { ...original, youtubeId: "dummyVid003" };

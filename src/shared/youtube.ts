@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "./localized-message";
+import { localizedError } from "./localized-message";
 import { diagnosticFetch } from "./diagnostic-fetch";
 import { normalizeTags } from "../core/features";
 import { sanitizeArtwork } from "../core/protocol";
@@ -43,12 +43,12 @@ export function youtubeThumbnail(videoId: string): string {
 }
 
 export async function fetchYouTubeTrack(videoId: string, tags: string[] = []): Promise<Track & ReturnType<typeof parseVideoTitleDetails>> {
-  if (!VIDEO_ID.test(videoId)) throw new Error(t("youtubeCheckTheYouTubeVideoID"));
+  if (!VIDEO_ID.test(videoId)) throw localizedError("youtubeCheckTheYouTubeVideoID");
   const query = new URLSearchParams({ url: youtubeWatchUrl(videoId), format: "json" });
   const response = await diagnosticFetch(`https://www.youtube.com/oembed?${query}`, { signal: AbortSignal.timeout(8000) });
-  if (!response.ok) throw new Error(t("youtubeCouldNotGetVideoInformationFromYouTube"));
+  if (!response.ok) throw localizedError("youtubeCouldNotGetVideoInformationFromYouTube");
   const data = await response.json() as { title?: string; author_name?: string; thumbnail_url?: string };
-  if (!data.title?.trim()) throw new Error(t("youtubeCouldNotGetTheTrackTitleFromYouTube"));
+  if (!data.title?.trim()) throw localizedError("youtubeCouldNotGetTheTrackTitleFromYouTube");
   return {
     id: `yt:${videoId}`,
     youtubeId: videoId,

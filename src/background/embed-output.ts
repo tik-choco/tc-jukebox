@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedError } from "../shared/localized-message";
 import { DEFAULT_VOLUME } from "../shared/volume";
 
 /** Owns the visible panel connection and confirms teardown before tab playback. */
@@ -8,7 +8,7 @@ export function createEmbedOutput() {
   let stopWaiter: { port: chrome.runtime.Port; generation: number; finish(): void } | undefined;
 
   function post(message: unknown) {
-    if (!panel) throw new Error(t("embedOutputTheSidePanelIsClosed"));
+    if (!panel) throw localizedError("embedOutputTheSidePanelIsClosed");
     panel.postMessage(message);
   }
 
@@ -46,7 +46,7 @@ export function createEmbedOutput() {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           stopWaiter = undefined;
-          reject(new Error(t("embedOutputCouldNotConfirmThatTheEmbeddedPlayerStopped")));
+          reject(localizedError("embedOutputCouldNotConfirmThatTheEmbeddedPlayerStopped"));
         }, 3_000);
         stopWaiter = {
           port, generation,

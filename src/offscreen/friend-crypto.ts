@@ -1,4 +1,5 @@
 import { base64url, fromBase64url } from "@tik-choco/mistvault";
+import { AppError } from "../shared/app-error";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
 import { signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
 import type { PeerDidProof } from "@tik-choco/mistseed/peer";
@@ -40,7 +41,7 @@ export function createFriendExchangeKey(): Promise<CryptoKeyPair> {
 export async function signFriendKeyOffer(identity: DidIdentity, keys: CryptoKeyPair,
   room: string, from: string): Promise<FriendKeyOffer> {
   if (!validExchangeKey(keys.publicKey, "public") || !validExchangeKey(keys.privateKey, "private") ||
-    !boundPart(room) || !boundPart(from)) throw new Error("鍵交換情報が不正です");
+    !boundPart(room) || !boundPart(from)) throw new AppError("errFriendKeyExchangeInvalid");
   const publicKey = base64url(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
   const proof = await signPeerProof(identity, { room, peerId: from, context: await offerContext(publicKey) });
   return { publicKey, proof };
@@ -63,7 +64,7 @@ export async function verifyFriendKeyOffer(offer: unknown, room: string, from: s
 export async function deriveFriendApprovalKey(ownPrivate: CryptoKey, peerPublic: CryptoKey,
   room: string): Promise<CryptoKey> {
   if (!validExchangeKey(ownPrivate, "private") || !validExchangeKey(peerPublic, "public") || !boundPart(room)) {
-    throw new Error("鍵交換情報が不正です");
+    throw new AppError("errFriendKeyExchangeInvalid");
   }
   const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: peerPublic }, ownPrivate, 256));
   try {
@@ -76,19 +77,19 @@ export async function deriveFriendApprovalKey(ownPrivate: CryptoKey, peerPublic:
 
 export async function importFriendPairKey(pairKey: string): Promise<CryptoKey> {
   const bytes = decode(pairKey, 43);
-  if (!bytes || bytes.length !== 32) throw new Error("フレンド鍵が不正です");
+  if (!bytes || bytes.length !== 32) throw new AppError("errFriendKeyInvalid");
   return crypto.subtle.importKey("raw", bytes, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 
 function associatedData(room: string, from: string): Uint8Array<ArrayBuffer> {
-  if (!boundPart(room) || !boundPart(from)) throw new Error("暗号化情報が不正です");
+  if (!boundPart(room) || !boundPart(from)) throw new AppError("errFriendCryptoInvalid");
   return encoder.encode(`tc-jukebox/friend-sealed/v1\n${room}\n${from}`);
 }
 
 export async function sealFriendPayload(key: CryptoKey, room: string, from: string,
   payload: string): Promise<FriendSealed> {
   const bytes = encoder.encode(payload);
-  if (!validCipherKey(key) || bytes.length > MAX_FRIEND_PLAINTEXT_BYTES) throw new Error("暗号化情報が不正です");
+  if (!validCipherKey(key) || bytes.length > MAX_FRIEND_PLAINTEXT_BYTES) throw new AppError("errFriendCryptoInvalid");
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const box = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: associatedData(room, from), tagLength: 128 }, key, bytes);
   return { iv: base64url(iv), box: base64url(new Uint8Array(box)) };

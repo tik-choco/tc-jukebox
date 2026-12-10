@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedError } from "../shared/localized-message";
 import type { QueueRequest } from "../shared/messages";
 import type { PlayerState } from "../shared/storage";
 import { playlistIndex, validatePlaylistTrack } from "./playlist-validation";
@@ -45,7 +45,7 @@ export function mutateQueue(player: PlayerState, request: Exclude<QueueRequest, 
   switch (request.type) {
     case "queue-add": {
       if (!Array.isArray(request.tracks) || request.tracks.length === 0 || request.tracks.length + queue.length > MAX_QUEUE_TRACKS
-        || (request.next !== undefined && typeof request.next !== "boolean")) throw new Error(t("playerQueueTheQueueCanHoldUpTo500Tracks"));
+        || (request.next !== undefined && typeof request.next !== "boolean")) throw localizedError("playerQueueTheQueueCanHoldUpTo500Tracks");
       const tracks = request.tracks.map(validatePlaylistTrack);
       const position = request.next ? Math.max(0, queueIndex + 1) : queue.length;
       const rank = request.next && queueIndex >= 0 ? order[queueIndex] + 1 : queue.length;
@@ -81,7 +81,7 @@ export function mutateQueue(player: PlayerState, request: Exclude<QueueRequest, 
       order = current ? [0] : [];
       break;
     }
-    default: throw new Error(t("playerQueueInvalidQueueOperation"));
+    default: throw localizedError("playerQueueInvalidQueueOperation");
   }
   return { queue, queueIndex, source: "mix", ...(player.queueOrder ? { queueOrder: order } : {}) };
 }

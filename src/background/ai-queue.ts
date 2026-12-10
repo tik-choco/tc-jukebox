@@ -2,8 +2,10 @@ import type { LibraryEntry } from "../core/types";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
 import { aiHttpsPermission, resolveAiTarget } from "../shared/ai-config";
 import type { AiCachedTags, AiEnrichment, AiMessage, AiNameProposal, AiTarget, AiTaskId } from "../shared/ai-config";
-import { formatMistaiError, MESSAGES_JA, MistaiError } from "@tik-choco/mistai";
+import { MistaiError } from "@tik-choco/mistai";
 import { aiErrorFromCode, formatAiError, redactMistaiError } from "../shared/ai-errors";
+import { AppError } from "../shared/app-error";
+import { isMessageKey, type MessageKey } from "../shared/localized-message";
 import { requestAiHttp } from "../shared/ai-http";
 import {
   aiBatches, aiCacheKey, buildTaggingMessages, canSendTrackToAi, InvalidAiResponseError, needsAiTagging, parseTaggingResponse, reserveAiRequest,
@@ -17,12 +19,18 @@ import type { LocalData } from "../shared/storage";
 import { verifyAiName } from "./ai-name";
 import { isAiSongTrack } from "../shared/ai-songs";
 
-const nameLookupError = "iTunes で曲名を確認できませんでした。";
+const nameLookupError = "errAiItunesNameFailed";
 
-function aiFailureStatus(error: unknown, fallback: string) {
+function aiFailureStatus(error: unknown, fallbackCode: MessageKey) {
+  if (error instanceof AppError && !(error instanceof InvalidAiResponseError)) {
+    return { lastFailureAt: Date.now(), error: error.code, errorCode: undefined };
+  }
   const safe = error instanceof InvalidAiResponseError ? error : redactMistaiError(error);
-  return { lastFailureAt: Date.now(), error: safe instanceof InvalidAiResponseError ? formatMistaiError(safe, MESSAGES_JA, fallback) : formatAiError(safe, fallback),
-    errorCode: safe instanceof InvalidAiResponseError ? undefined : safe?.code };
+  return {
+    lastFailureAt: Date.now(),
+    error: safe instanceof InvalidAiResponseError || !safe ? fallbackCode : formatAiError(safe),
+    errorCode: safe instanceof InvalidAiResponseError ? undefined : safe?.code,
+  };
 }
 
 type TaggingBatchResult = { proceed: boolean; failure?: ReturnType<typeof aiFailureStatus> };
@@ -43,7 +51,7 @@ interface QueueDeps {
 export async function requireAiHost(baseUrl: string): Promise<void> {
   const origin = aiHttpsPermission(baseUrl);
   if (origin && !await chrome.permissions.contains({ origins: [origin] })) {
-    throw new Error("設定画面で API 接続先へのアクセスを許可してください。");
+    throw new AppError("errAiHostPermissionRequired");
   }
 }
 
@@ -85,7 +93,7 @@ export function createAiQueue(deps: QueueDeps) {
       const reserved = reserveAiRequest(aiRequestTimes ?? [], now);
       if (!reserved) {
         await deps.save({ aiStatus: { ...aiStatus, providers: aiStatus?.providers ?? [], running: false,
-          lastFailureAt: now, error: "1 時間あたりの AI リクエスト上限に達しました。", errorCode: undefined } });
+          lastFailureAt: now, error: "errAiHourlyLimit", errorCode: undefined } });
         return;
       }
       await deps.save({ aiRequestTimes: reserved, aiStatus: { ...aiStatus,
@@ -119,7 +127,10 @@ export function createAiQueue(deps: QueueDeps) {
         const reply: AiRoomReply | undefined = await Promise.race([chrome.runtime.sendMessage(message), aborted]);
         if (signal.aborted) return;
         if (reply?.ok && typeof reply.content === "string") return reply.content;
-        throw aiErrorFromCode(!reply?.ok ? reply?.code : undefined) ?? new MistaiError("UPSTREAM_REQUEST_FAILED", "");
+        const known = aiErrorFromCode(!reply?.ok ? reply?.code : undefined);
+        if (known) throw known;
+        if (!reply?.ok && isMessageKey(reply?.errorCode)) throw new AppError(reply.errorCode);
+        throw new MistaiError("UPSTREAM_REQUEST_FAILED", "");
       } finally { signal.removeEventListener("abort", cancel); }
     } finally { clearInterval(heartbeat); }
   }
@@ -141,13 +152,13 @@ export function createAiQueue(deps: QueueDeps) {
           if (!isCurrent()) return;
           const status = { ...data().aiStatus, providers: data().aiStatus?.providers ?? [] };
           await deps.save({ aiStatus: result !== undefined ? { ...status, lastSuccessAt: Date.now() }
-            : { ...status, lastFailureAt: Date.now(), error: "AI のミックス応答を読み取れませんでした。" } });
+            : { ...status, lastFailureAt: Date.now(), error: "errAiMixResponseParse" } });
         });
         return isCurrent() ? result : undefined;
       } catch (error) {
         await deps.run(async () => {
           if (isCurrent()) await deps.save({ aiStatus: { ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
-            ...aiFailureStatus(error, "AI に接続できないか、応答を取得できませんでした。") } });
+            ...aiFailureStatus(error, "errAiRequestFailed") } });
         });
         return;
       } finally {
@@ -278,7 +289,7 @@ export function createAiQueue(deps: QueueDeps) {
           await deps.run(async () => {
             if (isCurrent() && currentTarget(settings, "name")) await deps.save({ aiStatus: {
               ...data().aiStatus, providers: data().aiStatus?.providers ?? [],
-              ...aiFailureStatus(error, "AI の曲名候補を取得できませんでした。"),
+              ...aiFailureStatus(error, "errAiNameCandidatesFailed"),
             } });
           });
         } finally {
@@ -319,7 +330,7 @@ export function createAiQueue(deps: QueueDeps) {
       const status = data().aiStatus;
       const { error, errorCode, lastFailureAt } = status ?? {};
       return { proceed: false, failure: error && lastFailureAt !== undefined && status !== previousStatus
-        ? { error, errorCode, lastFailureAt } : aiFailureStatus(undefined, "AI の応答を取得できませんでした。") };
+        ? { error, errorCode, lastFailureAt } : aiFailureStatus(undefined, "errAiResponseFailed") };
     };
 
     try {
@@ -358,7 +369,7 @@ export function createAiQueue(deps: QueueDeps) {
       return { proceed: true };
     } catch (error) {
       return { proceed: error instanceof InvalidAiResponseError,
-        failure: aiFailureStatus(error, "AI に接続できないか、応答を取得できませんでした。") };
+        failure: aiFailureStatus(error, "errAiRequestFailed") };
     } finally {
       await deps.run(async () => {
         if (generation === deps.getGeneration() && currentTarget(settings, "tagging") && data().aiStatus?.running) {
@@ -426,7 +437,7 @@ export function createAiQueue(deps: QueueDeps) {
         if (controller.signal.aborted || generation !== deps.getGeneration() || !taggingEnabled()) return;
         const status = data().aiStatus;
         await deps.save({ aiStatus: { ...status, providers: status?.providers ?? [], running: false,
-          ...aiFailureStatus(error, "AI タグ付けを完了できませんでした。"),
+          ...aiFailureStatus(error, "errAiTaggingFailed"),
           tagging: { total: status?.tagging?.total ?? 0, processed: status?.tagging?.processed ?? 0, state: "failed" } } });
       });
     }).finally(async () => {

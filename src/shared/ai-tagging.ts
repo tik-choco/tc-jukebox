@@ -1,3 +1,4 @@
+import { AppError } from "./app-error";
 import { normalizeTags } from "../core/features";
 import { resolveTag, TAG_CANONICAL_NAMES } from "../core/tag-vocabulary";
 import { trackKeys } from "../core/recommender";
@@ -15,9 +16,9 @@ export interface AiTagResult {
   title?: string;
 }
 
-export class InvalidAiResponseError extends Error {
+export class InvalidAiResponseError extends AppError {
   constructor() {
-    super("AI の JSON 応答を読み取れませんでした。");
+    super("errAiJsonResponse");
     this.name = "InvalidAiResponseError";
   }
 }
@@ -47,7 +48,7 @@ export function aiBatches(entries: readonly LibraryEntry[]): LibraryEntry[][] {
 
 function assertAiBatch(entries: readonly LibraryEntry[]): void {
   if (!entries.length || entries.length > AI_BATCH_SIZE || entries.some(entry => !canSendTrackToAi(entry))) {
-    throw new Error("AI バッチは外部サービスの曲を 1〜10 曲指定してください。");
+    throw new AppError("errAiBatchCount");
   }
 }
 

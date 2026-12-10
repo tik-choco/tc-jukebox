@@ -113,7 +113,7 @@ it("persists scheduling errors with safe failure status", async () => {
   queue.schedule();
   await vi.waitFor(() => expect(data.aiStatus?.tagging?.state).toBe("failed"));
   expect(data.aiStatus?.lastFailureAt).toEqual(expect.any(Number));
-  expect(data.aiStatus?.error).toBe("AI タグ付けを完了できませんでした。");
+  expect(data.aiStatus?.error).toBe("errAiTaggingFailed");
   expect(JSON.stringify(data.aiStatus)).not.toContain("private dummy");
   expect(fetchImpl).not.toHaveBeenCalled();
 });
