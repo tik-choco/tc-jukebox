@@ -4,9 +4,17 @@ import { appStateKey, loadAppState, saveAppState } from "@tik-choco/mistvault";
 import { SMART_VAULT_APP } from "../src/shared/smart-vault";
 import { createSmartVaultRuntime } from "../src/offscreen/smart-vault";
 
+const createVaultCalls = vi.hoisted(() => [] as unknown[]);
+vi.mock("@tik-choco/mistvault", async importOriginal => {
+  const actual = await importOriginal<typeof import("@tik-choco/mistvault")>();
+  return { ...actual, createVault: (options: Parameters<typeof actual.createVault>[0]) => {
+    createVaultCalls.push(options);
+    return actual.createVault(options);
+  } };
+});
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("../src/offscreen/vault-transport", () => ({ createVaultTransport: transport }));
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { createVaultCalls.length = 0; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 function fixture(enabled: boolean) {
   const values = new Map<string, string>();
@@ -35,6 +43,7 @@ it("stays off with existing default settings and never creates network transport
   const ensureReady = vi.fn(async () => {});
   const runtime = createSmartVaultRuntime(app.main, app.storage, ensureReady, () => true);
   try {
+    expect(createVaultCalls).toEqual([expect.objectContaining({ poll: { whenHidden: true } })]);
     expect(runtime.controller.getView()).toMatchObject({ mode: "off", appEnabled: true });
     await Promise.resolve();
     expect(transport).not.toHaveBeenCalled();

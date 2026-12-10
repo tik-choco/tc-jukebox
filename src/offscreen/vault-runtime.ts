@@ -4,7 +4,6 @@ import type { VaultController } from "@tik-choco/mistvault";
 import { createVaultAdapter } from "./vault-adapter";
 import { createVaultTransport } from "./vault-transport";
 import { serveVaultSecrets } from "./vault-secret";
-import { pollOffscreenVault } from "./vault-poll";
 import { subscribeVaultChanges } from "./vault-changes";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 import { createPrivateStorage } from "./private-storage";
@@ -18,10 +17,12 @@ type Reply = (response: { ok: boolean; value?: unknown; error?: string }) => voi
 export function createVaultRuntime(ensureReady: () => Promise<void>,
   persistence = createPrivateStorage(localStorage)) {
   const { adapter, changed, latestSnapshot } = createVaultAdapter(persistence.isCurrent);
-  const controller = createVault({ adapter, storage: persistence.storage, transport: () => createVaultTransport(ensureReady) });
+  const controller = createVault({
+    adapter, storage: persistence.storage, transport: () => createVaultTransport(ensureReady),
+    poll: { whenHidden: true },
+  });
   const smart = createSmartVaultRuntime(controller, persistence.storage, ensureReady, persistence.isCurrent);
   const stopSecrets = serveVaultSecrets(controller);
-  const stopPolling = pollOffscreenVault(controller);
   const stopChanges = subscribeVaultChanges(controller, changed);
   const stopSongBackup = subscribeAiSongBackup(controller, persistence.storage, () => latestSnapshot?.(),
     id => adapter.parts?.has(id) ?? Promise.resolve(false));
@@ -74,7 +75,6 @@ export function createVaultRuntime(ensureReady: () => Promise<void>,
       smart.dispose();
       chrome.runtime.onMessage.removeListener(onMessage);
       stopSecrets();
-      stopPolling();
       stopChanges();
       stopSongBackup();
       unsubscribe();

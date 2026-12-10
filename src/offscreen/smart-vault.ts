@@ -4,7 +4,6 @@ import type { VaultAdapter, VaultController } from "@tik-choco/mistvault";
 import type { SmartPlaylistStore } from "../shared/smart-playlists";
 import { SMART_VAULT_APP, SMART_VAULT_SCHEMA, mergeSmartPlaylists, parseSmartVault } from "../shared/smart-vault";
 import { createVaultTransport } from "./vault-transport";
-import { pollOffscreenVault } from "./vault-poll";
 import { subscribeVaultChanges } from "./vault-changes";
 
 /** A separate versioned app keeps v1 snapshots readable by older extension versions. */
@@ -31,14 +30,13 @@ export function createSmartVaultRuntime(main: VaultController, storage: Storage,
   const saved = loadAppState(SMART_VAULT_APP, storage);
   const enabled = main.getView().appEnabled;
   if (saved.enabled !== enabled) saveAppState(SMART_VAULT_APP, { ...saved, enabled }, storage);
-  const controller = createVault({ adapter, storage, transport: () => createVaultTransport(ensureReady) });
+  const controller = createVault({ adapter, storage, transport: () => createVaultTransport(ensureReady), poll: { whenHidden: true } });
   const stopMain = main.subscribe(view => {
     if (controller.getView().appEnabled !== view.appEnabled) controller.setAppEnabled(view.appEnabled);
   });
-  const stopPolling = pollOffscreenVault(controller);
   const stopChanges = subscribeVaultChanges(controller, () => { for (const listener of listeners) listener(); }, "smart-vault-data-changed");
   return {
     controller,
-    dispose() { stopMain(); stopPolling(); stopChanges(); controller.dispose(); },
+    dispose() { stopMain(); stopChanges(); controller.dispose(); },
   };
 }

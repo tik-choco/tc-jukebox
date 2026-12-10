@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateVaultCode } from "@tik-choco/mistvault";
 
+const createVaultCalls = vi.hoisted(() => [] as unknown[]);
+vi.mock("@tik-choco/mistvault", async importOriginal => {
+  const actual = await importOriginal<typeof import("@tik-choco/mistvault")>();
+  return { ...actual, createVault: (options: Parameters<typeof actual.createVault>[0]) => {
+    createVaultCalls.push(options);
+    return actual.createVault(options);
+  } };
+});
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("../src/offscreen/vault-transport", () => ({ createVaultTransport: transport }));
 vi.mock("../src/offscreen/vault-adapter", () => ({ createVaultAdapter: () => ({
@@ -8,7 +16,7 @@ vi.mock("../src/offscreen/vault-adapter", () => ({ createVaultAdapter: () => ({
     merge: vi.fn(), apply: vi.fn(), subscribe: () => () => {} }, changed: vi.fn(),
 }) }));
 
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { createVaultCalls.length = 0; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 async function runtime() {
   const values = new Map<string, string>();
@@ -38,10 +46,14 @@ async function runtime() {
 }
 
 describe("offscreen vault runtime", () => {
-  it("starts off and creates no transport, node or application snapshot request", async () => {
+  it("starts off with whenHidden polling enabled and creates no transport, node or application snapshot request", async () => {
     const vault = await runtime();
     try {
       expect(vault.controller.getView().mode).toBe("off");
+      expect(createVaultCalls).toHaveLength(2);
+      for (const options of createVaultCalls) {
+        expect(options).toMatchObject({ poll: { whenHidden: true } });
+      }
       await Promise.resolve();
       expect(transport).not.toHaveBeenCalled();
       expect(vault.ensureReady).not.toHaveBeenCalled();
