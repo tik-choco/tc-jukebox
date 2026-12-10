@@ -12,7 +12,7 @@ const statusKeys = {
   error: "listenStatusError", closed: "listenStatusClosed",
 } as const;
 
-function useListenView(): ListenView | undefined {
+export function useListenView(): ListenView | undefined {
   const [view, setView] = useState<ListenView>();
   useEffect(() => {
     let active = true;

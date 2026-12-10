@@ -7,6 +7,8 @@
 .library-more { margin-block-start: var(--space-controls); }
 
 .home-shelves { display: grid; gap: var(--space-card); }
+.home-radio { display: grid; justify-items: start; gap: var(--space-controls); padding: var(--space-card); margin-block-end: var(--space-card); }
+.home-radio > :is(h2, p) { margin: 0; }
 .home-shelf { min-inline-size: 0; display: grid; gap: var(--space-controls); }
 .home-shelf-list {
   display: grid;

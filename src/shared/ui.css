@@ -4,6 +4,20 @@
 .sleep-control select { max-inline-size: 100%; }
 .player-extras { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem var(--space-controls); }
 .player-extras > :is(.playback-modes, .sleep-control) { margin-block: 0; }
+/* Repeat "all" has no effect during a radio: shown like a disabled button, but still operable. */
+.playback-modes button.radio-inactive {
+  background: color-mix(in srgb, var(--color-on-surface) var(--state-disabled-container), transparent);
+  color: var(--color-on-disabled);
+  border-color: transparent;
+}
+.playback-modes button.radio-inactive svg { opacity: var(--state-disabled-content); }
+:where(.glass) .playback-modes button.radio-inactive { color: var(--glass-on-surface-variant, var(--color-on-disabled)); }
+.radio-status { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; margin-block: .5rem; font: var(--type-body-medium); }
+.radio-status .ui-icon { flex: none; }
+.radio-status-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.radio-status-label { font: var(--type-label-medium); color: var(--color-on-surface-variant); }
+:where(.glass) .radio-status-label { color: var(--glass-on-surface-variant, var(--color-on-surface-variant)); }
+.radio-status button { width: auto; margin-inline-start: auto; }
 .queue-editor .queue { padding: 0; list-style: none; }
 .queue-editor .queue li { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; margin-block: .5rem; }
 .queue-editor .queue button { width: auto; padding: .5rem; }
@@ -2796,3 +2810,9 @@ input.motion-slider::-webkit-slider-thumb {
   font: var(--type-body-medium);
 }
 .global-connection-notice p + p { margin-block-start: .375rem; }
+@media (forced-colors: active) {
+  /* Repeat "all" during a radio, and radio entries while following a host, read as unavailable. */
+  .playback-modes button.playback-button.radio-inactive,
+  .queue-track-actions button.text[aria-disabled="true"] { forced-color-adjust: none; background: Canvas; color: GrayText; border-color: GrayText; }
+  .playback-modes button.playback-button.radio-inactive svg { opacity: 1; }
+}

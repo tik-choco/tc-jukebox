@@ -150,6 +150,14 @@ export async function capturePlaybackFixtures({ call, run, capture, screenSize, 
           })`), true, `${name}: touch playback controls must measure at least 48px`);
           await call("Emulation.setTouchEmulationEnabled", { enabled: false }, sessionId);
         }
+        if (kind === "colorful" && file) {
+          // Radio playback: status with its stop button, the radio name as the source, and inactive repeat "all".
+          await run(sessionId, "fixtureUpdate({ radio: { seed: { kind: 'taste' }, startedAt: 1 }, sourceName: 'あなた向けラジオ', repeat: 'all' })");
+          await until(() => run(sessionId, "!!document.querySelector('.radio-status:not([hidden])') && !!document.querySelector('.playback-modes .radio-inactive')"), `${name} radio status`);
+          await capture(sessionId, `${name}-radio`, scheme, name === "dashboard-player-bar");
+          await run(sessionId, "fixtureUpdate({ radio: undefined, sourceName: undefined, repeat: 'off' })");
+          await until(() => run(sessionId, "!document.querySelector('.radio-status:not([hidden])')"), `${name} radio cleared`);
+        }
         if (name === "dashboard-player-bar" && kind === "colorful") {
           for (const responsiveWidth of [960, 800, 640, 320]) {
             await screenSize(sessionId, responsiveWidth, 900);

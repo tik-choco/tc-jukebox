@@ -11,6 +11,9 @@
 .now-playing-seek input { width: 100%; min-width: 0; }
 .now-playing-time { display: flex; justify-content: space-between; font: var(--type-body-small); font-variant-numeric: tabular-nums; color: var(--color-on-surface-variant); }
 .now-playing-main .player-extras { flex-wrap: wrap; }
+.now-playing-radio { display: grid; justify-items: center; gap: .25rem; }
+.now-playing-radio > p { margin: 0; text-align: center; }
+.now-playing-main > .radio-status { justify-content: center; }
 .now-playing-list .section-toolbar { margin-top: 0; }
 .now-playing-list :is(ol, ul) { list-style: none; padding: 0; margin-bottom: 0; }
 .now-playing-list li { display: flex; align-items: center; gap: var(--space-controls); padding-block: .5rem; border-bottom: 1px solid var(--color-outline-variant); }

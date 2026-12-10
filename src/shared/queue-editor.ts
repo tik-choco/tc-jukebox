@@ -1,11 +1,13 @@
 import { localizedMessage as t } from "./localized-message";
 import { playerTrackArtist } from "./ai-songs";
 import type { Track } from "../core/types";
-import { ArrowDown, ArrowUp, X, type IconNode } from "lucide";
+import { ArrowDown, ArrowUp, Radio, X, type IconNode } from "lucide";
 import { createIcon } from "./icons";
-import type { QueueRequest } from "./messages";
+import type { PlayerView, QueueRequest } from "./messages";
+import { radioName } from "./radio";
 
-export function createQueueEditor(options: { request: (request: QueueRequest) => void }) {
+/** `stopRadio` adds a stop button to the radio status shown while a radio is playing. */
+export function createQueueEditor(options: { request: (request: QueueRequest) => void; stopRadio?: () => void }) {
   const element = document.createElement("section");
   element.className = "queue-editor";
   element.setAttribute("aria-label", t("queueDialogPlaybackQueue"));
@@ -17,13 +19,44 @@ export function createQueueEditor(options: { request: (request: QueueRequest) =>
   clear.addEventListener("click", () => options.request({ type: "queue-clear", revision }));
   const list = document.createElement("ol");
   list.className = "queue";
-  element.append(heading, clear, list);
+  const radioStatus = document.createElement("div");
+  radioStatus.className = "radio-status";
+  radioStatus.setAttribute("role", "group");
+  radioStatus.hidden = true;
+  const radioLabel = document.createElement("span");
+  radioLabel.className = "radio-status-label";
+  radioLabel.textContent = t("radioActive");
+  const radioTitle = document.createElement("span");
+  radioTitle.className = "radio-status-name";
+  radioStatus.append(createIcon(Radio), radioLabel, radioTitle);
+  if (options.stopRadio) {
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "text motion-press";
+    stop.textContent = t("radioStop");
+    stop.addEventListener("click", () => options.stopRadio?.());
+    radioStatus.append(stop);
+  }
+  element.append(heading, radioStatus, clear, list);
+  let radioKey = "";
+  /** Shows which radio fills this queue, or hides the status when none is playing. */
+  function updateRadio(radio: PlayerView["radio"]) {
+    const name = radio ? radioName(radio.seed) : "";
+    const key = radio ? `${radio.startedAt}:${name}` : "";
+    if (key === radioKey) return;
+    radioKey = key;
+    radioStatus.hidden = !radio;
+    radioTitle.textContent = name;
+    if (radio) radioStatus.setAttribute("aria-label", t("radioActiveLabel", name));
+    else radioStatus.removeAttribute("aria-label");
+  }
   let signature = "";
   let revision: string | undefined;
   let dragging: number | undefined;
   let movedFocus: number | undefined;
-  function update(tracks: Track[], queueIndex: number, nextRevision?: string) {
+  function update(tracks: Track[], queueIndex: number, nextRevision?: string, radio?: PlayerView["radio"]) {
     revision = nextRevision;
+    updateRadio(radio);
     const nextSignature = JSON.stringify([tracks, queueIndex, revision]);
     if (nextSignature === signature) return;
     signature = nextSignature;

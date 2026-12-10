@@ -1,6 +1,6 @@
 import type { VNode } from "preact";
 import { localizedMessage as t } from "../shared/localized-message";
-import { Music, Play } from "lucide";
+import { Music, Play, Radio } from "lucide";
 import { Icon } from "../shared/icons";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { sanitizeArtwork } from "../core/protocol";
@@ -12,7 +12,14 @@ import type { HomeCard } from "./home-shelves";
 import type { PlaylistSend } from "./playlist-picker";
 import { QueueTrackActions } from "./queue-track-actions";
 
-export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations, previousVisit, friendLibraries, pending, play, send, addForm, openLibraryAdd, openPrivacy, showFirstSong, consent, enableAutoImport }: {
+/** "Radio for you": `available` is false when too few candidate tracks are known. */
+export interface HomeRadio {
+  available: boolean;
+  following: boolean;
+  start: () => void;
+}
+
+export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, aiSongs, recommendations, previousVisit, friendLibraries, pending, play, send, addForm, openLibraryAdd, openPrivacy, showFirstSong, consent, enableAutoImport, radio }: {
   library: LocalData["library"];
   mixes: LocalData["mixes"];
   mixTracks: LocalData["mixTracks"];
@@ -31,6 +38,7 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
   showFirstSong?: boolean;
   consent?: Consent;
   enableAutoImport?: () => void;
+  radio?: HomeRadio;
 }) {
   const [newCount, setNewCount] = useState<number>();
   useEffect(() => {
@@ -61,7 +69,7 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
         : <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>}
     </div>
   </div></>;
-  return <>{visitLabel}<div class="home-shelves">{shelves.map(shelf => <section class="home-shelf" key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
+  return <>{visitLabel}{radio && library.length > 0 && <HomeRadioCard radio={radio} pending={pending} />}<div class="home-shelves">{shelves.map(shelf => <section class="home-shelf" key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
     <h2 id={`home-${shelf.id}`}>{shelf.title}</h2>
     <div class="home-shelf-list" role="group" aria-labelledby={`home-${shelf.id}`}>
       {shelf.cards.map(card => <article class="panel home-card" key={card.id}>
@@ -73,6 +81,17 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
       </article>)}
     </div>
   </section>)}</div></>;
+}
+
+function HomeRadioCard({ radio, pending }: { radio: HomeRadio; pending: boolean }) {
+  const reason = radio.following ? t("radioFollowingUnavailable") : !radio.available ? t("radioNotEnoughTracks") : undefined;
+  return <section class="panel home-radio" aria-labelledby="home-radio-heading">
+    <h2 id="home-radio-heading">{t("radioHeading")}</h2>
+    <p class="description">{t("radioForYouDescription")}</p>
+    <button type="button" class="tonal icon-label motion-press" disabled={pending || !!reason}
+      aria-describedby={reason ? "home-radio-reason" : undefined} onClick={radio.start}><Icon icon={Radio} />{t("radioForYou")}</button>
+    {reason && <p id="home-radio-reason" class="description">{reason}</p>}
+  </section>;
 }
 
 function HomeArtwork({ artwork }: { artwork?: string }) {

@@ -1,6 +1,6 @@
 import { localizedMessage as t } from "../shared/localized-message";
 import { formatAppError } from "../shared/app-error";
-import { Music, Pause, Play, SkipBack, SkipForward } from "lucide";
+import { Music, Pause, Play, Radio, SkipBack, SkipForward } from "lucide";
 import { Icon } from "../shared/icons";
 import { MotionIcon } from "../shared/motion-icon";
 import { bindSliderMotion } from "../shared/motion";
@@ -12,6 +12,8 @@ import { playerTrackArtist } from "../shared/ai-songs";
 import { createArtworkLighting } from "../shared/artwork-lighting";
 import type { PlayerCommand, PlayerView, QueueResult } from "../shared/messages";
 import { PlayerExtras } from "../shared/player-extras";
+import { playlistTrackSnapshot } from "../shared/playlist-track";
+import { RadioStatus } from "../shared/radio-status";
 import { Lyrics } from "../shared/lyrics";
 import { Volume } from "../popup/volume";
 import type { PlaylistSend } from "./playlist-picker";
@@ -24,8 +26,10 @@ function time(seconds: number) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
-export function NowPlaying({ state, library, recommendations, send }: {
+export function NowPlaying({ state, library, recommendations, send, following = false }: {
   state?: PlayerView; library: LibraryEntry[]; recommendations: Recommendation[]; send: PlaylistSend;
+  /** Following a listen-together host: only the host may start a radio. */
+  following?: boolean;
 }) {
   const [queue, setQueue] = useState<Extract<QueueResult, { ok: true }>>();
   const [error, setError] = useState("");
@@ -82,7 +86,8 @@ export function NowPlaying({ state, library, recommendations, send }: {
   const duration = preview?.duration ?? state.duration;
   const position = preview?.position ?? state.position;
   const librarySource = library.find(entry => entry.track.id === track?.id)?.source;
-  const source = preview ? t("nowPlayingGLOBALPreview") : track?.localAudioId ? t("dashboardAiTrack") : state.sourceName ?? librarySource ??
+  // A radio name comes first, even for an AI track, so the listener sees the radio that is playing.
+  const source = preview ? t("nowPlayingGLOBALPreview") : state.radio && state.sourceName ? state.sourceName : track?.localAudioId ? t("dashboardAiTrack") : state.sourceName ?? librarySource ??
     (track?.spotifyId || track?.id.startsWith("sp:") ? "Spotify" : track?.youtubeId || track?.id.startsWith("yt:") ? "YouTube" : t("nowPlayingExternalMusic"));
   const next = preview ? [] : queue?.queue.slice(queue.queueIndex + 1, queue.queueIndex + 7) ?? [];
   const select = (item: Track, index: number) => <li key={`${item.id}:${index}`}><span><strong>{item.title}</strong><span>{playerTrackArtist(item)}</span></span><button type="button" class="text" disabled={pending} aria-label={t("homePlayCard", item.title)} onClick={() => void request({ type: "queue-select", index: (queue?.queueIndex ?? -1) + index + 1, revision: queue?.revision })}>{t("dashboardPlay")}</button></li>;
@@ -98,6 +103,15 @@ export function NowPlaying({ state, library, recommendations, send }: {
         <button type="button" class="tonal playback-button" aria-label={t("popupNext")} disabled={pending || preparing || !!preview} onClick={() => void command("next")}><Icon icon={SkipForward} /></button>
       </div>
       {preparing && <p id="now-playing-preparing" class="motion-tide" role="status">{t("dashboardPreparingYouTube")}</p>}
+      {!preview && track && (state.radio
+        ? <RadioStatus radio={state.radio} pending={pending} stop={() => void send({ type: "radio-stop" }, t("radioStopped"))} />
+        : <div class="now-playing-radio">
+          <button type="button" class="tonal icon-label motion-press" disabled={pending || following}
+            aria-describedby={following ? "now-playing-radio-reason" : undefined}
+            onClick={() => void send({ type: "radio-start", seed: { kind: "track", track: playlistTrackSnapshot(track) } }, t("radioStarted"))}>
+            <Icon icon={Radio} />{t("radioStartTrack")}</button>
+          {following && <p id="now-playing-radio-reason" class="description">{t("radioFollowingUnavailable")}</p>}
+        </div>)}
       <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void request({ type: "sleep-timer", value }); }} />
       <Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} />
       {error && <p role="alert">{error}</p>}

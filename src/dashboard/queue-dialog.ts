@@ -19,10 +19,10 @@ export function openDashboardQueue() {
     const result: QueueResult | undefined = await chrome.runtime.sendMessage({ target: "background", type: "queue-state" });
     if (!active || request !== sequence) return;
     if (!result?.ok) throw new Error(result ? formatAppError(result, "nowPlayingCouldNotLoadTheQueue") : t("nowPlayingCouldNotLoadTheQueue"));
-    editor.update(result.queue, result.queueIndex, result.revision);
+    editor.update(result.queue, result.queueIndex, result.revision, result.radio);
   };
   const reload = () => { void load().catch(error => { if (active) status.textContent = formatAppError(error, "nowPlayingCouldNotLoadTheQueue"); }); };
-  const send = async (request: QueueRequest) => {
+  const send = async (request: QueueRequest | { type: "radio-stop" }) => {
     status.textContent = "";
     try {
       const result = await chrome.runtime.sendMessage({ target: "background", ...request });
@@ -33,7 +33,10 @@ export function openDashboardQueue() {
       await load();
     } catch (error) { if (active) status.textContent = formatAppError(error, "queueDialogQueueOperationFailed"); }
   };
-  const editor = createQueueEditor({ request: request => { void send(request); } });
+  const editor = createQueueEditor({
+    request: request => { void send(request); },
+    stopRadio: () => { void send({ type: "radio-stop" }); },
+  });
   const close = document.createElement("button");
   close.type = "button";
   close.className = "text";

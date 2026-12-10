@@ -3200,6 +3200,25 @@ it("adds recommendation cards unshared, removed friends' cards by the default, a
   expect(data.library?.find(entry => entry.track.id === cardTrack.id)).toMatchObject({ liked: true, shared: false });
 });
 
+it("names the radio, reports it with the queue and lets the popup and side panel stop it", async () => {
+  const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
+    track: { ...youtubeTrack, id: `yt:dummyRad10${index}`, youtubeId: `dummyRad10${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
+  const radio = await startBackground({ library: radioEntries });
+  Object.assign(radio.chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
+  const fromPage = (page: string, request: { type: "queue-state" | "radio-stop" }) => new Promise<any>(resolve => radio.chrome.runtime.onMessage.emit(
+    { target: "background", ...request },{ id: "test", url: radio.chrome.runtime.getURL(page) }, resolve));
+  expect(await radio.dashboard({ type: "radio-start", seed: { kind: "artist", artist: "Artist 1" } })).toEqual({ ok: true });
+  expect(await radio.popup({ type: "popup-state" })).toMatchObject({ state: { sourceName: "Artist 1 のラジオ" } });
+  expect(await fromPage("player.html", { type: "queue-state" })).toMatchObject({ ok: true, radio: { seed: { kind: "artist", artist: "Artist 1" } } });
+  expect(await radio.popup({ type: "radio-stop" })).toEqual({ ok: true });
+  expect(radio.data).not.toHaveProperty("radio");
+  expect(await fromPage("player.html", { type: "queue-state" })).not.toHaveProperty("radio");
+  expect(await radio.dashboard({ type: "radio-start", seed: { kind: "taste" } })).toEqual({ ok: true });
+  expect(await fromPage("player.html", { type: "radio-stop" })).toEqual({ ok: true });
+  expect(radio.data.player!.source).toBe("mix");
+  expect(radio.data).not.toHaveProperty("radio");
+});
+
 it("rejects a radio while following a listen-together host", async () => {
   const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
     track: { ...youtubeTrack, id: `yt:dummyRad00${index}`, youtubeId: `dummyRad00${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
@@ -3776,4 +3795,25 @@ it("preserves LocalizedError and AppError across en/zh_CN while redacting raw CJ
     errorCode: "errActionFailed",
     error: "操作失败，请稍后重试。",
   });
+});
+
+it("accepts radio-stop only from the dashboard, popup and side panel", async () => {
+  const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
+    track: { ...youtubeTrack, id: `yt:dummyRad20${index}`, youtubeId: `dummyRad20${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
+  const radio = await startBackground({ library: radioEntries });
+  Object.assign(radio.chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
+  expect(await radio.dashboard({ type: "radio-start", seed: { kind: "taste" } })).toEqual({ ok: true });
+  for (const sender of [
+    { id: "test", frameId: 0, url: "https://open.spotify.com/", tab: { id: 95, url: "https://open.spotify.com/" } as chrome.tabs.Tab },
+    { id: "test", url: radio.chrome.runtime.getURL("offscreen.html") },
+    { id: "test", url: radio.chrome.runtime.getURL("unknown.html") },
+  ]) {
+    const reply = vi.fn();
+    const handled = (radio.chrome.runtime.onMessage as unknown as { emit: (...args: unknown[]) => void }).emit({ target: "background", type: "radio-stop" }, sender, reply);
+    expect(handled).toBeUndefined();
+    for (let count = 0; count < 10; count++) await Promise.resolve();
+    expect(reply).not.toHaveBeenCalled();
+    expect(radio.data.player!.source).toBe("radio");
+    expect(radio.data.radio).toMatchObject({ seed: { kind: "taste" } });
+  }
 });

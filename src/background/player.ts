@@ -20,6 +20,7 @@ import type { RadioSeed } from "../core/radio";
 import { activeRadio, addRadioHistory, parseRadioSeed, radioCandidates, radioHistoryKeys, RADIO_REFILL_COUNT, RADIO_REFILL_THRESHOLD } from "./radio";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
 import { localizedError, localizedMessage as t } from "../shared/localized-message";
+import { radioName } from "../shared/radio";
 import { parseYouTubeUrl } from "../shared/youtube";
 import { defaultShared } from "./library-sharing";
 
@@ -108,7 +109,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
     queueLength: data.player.queue.length,
     repeat: data.settings.repeat ?? "off",
     shuffled: data.settings.shuffled === true,
-    sourceName: playlist ? (playlist.name || t("playlistPickerUntitled"))
+    sourceName: radio ? radioName(radio.seed) : playlist ? (playlist.name || t("playlistPickerUntitled"))
       : data.player.source.startsWith("mix:") ? data.mixes?.find(mix => mix.id === data.player.source.slice(4))?.name : undefined,
     ...(playlist ? { playlistSource: true } : {}),
     ...(radio ? { radio: { seed: radio.seed, startedAt: radio.startedAt } } : {}),
@@ -1233,7 +1234,11 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     },
     async queue(request: QueueRequest, origin?: PlaybackOrigin): Promise<Extract<QueueResult, { ok: true }>> {
       const data = await dependencies.getData();
-      if (request.type === "queue-state") return { ok: true as const, queue: data.player.queue, queueIndex: data.player.queueIndex, revision: queueRevision };
+      if (request.type === "queue-state") {
+        const radio = activeRadio(data);
+        return { ok: true as const, queue: data.player.queue, queueIndex: data.player.queueIndex, revision: queueRevision,
+          ...(radio ? { radio: { seed: radio.seed, startedAt: radio.startedAt } } : {}) };
+      }
       assertUnlocked();
       if (request.type !== "queue-add" && request.revision !== queueRevision) throw localizedError("playerQueueInvalidQueueOperation");
       if (request.type === "queue-select") {

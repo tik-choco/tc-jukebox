@@ -224,6 +224,8 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
 .queue-track-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-controls); }
 .playlist-tracks > li { flex-wrap: wrap; }
 .dashboard-player-bar .player-extras { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-controls); }
+.player-bar-radio { margin-block: 0; flex: 0 1 auto; min-width: 0; max-inline-size: 24rem; flex-wrap: nowrap; }
+.player-bar-radio .radio-status-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dashboard-queue { width: min(48rem, calc(100vw - 2rem)); }
 .dashboard-queue .queue { list-style: none; padding: 0; display: grid; gap: .5rem; }
 .dashboard-queue .queue li { display: flex; align-items: center; gap: .25rem; border-radius: var(--shape-medium); background: var(--glass-surface, var(--color-surface-container-high)); }
@@ -248,6 +250,7 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
   .dashboard-player-bar .sleep-control select { flex: 1; width: 0; padding: .375rem .5rem; font: var(--type-body-small); }
   .player-bar-metadata { flex-basis: 5rem; }
   .player-bar-queue, .player-bar-similar { padding: .375rem; }
+  .player-bar-radio { flex-basis: 100%; order: 2; max-inline-size: none; }
   .player-bar-button-label { display: none; }
   .player-bar-compact-icon { display: inline-block; }
   .player-bar-status { position: absolute; inset-inline: .75rem; bottom: 100%; padding: .5rem; background: var(--glass-surface, var(--color-surface-container-high)); border-radius: var(--shape-small); }
@@ -277,3 +280,5 @@ main:has(> .deletion-notices .snackbar) .playlists-page .playlist-undo {
   .add-form > label, .library-add-actions { grid-row: 1; }
   .library-add-feedback { grid-column: 1 / -1; }
 }
+.queue-track-actions button[aria-disabled="true"] { color: var(--color-on-disabled); cursor: default; }
+:where(.glass) .queue-track-actions button[aria-disabled="true"] { color: var(--glass-on-surface-variant, var(--color-on-disabled)); }

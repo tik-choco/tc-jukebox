@@ -20,6 +20,16 @@ export function createPlaybackModes(command: PlayerControlCommand) {
     repeat.replaceChildren(createIcon(mode === "one" ? Repeat1 : Repeat));
     repeat.setAttribute("aria-label", t("playerControlsRepeat1", mode === "off" ? t("playerControlsOff") : mode === "all" ? t("playerControlsAll") : t("playerControlsOneTrack")));
     repeat.setAttribute("aria-pressed", String(mode !== "off"));
+    // A radio never wraps around: show repeat "all" as inactive, but keep the setting and the button usable.
+    const inactive = mode === "all" && !!state.radio && !state.preview;
+    repeat.classList.toggle("radio-inactive", inactive);
+    if (inactive) {
+      repeat.title = t("radioRepeatAllInactive");
+      repeat.setAttribute("aria-description", t("radioRepeatAllInactive"));
+    } else {
+      repeat.removeAttribute("title");
+      repeat.removeAttribute("aria-description");
+    }
     if (!shuffle.firstChild) shuffle.append(createIcon(Shuffle));
     shuffle.setAttribute("aria-label", t("playerControlsShuffle"));
     shuffle.setAttribute("aria-pressed", String(!!state.shuffled));

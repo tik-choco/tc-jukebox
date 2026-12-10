@@ -30,7 +30,7 @@ export type QueueRequest =
   | { type: "queue-move"; from: number; to: number; revision?: string }
   | { type: "queue-clear"; revision?: string }
   | { type: "queue-state" };
-export type QueueResult = { ok: true; queue: Track[]; queueIndex: number; revision: string } | Extract<DashboardResult, { ok: false }>;
+export type QueueResult = { ok: true; queue: Track[]; queueIndex: number; revision: string; radio?: PlayerView["radio"] } | Extract<DashboardResult, { ok: false }>;
 export type OverlayVisibilityRequest =
   | { type: "overlay-hide"; scope: "tab" }
   | { type: "overlay-unhide"; scope: "tab" };
@@ -178,6 +178,7 @@ export type PopupRequest = { target: "background" } & (
   | { type: "settings-update"; settings: Partial<Omit<PopupSettings, "overlayHiddenSites" | "aiConfigured" | "consent">> }
   | ConsentUpdate
   | { type: "player-command"; cmd: PlayerCommand; value?: number }
+  | { type: "radio-stop" }
   | ({ type: "play"; source: "mix" | `playlist:${string}` } & PlaybackRequestContext)
   | { type: "open-dashboard"; settings?: boolean | "privacy"; welcome?: boolean }
 );

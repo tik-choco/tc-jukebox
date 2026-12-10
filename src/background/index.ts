@@ -2660,6 +2660,12 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     );
     return true;
   }
+  if (message.type === "radio-stop") {
+    // Ending a radio keeps the queue and playback, so every player surface may ask for it.
+    if (page !== dashboardUrl && page !== popupUrl && page !== panelUrl) return;
+    void run(() => player.stopRadio()).then(() => reply({ ok: true }), error => reply(errorResult(error)));
+    return true;
+  }
   if (message.type === "sleep-timer") {
     if (page !== dashboardUrl && page !== popupUrl && page !== panelUrl) return;
     void run(() => sleepTimer.set(message.value)).then(() => reply({ ok: true }), error => reply(errorResult(error)));

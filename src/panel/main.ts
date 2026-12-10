@@ -17,6 +17,7 @@ import { sanitizeArtwork } from "../core/protocol";
 import { createArtworkLighting } from "../shared/artwork-lighting";
 import { createPlaybackModes, createSleepControl } from "../shared/player-controls";
 import { createQueueEditor } from "../shared/queue-editor";
+import { createRadioEndedNotice } from "../shared/radio";
 import { installPlayerKeyboard } from "../shared/player-keyboard";
 import { createLyrics } from "../shared/lyrics-controller";
 import "./style.css";
@@ -84,10 +85,16 @@ const queueEditor = createQueueEditor({ request: request => {
     if (!reply?.ok) {
       status.textContent = reply ? formatAppError(reply, "sidePanelCouldNotUpdateTheQueue") : t("sidePanelCouldNotUpdateTheQueue");
       const latest = await chrome.runtime.sendMessage({ target: "background", type: "queue-state" });
-      if (latest?.ok) queueEditor.update(latest.queue, latest.queueIndex, latest.revision);
+      if (latest?.ok) queueEditor.update(latest.queue, latest.queueIndex, latest.revision, latest.radio);
     }
   }).catch(() => { status.textContent = t("sidePanelCouldNotUpdateTheQueue"); });
+}, stopRadio: () => {
+  void chrome.runtime.sendMessage({ target: "background", type: "radio-stop" }).then(reply => {
+    if (reply?.ok) completion.show(t("radioStopped"));
+    else status.textContent = reply ? formatAppError(reply, "popupActionFailed") : t("popupActionFailed");
+  }).catch(() => { status.textContent = t("popupActionFailed"); });
 } });
+const radioEnded = createRadioEndedNotice();
 const queue = queueEditor.element;
 const playbackTarget = createPlaybackTarget(message => { status.textContent = message; });
 const completion = createSnackbar();
@@ -233,7 +240,8 @@ function receive(message: PanelOutbound) {
     video.hidden = state.output === "local";
     sizeNotice.style.display = state.output === "local" ? "none" : "";
     if (state.output === "local") sizeNotice.hidden = true;
-    const playlistName = !preview && state.current && state.playlistSource ? state.sourceName : undefined;
+    const playlistName = !preview && state.current && (state.playlistSource || state.radio) ? state.sourceName : undefined;
+    void radioEnded(state.radioEnded).then(show => { if (show) completion.show(t("radioEnded")); });
     source.textContent = playlistName ?? "";
     source.hidden = !playlistName;
     playlistAdd.disabled = !!preview || !state.current;
@@ -276,7 +284,7 @@ function receive(message: PanelOutbound) {
       : state.output === "tab" && state.current ? t("sidePanelPlaybackIsRoutedToTheYouTubeTab") : "";
     queue.hidden = !!preview;
     queue.querySelector<HTMLElement>(".queue")!.hidden = !!preview;
-    queueEditor.update(message.queue, state.queueIndex, state.queueRevision);
+    queueEditor.update(message.queue, state.queueIndex, state.queueRevision, preview ? undefined : state.radio);
   }
 }
 function connect() {

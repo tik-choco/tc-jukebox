@@ -1,7 +1,7 @@
-import { radioTrackKeys } from "../core/radio";
+import { RADIO_MAX_ARTIST_LENGTH, radioTrackKeys } from "../core/radio";
 import type { RadioCandidateInput, RadioSeed } from "../core/radio";
 import type { LibraryEntry, Track } from "../core/types";
-import { recommendationsAllowed } from "../shared/consent";
+import { radioCandidateSources } from "../shared/radio";
 import type { LocalData, RadioState } from "../shared/storage";
 import { localizedError } from "../shared/localized-message";
 import { validatePlaylistTrack } from "./playlist-validation";
@@ -11,7 +11,6 @@ export const RADIO_REFILL_COUNT = 10;
 /** Refill once this many tracks or fewer remain after the current one. */
 export const RADIO_REFILL_THRESHOLD = 2;
 export const MAX_RADIO_HISTORY = 500;
-const MAX_ARTIST_LENGTH = 120;
 
 type RadioData = Pick<LocalData, "library" | "recommendations" | "player">
   & Partial<Pick<LocalData, "radio" | "consent" | "friendState">>;
@@ -26,16 +25,7 @@ export function activeRadio(data: Pick<RadioData, "player" | "radio">): RadioSta
 
 /** Stored candidates the radio may use: consented recommendations and current friends' libraries only. */
 export function radioCandidates(data: RadioData): Pick<RadioCandidateInput, "library" | "recommendations" | "friends"> {
-  const state = data.friendState;
-  const friends = (state?.friends ?? []).flatMap(friend => {
-    const library = state && Object.hasOwn(state.libraries, friend.did) ? state.libraries[friend.did] : undefined;
-    return library ? [{ tracks: library.tracks }] : [];
-  });
-  return {
-    library: data.library,
-    recommendations: recommendationsAllowed(data.consent) ? data.recommendations : [],
-    friends,
-  };
+  return radioCandidateSources(data);
 }
 
 /** Identity keys used in the radio history, with the matching library entry's alias keys. */
@@ -60,7 +50,7 @@ export function parseRadioSeed(value: unknown): RadioSeed {
   if (raw.kind === "taste") return { kind: "taste" };
   if (raw.kind === "artist") {
     const artist = typeof raw.artist === "string" ? raw.artist.trim() : "";
-    if (!artist || artist.length > MAX_ARTIST_LENGTH) throw localizedError("radioInvalidSeed");
+    if (!artist || artist.length > RADIO_MAX_ARTIST_LENGTH) throw localizedError("radioInvalidSeed");
     return { kind: "artist", artist };
   }
   if (raw.kind === "track") return { kind: "track", track: validatePlaylistTrack(raw.track) };

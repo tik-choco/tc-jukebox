@@ -19,6 +19,8 @@ import { BrandLogo } from "../shared/brand";
 import { createArtworkLighting } from "../shared/artwork-lighting";
 import { PlayerExtras } from "../shared/player-extras";
 import { localPageArtwork } from "../shared/page-artwork";
+import { createRadioEndedNotice } from "../shared/radio";
+import { RadioStatus } from "../shared/radio-status";
 import "./style.css";
 
 type State = Extract<PopupStateResult, { ok: true }>;
@@ -41,6 +43,12 @@ function App() {
     const timer = setTimeout(() => setCompletion(undefined), SNACKBAR_MS);
     return () => clearTimeout(timer);
   }, [completion]);
+
+  const radioEnded = useRef(createRadioEndedNotice());
+  const ended = data?.state.radioEnded;
+  useEffect(() => {
+    void radioEnded.current(ended).then(show => { if (show) setCompletion({ message: t("radioEnded") }); });
+  }, [ended?.at]);
 
   useEffect(() => {
     if (!pending && restoreFocus.current?.isConnected) {
@@ -156,7 +164,8 @@ function App() {
           <div class="art">{artwork && <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; lighting.current?.update(undefined); }} />}</div>
           <div class="metadata"><p class="title">{current.track.title}</p><p class={current.track.localAudioId ? "hint" : "artist"}>{playerTrackArtist(current.track)}</p></div>
         </div>
-        {data.state.playlistSource && data.state.sourceName && <p class="playlist-source">{data.state.sourceName}</p>}
+        {data.state.radio ? <RadioStatus radio={data.state.radio} pending={pending} stop={() => void send({ target: "background", type: "radio-stop" }, t("radioStopped"))} />
+          : data.state.playlistSource && data.state.sourceName && <p class="playlist-source">{data.state.sourceName}</p>}
         <div class="controls">
           <button class="tonal playback-button" disabled={pending || preparing} aria-label={t("popupPrevious")} onClick={() => command("prev")}><Icon icon={SkipBack} /></button>
           <button class="filled playback-button playback-button--primary" disabled={pending || preparing} aria-describedby={preparing ? "youtube-preparing" : undefined} aria-label={data.state.playing ? t("popupPause") : t("popupPlay")} aria-pressed={data.state.playing} title={data.state.playing ? t("popupPause") : t("popupPlay")} onClick={() => command("toggle")}><MotionIcon icon={data.state.playing ? Pause : Play} /></button>

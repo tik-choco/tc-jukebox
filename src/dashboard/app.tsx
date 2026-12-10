@@ -40,7 +40,10 @@ import { AiSettingsPanel } from "./ai-settings";
 import { formatAiError, MistlOriginNotAllowedError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED } from "../shared/ai-errors";
 import { VaultSettingsPanel } from "./vault-settings";
 import { FriendsPanel } from "./friends";
-import { ListenInvites, ListenPanel } from "./listen";
+import { ListenInvites, ListenPanel, useListenView } from "./listen";
+import { canStartRadio } from "../core/radio";
+import type { RadioSeed } from "../core/radio";
+import { createRadioEndedNotice, listenFollowing, radioCandidateSources } from "../shared/radio";
 import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
 import { AiSongsPanel } from "./ai-songs";
@@ -163,6 +166,12 @@ function App() {
     const timer = setTimeout(() => setStatus(undefined), status.duration ?? 8000);
     return () => clearTimeout(timer);
   }, [status]);
+  const showNotice = useCallback((text: string) => setStatus({ text }), []);
+  const listenView = useListenView();
+  const radioEnded = useRef(createRadioEndedNotice());
+  useEffect(() => {
+    void radioEnded.current(playerState?.radioEnded).then(show => { if (show) setStatus({ text: t("radioEnded") }); });
+  }, [playerState?.radioEnded?.at]);
   const [enriching, setEnriching] = useState<string>();
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
@@ -287,7 +296,7 @@ function App() {
     setPending(value => value + 1);
     setStatus(undefined);
     try {
-      const reply: FriendReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
+      const reply: FriendReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback", "radio-start"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error(t("dashboardNoResponse"));
       if (!reply.ok) throw new Error(formatAppError(reply, "dashboardFailed"));
       setStatus({ text: t("dashboardDone") });
@@ -320,7 +329,7 @@ function App() {
     setPending(value => value + 1);
     setStatus(undefined);
     try {
-      const reply: (DashboardResult | PlaylistMutationResult | SmartMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
+      const reply: (DashboardResult | PlaylistMutationResult | SmartMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback", "radio-start"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error(t("dashboardNoResponse"));
       if (!reply.ok) throw new Error(formatAppError(reply, "dashboardFailed"));
       setStatus({ text: success });
@@ -355,6 +364,11 @@ function App() {
   const showGlobalConnection = globalConnection === "connecting" || globalConnection === "failed-or-stalled";
   const recommendationEmptyReason = getRecommendationEmptyReason({ consent: data.consent, library: visibleLibrary, recommendations: data.recommendations, onlinePeerIds: data.onlinePeerIds });
   const retryGlobalConnection = () => void send({ type: "global-rejoin" }, "");
+  const following = listenFollowing(listenView);
+  const tasteRadioAvailable = useMemo(() => canStartRadio({ seed: { kind: "taste" }, ...radioCandidateSources({
+    library: visibleLibrary, recommendations: data.recommendations, consent: data.consent, friendState: data.friendState,
+  }) }), [visibleLibrary, data.recommendations, data.consent, data.friendState]);
+  const startRadio = (seed: RadioSeed) => void send({ type: "radio-start", seed }, t("radioStarted"));
   const openLibraryAdd = () => {
     focusLibraryUrl.current = true;
     openPage("dashboardLibrary");
@@ -378,7 +392,9 @@ function App() {
     update(entry.track.id, { tags, addedTags: tags.filter(tag => !displayed.has(tag)) });
   };
   const addTrack = (track: Track, liked = false) => void send({ type: "library-add", track, liked }, t("dashboardAddedToLibrary"));
-  const playlistAction = (track: Track) => <><QueueTrackActions track={track} pending={pending > 0} send={send} /><PlaylistPicker track={track} library={data.library} playlists={data.playlists} pending={pending > 0} send={send} /></>;
+  /** `radio` adds the radio entries of the track menu: "track" for this track only, "artist" for both. */
+  const playlistAction = (track: Track, radio?: "track" | "artist") => <><QueueTrackActions track={track} pending={pending > 0} send={send}
+    radio={radio && { artist: radio === "artist", following }} /><PlaylistPicker track={track} library={data.library} playlists={data.playlists} pending={pending > 0} send={send} /></>;
   const statusText = enriching ? t("dashboardUpdatingMetadata") : pending ? t("dashboardWorking") : status?.error ? undefined : status?.text;
 
   const libraryAddForm = (
@@ -451,9 +467,10 @@ function App() {
         <GlobalConnectionNotice state={globalConnection} pending={pending > 0}
           onRetry={retryGlobalConnection} />}
       {deletion.notice}
-      {tab === "dashboardNowPlaying" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} />}
+      {tab === "dashboardNowPlaying" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} following={following} />}
       {tab === "dashboardHome" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
         smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send} showFirstSong={showFirstSong}
+        radio={{ available: tasteRadioAvailable, following, start: () => startRadio({ kind: "taste" }) }}
         play={request => void send(request, t("dashboardPlaybackStarted"))} openLibraryAdd={openLibraryAdd} openPrivacy={openPrivacy}
         addForm={!consentPending && data.library.length === 0 ? libraryAddForm : undefined}
         recommendations={recommendationEmptyReason ? defaults.recommendations : data.recommendations} consent={data.consent}
@@ -467,7 +484,7 @@ function App() {
           {visibleLibrary.length > 0 && <p id="metadata-destinations" class="description">{t("dashboardMetadataDestinations")}</p>}
           {consentPending && visibleLibrary.some(entry => !entry.track.localAudioId && entry.metadataPermission !== "manual") && <p id="metadata-help" class="description">{withLink("dashboardMetadataHelp", <a href="#welcome">{t("onboardingWelcome")}</a>)}</p>}
         </>} renderRow={entry => <TrackRow key={entry.track.id} track={entry.track} source={entry.source}>
-          {playlistAction(entry.track)}
+          {playlistAction(entry.track, "artist")}
           <button class="text" type="button" onClick={() => setSimilar(entry.track)}>{t("dashboardSimilar")}</button>
           <div class="actions">
             <button class="tonal" onClick={() => play("library", entry.track.id)}>{t("dashboardPlay")}</button>
@@ -487,7 +504,7 @@ function App() {
       {tab === "dashboardRecommendations" && <>
         <div class="section-toolbar"><span><Odometer value={data.recommendations.length} {...countAffixes("dashboardTrackCount")} /></span>{!recommendationEmptyReason && <button class="filled motion-press" onClick={() => play("mix")}>{t("dashboardRecommendedMix")}</button>}</div>
         <div class="track-list">{(globalEnabled ? data.recommendations : []).map(item => <TrackRow key={item.track.id} track={item.track}>
-          {playlistAction(item.track)}
+          {playlistAction(item.track, "artist")}
           <p class="reasons">{item.reasons.length ? item.reasons.map(formatRecommendationReason).join(t("dashboardReasonSeparator")) : t("dashboardRecommendationReason")}<span class="score">{t("dashboardScore").replace("$1", String(Math.round(item.score * 100)))}</span></p>
           <div class="actions"><button onClick={() => play("recommendations", item.track.id)}>{t("dashboardPlay")}</button><button class="icon-label" onClick={() => addTrack(item.track, true)}><MotionIcon icon={Heart} filled={data.library.some(entry => entry.track.id === item.track.id && entry.liked)} like identity={item.track.id} />{t("dashboardLike")}</button><button onClick={() => addTrack(item.track)}>{t("dashboardAddToLibrary")}</button></div>
         </TrackRow>)}</div>
@@ -504,14 +521,14 @@ function App() {
       </>}
 
       {tab === "dashboardFriends" && <ListenPanel friends={data.friendState?.friends ?? []} pending={pending > 0 || consentPending} send={friendSend} />}
-      {tab === "dashboardFriends" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}
+      {tab === "dashboardFriends" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track, "track")}</TrackRow>} />}
       {tab === "dashboardMixes" && <MixesPanel mixes={visibleMixes} deleteMix={mix => deletion.remove(`mix:${mix.id}`, mix.name, () => send({ type: "mix-delete", id: mix.id }, t("dashboardDeletedMix")))} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={displayNameOrDefault(data.settings.displayName)} pending={pending > 0 || consentPending} consentPending={consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "dashboardPlaylists" && <PlaylistsPanel playlists={data.playlists} smartPlaylists={data.smartPlaylistsV1} readErrors={data.playlistReadErrors} library={visibleLibrary} pending={pending > 0} send={send} />}
       {tab === "dashboardCompose" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => openSettings("ai")} playlistAction={playlistAction} />}
       {tab === "dashboardTasteMap" && <TasteMap library={data.library} peers={peers} />}
       {tab === "dashboardSettings" && <SettingsForm selected={settingsTab} onSelect={openSettings} consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} onAiSettingsSaved={onAiSettingsSaved} onAiOriginCopied={onAiOriginCopied} />}
     </main>
-    <PlayerBar onSettings={() => openSettings("general")} onSimilar={setSimilar} onNowPlaying={() => openPage("dashboardNowPlaying")} onState={setPlayerState} hidden={tab === "dashboardNowPlaying"} />
+    <PlayerBar onSettings={() => openSettings("general")} onSimilar={setSimilar} onNowPlaying={() => openPage("dashboardNowPlaying")} onState={setPlayerState} onNotice={showNotice} hidden={tab === "dashboardNowPlaying"} />
     {similar && <SimilarTracks reference={similar} library={visibleLibrary} recommendations={data.recommendations}
       pending={pending > 0} send={send} onClose={() => setSimilar(undefined)} />}
   </div>;

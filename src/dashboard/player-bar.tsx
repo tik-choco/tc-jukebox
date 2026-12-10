@@ -10,6 +10,7 @@ import { Volume } from "../popup/volume";
 import { installPlayerKeyboard } from "../shared/player-keyboard";
 import type { PlayerView } from "../shared/messages";
 import { PlayerExtras } from "../shared/player-extras";
+import { RadioStatus } from "../shared/radio-status";
 import { openDashboardQueue } from "./queue-dialog";
 import type { Track } from "../core/types";
 import { localizedMessage as t } from "../shared/localized-message";
@@ -53,7 +54,7 @@ function YouTubeLinkRecovery({ trackId, refresh }: { trackId: string; refresh: (
 
 type State = Extract<PopupStateResult, { ok: true }>;
 
-export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, hidden = false }: { onSettings: () => void; onSimilar?: (track: Track) => void; onNowPlaying?: () => void; onState?: (state: PlayerView) => void; hidden?: boolean }) {
+export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, onNotice, hidden = false }: { onSettings: () => void; onSimilar?: (track: Track) => void; onNowPlaying?: () => void; onState?: (state: PlayerView) => void; onNotice?: (text: string) => void; hidden?: boolean }) {
   const [data, setData] = useState<State>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -116,13 +117,14 @@ export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, hidden
     };
   }, []);
 
-  const send = async (request: PopupRequest) => {
+  const send = async (request: PopupRequest): Promise<boolean> => {
     setError("");
     try {
       const reply = await chrome.runtime.sendMessage(request);
       if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "popupNoReply") : t("popupNoReply"));
       await refresh.current();
-    } catch (reason) { setError(formatAppError(reason, "nowPlayingPlaybackCommandFailed")); }
+      return true;
+    } catch (reason) { setError(formatAppError(reason, "nowPlayingPlaybackCommandFailed")); return false; }
   };
   const command = async (cmd: PlayerCommand, value?: number) => {
     if ((starting || data?.state.preparing) && ["toggle", "next", "prev", "seek"].includes(cmd)) return;
@@ -165,6 +167,8 @@ export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, hidden
     {(preparing || preview?.loading || state.listenBlocked || state.needsGesture && state.output === "tab") && <p id="player-bar-status" class={`player-bar-status${preparing || preview?.loading ? " motion-tide" : ""}`} role="status">{preparing ? t("dashboardPreparingYouTube") : preview?.loading ? t("popupPreviewLoading") : state.listenBlocked ? t("listenBlocked") : t("popupPressPlayInTab")}</p>}
     {state.listenBlocked && !preparing && <button type="button" class="filled" disabled={pending} onClick={() => void command("toggle")}>{t("listenTapToJoin")}</button>}
     <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
+    {state.radio && !preview && <RadioStatus className="player-bar-radio" radio={state.radio} pending={pending}
+      stop={() => void send({ target: "background", type: "radio-stop" }).then(stopped => { if (stopped) onNotice?.(t("radioStopped")); })} />}
     {onSimilar && !preview && currentTrack && <button class="text player-bar-similar" type="button" aria-label={t("playerBarTracksSimilarToTheCurrentTrack")} onClick={() => onSimilar(currentTrack)}><Icon icon={AudioLines} className="player-bar-compact-icon" /><span class="player-bar-button-label">{t("dashboardSimilar")}</span></button>}
     <button class="text player-bar-queue" type="button" aria-label={t("dashboardOpenQueue")} aria-description={t("playerBar1Items", state.queueLength)} onClick={openDashboardQueue}><Icon icon={ListMusic} className="player-bar-compact-icon" /><span class="player-bar-button-label">{t("playerBarQueue")}<Odometer value={state.queueLength} />)</span></button>
     <div class="player-bar-destination"><span>{t("playerBarPlaybackOutput")}{output}</span>{state.playerTabOpen ? <button type="button" class="text" onClick={() => void send({ target: "background", type: "open-player-tab" })}>{t("popupOpenPlayerTab")}</button> : <button type="button" class="text" onClick={onSettings}>{t("playerBarOpenPlaybackSettings")}</button>}</div>

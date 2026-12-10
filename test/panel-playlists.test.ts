@@ -64,3 +64,42 @@ it("shows GLOBAL preview metadata and disables library-related controls", () => 
   expect(document.querySelector<HTMLInputElement>('input[aria-label="再生位置"]')?.disabled).toBe(false);
 });
 
+
+it("shows the playing radio by name and in the queue, stops it, and announces its end once", async () => {
+  const radio = { seed: { kind: "artist" as const, artist: "歌手" }, startedAt: 1 };
+  receive({ type: "state", state: { ...state, playlistSource: undefined, sourceName: "歌手 のラジオ", radio, repeat: "all" }, queue: [track] });
+  expect(document.querySelector<HTMLElement>(".playlist-source")?.hidden).toBe(false);
+  expect(document.querySelector(".playlist-source")?.textContent).toBe("歌手 のラジオ");
+  const status = document.querySelector<HTMLElement>(".queue-editor .radio-status")!;
+  expect(status.hidden).toBe(false);
+  expect(status.getAttribute("aria-label")).toBe("ラジオ再生中: 歌手 のラジオ");
+  expect(document.querySelector('[aria-label="リピート 全体"]')?.classList.contains("radio-inactive")).toBe(true);
+  [...status.querySelectorAll("button")].find(button => button.textContent === "ラジオを止める")!.click();
+  await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "radio-stop" });
+  expect(document.querySelector(".snackbar[role=status]")?.textContent).toBe("ラジオを止めました。今のキューはそのまま再生できます。");
+  const radioEnded = { reason: "exhausted" as const, at: Date.now() };
+  receive({ type: "state", state: { ...state, playlistSource: undefined, radioEnded }, queue: [track] });
+  await flush();
+  expect(status.hidden).toBe(true);
+  expect(document.querySelector(".snackbar[role=status]")?.textContent).toContain("ラジオを終えました");
+  document.querySelector(".snackbar[role=status]")!.replaceChildren();
+  receive({ type: "state", state: { ...state, playlistSource: undefined, radioEnded, playing: true }, queue: [track] });
+  await flush();
+  expect(document.querySelector(".snackbar[role=status]")?.textContent).toBe("");
+});
+
+it("keeps the radio status when the queue is reloaded after a rejected operation", async () => {
+  const radio = { seed: { kind: "taste" as const }, startedAt: 3 };
+  receive({ type: "state", state: { ...state, playlistSource: undefined, radio, queueRevision: "stale" }, queue: [track] });
+  const status = document.querySelector<HTMLElement>(".queue-editor .radio-status")!;
+  expect(status.hidden).toBe(false);
+  sendMessage.mockReset().mockImplementation(async (request: { type: string }) => request.type === "queue-state"
+    ? { ok: true, queue: [track], queueIndex: 0, revision: "latest", radio: { seed: { kind: "artist", artist: "歌手" }, startedAt: 4 } }
+    : { ok: false, errorCode: "playerQueueInvalidQueueOperation", error: "キューの操作が不正です。" });
+  document.querySelector<HTMLButtonElement>('[aria-label="曲 をキューから削除"]')!.click();
+  await flush(); await flush();
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "queue-state" });
+  expect(status.hidden).toBe(false);
+  expect(status.getAttribute("aria-label")).toBe("ラジオ再生中: 歌手 のラジオ");
+});

@@ -65,6 +65,8 @@ export interface RadioResult {
   candidateCount: number;
 }
 
+/** Longest artist name accepted as an artist radio starting point. */
+export const RADIO_MAX_ARTIST_LENGTH = 120;
 export const RADIO_MIN_CANDIDATES = 5;
 export const RADIO_TOP_K = 30;
 export const RADIO_ARTIST_GAP = 3;
