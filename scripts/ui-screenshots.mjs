@@ -77,6 +77,55 @@ async function verifyWidth(sessionId, width, name) {
   assert.ok(actual <= width, `${name} overflows at ${width}px: ${actual}px`);
 }
 
+/**
+ * Text-to-playlist input, review and proposal screens. A dummy HTTPS endpoint without host access is configured only
+ * for these captures, and the AI reply is injected in the page, so no AI API is ever called.
+ */
+async function captureTextPlaylist(sessionId, scheme) {
+  const saved = await run(sessionId, "chrome.storage.local.get(['settings', 'aiConsent']).then(value => JSON.stringify(value))");
+  await run(sessionId, `chrome.storage.local.get('settings').then(({ settings }) => {
+    const baseUrl = 'https://ai.example.invalid/v1';
+    const ai = { v: 1, providers: [{ id: 'dummy-provider', label: 'Dummy', baseUrl, apiKey: '', models: ['dummy-model'] }], presets: [],
+      defaultPresetId: '', network: { roomId: '' }, updatedAt: new Date().toISOString(), defaultModel: { providerId: 'dummy-provider', model: 'dummy-model' } };
+    return chrome.storage.local.set({ settings: { ...settings, ai }, aiConsent: { at: Date.now(), target: JSON.stringify(['http', baseUrl, 'dummy-model']) } });
+  })`);
+  try {
+    await until(() => run(sessionId, `[...document.querySelectorAll('.text-playlist-entry button')].some(button => button.textContent === '文章から作る' && !button.disabled)`), "text playlist entry");
+    await run(sessionId, "[...document.querySelectorAll('.text-playlist-entry button')].find(button => button.textContent === '文章から作る').click()");
+    await until(() => run(sessionId, "!!document.querySelector('.text-playlist textarea')"), "text playlist input");
+    await run(sessionId, "document.querySelector('.text-playlist textarea').focus()");
+    await call("Input.insertText", { text: "雨の夜に静かに聴ける、落ち着いたジャズやピアノの曲" }, sessionId);
+    await capture(sessionId, "dashboard-text-playlist-input", scheme);
+    await verifyWidth(sessionId, 320, "text playlist input");
+    await screenSize(sessionId, 1280);
+    await run(sessionId, "document.querySelector('.text-playlist form').requestSubmit()");
+    await until(() => run(sessionId, "!!document.querySelector('dialog.confirm-dialog')"), "text playlist review");
+    await capture(sessionId, "dashboard-text-playlist-review", scheme);
+    // The reply is injected here; the request never reaches the background or any AI endpoint.
+    await run(sessionId, `(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      globalThis.__textPlaylistSend = send;
+      chrome.runtime.sendMessage = (message, ...rest) => message?.type !== 'text-playlist-generate' ? send(message, ...rest)
+        : chrome.storage.local.get('library').then(({ library }) => ({ ok: true, requestId: message.requestId,
+          title: '雨の夜のジャズ', description: '静かなピアノとジャズで、雨の夜をゆっくり過ごすための並びです。',
+          tracks: library.map(entry => entry.track).filter(track => ['jazz', 'piano', 'lo-fi', 'chill'].some(tag => track.tags.includes(tag))).slice(0, 5) }));
+    })()`);
+    await run(sessionId, "document.querySelectorAll('dialog.confirm-dialog .confirm-actions button')[1].click()");
+    await until(() => run(sessionId, "!!document.querySelector('.text-playlist-proposal')"), "text playlist proposal");
+    await capture(sessionId, "dashboard-text-playlist-proposal", scheme);
+    await verifyWidth(sessionId, 320, "text playlist proposal");
+    await screenSize(sessionId, 1280);
+    await run(sessionId, "[...document.querySelectorAll('.text-playlist-proposal button')].find(button => button.textContent === '破棄').click()");
+    await run(sessionId, "[...document.querySelectorAll('.text-playlist button')].find(button => button.textContent === '閉じる').click()");
+  } finally {
+    await run(sessionId, `(() => {
+      if (globalThis.__textPlaylistSend) chrome.runtime.sendMessage = globalThis.__textPlaylistSend;
+      const saved = ${saved};
+      return chrome.storage.local.set({ settings: saved.settings }).then(() => saved.aiConsent ? chrome.storage.local.set({ aiConsent: saved.aiConsent }) : chrome.storage.local.remove('aiConsent'));
+    })()`);
+  }
+}
+
 async function verifyGlass(sessionId, selector) {
   const filter = await run(sessionId, `getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backdropFilter`);
   assert.match(filter, /blur\(/, `${selector} must use its glass material`);
@@ -325,6 +374,8 @@ async function captureAll() {
           const before = input.value; input.value = '0.123'; const ok = input.form.checkValidity(); input.value = before; return ok; })()`);
         if (valid !== true) throw new Error("mood preset editor: an axis value failed the browser form check");
         await run(dashboard.sessionId, `[...document.querySelectorAll('.smart-playlist-editor button')].find(button => button.textContent === 'キャンセル').click()`);
+        await screenSize(dashboard.sessionId, 1280);
+        await captureTextPlaylist(dashboard.sessionId, scheme);
       }
       await verifyWidth(dashboard.sessionId, 640, name);
       await verifyWidth(dashboard.sessionId, 320, name);

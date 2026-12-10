@@ -334,7 +334,7 @@ export type MixDashboardRequest =
   | { type: "mix-rename"; id: string; name: string };
 
 export type PlaylistRequest =
-  | { type: "playlist-create"; name: string; tracks?: Track[] }
+  | { type: "playlist-create"; name: string; description?: string; tracks?: Track[] }
   | { type: "playlist-update"; id: string; name?: string; description?: string }
   | { type: "playlist-delete"; id: string }
   | { type: "playlist-restore"; playlist: Playlist; deletedAt: number }
@@ -343,6 +343,19 @@ export type PlaylistRequest =
   | { type: "playlist-reorder"; id: string; from: number; to: number }
   | { type: "playlist-save-mix"; mixId: string }
   | { type: "playlist-duplicate"; id: string };
+
+/** Text-to-playlist. The request text lives only in the dashboard and this message; it is never stored. */
+export type TextPlaylistRequest =
+  | { type: "text-playlist-generate"; requestId: string; input: string; count: number;
+    /** The destination and AI settings revision shown on the confirmation screen. */
+    consentTarget: string; aiRevision: string;
+    /** Library size and candidate count shown on the confirmation screen. */
+    libraryCount: number; sentCount: number }
+  | { type: "text-playlist-cancel"; requestId: string }
+  | { type: "text-playlist-save"; name: string; description: string; tracks: Track[] };
+
+export type TextPlaylistProposalResult = { ok: true; requestId: string; title: string; description: string; tracks: Track[] };
+export type TextPlaylistSaveResult = { ok: true; id: string; dropped: number };
 
 export type PlaylistPickerRequest =
   | { type: "playlist-list"; track?: Track; page?: false }
@@ -364,6 +377,7 @@ export type DashboardRequest = { target: "background" } & (
   | ListenDashboardRequest
   | MixDashboardRequest
   | PlaylistRequest
+  | TextPlaylistRequest
   | SmartPlaylistRequest
   | ({ type: "friend-play"; did: string; trackId: string } & PlaybackRequestContext)
   | ({ type: "radio-start"; seed: RadioSeed } & PlaybackRequestContext)

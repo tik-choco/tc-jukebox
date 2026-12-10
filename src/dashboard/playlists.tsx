@@ -12,6 +12,8 @@ import type { SmartDefinition, SmartPlaylist, SmartPlaylistStore } from "../shar
 import { SmartPlaylistDetail, SmartPlaylistEditor, SmartPlaylistUndo } from "./smart-playlists";
 import { MoodPresets } from "./mood-presets";
 import type { MoodPresetId } from "../shared/mood-presets";
+import { TextPlaylistCreator, TextPlaylistEntry } from "./text-playlist";
+import type { TextPlaylistData } from "./text-playlist";
 
 function displayName(playlist: Playlist): string { return playlist.name || t("playlistPickerUntitled"); }
 function duration(playlist: Playlist): string {
@@ -19,7 +21,7 @@ function duration(playlist: Playlist): string {
   return t("playlists1Min2Sec", Math.floor(seconds / 60), Math.floor(seconds % 60));
 }
 
-export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library = [], pending, send, following = false, presetRadioAvailable = {}, openLibrary }: {
+export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library = [], pending, send, following = false, presetRadioAvailable = {}, openLibrary, textPlaylist }: {
   playlists: PlaylistStore;
   smartPlaylists?: SmartPlaylistStore;
   readErrors?: LocalData["playlistReadErrors"];
@@ -31,11 +33,15 @@ export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library 
   /** Whether each preset has enough radio candidates (canStartRadio); missing means it cannot start. */
   presetRadioAvailable?: Partial<Record<MoodPresetId, boolean>>;
   openLibrary?: () => void;
+  /** AI data for creating a playlist from text. Omitted, the entry is not shown. */
+  textPlaylist?: { data: TextPlaylistData; onSettings: () => void };
 }) {
   const [selected, setSelected] = useState<{ id: string; smart: boolean }>();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [creatingSmart, setCreatingSmart] = useState(false);
+  const [creatingText, setCreatingText] = useState(false);
+  const [notice, setNotice] = useState("");
   // A new smart playlist may start from a mood preset; the editor key makes each opening start afresh.
   const [smartInitial, setSmartInitial] = useState<{ key: number; initial?: { name: string; definition: Readonly<SmartDefinition> } }>({ key: 0 });
   const openSmartEditor = (initial?: { name: string; definition: Readonly<SmartDefinition> }) => {
@@ -74,7 +80,12 @@ export function PlaylistsPanel({ playlists, smartPlaylists, readErrors, library 
       if (await send({ type: "playlist-restore", playlist: undo.playlist, deletedAt: undo.deletedAt ?? playlists.deleted[undo.playlist.id] }, t("playlistsPlaylistRestored"))) setUndoEntries(entries => entries.filter(entry => entry !== undo));
     }}>{t("overlayUndo")}</button></div>}
     <SmartPlaylistUndo store={smartPlaylists} entry={smartUndo[0]} pending={pending} send={send} dismissed={() => setSmartUndo(entries => entries.slice(1))} />
-    {!smartPlaylist && !playlist && !creating && !creatingSmart && <MoodPresets library={library} pending={pending} following={following} radioAvailable={presetRadioAvailable} send={send}
+    {notice && <p class="description" role="status">{notice}</p>}
+    {creatingText && textPlaylist && !playlist && !smartPlaylist && <TextPlaylistCreator data={textPlaylist.data} onSettings={textPlaylist.onSettings}
+      close={() => setCreatingText(false)} onSaved={(message, id) => { setCreatingText(false); setNotice(message); setSelected({ id, smart: false }); }} />}
+    {textPlaylist && !creatingText && !smartPlaylist && !playlist && !creating && !creatingSmart && <TextPlaylistEntry data={textPlaylist.data}
+      pending={pending || ordinaryLimit || !!readErrors?.playlists} open={() => { setCreatingText(true); setNotice(""); }} />}
+    {!smartPlaylist && !playlist && !creating && !creatingSmart && !creatingText && <MoodPresets library={library} pending={pending} following={following} radioAvailable={presetRadioAvailable} send={send}
       edit={openSmartEditor} openLibrary={openLibrary}
       editBlockedBy={readErrors?.smartPlaylistsV1 ? "smart-playlist-read-error" : smartLimit ? "smart-playlist-limit" : undefined} />}
     {creatingSmart && !readErrors?.smartPlaylistsV1 && <SmartPlaylistEditor key={smartInitial.key} initial={smartInitial.initial} pending={pending} send={send} close={() => setCreatingSmart(false)} />}

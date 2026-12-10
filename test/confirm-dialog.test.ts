@@ -37,7 +37,8 @@ it("preserves all AI disclosure information and renders external strings as text
   const result = confirmAiUse({ ...defaultAiSettings, mode: "http", baseUrl: "https://dummy.example/v1", model: "<img src=x>", apiKey: "dummy-key" });
   const dialog = document.querySelector("dialog")!;
   expect([...dialog.querySelectorAll("h3")].map(node => node.textContent)).toEqual(["送り先", "送る内容", "目的"]);
-  for (const text of ["https://dummy.example/v1", "<img src=x>", "API キー", "動画タイトルとチャンネル名", "表示名と上位タグ", "確認画面で表示するプロンプト", "曲名の解析、タグの補完、ミックスの構成、作曲"]) expect(dialog.textContent).toContain(text);
+  for (const text of ["https://dummy.example/v1", "<img src=x>", "API キー", "動画タイトルとチャンネル名", "表示名と上位タグ", "確認画面で表示するプロンプト", "曲名の解析、タグの補完、ミックスの構成、プレイリストの作成、作曲",
+    "プレイリスト作成では入力した文章", "プレイリスト作成と作曲は、毎回送る前に確認画面を出します。"]) expect(dialog.textContent).toContain(text);
   expect(dialog.querySelector("img")).toBeNull();
   dialog.querySelector<HTMLButtonElement>("button")!.click();
   expect(await result).toBe(false);

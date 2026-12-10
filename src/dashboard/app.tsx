@@ -538,7 +538,8 @@ function App() {
       {tab === "dashboardFriends" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track, "track")}</TrackRow>} />}
       {tab === "dashboardMixes" && <MixesPanel mixes={visibleMixes} deleteMix={mix => deletion.remove(`mix:${mix.id}`, mix.name, () => send({ type: "mix-delete", id: mix.id }, t("dashboardDeletedMix")))} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={displayNameOrDefault(data.settings.displayName)} pending={pending > 0 || consentPending} consentPending={consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "dashboardPlaylists" && <PlaylistsPanel playlists={data.playlists} smartPlaylists={data.smartPlaylistsV1} readErrors={data.playlistReadErrors} library={visibleLibrary} pending={pending > 0} send={send}
-        following={following} presetRadioAvailable={presetRadioAvailable} openLibrary={() => openPage("dashboardLibrary")} />}
+        following={following} presetRadioAvailable={presetRadioAvailable} openLibrary={() => openPage("dashboardLibrary")}
+        textPlaylist={{ data, onSettings: () => openSettings("ai") }} />}
       {tab === "dashboardSummary" && <ListeningSummaryPanel library={visibleLibrary} enabled={data.settings.listeningLogEnabled !== false}
         pending={pending > 0} send={send} onSettings={() => openSettings("privacy")} />}
       {tab === "dashboardCompose" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => openSettings("ai")} playlistAction={playlistAction} />}

@@ -58,6 +58,7 @@ import { createAiQueue, requireAiHost } from "./ai-queue";
 import { friendShare } from "./friends";
 import { recommendationsWithFriends } from "../shared/friend-recommendations";
 import { createMixManager } from "./mixes";
+import { createTextPlaylistManager } from "./text-playlists";
 import { createPlaylistManager } from "./playlists";
 import { validatePlaylistTrack } from "./playlist-validation";
 import { reconcilePlaylistQueue } from "./playlist-playback";
@@ -457,6 +458,7 @@ const aiQueue = createAiQueue({
 });
 const mixes = createMixManager({ run, save, getData: () => local, getGeneration: () => dataGeneration, requestAi: aiQueue.requestMix });
 const playlists = createPlaylistManager({ run, save, getData: () => local });
+const textPlaylists = createTextPlaylistManager({ run, getData: () => local, requestAi: aiQueue.requestPlaylist, createPlaylist: playlists.handle });
 const smartPlaylists = createSmartPlaylistManager({ run, save, getData: () => local });
 
 function queueOverlayState(): void {
@@ -2795,6 +2797,10 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     void dashboardAiModels(request).then(reply, error => reply(aiRpcFailure(error, t("errAiSongModelsFailed"))));
     return true;
   }
+  if (request.type === "text-playlist-generate" || request.type === "text-playlist-cancel" || request.type === "text-playlist-save") {
+    void textPlaylists.handle(request).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
   if (request.type === "mix-create" || request.type === "mix-remake" || request.type === "mix-rename" || request.type === "mix-delete") {
     void mixes.handle(request).then(() => reply({ ok: true }), error => reply(errorResult(error)));
     return true;
@@ -2811,6 +2817,8 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
 chrome.runtime.onConnect.addListener((port) => {
   if (visualizer.connect(port)) { enqueue(async () => { visualizer.sync(); }); return; }
   if (port.sender?.id !== chrome.runtime.id) return;
+  // A running text-to-playlist request stops when its dashboard tab closes or reloads.
+  if (port.sender.url?.split(/[?#]/, 1)[0] === dashboardUrl && textPlaylists.watchPort(port)) return;
   if (port.name === "global-ai-catalog" && port.sender.url?.split(/[?#]/, 1)[0] === dashboardUrl) {
     globalAiCatalog.connect(port);
     enqueue(async () => {});

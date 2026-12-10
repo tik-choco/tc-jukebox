@@ -14,6 +14,8 @@ export const TEXT_PLAYLIST_MAX_COUNT = 50;
 export const TEXT_PLAYLIST_INPUT_MAX = 500;
 export const TEXT_PLAYLIST_TITLE_MAX = 40;
 export const TEXT_PLAYLIST_DESCRIPTION_MAX = 120;
+/** The dashboard holds a port named with this prefix and the request ID while a request runs. */
+export const TEXT_PLAYLIST_PORT_PREFIX = "text-playlist:";
 
 /** Where the AI request goes. Room connections relay through other people, so friend-hidden tracks stay home. */
 export type TextPlaylistTarget = "http" | "room";
@@ -262,7 +264,7 @@ export function textPlaylistEntries(order: readonly number[], candidates: readon
  * and the current library metadata is used.
  */
 export function revalidateTextPlaylistEntries(
-  proposal: readonly LibraryEntry[], library: readonly LibraryEntry[], aiSongs: AiSongs | undefined,
+  proposal: readonly Pick<LibraryEntry, "track">[], library: readonly LibraryEntry[], aiSongs: AiSongs | undefined,
 ): LibraryEntry[] {
   const identity = playlistTrackIdentity(library);
   const byKey = new Map<string, LibraryEntry>();

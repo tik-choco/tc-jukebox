@@ -46,7 +46,7 @@ export function createPlaylistManager({ run, getData, save }: PlaylistDeps) {
       let deletedPlaylist: Playlist | undefined;
       switch (request.type) {
         case "playlist-create":
-          playlist = create(request.name, request.tracks === undefined ? [] : request.tracks);
+          playlist = create(request.name, request.tracks === undefined ? [] : request.tracks, request.description);
           break;
         case "playlist-save-mix": {
           const mixId = playlistText(request.mixId, 200);
