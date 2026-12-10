@@ -71,7 +71,7 @@ New York Concrete は他社ブランドのロゴ書体として知られる Pric
 
 ## mistai (MPL-2.0)
 
-TC Jukebox は [@tik-choco/mistai](https://github.com/tik-choco-lab/mistai) 0.11.0-beta.3 を Mozilla Public License 2.0 の下で使っています。ライセンス本文は配布物の `mistai-LICENSE` にあります。
+TC Jukebox は [@tik-choco/mistai](https://github.com/tik-choco-lab/mistai) 0.11.0 を Mozilla Public License 2.0 の下で使っています。ライセンス本文は配布物の `mistai-LICENSE` にあります。
 
 拡張機能の同意と権限の流れを守るため、`LlmEnvironmentProvider` / `LlmSettings` の公開注入ポイント (`configStore`・`catalog`・`autoFetch={false}`・`fetchVoices`・`sharingPanel`) を通じて設定ストア・モデル一覧取得・共有パネルをホスト側で制御しており、ライブラリのファイル自体の改変は行っていません。
 
