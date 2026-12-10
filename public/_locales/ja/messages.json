@@ -312,7 +312,7 @@
   "dashboardSiteRequired": {"message":"ドメイン名を入力してください。"},
   "dashboardBasicSettings": {"message":"基本設定"},
   "dashboardDisplayName": {"message":"フレンドに表示する名前"},
-  "dashboardShareNewTracks": {"message":"新しく追加する曲を匿名で共有する"},
+  "dashboardShareNewTracks": {"message":"自分で追加する曲を匿名で共有する"},
   "dashboardShowMiniPlayer": {"message":"ミニプレーヤーを表示する"},
   "dashboardPlaybackMethod": {"message":"再生のしかた"},
   "dashboardPlaybackTab": {"message":"裏の YouTube タブ (ミニプレーヤーから操作)"},

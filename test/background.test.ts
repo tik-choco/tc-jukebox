@@ -3166,6 +3166,40 @@ it("starts and stops a radio from the dashboard and ends it when another source 
   expect(radio.data).not.toHaveProperty("radio");
 });
 
+it("adds received friend tracks from dashboard cards unshared and keeps the manual sharing switch", async () => {
+  const friendTrack: Track = { ...youtubeTrack, id: "yt:dummyShr001", youtubeId: "dummyShr001", title: "Friend track", artist: "Friend artist" };
+  const ownTrack: Track = { ...youtubeTrack, id: "yt:dummyShr002", youtubeId: "dummyShr002", title: "Own track", artist: "Own artist" };
+  const state = emptyFriendState();
+  state.friends.push({ did: "did:key:dummy-friend", name: "dummy", addedAt: 1, online: false });
+  state.libraries["did:key:dummy-friend"] = { rev: 1, receivedAt: 1, tracks: [{ track: friendTrack, liked: true, plays: 1 }] };
+  const { data, dashboard } = await startBackground({ friendState: state });
+  expect(data.settings?.shareByDefault).toBe(true);
+  expect(await dashboard({ type: "library-add", track: friendTrack, liked: true })).toEqual({ ok: true });
+  expect(await dashboard({ type: "library-add", track: ownTrack })).toEqual({ ok: true });
+  expect(data.library?.find(entry => entry.track.id === friendTrack.id)).toMatchObject({ liked: true, shared: false });
+  expect(data.library?.find(entry => entry.track.id === ownTrack.id)).toMatchObject({ shared: true });
+  expect(await dashboard({ type: "library-update", trackId: friendTrack.id, patch: { shared: true } })).toEqual({ ok: true });
+  expect(data.library?.find(entry => entry.track.id === friendTrack.id)).toMatchObject({ shared: true });
+});
+
+it("adds recommendation cards unshared, removed friends' cards by the default, and follows a disabled default", async () => {
+  const recommended: Track = { ...youtubeTrack, id: "yt:dummyShr003", youtubeId: "dummyShr003", title: "Recommended track", artist: "Peer artist" };
+  const removedFriendTrack: Track = { ...youtubeTrack, id: "yt:dummyShr004", youtubeId: "dummyShr004", title: "Removed friend track", artist: "Gone artist" };
+  const cardTrack: Track = { ...youtubeTrack, id: "yt:dummyShr005", youtubeId: "dummyShr005", title: "Card track", artist: "Card artist" };
+  const state = emptyFriendState();
+  state.libraries["did:key:dummy-removed"] = { rev: 1, receivedAt: 1, tracks: [{ track: removedFriendTrack, liked: true, plays: 1 }] };
+  const { data, dashboard } = await startBackground({ friendState: state, peersProtocol: PROTOCOL_VERSION,
+    recommendations: [{ track: recommended, score: 1, likedBy: 1, reasons: [] }] });
+  expect(data.recommendations).toHaveLength(1);
+  expect(await dashboard({ type: "library-add", track: recommended })).toEqual({ ok: true });
+  expect(await dashboard({ type: "library-add", track: removedFriendTrack })).toEqual({ ok: true });
+  expect(data.library?.find(entry => entry.track.id === recommended.id)).toMatchObject({ shared: false });
+  expect(data.library?.find(entry => entry.track.id === removedFriendTrack.id)).toMatchObject({ shared: true });
+  expect(await dashboard({ type: "settings-update", settings: { shareByDefault: false } })).toEqual({ ok: true });
+  expect(await dashboard({ type: "library-add", track: cardTrack, liked: true })).toEqual({ ok: true });
+  expect(data.library?.find(entry => entry.track.id === cardTrack.id)).toMatchObject({ liked: true, shared: false });
+});
+
 it("rejects a radio while following a listen-together host", async () => {
   const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
     track: { ...youtubeTrack, id: `yt:dummyRad00${index}`, youtubeId: `dummyRad00${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));

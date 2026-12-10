@@ -21,6 +21,7 @@ import { activeRadio, addRadioHistory, parseRadioSeed, radioCandidates, radioHis
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
 import { localizedError, localizedMessage as t } from "../shared/localized-message";
 import { parseYouTubeUrl } from "../shared/youtube";
+import { defaultShared } from "./library-sharing";
 
 export type QueueSource = PlaySource;
 type SavedQueueData = {
@@ -135,6 +136,8 @@ export interface PlayerDependencies {
   /** Asks that host for a change; undefined unless the host allows it. */
   propose?(): ((action: ListenAction) => Promise<void>) | undefined;
 }
+
+const MAX_RECEIVED_KEYS = 2_000;
 
 export function createPlayerController(initialDependencies: PlayerDependencies) {
   let queueRevision = crypto.randomUUID();
@@ -587,6 +590,22 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       return refillRadioNow();
     });
   }
+  /** Tracks received through listen together in this session (host tracks and accepted proposals), by identity key. */
+  const receivedKeys = new Set<string>();
+  function markReceived(track: Track) {
+    if (track.localAudioId) return;
+    for (const key of trackKeys(track)) {
+      receivedKeys.delete(key);
+      receivedKeys.add(key);
+    }
+    while (receivedKeys.size > MAX_RECEIVED_KEYS) receivedKeys.delete(receivedKeys.values().next().value!);
+  }
+  /** `shared` for a track newly added by playback or a like: received tracks are never shared by default. */
+  function newEntryShared(track: Track, data: PlayerData): boolean {
+    if (dependencies.following?.() && data.player.source === "friend") return false;
+    if (trackKeys(track).some(key => receivedKeys.has(key))) return false;
+    return defaultShared(track, data);
+  }
   async function record(completed: boolean) {
     if (preview.current) return;
     const data = await dependencies.getData();
@@ -598,7 +617,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       else if (isSkip(playback.position, playback.duration)) existing.skips++;
       else return;
     } else if (completed) {
-      data.library.push({ track, liked: false, disliked: false, shared: !track.localAudioId && data.settings.shareByDefault, plays: 1, skips: 0, addedAt: Date.now(), lastPlayedAt: Date.now() });
+      data.library.push({ track, liked: false, disliked: false, shared: newEntryShared(track, data), plays: 1, skips: 0, addedAt: Date.now(), lastPlayedAt: Date.now() });
     } else return;
     await dependencies.save({ library: data.library });
   }
@@ -1074,7 +1093,8 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         if (!track) return;
         const entry = data.library.find(item => sameTrack(item.track, track));
         if (entry) { entry.liked = !entry.liked; if (entry.liked) entry.disliked = false; }
-        else data.library.push({ track, liked: true, disliked: false, plays: 0, skips: 0, shared: !track.localAudioId && data.settings.shareByDefault, addedAt: Date.now() });
+        // A like is not consent to share: received tracks stay unshared (see defaultShared).
+        else data.library.push({ track, liked: true, disliked: false, plays: 0, skips: 0, shared: newEntryShared(track, data), addedAt: Date.now() });
         await dependencies.save({ library: data.library });
         return;
       }
@@ -1123,6 +1143,8 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const { player } = await dependencies.getData();
       if (preview.current) return;
       if (action.cmd === "track") {
+        // A member's proposal is received, not added by the host.
+        markReceived(action.track);
         // Use the position after the addition: a radio may have dropped played tracks from the front.
         const added = await this.queue({ type: "queue-add", tracks: [action.track], next: true });
         const index = player.queueIndex < 0 ? added.queueIndex : added.queueIndex + 1;
@@ -1147,6 +1169,8 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         if (playback.playing || wantsPlay) await this.pause();
         return;
       }
+      // The host's track is received, not added by this listener.
+      markReceived(track);
       const data = await dependencies.getData();
       const current = data.player.queue[data.player.queueIndex];
       const position = positionMs / 1000;

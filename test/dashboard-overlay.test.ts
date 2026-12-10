@@ -328,7 +328,7 @@ it("preserves an unsaved basic setting when the hidden site list changes", async
 });
 
 it.each([
-  ["shareByDefault", "新しく追加する曲を匿名で共有する"],
+  ["shareByDefault", "自分で追加する曲を匿名で共有する"],
   ["overlayEnabled", "ミニプレーヤーを表示する"],
 ] as const)("immediately saves the %s toggle without submitting stale settings", async (key, label) => {
   await mount();
@@ -351,7 +351,7 @@ it("reflects popup preference changes while preserving an unsaved name and exclu
   await act(async () => { storageChanged({ settings: { newValue: data.settings } }, "local"); });
   await act(async () => { await Promise.resolve(); });
   expect(name.value).toBe("編集中の名前");
-  for (const label of ["新しく追加する曲を匿名で共有する", "聴いた曲を自動で取り込む", "ミニプレーヤーを表示する"]) {
+  for (const label of ["自分で追加する曲を匿名で共有する", "聴いた曲を自動で取り込む", "ミニプレーヤーを表示する"]) {
     const input = [...container.querySelectorAll("label")].find(node => node.textContent?.includes(label))!.querySelector<HTMLInputElement>("input")!;
     expect(input.checked).toBe(false);
   }
@@ -410,7 +410,7 @@ it("shows a shortened public DID and labels the friend name and anonymous sharin
   data.did = "did:key:dummy-public-identity-for-dashboard-test";
   await mount();
   expect(container.textContent).toContain("フレンドに表示する名前");
-  expect(container.textContent).toContain("新しく追加する曲を匿名で共有する");
+  expect(container.textContent).toContain("自分で追加する曲を匿名で共有する");
   expect(container.textContent).toContain(`${data.did.slice(0, 18)}…${data.did.slice(-8)}`);
   expect(container.textContent).not.toContain(data.did);
 });

@@ -51,6 +51,7 @@ import { nowPlayingPage, nowPlayingSource, toListenedTrack } from "./listened";
 import { expirePeers } from "./peers";
 import { limitStoredPeers } from "../core/peer-cache";
 import { createPlayerController } from "./player";
+import { defaultShared } from "./library-sharing";
 import { ensureEmbedReferrer } from "./embed-referrer";
 import { startDevReload } from "./dev-reload";
 import { createAiQueue, requireAiHost } from "./ai-queue";
@@ -1379,9 +1380,11 @@ interface LibraryAddOptions {
   userYouTubeId?: string;
   listenerTags?: string[];
   submissionId?: string;
+  /** The track comes from a dashboard card: received friend/recommendation tracks are not shared by default. */
+  fromCard?: boolean;
 }
 
-function addEntries(tracks: Track[], { liked = false, aiVideoSource, userYouTubeId, listenerTags = [] }: LibraryAddOptions): LibraryEntry[] {
+function addEntries(tracks: Track[], { liked = false, aiVideoSource, userYouTubeId, listenerTags = [], fromCard = false }: LibraryAddOptions): LibraryEntry[] {
   const library = [...local.library];
   const index = new Map<string, number>();
   const indexLibrary = () => {
@@ -1411,7 +1414,8 @@ function addEntries(tracks: Track[], { liked = false, aiVideoSource, userYouTube
       else for (const key of nextKeys) if (!index.has(key)) index.set(key, at);
     } else {
       for (const key of trackKeys(track)) if (!index.has(key)) index.set(key, library.length);
-      library.push({ track, aliasKeys: mergeAliasKeys(trackKeys(track)), liked, disliked: false, shared: local.settings.shareByDefault, plays: 0, skips: 0, addedAt: Date.now(),
+      library.push({ track, aliasKeys: mergeAliasKeys(trackKeys(track)), liked, disliked: false,
+        shared: fromCard ? defaultShared(track, local) : local.settings.shareByDefault, plays: 0, skips: 0, addedAt: Date.now(),
         ...(listenerTags.length ? { listenerTags } : {}),
         ...(userYouTubeId && userYouTubeId === track.youtubeId ? { userYouTubeId } : {}),
         ...(aiVideoSource ? { aiTitleFallback: true, aiVideoSource: { ...aiVideoSource, durationSec: track.durationSec } } : {}) });
@@ -2007,7 +2011,7 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
         await run(async () => {
           const track = sanitizeTrack(message.track);
           if (!track) throw new AppError("errAddTrackInvalid");
-          await saveManualEntries(addEntries([track], { liked: message.liked === true }));
+          await saveManualEntries(addEntries([track], { liked: message.liked === true, fromCard: true }));
         });
         break;
       }

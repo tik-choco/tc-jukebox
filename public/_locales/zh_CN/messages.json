@@ -312,7 +312,7 @@
   "dashboardSiteRequired": {"message":"请输入域名。"},
   "dashboardBasicSettings": {"message":"基本设置"},
   "dashboardDisplayName": {"message":"向好友显示的名称"},
-  "dashboardShareNewTracks": {"message":"匿名共享新添加的歌曲"},
+  "dashboardShareNewTracks": {"message":"匿名共享你自己添加的歌曲"},
   "dashboardShowMiniPlayer": {"message":"显示迷你播放器"},
   "dashboardPlaybackMethod": {"message":"播放方式"},
   "dashboardPlaybackTab": {"message":"后台 YouTube 标签页（通过迷你播放器控制）"},

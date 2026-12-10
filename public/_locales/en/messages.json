@@ -312,7 +312,7 @@
   "dashboardSiteRequired": {"message":"Enter a domain name."},
   "dashboardBasicSettings": {"message":"Basic settings"},
   "dashboardDisplayName": {"message":"Name shown to friends"},
-  "dashboardShareNewTracks": {"message":"Share newly added tracks anonymously"},
+  "dashboardShareNewTracks": {"message":"Share tracks you add yourself anonymously"},
   "dashboardShowMiniPlayer": {"message":"Show the mini player"},
   "dashboardPlaybackMethod": {"message":"Playback method"},
   "dashboardPlaybackTab": {"message":"Background YouTube tab (controlled from the mini player)"},
