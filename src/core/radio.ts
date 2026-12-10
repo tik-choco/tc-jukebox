@@ -89,6 +89,10 @@ interface RawCandidate {
 }
 
 /** Identity keys, aligned with the background `entryKeys`: local-audio (AI) tracks match by ID only. */
+export function radioTrackKeys(track: Track, aliasKeys?: readonly string[]): string[] {
+  return identityKeys(track, aliasKeys);
+}
+
 function identityKeys(track: Track, aliasKeys?: readonly string[]): string[] {
   if (track.localAudioId !== undefined) return [track.id];
   return [...new Set([...trackKeys(track), ...(aliasKeys ?? [])])];

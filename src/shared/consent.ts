@@ -22,6 +22,11 @@ export function isGlobalMode(value: unknown): value is GlobalMode {
   return value === "off" || value === "receive" || value === "share";
 }
 
+/** GLOBAL recommendations may be used only while the listener has consented to receive them. */
+export function recommendationsAllowed(consent: Consent | undefined): boolean {
+  return !!consent && consent.global !== "off";
+}
+
 export function currentConsent(value: unknown): Consent | undefined {
   if (!value || typeof value !== "object") return;
   const consent = value as Partial<Consent>;

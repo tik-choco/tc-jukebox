@@ -1,5 +1,6 @@
 import { isLegacyDefaultDisplayName, LocalizedError, localizedError, localizedLanguage, localizedMessage as t } from "./localized-message";
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
+import type { RadioSeed } from "../core/radio";
 import { FEATURE_DIM, PROTOCOL_VERSION } from "../core/constants";
 import { recommend } from "../core/recommender";
 import { limitStoredPeers } from "../core/peer-cache";
@@ -52,10 +53,19 @@ export interface Settings extends ThemeSettings {
 export interface PlayerState {
   queue: Track[];
   queueIndex: number;
-  source: PlaySource | "friend";
+  /** "friend" and "radio" cannot be rebuilt from a PlaySource. */
+  source: PlaySource | "friend" | "radio";
   playlistShuffled?: true;
   playlistRetained?: true;
   queueOrder?: number[];
+}
+
+/** Ephemeral radio state. Valid only while `player.source === "radio"`; never part of backups. */
+export interface RadioState {
+  seed: RadioSeed;
+  startedAt: number;
+  /** Identity keys of each track this radio played, oldest first (max 500 tracks). */
+  history: string[][];
 }
 
 export interface OverlayUi {
@@ -94,6 +104,7 @@ export interface LocalData {
   recommendations: Recommendation[];
   settings: Settings;
   player: PlayerState;
+  radio?: RadioState;
   overlayUiDefault?: OverlayUi;
   /** Legacy shared position, removed after migration. */
   overlayUi?: OverlayUi;

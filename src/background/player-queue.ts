@@ -1,3 +1,4 @@
+import type { Track } from "../core/types";
 import { localizedError } from "../shared/localized-message";
 import type { QueueRequest } from "../shared/messages";
 import type { PlayerState } from "../shared/storage";
@@ -12,6 +13,35 @@ export function limitQueue(player: PlayerState): PlayerState {
   const sorted = [...order].sort((a, b) => a - b);
   return { ...player, queue: player.queue.slice(offset, offset + MAX_QUEUE_TRACKS), queueIndex: player.queueIndex - offset,
     ...(player.queueOrder ? { queueOrder: order.map(rank => sorted.indexOf(rank)) } : {}) };
+}
+
+function denseRanks(order: readonly number[]): number[] {
+  const sorted = [...order].sort((a, b) => a - b);
+  return order.map(rank => sorted.indexOf(rank));
+}
+
+/**
+ * Fits a radio queue into the limit: already played tracks are dropped from the front (never the
+ * current one); only if that is not enough is the end of the queue cut. Ranks stay a permutation.
+ */
+function fitRadioQueue(queue: Track[], order: number[], queueIndex: number): { queue: Track[]; order: number[]; queueIndex: number } {
+  const excess = queue.length - MAX_QUEUE_TRACKS;
+  if (excess <= 0) return { queue, order, queueIndex };
+  const dropped = Math.min(excess, Math.max(0, queueIndex));
+  return { queue: queue.slice(dropped, dropped + MAX_QUEUE_TRACKS),
+    order: denseRanks(order.slice(dropped, dropped + MAX_QUEUE_TRACKS)), queueIndex: queueIndex - dropped };
+}
+
+/**
+ * Appends radio tracks after the whole queue, fitting it into the limit like `fitRadioQueue`.
+ * Shuffled queues give the new tracks the next ranks, like queue-add.
+ */
+export function appendRadioTracks(player: PlayerState, tracks: readonly Track[]): PlayerState {
+  if (!tracks.length) return player;
+  const length = player.queue.length;
+  const fitted = fitRadioQueue([...player.queue, ...tracks],
+    [...ranks(player), ...tracks.map((_, index) => length + index)], player.queueIndex);
+  return { ...player, queue: fitted.queue, queueIndex: fitted.queueIndex, ...(player.queueOrder ? { queueOrder: fitted.order } : {}) };
 }
 
 function ranks(player: PlayerState): number[] {
@@ -39,12 +69,15 @@ export function shuffleQueue(player: PlayerState, enabled: boolean): PlayerState
 }
 
 export function mutateQueue(player: PlayerState, request: Exclude<QueueRequest, { type: "queue-clear" | "queue-state" | "queue-select" }> | { type: "queue-clear" }): PlayerState {
-  const queue = [...player.queue];
+  let queue = [...player.queue];
   let queueIndex = player.queueIndex;
   let order = ranks(player);
+  const radio = player.source === "radio";
   switch (request.type) {
     case "queue-add": {
-      if (!Array.isArray(request.tracks) || request.tracks.length === 0 || request.tracks.length + queue.length > MAX_QUEUE_TRACKS
+      // A radio makes room by dropping played tracks instead of rejecting the addition.
+      if (!Array.isArray(request.tracks) || request.tracks.length === 0
+        || request.tracks.length + (radio ? 0 : queue.length) > MAX_QUEUE_TRACKS
         || (request.next !== undefined && typeof request.next !== "boolean")) throw localizedError("playerQueueTheQueueCanHoldUpTo500Tracks");
       const tracks = request.tracks.map(validatePlaylistTrack);
       const position = request.next ? Math.max(0, queueIndex + 1) : queue.length;
@@ -53,6 +86,7 @@ export function mutateQueue(player: PlayerState, request: Exclude<QueueRequest, 
       order.splice(position, 0, ...tracks.map((_, index) => rank + index));
       queue.splice(position, 0, ...tracks);
       if (queueIndex < 0) queueIndex = 0;
+      if (radio) ({ queue, order, queueIndex } = fitRadioQueue(queue, order, queueIndex));
       break;
     }
     case "queue-remove": {
@@ -83,5 +117,7 @@ export function mutateQueue(player: PlayerState, request: Exclude<QueueRequest, 
     }
     default: throw localizedError("playerQueueInvalidQueueOperation");
   }
-  return { queue, queueIndex, source: "mix", ...(player.queueOrder ? { queueOrder: order } : {}) };
+  // Editing a radio queue keeps the radio; clearing or emptying it ends the radio.
+  const source = radio && request.type !== "queue-clear" && queue.length > 0 ? "radio" : "mix";
+  return { queue, queueIndex, source, ...(player.queueOrder ? { queueOrder: order } : {}) };
 }

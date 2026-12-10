@@ -457,6 +457,8 @@
   "listenStatusError": {"message":"接続できませんでした。退出してもう一度お試しください"},
   "listenStatusClosed": {"message":"ホストが部屋を閉じました"},
   "listenHostOnly": {"message":"一緒に聴いている間は、ホストだけが操作できます。"},
+  "radioNotEnoughTracks": {"message":"ラジオを始めるには曲が足りません。"},
+  "radioInvalidSeed": {"message":"ラジオの起点が正しくありません。"},
   "listenPreparing": {"message":"準備中です。少し待ってからもう一度お試しください"},
   "listenInvalidInvite": {"message":"招待リンクを確認してください"},
   "listenOwnInvite": {"message":"自分の部屋には参加できません"},

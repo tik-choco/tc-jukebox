@@ -1,5 +1,6 @@
 import type { ListenAction } from "../core/listen-together";
 import type { SharedTrack, TasteProfile, Track } from "../core/types";
+import type { RadioSeed } from "../core/radio";
 import type { OverlayUi, Settings } from "./storage";
 import type { AiMessage, AiStatus, AiTaskId } from "./ai-config";
 import type { AiConsent } from "./ai-consent";
@@ -50,6 +51,10 @@ export interface PlayerView {
   shuffled?: boolean;
   sourceName?: string;
   playlistSource?: true;
+  /** Set while a radio is playing. */
+  radio?: { seed: RadioSeed; startedAt: number };
+  /** Why the last radio ended on its own (no more tracks could be picked). */
+  radioEnded?: { reason: "exhausted"; at: number };
   nearbyPeers: number;
   onlinePeers: number;
   network: NetworkStatus;
@@ -359,6 +364,8 @@ export type DashboardRequest = { target: "background" } & (
   | PlaylistRequest
   | SmartPlaylistRequest
   | ({ type: "friend-play"; did: string; trackId: string } & PlaybackRequestContext)
+  | ({ type: "radio-start"; seed: RadioSeed } & PlaybackRequestContext)
+  | { type: "radio-stop" }
   | { type: "library-add"; url?: string; tags?: string[]; track?: Track; liked?: boolean; submissionId?: string }
   | { type: "playback-retry-link"; trackId: string; url: string }
   | { type: "library-update"; trackId: string; patch: LibraryPatch }

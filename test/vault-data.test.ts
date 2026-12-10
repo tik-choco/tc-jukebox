@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createVaultSnapshot, MAX_VAULT_BYTES, parseVaultData } from "../src/shared/vault-data";
 import { LIBRARY_TOMBSTONE_TTL, MAX_LIBRARY_TOMBSTONES } from "../src/shared/library-tombstones";
-import { preparePersistencePatch } from "../src/shared/persistence";
+import { changesVaultData, preparePersistencePatch } from "../src/shared/persistence";
 import { emptyPlaylists } from "../src/shared/playlists";
 import { vaultEntry, vaultLocal } from "./vault-fixtures";
 
@@ -108,5 +108,20 @@ describe("external vault validation", () => {
       snapshot: { count: 20, tracks: {} } };
     expect(() => parseVaultData({ ...valid, mixes: { ...valid.mixes, items: { "dummy-mix": mix } } })).toThrow();
     expect(valid.playlists).toEqual(emptyPlaylists());
+  });
+});
+
+describe("radio state", () => {
+  it("never enters the vault backup or the settings snapshot", () => {
+    const local = vaultLocal();
+    local.radio = { seed: { kind: "artist", artist: "dummy radio artist" }, startedAt: 10, history: [["dummy-radio-key"]] };
+    const snapshot = createVaultSnapshot(local);
+    const encoded = JSON.stringify(snapshot);
+    expect(snapshot).not.toHaveProperty("radio");
+    expect(snapshot.settings).not.toHaveProperty("radio");
+    expect(encoded).not.toContain("dummy radio artist");
+    expect(encoded).not.toContain("dummy-radio-key");
+    expect(changesVaultData({ radio: local.radio })).toBe(false);
+    expect(changesVaultData({ radio: undefined })).toBe(false);
   });
 });

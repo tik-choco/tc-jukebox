@@ -3141,6 +3141,48 @@ it("plays a track from a saved friend library without adding it before playback"
   expect(data.library ?? []).toHaveLength(0);
 });
 
+it("starts and stops a radio from the dashboard and ends it when another source replaces the player", async () => {
+  const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
+    track: { ...youtubeTrack, id: `yt:dummyRad00${index}`, youtubeId: `dummyRad00${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
+  const { did } = await createDidIdentity();
+  const state = emptyFriendState();
+  state.friends.push({ did, name: "dummy", addedAt: 1, online: false });
+  state.libraries[did] = { rev: 1, receivedAt: 1, tracks: [{ track: youtubeTrack, liked: true, plays: 2 }] };
+  const radio = await startBackground({ library: radioEntries, friendState: state });
+  Object.assign(radio.chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
+  expect(await radio.dashboard({ type: "radio-start", seed: { kind: "taste" } })).toEqual({ ok: true });
+  expect(radio.data.player!).toMatchObject({ source: "radio", queueIndex: 0 });
+  expect(radio.data.player!.queue).toHaveLength(7);
+  expect(radio.data.radio).toMatchObject({ seed: { kind: "taste" }, history: [expect.any(Array)] });
+  expect(await radio.popup({ type: "popup-state" })).toMatchObject({ state: { radio: { seed: { kind: "taste" } } } });
+  expect(await radio.dashboard({ type: "radio-stop" })).toEqual({ ok: true });
+  expect(radio.data.player!).toMatchObject({ source: "mix", queueIndex: 0 });
+  expect(radio.data.player!.queue).toHaveLength(7);
+  expect(radio.data).not.toHaveProperty("radio");
+  expect(await radio.dashboard({ type: "radio-start", seed: { kind: "track", track: radioEntries[0].track } })).toEqual({ ok: true });
+  expect(radio.data.player!.queue[0]).toEqual(radioEntries[0].track);
+  expect(await radio.dashboard({ type: "friend-play", did, trackId: youtubeTrack.id })).toEqual({ ok: true });
+  expect(radio.data.player!.source).toBe("friend");
+  expect(radio.data).not.toHaveProperty("radio");
+});
+
+it("rejects a radio while following a listen-together host", async () => {
+  const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
+    track: { ...youtubeTrack, id: `yt:dummyRad00${index}`, youtubeId: `dummyRad00${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
+  const { data, dashboard } = await startBackground({ library: radioEntries }, {}, { listenTogether: {
+    role: "member", status: "synced", selfDid: "did:key:dummy-self", hostDid: "did:key:dummy-host", members: [] } });
+  expect(await dashboard({ type: "radio-start", seed: { kind: "taste" } })).toMatchObject({ ok: false, errorCode: "listenHostOnly" });
+  expect(data).not.toHaveProperty("radio");
+  expect(data.player?.source ?? "mix").not.toBe("radio");
+});
+
+it("rejects a radio without enough tracks", async () => {
+  const { data, dashboard } = await startBackground({ library: [libraryEntry] });
+  expect(await dashboard({ type: "radio-start", seed: { kind: "taste" } })).toMatchObject({ ok: false, errorCode: "radioNotEnoughTracks" });
+  expect(data).not.toHaveProperty("radio");
+  expect(data.player?.source ?? "mix").toBe("mix");
+});
+
 it("clears local and session stores and returns to onboarding without restarting communication", async () => {
   const databases = new Set(["tc-jukebox-parts", "fixture-database"]);
   vi.stubGlobal("indexedDB", {

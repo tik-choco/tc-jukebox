@@ -14,7 +14,10 @@ import { playlistSourceId, selectQueueIndex, shufflePlaylist } from "./playlist-
 import type { LocalAudioEvent, LocalAudioRequest } from "../shared/local-audio";
 import type { GlobalAiOffer } from "../shared/global-ai";
 import { createPreviewPlayer } from "./preview-player";
-import { limitQueue, MAX_QUEUE_TRACKS, mutateQueue, shuffleQueue } from "./player-queue";
+import { appendRadioTracks, limitQueue, MAX_QUEUE_TRACKS, mutateQueue, shuffleQueue } from "./player-queue";
+import { canStartRadio, pickRadioTracks } from "../core/radio";
+import type { RadioSeed } from "../core/radio";
+import { activeRadio, addRadioHistory, parseRadioSeed, radioCandidates, radioHistoryKeys, RADIO_REFILL_COUNT, RADIO_REFILL_THRESHOLD } from "./radio";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
 import { localizedError, localizedMessage as t } from "../shared/localized-message";
 import { parseYouTubeUrl } from "../shared/youtube";
@@ -28,7 +31,8 @@ type SavedQueueData = {
   smartPlaylistsV1?: LocalData["smartPlaylistsV1"];
 };
 type AudioSettings = Pick<Settings, "volume" | "muted">;
-export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player" | "settings"> & SavedQueueData;
+export type PlayerData = Pick<LocalData, "library" | "recommendations" | "player" | "settings"> & SavedQueueData
+  & Partial<Pick<LocalData, "radio" | "consent" | "friendState">>;
 export type YoutubeMessage = YoutubeInbound;
 export type { YoutubeState } from "../shared/messages";
 
@@ -89,6 +93,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
   const playlistId = playlistSourceId(data.player.source);
   const smartId = data.player.source.startsWith("smart-playlist:") ? data.player.source.slice("smart-playlist:".length) : undefined;
   const playlist = playlistId === undefined ? smartId && data.smartPlaylistsV1?.items[smartId] : savedPlaylist(data, playlistId);
+  const radio = activeRadio(data);
   return {
     current: track ? { track, liked: data.library.some(entry => entry.liked && sameTrack(entry.track, track)), likedBy } : undefined,
     playing: playback.playing,
@@ -105,6 +110,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
     sourceName: playlist ? (playlist.name || t("playlistPickerUntitled"))
       : data.player.source.startsWith("mix:") ? data.mixes?.find(mix => mix.id === data.player.source.slice(4))?.name : undefined,
     ...(playlist ? { playlistSource: true } : {}),
+    ...(radio ? { radio: { seed: radio.seed, startedAt: radio.startedAt } } : {}),
     nearbyPeers: Object.values(peers).filter(peer => peer.nearby && onlinePeerIds.has(peer.id)).length,
     onlinePeers: onlinePeerIds.size,
     network,
@@ -115,7 +121,7 @@ export function createPlayerView(data: PlayerData, playback: PlaybackStatus, pee
 
 export interface PlayerDependencies {
   getData(): Promise<PlayerData>;
-  save(patch: Partial<Pick<PlayerData, "library" | "player" | "settings">>): Promise<void>;
+  save(patch: Partial<Pick<PlayerData, "library" | "player" | "settings" | "radio">>): Promise<void>;
   changed(): void;
   runSerialized?(task: () => Promise<void>): void;
   ensureOffscreen?(): Promise<void>;
@@ -134,6 +140,8 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   let queueRevision = crypto.randomUUID();
   let queueSnapshot: string | undefined;
   const snapshot = (player: PlayerData["player"]) => JSON.stringify(player);
+  // Whether radio state may be stored; unknown counts as stored until the data is read.
+  let radioStored = true;
   const dependencies: PlayerDependencies = {
     ...initialDependencies,
     async getData() {
@@ -141,10 +149,17 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const current = snapshot(data.player);
       if (queueSnapshot !== undefined && queueSnapshot !== current) queueRevision = crypto.randomUUID();
       queueSnapshot = current;
+      radioStored = data.radio !== undefined;
       return data;
     },
     async save(patch) {
+      // Replacing the player with anything but a radio ends the radio and drops the last end notice.
+      if (patch.player && patch.player.source !== "radio" && !Object.hasOwn(patch, "radio")) {
+        radioEnded = undefined;
+        if (radioStored) patch = { ...patch, radio: undefined };
+      }
       await initialDependencies.save(patch);
+      if (Object.hasOwn(patch, "radio")) radioStored = patch.radio !== undefined;
       if (patch.player) {
         queueRevision = crypto.randomUUID();
         queueSnapshot = snapshot(patch.player);
@@ -164,6 +179,8 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   let loadedTrack = false;
   let awaitingPlayback = false;
   let pendingSeek: number | undefined;
+  let radioEnded: PlayerView["radioEnded"];
+  let radioQueue: Promise<unknown> = Promise.resolve();
   // When playback.position was last true; unknown (0) after a worker restart.
   let positionAt = 0;
   function assertUnlocked() {
@@ -527,6 +544,49 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       throw error;
     }
   }
+  /** Runs radio queue work one at a time, so overlapping ended/next calls refill only once. */
+  function serializeRadio<T>(task: () => Promise<T>): Promise<T> {
+    const result = radioQueue.then(task);
+    radioQueue = result.catch(() => {});
+    return result;
+  }
+  async function refillRadioNow(): Promise<number> {
+    if (dependencies.following?.()) return 0;
+    const data = await dependencies.getData();
+    const radio = activeRadio(data);
+    const { player } = data;
+    if (!radio || player.queue.length - 1 - player.queueIndex > RADIO_REFILL_THRESHOLD) return 0;
+    const current = player.queue[player.queueIndex];
+    // Tracks still waiting in the queue count as newest history, so a refill does not repeat them.
+    const upcoming = player.queue.slice(Math.max(0, player.queueIndex)).map(track => radioHistoryKeys(track, data.library));
+    const { tracks } = pickRadioTracks({ seed: radio.seed, ...radioCandidates(data), history: [...radio.history, ...upcoming],
+      queueTail: player.queue.slice(-3), current, count: RADIO_REFILL_COUNT, random: Math.random });
+    if (!tracks.length) return 0;
+    let next = appendRadioTracks(player, tracks);
+    if (data.settings.shuffled && !next.queueOrder) next = { ...next, queueOrder: next.queue.map((_, index) => index) };
+    await dependencies.save({ player: next });
+    return tracks.length;
+  }
+  function radioRefillFailed(): number {
+    console.warn("Could not refill the TC Jukebox radio.");
+    return 0;
+  }
+  /** Adds radio tracks when two or fewer remain after the current one. */
+  function refillRadio(): Promise<number> {
+    return serializeRadio(refillRadioNow);
+  }
+  /** Call right after a queue position is saved: records the started track and refills the radio. */
+  function radioTrackStarted(): Promise<number> {
+    return serializeRadio(async () => {
+      const data = await dependencies.getData();
+      const radio = activeRadio(data);
+      const track = data.player.queue[data.player.queueIndex];
+      if (!radio || !track) return 0;
+      const history = addRadioHistory(radio.history, radioHistoryKeys(track, data.library));
+      if (history) await dependencies.save({ radio: { ...radio, history } });
+      return refillRadioNow();
+    });
+  }
   async function record(completed: boolean) {
     if (preview.current) return;
     const data = await dependencies.getData();
@@ -544,9 +604,14 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
   }
   async function next(countSkip = true) {
     if (countSkip) await record(false);
+    // Refill before choosing the next track, so a radio does not stop at the end of its queue.
+    // A failed refill counts as no tracks; it must not stop the queue from advancing.
+    await refillRadio().catch(radioRefillFailed);
     const data = await dependencies.getData();
     if (!data.player.queue.length) return stopEmptyQueue();
-    const nextIndex = data.player.queueIndex + 1 >= data.player.queue.length && data.settings.repeat === "all"
+    const radio = activeRadio(data);
+    // A radio never wraps around for repeat "all"; the setting itself is left unchanged.
+    const nextIndex = data.player.queueIndex + 1 >= data.player.queue.length && data.settings.repeat === "all" && !radio
       ? 0 : data.player.queueIndex + 1;
     if (nextIndex >= data.player.queue.length) {
       const remaining = data.player.playlistRetained && selectQueueIndex(data.player, nextIndex);
@@ -561,10 +626,16 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         await dependencies.save({ player: { ...remaining, queueIndex: -1 } });
         playback = { playing: false, position: 0, duration: 0, needsGesture: false };
       }
+      if (radio) {
+        // No track could be picked: stop as usual and end the radio, keeping the queue.
+        radioEnded = { reason: "exhausted", at: Date.now() };
+        await dependencies.save({ player: { ...(await dependencies.getData()).player, source: "mix" }, radio: undefined });
+      }
       await persistSession();
       return;
     }
     await dependencies.save({ player: selectQueueIndex(data.player, nextIndex) });
+    await radioTrackStarted().catch(radioRefillFailed);
     await navigate({ afterEnd: !countSkip && completedGeneration === generation });
   }
   async function ended() {
@@ -971,12 +1042,14 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         if (value === undefined || !Number.isInteger(value) || value < 0 || value >= data.player.queue.length) throw localizedError("playerInvalidTrackPosition");
         if (value !== data.player.queueIndex) await record(false);
         await dependencies.save({ player: selectQueueIndex(data.player, value) });
+        await radioTrackStarted();
         return navigate();
       }
       if (cmd === "next") return next();
       if (cmd === "prev") {
         if (loadedTrack && playback.position >= 5) { await sendCommand("seek", 0); playback.position = 0; return persistSession(); }
         await dependencies.save({ player: selectQueueIndex(data.player, Math.max(0, data.player.queueIndex - 1)) });
+        await radioTrackStarted();
         return navigate();
       }
       if (cmd === "seek") {
@@ -1006,7 +1079,11 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         return;
       }
       if (cmd !== "toggle") return;
-      if (!data.player.queue.length || data.player.queueIndex < 0) return this.play(data.player.source === "friend" ? "mix" : data.player.source);
+      if (!data.player.queue.length || data.player.queueIndex < 0) {
+        // Friend and radio queues cannot be rebuilt from their source.
+        const source = data.player.source;
+        return this.play(source === "friend" || source === "radio" ? "mix" : source);
+      }
       if (!loadedTrack) return navigate();
       if ((output === "local" || output === "embed" && embed.available) && completedGeneration !== generation) {
         wantsPlay = !playback.playing;
@@ -1046,9 +1123,11 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       const { player } = await dependencies.getData();
       if (preview.current) return;
       if (action.cmd === "track") {
-        const index = Math.max(0, player.queueIndex + 1);
-        await this.queue({ type: "queue-add", tracks: [action.track], next: true });
+        // Use the position after the addition: a radio may have dropped played tracks from the front.
+        const added = await this.queue({ type: "queue-add", tracks: [action.track], next: true });
+        const index = player.queueIndex < 0 ? added.queueIndex : added.queueIndex + 1;
         await dependencies.save({ player: selectQueueIndex((await dependencies.getData()).player, index) });
+        await radioTrackStarted();
         return navigate();
       }
       if (!player.queue[player.queueIndex]) return;
@@ -1150,13 +1229,44 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       if (!player.queue.length) await stopEmptyQueue(player);
       else {
         await dependencies.save({ player });
+        if (player.source === "radio") await refillRadio();
         if (request.type === "queue-remove" && request.index === data.player.queueIndex && !preview.current
           && loadedTrack && (tabId !== undefined || output === "local" || embed.available)) {
+          await radioTrackStarted();
           await navigate({ playing: playback.playing || wantsPlay });
         }
       }
       dependencies.changed();
-      return { ok: true as const, queue: player.queue, queueIndex: player.queueIndex, revision: queueRevision };
+      const latest = player.source === "radio" ? (await dependencies.getData()).player : player;
+      return { ok: true as const, queue: latest.queue, queueIndex: latest.queueIndex, revision: queueRevision };
+    },
+    /** Starts a radio from a track, an artist or the listener's taste. Rejected while following a listen-together host. */
+    async startRadio(value: RadioSeed, origin?: PlaybackOrigin) {
+      assertUnlocked();
+      const seed = parseRadioSeed(value);
+      const data = await dependencies.getData();
+      if (seed.kind === "track" && seed.track.localAudioId && !data.aiSongs?.items[seed.track.localAudioId]
+        && !data.library.some(entry => entry.track.localAudioId === seed.track.localAudioId)) {
+        throw localizedError("playerChooseAnAITrackSavedInYourLibrary");
+      }
+      const candidates = radioCandidates(data);
+      if (!canStartRadio({ seed, ...candidates })) throw localizedError("radioNotEnoughTracks");
+      const first = seed.kind === "track" ? [seed.track] : [];
+      const { tracks } = pickRadioTracks({ seed, ...candidates, history: [], queueTail: first,
+        count: RADIO_REFILL_COUNT, random: Math.random });
+      if (!tracks.length) throw localizedError("radioNotEnoughTracks");
+      const player: PlayerState = { queue: [...first, ...tracks], queueIndex: 0, source: "radio" };
+      radioEnded = undefined;
+      await dependencies.save({ player: data.settings.shuffled ? shuffleQueue(player, true) : player,
+        radio: { seed, startedAt: Date.now(), history: [] } });
+      await radioTrackStarted();
+      await navigate({ origin });
+    },
+    /** Ends the radio but keeps the queue and the current playback. */
+    async stopRadio() {
+      const data = await dependencies.getData();
+      if (data.player.source !== "radio" && data.radio === undefined) return;
+      await dependencies.save({ player: { ...data.player, source: data.player.source === "radio" ? "mix" : data.player.source }, radio: undefined });
     },
     async adjustVolume(direction: 1 | -1) {
       const { settings } = await dependencies.getData();
@@ -1251,7 +1361,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
         position: viewing.state.position, duration: viewing.state.duration, needsGesture: viewing.needsGesture,
         sourceName: undefined, playlistSource: undefined };
       const listenBlocked = !viewing && playback.needsGesture && dependencies.following?.()?.playing === true;
-      return { ...state, ...previewState, ...(listenBlocked ? { listenBlocked } : {}), videoLookupFailed: !viewing && state.videoLookupFailed, preparing: !viewing && preparingTab(), queueRevision, output: viewing ? "local" as const : output, panelOpen: embed.available, playerTabOpen: tabId !== undefined, playbackTarget: data.settings.playbackTarget };
+      return { ...state, ...previewState, ...(listenBlocked ? { listenBlocked } : {}), ...(radioEnded ? { radioEnded } : {}), videoLookupFailed: !viewing && state.videoLookupFailed, preparing: !viewing && preparingTab(), queueRevision, output: viewing ? "local" as const : output, panelOpen: embed.available, playerTabOpen: tabId !== undefined, playbackTarget: data.settings.playbackTarget };
     },
   };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Track } from "../src/core/types";
 import type { PlayerState } from "../src/shared/storage";
-import { limitQueue, mutateQueue, shuffleQueue } from "../src/background/player-queue";
+import { appendRadioTracks, limitQueue, mutateQueue, shuffleQueue } from "../src/background/player-queue";
 
 const track = (number: number): Track => ({ id: `yt:dummyVid00${number}`, youtubeId: `dummyVid00${number}`, title: `曲${number}`, artist: "ダミー", tags: [] });
 const initial = (): PlayerState => ({ queue: [0, 1, 2, 3].map(track), queueIndex: 1, source: "library" });
@@ -70,5 +70,77 @@ describe("キューの編集と順序", () => {
     expect(limited.queue[limited.queueIndex].title).toBe("650");
     expect(new Set(limited.queueOrder).size).toBe(500);
     expect(Math.max(...limited.queueOrder!)).toBe(499);
+  });
+});
+
+describe("ラジオのキュー", () => {
+  const radio = (): PlayerState => ({ ...initial(), source: "radio" });
+  it("ラジオ中の追加・削除・移動では radio のまま、消去で mix に戻す", () => {
+    expect(mutateQueue(radio(), { type: "queue-add", tracks: [track(4)] }).source).toBe("radio");
+    expect(mutateQueue(radio(), { type: "queue-add", tracks: [track(4)], next: true }).source).toBe("radio");
+    expect(mutateQueue(radio(), { type: "queue-remove", index: 0 }).source).toBe("radio");
+    expect(mutateQueue(radio(), { type: "queue-move", from: 0, to: 3 }).source).toBe("radio");
+    expect(mutateQueue(radio(), { type: "queue-clear" }).source).toBe("mix");
+  });
+  it("ラジオ以外は今までどおり mix にする", () => {
+    for (const source of ["library", "friend", "playlist:dummy"] as const) {
+      const state = { ...initial(), source };
+      expect(mutateQueue(state, { type: "queue-add", tracks: [track(4)] }).source).toBe("mix");
+      expect(mutateQueue(state, { type: "queue-remove", index: 0 }).source).toBe("mix");
+      expect(mutateQueue(state, { type: "queue-move", from: 0, to: 3 }).source).toBe("mix");
+    }
+  });
+  it("補充は末尾に足し、シャッフル中は続きの順位を足す", () => {
+    expect(appendRadioTracks(radio(), [track(4), track(5)])).toEqual({ ...radio(), queue: [0, 1, 2, 3, 4, 5].map(track) });
+    const shuffled = { ...radio(), queueOrder: [3, 1, 0, 2] };
+    const next = appendRadioTracks(shuffled, [track(4), track(5)]);
+    expect(next.queueOrder).toEqual([3, 1, 0, 2, 4, 5]);
+    expect(next.queueIndex).toBe(1);
+    expect(shuffleQueue(next, false).queue.map(item => item.title)).toEqual(["曲2", "曲1", "曲3", "曲0", "曲4", "曲5"]);
+  });
+  it("500 曲を超えると流し終えた先頭側を落とし、現在位置と順位を保つ", () => {
+    const queue = Array.from({ length: 495 }, (_, index) => ({ ...track(0), id: `yt:dummy-${index}`, title: String(index) }));
+    const queueOrder = queue.map((_, index) => 494 - index);
+    const state: PlayerState = { queue, queueIndex: 300, source: "radio", queueOrder };
+    const added = Array.from({ length: 10 }, (_, index) => ({ ...track(0), id: `yt:dummy-new-${index}`, title: `new-${index}` }));
+    const next = appendRadioTracks(state, added);
+    expect(next.queue).toHaveLength(500);
+    expect(next.queue[0].title).toBe("5");
+    expect(next.queueIndex).toBe(295);
+    expect(next.queue[next.queueIndex].title).toBe("300");
+    expect(next.queue.at(-1)?.title).toBe("new-9");
+    expect([...next.queueOrder!].sort((a, b) => a - b)).toEqual(Array.from({ length: 500 }, (_, index) => index));
+    expect(next.queueOrder!.slice(-10)).toEqual(Array.from({ length: 10 }, (_, index) => 490 + index));
+    expect(next.queueOrder![0]).toBe(489);
+  });
+  it("500 曲に近いラジオでも追加を受け入れ、流し終えた先頭側を落とす", () => {
+    const queue = Array.from({ length: 500 }, (_, index) => ({ ...track(0), id: `yt:dummy-${index}`, title: String(index) }));
+    const state: PlayerState = { queue, queueIndex: 10, source: "radio", queueOrder: queue.map((_, index) => index) };
+    const next = mutateQueue(state, { type: "queue-add", tracks: [track(1), track(2)], next: true });
+    expect(next.queue).toHaveLength(500);
+    expect(next.source).toBe("radio");
+    expect(next.queue[0].title).toBe("2");
+    expect(next.queueIndex).toBe(8);
+    expect(next.queue[next.queueIndex].title).toBe("10");
+    expect(next.queue.slice(9, 11).map(item => item.title)).toEqual(["曲1", "曲2"]);
+    expect([...next.queueOrder!].sort((a, b) => a - b)).toEqual(Array.from({ length: 500 }, (_, index) => index));
+    expect(shuffleQueue(next, false).queue.map(item => item.title).slice(7, 11)).toEqual(["9", "10", "曲1", "曲2"]);
+    const end = mutateQueue({ ...state, queueOrder: undefined }, { type: "queue-add", tracks: [track(3)] });
+    expect(end.queue).toHaveLength(500);
+    expect(end.queue.at(-1)?.title).toBe("曲3");
+    expect(end.queueIndex).toBe(9);
+    expect(() => mutateQueue({ ...state, source: "library" }, { type: "queue-add", tracks: [track(3)] })).toThrow();
+  });
+  it("削除でキューが空になったらラジオを終える", () => {
+    expect(mutateQueue({ queue: [track(0)], queueIndex: 0, source: "radio" }, { type: "queue-remove", index: 0 }))
+      .toMatchObject({ queue: [], source: "mix" });
+  });
+  it("流し終えた曲が足りなければ、足す曲の後ろを切る", () => {
+    const queue = Array.from({ length: 495 }, (_, index) => ({ ...track(0), id: `yt:dummy-${index}`, title: String(index) }));
+    const next = appendRadioTracks({ queue, queueIndex: 2, source: "radio" }, Array.from({ length: 10 }, () => track(1)));
+    expect(next.queue).toHaveLength(500);
+    expect(next.queueIndex).toBe(0);
+    expect(next.queue[0].title).toBe("2");
+    expect(next.queue.filter(item => item.title === "曲1")).toHaveLength(7);
   });
 });

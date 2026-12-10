@@ -457,6 +457,8 @@
   "listenStatusError": {"message":"Could not connect. Leave and try again"},
   "listenStatusClosed": {"message":"The host closed the room"},
   "listenHostOnly": {"message":"Only the host can control playback while you listen together."},
+  "radioNotEnoughTracks": {"message":"There are not enough tracks to start a radio."},
+  "radioInvalidSeed": {"message":"The radio starting point is not valid."},
   "listenPreparing": {"message":"Still getting ready. Wait a moment and try again"},
   "listenInvalidInvite": {"message":"Check the invite link"},
   "listenOwnInvite": {"message":"You cannot join your own room"},

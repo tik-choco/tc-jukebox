@@ -457,6 +457,8 @@
   "listenStatusError": {"message":"无法连接。请退出后重试"},
   "listenStatusClosed": {"message":"房主已关闭房间"},
   "listenHostOnly": {"message":"一起听的时候只有房主可以控制播放。"},
+  "radioNotEnoughTracks": {"message":"歌曲不足，无法开始电台。"},
+  "radioInvalidSeed": {"message":"电台的起点无效。"},
   "listenPreparing": {"message":"正在准备。请稍候再试"},
   "listenInvalidInvite": {"message":"请检查邀请链接"},
   "listenOwnInvite": {"message":"无法加入自己的房间"},

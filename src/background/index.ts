@@ -14,7 +14,7 @@ import { entryRating, normalizeTag, normalizeTags, tasteProfile } from "../core/
 import { sanitizeTrack, toWireTrack } from "../core/protocol";
 import { trackKeys } from "../core/recommender";
 import type { LibraryEntry, PeerState, SharedTrack, Track } from "../core/types";
-import { CONSENT_VERSION, isGlobalMode } from "../shared/consent";
+import { CONSENT_VERSION, isGlobalMode, recommendationsAllowed } from "../shared/consent";
 import type { ConsentUpdate } from "../shared/consent";
 import type {
   AiModelsResult, AiSettingsUpdateResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
@@ -258,6 +258,10 @@ async function save(patch: Partial<LocalData>, fromVault = false, networkReason?
         onlinePeerIds: (patch.onlinePeerIds ?? local.onlinePeerIds).filter(id => Object.hasOwn(peers, id)),
         recommendations: recommendationsWithFriends(patch.library ?? local.library, Object.values(peers), patch.friendState ?? local.friendState) };
     }
+  }
+  // Any player that is not a radio ends the radio, whichever code path replaced it.
+  if (patch.player && patch.player.source !== "radio" && local.radio !== undefined && !Object.hasOwn(patch, "radio")) {
+    patch = { ...patch, radio: undefined };
   }
   const previousLibrary = local.library;
   const previousSongs = local.aiSongs;
@@ -697,7 +701,7 @@ function scheduleRecommendations(): void {
 }
 
 function recommendationsEnabled(): boolean {
-  return !!local.consent && local.consent.global !== "off";
+  return recommendationsAllowed(local.consent);
 }
 
 function profileFromList(tracks: SharedTrack[]): PeerState["profile"] {
@@ -2158,6 +2162,12 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
       await player.playFriendTrack(track, origin);
       break;
     }
+    case "radio-start":
+      await player.startRadio(message.seed, origin);
+      break;
+    case "radio-stop":
+      await player.stopRadio();
+      break;
     case "settings-update":
       await updateSettings(message.settings, message);
       if (message.settings.ai !== undefined || message.settings.aiLocal !== undefined) {
@@ -2759,7 +2769,7 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
     void mixes.handle(request).then(() => reply({ ok: true }), error => reply(errorResult(error)));
     return true;
   }
-  const operation = request.type === "play" || request.type === "friend-play"
+  const operation = request.type === "play" || request.type === "friend-play" || request.type === "radio-start"
     ? runPlayback(request, sender, origin => dashboardMessage(request, origin))
     : request.type === "spotify-connect" || request.type === "spotify-import" ||
     request.type === "enrich" || request.type === "library-add"
