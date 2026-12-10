@@ -136,7 +136,7 @@ it("retries a library write after removing the lyrics cache and keeps peers if t
   set.mockRejectedValueOnce(new Error("QUOTA_BYTES quota exceeded"));
   const library = vaultLocal().library.map(entry => ({ ...entry, liked: true }));
   await expect(writeLocal({ library })).resolves.toEqual({ library });
-  expect(remove).toHaveBeenCalledExactlyOnceWith(["lyricsCache"]);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(["lyricsCache", "lyricsTranslationCache"]);
   expect(remove.mock.invocationCallOrder[0]).toBeGreaterThan(set.mock.invocationCallOrder[0]);
   expect(remove.mock.invocationCallOrder[0]).toBeLessThan(set.mock.invocationCallOrder[1]);
   expect(set.mock.calls).toEqual([[{ library }], [{ library }]]);
@@ -172,6 +172,6 @@ it("throws the original quota error if even the write with empty peers exceeds q
   set.mockRejectedValueOnce(error).mockRejectedValue(new Error("QUOTA_BYTES"));
   await expect(writeLocal({ library: [] })).rejects.toBe(error);
   expect(set).toHaveBeenCalledTimes(3);
-  expect(remove).toHaveBeenCalledExactlyOnceWith(["lyricsCache"]);
+  expect(remove).toHaveBeenCalledExactlyOnceWith(["lyricsCache", "lyricsTranslationCache"]);
   expect(values).toMatchObject({ library: vaultLocal().library, peers: { [peer.id]: peer } });
 });

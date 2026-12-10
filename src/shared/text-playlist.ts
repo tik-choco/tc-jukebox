@@ -3,6 +3,7 @@ import { canonicalTagNames } from "../core/tag-vocabulary";
 import { TAG_VOCABULARY } from "../core/tag-vocabulary-data";
 import { keyGroupRoots } from "../core/track-groups";
 import type { LibraryEntry, Track } from "../core/types";
+import { parseJsonObject } from "./ai-json";
 import { isAiSongTrack } from "./ai-songs";
 import type { AiSongs } from "./ai-songs";
 import { cleanMixText } from "./mix-selection-ai";
@@ -216,16 +217,6 @@ export interface TextPlaylistAiResponse {
   description: string;
   /** Valid, unique candidate numbers in the AI's order. */
   order: number[];
-}
-
-function parseJsonObject(raw: string): unknown {
-  const fenced = /^\s*(```|~~~)[a-z]*[^\S\n]*\n?([\s\S]*?)\n?\s*\1\s*$/i.exec(raw);
-  const text = (fenced ? fenced[2] : raw).trim();
-  try { return JSON.parse(text); } catch { /* Fall back to the outermost braces below. */ }
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end <= start) return;
-  try { return JSON.parse(raw.slice(start, end + 1)); } catch { return; }
 }
 
 /** Unknown or repeated numbers are dropped one by one. An empty result fails. */

@@ -254,7 +254,8 @@ function readOverlayHiddenSites(value: unknown): string[] {
 }
 
 export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false, migratePeers = false, migrateAi = false } = {}): Promise<LocalData> {
-  const { overlayUi, lyricsCache: _lyricsCache, ...everything } = await chrome.storage.local.get<Partial<LocalData> & { lyricsCache?: unknown }>();
+  const { overlayUi, lyricsCache: _lyricsCache, lyricsTranslationCache: _lyricsTranslationCache, ...everything } = await chrome.storage.local
+    .get<Partial<LocalData> & { lyricsCache?: unknown; lyricsTranslationCache?: unknown }>();
   // The listening log lives in its own keys and never enters LocalData, so nothing derived from LocalData can carry it.
   const stored = Object.fromEntries(Object.entries(everything).filter(([key]) => !isListeningLogKey(key))) as Partial<LocalData>;
   const consent = currentConsent(stored.consent);
@@ -383,7 +384,7 @@ export async function writeLocal(patch: Partial<LocalData>): Promise<Partial<Loc
       await chrome.storage.local.set(values);
     } catch (error) {
       if (!isStorageQuotaError(error)) throw error;
-      await chrome.storage.local.remove(["lyricsCache"]);
+      await chrome.storage.local.remove(["lyricsCache", "lyricsTranslationCache"]);
       try {
         await chrome.storage.local.set(values);
       } catch (retryError) {
