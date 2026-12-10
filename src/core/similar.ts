@@ -1,5 +1,5 @@
 import { cosine, trackVector } from "./features";
-import { trackKeys } from "./recommender";
+import { trackGroupRoots } from "./track-groups";
 import type { LibraryEntry, Recommendation, Track } from "./types";
 
 export interface SimilarTrack {
@@ -21,27 +21,12 @@ export function similarTracks(
     ...recommendations.map(item => ({ track: item.track, source: "recommendations" as const })),
   ].sort((a, b) => compareIds(a.track.id, b.track.id) || compareIds(a.source, b.source));
   const tracks = [reference, ...candidates.map(item => item.track)];
-  const parents = tracks.map((_, index) => index);
-  const root = (index: number): number => {
-    while (parents[index] !== index) {
-      parents[index] = parents[parents[index]];
-      index = parents[index];
-    }
-    return index;
-  };
-  const keys = new Map<string, number>();
-  tracks.forEach((track, index) => {
-    for (const key of trackKeys(track)) {
-      const previous = keys.get(key);
-      if (previous !== undefined) parents[root(index)] = root(previous);
-      keys.set(key, index);
-    }
-  });
-  const seen = new Set([root(0)]);
+  const roots = trackGroupRoots(tracks);
+  const seen = new Set([roots[0]]);
   const vector = trackVector(reference);
   const results: SimilarTrack[] = [];
   candidates.forEach((candidate, index) => {
-    const group = root(index + 1);
+    const group = roots[index + 1];
     if (seen.has(group)) return;
     seen.add(group);
     const score = Math.max(0, Math.min(1, cosine(vector, trackVector(candidate.track))));
