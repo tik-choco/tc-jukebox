@@ -112,6 +112,12 @@ Select **Radio from this track** in Now Playing, **Radio from this track** or **
 
 When two or fewer tracks remain after the current one, the radio adds 10 more. You can still edit the queue during radio. Select **Stop radio** in the queue, player bar, toolbar menu, or side panel to return to normal playback; clearing the queue or starting other playback also ends it. When no candidates remain, the radio tells you once and stops. Repeat all is unavailable during radio, and you cannot start radio while following a host in Listen together. Radio state is not included in backups.
 
+### Recap
+
+**Recap** in the dashboard shows, by month or year, how many times you listened, how many songs and artists, how many songs you added, and your top songs, artists and tags. Songs are counted per day under the same rule as play counts: songs played to the end, and songs heard on a music site long enough to be imported. Skips are not counted. Songs you remove from your library stay in past recaps.
+
+The record stays only on this device. It is never sent to friends, GLOBAL or AI, and is not included in vault backups, so it does not carry over when you reinstall or move to another device. Only the current and previous calendar year are kept, and you cannot move to periods before recording started or in the future. Turn it off with **Listening history** under Settings → Privacy (on by default); what was already recorded stays. To erase it, use **Clear history** in Recap. Your music library and play counts are not changed.
+
 ### Visualizer
 
 In **Now Playing**, switching to **Visualizer** displays noise sphere, spray, or spectrum visuals with fullscreen, pause, motion, and flash controls. Audio-reactive analysis runs only while playing local audio sources and composed tracks. YouTube audio is never captured or analyzed; during YouTube playback, the visualizer gently animates in sync with playback position.
