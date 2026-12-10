@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_STORED_PEERS, PEER_TTL_MS, PROTOCOL_VERSION } from "../src/core/constants";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import { MESSAGES_JA } from "@tik-choco/mistai";
@@ -15,9 +15,10 @@ import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiO
 import type { VaultDataRequest, VaultDataResult } from "../src/background/vault";
 import { emptyFriendState } from "../src/shared/friends";
 import { LIBRARY_TOMBSTONE_TTL } from "../src/shared/library-tombstones";
-import type { DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
+import type { DashboardRequest, DashboardResult, TrackCreditsResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
 import type { PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest } from "../src/shared/messages";
-import { enrichKeyless, MetadataError } from "../src/shared/metadata";
+import { enrichKeyless, fetchTrackCredits, MetadataError } from "../src/shared/metadata";
+import type { TrackCredits } from "../src/shared/metadata";
 import { connectSpotify, importTopTracks, refreshSpotify, SPOTIFY_TRIAL_ERROR } from "../src/shared/spotify";
 import { defaultSettings, readLocal } from "../src/shared/storage";
 import type { LocalData, LocalLibraryEntry, SpotifyAuth } from "../src/shared/storage";
@@ -37,7 +38,7 @@ vi.mock("../src/shared/spotify", async (load) => ({
 }));
 vi.mock("../src/shared/metadata", async (load) => ({
   ...await load<typeof import("../src/shared/metadata")>(),
-  enrichKeyless: vi.fn(),
+  enrichKeyless: vi.fn(), fetchTrackCredits: vi.fn(),
 }));
 vi.mock("../src/shared/youtube", async (load) => ({
   ...await load<typeof import("../src/shared/youtube")>(),
@@ -220,6 +221,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers();
   vi.mocked(enrichKeyless).mockImplementation(async (track) => track);
+  vi.mocked(fetchTrackCredits).mockResolvedValue([]);
 });
 
 afterEach(async () => {
@@ -1242,7 +1244,7 @@ it("retains both entries' original aliases when enrichment merges them", async (
   ] });
   vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...imported, title: youtubeTrack.title });
 
-  expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
+  expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true, trackId: youtubeTrack.id });
 
   expect(data.library).toHaveLength(1);
   expect(data.library?.[0].aliasKeys).toEqual(expect.arrayContaining([
@@ -1258,7 +1260,7 @@ it("caps retained aliases at 16 when enrichment merges entries", async () => {
   ] });
   vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...imported, title: youtubeTrack.title });
 
-  expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true });
+  expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true, trackId: youtubeTrack.id });
 
   expect(data.library).toHaveLength(1);
   expect(data.library?.[0].aliasKeys).toHaveLength(16);
@@ -3864,4 +3866,118 @@ it("accepts radio-stop only from the dashboard, popup and side panel", async () 
     expect(radio.data.player!.source).toBe("radio");
     expect(radio.data.radio).toMatchObject({ seed: { kind: "taste" } });
   }
+});
+
+describe("track credits", () => {
+  const credits: TrackCredits = [{ role: "composer", names: ["Writer"] }];
+  const creditsRequest = (dashboard: (request: DashboardInput) => Promise<DashboardResult>, trackId = youtubeTrack.id, cachedOnly?: true) =>
+    dashboard({ type: "track-credits", trackId, ...(cachedOnly ? { cachedOnly } : {}) }) as Promise<TrackCreditsResult>;
+
+  it("does not look up credits before setup unless the track was added manually", async () => {
+    const { dashboard } = await startBackground({ consent: undefined, library: [libraryEntry] });
+    expect(await creditsRequest(dashboard)).toMatchObject({ ok: false, errorCode: "errEnrichSetupRequired" });
+    expect(await creditsRequest(dashboard, "yt:missing")).toMatchObject({ ok: false, errorCode: "errCreditsFailed" });
+    expect(fetchTrackCredits).not.toHaveBeenCalled();
+  });
+
+  it("looks up credits for a manually added track before setup", async () => {
+    vi.mocked(fetchTrackCredits).mockResolvedValueOnce(credits);
+    const { dashboard } = await startBackground({ consent: undefined, library: [eligibleEntry] });
+    expect(await creditsRequest(dashboard)).toEqual({ ok: true, credits, complete: false });
+    expect(fetchTrackCredits).toHaveBeenCalledOnce();
+    expect(vi.mocked(fetchTrackCredits).mock.calls[0][0]).toEqual(youtubeTrack);
+  });
+
+  it("never looks up credits for an AI song", async () => {
+    const track: Track = { id: "local:dummy", localAudioId: "dummy", title: "Song", artist: "", tags: [] };
+    const { dashboard } = await startBackground({ library: [{ ...eligibleEntry, track }] });
+    expect(await creditsRequest(dashboard, track.id)).toEqual({ ok: true, credits: [], complete: true });
+    expect(fetchTrackCredits).not.toHaveBeenCalled();
+  });
+
+  it("answers from saved credits without a lookup", async () => {
+    const fetchImpl = vi.fn();
+    vi.stubGlobal("fetch", fetchImpl);
+    const metaCache = { "ta:artist|track": { checkedAt: Date.now(), accessedAt: Date.now(), tags: [], credits, creditsComplete: true } };
+    const { dashboard } = await startBackground({ library: [libraryEntry], metaCache } as Partial<LocalData>);
+    expect(await creditsRequest(dashboard)).toEqual({ ok: true, credits, complete: true });
+    expect(await creditsRequest(dashboard, youtubeTrack.id, true)).toEqual({ ok: true, credits, complete: true });
+    expect(fetchTrackCredits).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("answers a cache-only request without a lookup when nothing is saved", async () => {
+    const { dashboard } = await startBackground({ library: [libraryEntry] });
+    expect(await creditsRequest(dashboard, youtubeTrack.id, true)).toEqual({ ok: true, credits: [], complete: false });
+    expect(fetchTrackCredits).not.toHaveBeenCalled();
+  });
+
+  it("shares one lookup between concurrent requests for the same track", async () => {
+    const lookup = deferred<TrackCredits>();
+    vi.mocked(fetchTrackCredits).mockReturnValueOnce(lookup.promise);
+    const { dashboard } = await startBackground({ library: [libraryEntry] });
+    const first = creditsRequest(dashboard);
+    const second = creditsRequest(dashboard);
+    await vi.waitFor(() => expect(fetchTrackCredits).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(0);
+    lookup.resolve(credits);
+    expect(await first).toEqual({ ok: true, credits, complete: false });
+    expect(await second).toEqual({ ok: true, credits, complete: false });
+    expect(fetchTrackCredits).toHaveBeenCalledOnce();
+  });
+
+  it("reports a failed lookup as a short error", async () => {
+    vi.mocked(fetchTrackCredits).mockRejectedValueOnce(new MetadataError("MusicBrainz", 503));
+    const { dashboard } = await startBackground({ library: [libraryEntry] });
+    expect(await creditsRequest(dashboard)).toMatchObject({ ok: false, errorCode: "errCreditsFailed" });
+  });
+
+  it("also looks up credits when the user fills in track info, without delaying the reply", async () => {
+    const lookup = deferred<TrackCredits>();
+    vi.mocked(fetchTrackCredits).mockReturnValueOnce(lookup.promise);
+    const { dashboard } = await startBackground({ library: [libraryEntry] });
+    expect(await dashboard({ type: "enrich", trackId: youtubeTrack.id })).toEqual({ ok: true });
+    expect(enrichKeyless).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(fetchTrackCredits).toHaveBeenCalledOnce());
+    // The dashboard's cache-only request waits for the running lookup instead of starting another one.
+    const cached = creditsRequest(dashboard, youtubeTrack.id, true);
+    await vi.advanceTimersByTimeAsync(0);
+    lookup.resolve(credits);
+    expect(await cached).toEqual({ ok: true, credits, complete: false });
+    expect(fetchTrackCredits).toHaveBeenCalledOnce();
+  });
+
+  it("reports the new track ID when filling in track info merges entries", async () => {
+    const imported = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Alternate Track" };
+    const { dashboard } = await startBackground({ library: [libraryEntry, { ...libraryEntry, track: imported }] });
+    vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...imported, title: youtubeTrack.title });
+    expect(await dashboard({ type: "enrich", trackId: imported.id })).toEqual({ ok: true, trackId: youtubeTrack.id });
+    await vi.waitFor(() => expect(fetchTrackCredits).toHaveBeenCalledOnce());
+    expect(vi.mocked(fetchTrackCredits).mock.calls[0][0].id).toBe(youtubeTrack.id);
+  });
+
+  it("does not look up credits during automatic enrichment", async () => {
+    const { chrome } = await startBackground({ library: [{ ...eligibleEntry, metaCheckedAt: undefined }] });
+    chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
+    await vi.waitFor(() => expect(enrichKeyless).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetchTrackCredits).not.toHaveBeenCalled();
+  });
+
+  it("keeps filling in track info successful when the credit lookup fails", async () => {
+    vi.mocked(fetchTrackCredits).mockRejectedValueOnce(new MetadataError("MusicBrainz", 503));
+    vi.mocked(enrichKeyless).mockResolvedValueOnce({ ...youtubeTrack, tags: ["rock", "jazz"] });
+    const { dashboard, data } = await startBackground({ library: [libraryEntry] });
+    expect(await dashboard({ type: "enrich", trackId: youtubeTrack.id })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(fetchTrackCredits).toHaveBeenCalledOnce());
+    expect(data.library?.[0].track.tags).toContain("jazz");
+  });
+
+  it("skips the credit lookup when filling in track info fails", async () => {
+    vi.mocked(enrichKeyless).mockRejectedValueOnce(new MetadataError("MusicBrainz", 503));
+    const { dashboard } = await startBackground({ library: [libraryEntry] });
+    expect(await dashboard({ type: "enrich", trackId: youtubeTrack.id })).toMatchObject({ ok: false });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetchTrackCredits).not.toHaveBeenCalled();
+  });
 });

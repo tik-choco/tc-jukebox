@@ -16,6 +16,7 @@ import type { SleepTimerRequest, SleepTimerView } from "./sleep-timer";
 import type { SmartPlaylistRequest } from "./smart-playlist-messages";
 import type { MoodPresetSource } from "./mood-presets";
 import type { ListenDashboardRequest, ListenSync, ListenView } from "./listen";
+import type { TrackCredits } from "./metadata";
 
 export type NetworkStatus = "offline" | "connecting" | "online" | "error";
 export type OffscreenNetworkReason = "global-joining" | "global-joined" | "global-left" | "global-join-failed"
@@ -356,6 +357,10 @@ export type TextPlaylistRequest =
 
 export type TextPlaylistProposalResult = { ok: true; requestId: string; title: string; description: string; tracks: Track[] };
 export type TextPlaylistSaveResult = { ok: true; id: string; dropped: number };
+/** `complete` is true when the credits are final and saved, so asking again returns them without a request. */
+/** `trackId` is set when enrichment merged entries and changed the track ID. */
+export type EnrichResult = { ok: true; trackId?: string } | Extract<DashboardResult, { ok: false }>;
+export type TrackCreditsResult = { ok: true; credits: TrackCredits; complete: boolean } | Extract<DashboardResult, { ok: false }>;
 
 export type PlaylistPickerRequest =
   | { type: "playlist-list"; track?: Track; page?: false }
@@ -387,6 +392,8 @@ export type DashboardRequest = { target: "background" } & (
   | { type: "library-update"; trackId: string; patch: LibraryPatch }
   | { type: "library-remove"; trackId: string }
   | { type: "enrich"; trackId: string }
+  /** Credits of one library track. `cachedOnly` answers from the cache and never sends a request. */
+  | { type: "track-credits"; trackId: string; cachedOnly?: true }
   | ({ type: "play"; source: PlaySource; index?: number; trackId?: string; shuffle?: boolean } & PlaybackRequestContext)
   | { type: "settings-update"; settings: Partial<Settings>; aiApprovals?: string[]; aiRevision?: string }
   | { type: "beat-lock-high-score" }

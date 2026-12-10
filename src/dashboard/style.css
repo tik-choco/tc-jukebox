@@ -51,6 +51,13 @@ main { width: 100%; min-width: 0; max-width: 1340px; padding: 2.5rem 3rem 5rem; 
 .tag-editor { margin-top: 13px; display: flex; align-items: center; gap: 12px; }
 .tag-editor span { font-size: var(--font-caption); color: var(--color-on-surface-variant); }
 .tag-editor input { flex: 1; font: var(--type-body-small); padding: 6px 8px; background: transparent; border-color: var(--color-outline); }
+.track-credits { margin-top: 10px; font: var(--type-body-small); color: var(--color-on-surface-variant); }
+.track-credits > summary { width: fit-content; cursor: pointer; }
+.track-credits-status { margin-top: 6px; }
+.track-credits dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; }
+.track-credits dl > div { display: contents; }
+.track-credits dt { font-weight: var(--weight-semibold); }
+.track-credits dd { margin: 0; color: var(--color-on-surface); overflow-wrap: anywhere; }
 .reasons { font: var(--type-body-small); line-height: 1.7; color: var(--color-on-surface-variant); margin-bottom: 12px; }
 .score { display: inline-block; color: var(--color-on-surface-variant); margin-left: 16px; }
 .description { overflow-wrap: anywhere; color: var(--color-on-surface-variant); line-height: 1.8; font: var(--type-body-medium); }

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Track } from "../src/core/types";
 import { toWireTrack } from "../src/core/protocol";
 import { portableTrack } from "../src/shared/vault-library";
-import { buildTrackCredits, cleanCreditName, createMetadataDeps, createRateQueue, enrichKeyless, fetchTrackCredits, lookupArtistTags, lookupItunes, lookupRecordingCredits, META_CACHE_TTL, metadataCacheKey, MetadataError, parseVideoTitle, pruneMetaCache, searchRecordingForCredits } from "../src/shared/metadata";
+import { buildTrackCredits, cleanCreditName, createMetadataDeps, createRateQueue, enrichKeyless, fetchTrackCredits, lookupArtistTags, lookupItunes, lookupRecordingCredits, META_CACHE_TTL, metadataCacheKey, MetadataError, parseVideoTitle, pruneMetaCache, readCachedCredits, searchRecordingForCredits } from "../src/shared/metadata";
 import type { CreditRole, MetaCache } from "../src/shared/metadata";
 
 function jsonFetch(data: unknown): typeof fetch {
@@ -284,6 +284,20 @@ describe("track credits", () => {
     const entry = (read().metaCache as MetaCache)["ta:artist|song"];
     expect(entry).toMatchObject({ credits: [], creditsComplete: true, itunesComplete: true, musicBrainzComplete: true });
     expect(entry).not.toHaveProperty("mbid");
+  });
+  it("reads only finalized credits from the cache without a network request", async () => {
+    const credits = [{ role: "composer", names: ["Writer"] }];
+    const { storage } = memoryStorage({ metaCache: {
+      "ta:artist|song": { checkedAt: 5, accessedAt: 5, tags: [], credits, creditsComplete: true },
+      "ta:other|song": { checkedAt: 5, accessedAt: 5, tags: [], credits },
+    } });
+    const fetchImpl = vi.fn();
+    const deps = createMetadataDeps({ fetchImpl, storage, now: () => 10 });
+    expect(await readCachedCredits(track, deps)).toEqual(credits);
+    expect(await readCachedCredits({ ...track, artist: "Other" }, deps)).toBeUndefined();
+    expect(await readCachedCredits({ ...track, artist: "Missing" }, deps)).toBeUndefined();
+    expect(await readCachedCredits({ ...track, localAudioId: "local" }, deps)).toEqual([]);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
   it("does not finalize an empty result searched with library values", async () => {
     const { storage, read } = memoryStorage();

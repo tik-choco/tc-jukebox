@@ -19,7 +19,7 @@ import type { ConsentUpdate } from "../shared/consent";
 import type {
   AiModelsResult, AiSettingsUpdateResult, DashboardRequest, DashboardResult, NowPlayingListened, NowPlayingResult, NowPlayingState,
   FriendOffscreenRequest, GlobalRejoinRequest, OffscreenEvent, PlaybackRequest, PlaybackRequestContext, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound,
-  PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest, PlaylistRequest,
+  PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest, PlaylistRequest, TrackCreditsResult, EnrichResult,
   PageMediaCommand, PageMediaReply, PageMediaSample, PageMediaState, PlayerView, PopupPage,
   OffscreenNetworkReason, PopupRequest, PopupStateResult, PublishMessage, YoutubeInbound,
 } from "../shared/messages";
@@ -31,7 +31,8 @@ import { aiTarget, aiTargetRequiresApproval, hasAiConsent } from "../shared/ai-c
 import { AiConsentRequiredError, aiRpcFailure, MistlOriginNotAllowedError } from "../shared/ai-errors";
 import { listAiModels } from "../shared/ai-http";
 import { isYouTubeMusicMetadata } from "../shared/listening";
-import { createMetadataDeps, enrichKeyless, MetadataError } from "../shared/metadata";
+import { createMetadataDeps, enrichKeyless, fetchTrackCredits, MetadataError, readCachedCredits } from "../shared/metadata";
+import type { TrackCredits } from "../shared/metadata";
 import { connectSpotify, importSpotifyUrl, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError, spotifyLoginLocalizedError } from "../shared/spotify";
 import { resolveSpotifyClientId } from "../shared/spotify-config";
 import { parseSpotifyUrl } from "../shared/spotify-url";
@@ -184,6 +185,8 @@ let stateQueued = false;
 let metadataDeps: ReturnType<typeof createMetadataDeps> | undefined;
 let metadataPending = Promise.resolve();
 const metadataJobs = new Map<string, Promise<void>>();
+// Concurrent credit requests for one track share a single lookup.
+const creditJobs = new Map<string, Promise<{ credits: TrackCredits; complete: boolean }>>();
 const metadataAttempts = new Map<string, number>();
 const libraryAddSubmissions = new Map<string, string>();
 let metadataBatchRunning: AbortSignal | undefined;
@@ -1044,6 +1047,7 @@ function cancelMetadata(): void {
   metadataDeps = undefined;
   metadataPending = Promise.resolve();
   metadataJobs.clear();
+  creditJobs.clear();
   metadataAttempts.clear();
   libraryAddSubmissions.clear();
   metadataBatchRunning = undefined;
@@ -1225,6 +1229,58 @@ function enrichEntry(entry: LocalLibraryEntry, generation: number, signal: Abort
   metadataJobs.set(key, job);
   metadataPending = job.catch(() => undefined);
   return job;
+}
+
+/** Credits are sent to MusicBrainz only after setup or for a manually added track, and never for an AI song. */
+function creditsAllowed(entry: LocalLibraryEntry): boolean {
+  return !isAiSongTrack(entry.track) && (!!local.consent || entry.metadataPermission === "manual");
+}
+
+/** Returns cached credits without a request, or looks them up once. Must not be called inside run(). */
+function loadCredits(entry: LocalLibraryEntry, generation: number, signal: AbortSignal): Promise<{ credits: TrackCredits; complete: boolean }> {
+  const key = `${generation}:${entry.track.id}`;
+  const existing = creditJobs.get(key);
+  if (existing) return existing;
+  const isCurrent = () => {
+    if (signal.aborted || generation !== dataGeneration) return false;
+    const current = findCurrentEntry(entry);
+    return !!current && creditsAllowed(current);
+  };
+  const deps = requestMetadata(signal, isCurrent);
+  const job = (async () => {
+    const cached = await readCachedCredits(entry.track, deps);
+    if (cached) return { credits: cached, complete: true };
+    const credits = await fetchTrackCredits(entry.track, deps);
+    if (!isCurrent()) throw new AppError("errCreditsFailed");
+    return { credits, complete: await readCachedCredits(entry.track, deps) !== undefined };
+  })().finally(() => {
+    if (creditJobs.get(key) === job) creditJobs.delete(key);
+  });
+  creditJobs.set(key, job);
+  return job;
+}
+
+async function trackCredits(trackId: unknown, cachedOnly: boolean): Promise<TrackCreditsResult> {
+  const found = await run(async () => {
+    const entry = typeof trackId === "string" ? local.library.find(item => item.track.id === trackId) : undefined;
+    if (!entry) throw new AppError("errCreditsFailed");
+    if (isAiSongTrack(entry.track)) return;
+    if (!creditsAllowed(entry)) throw new AppError("errEnrichSetupRequired");
+    return { entry, generation: dataGeneration, signal: metadataRequests.signal };
+  });
+  if (!found) return { ok: true, credits: [], complete: true };
+  if (cachedOnly) {
+    // A lookup already running (started by "Fill in track info") is shared; no new lookup is started.
+    const running = creditJobs.get(`${found.generation}:${found.entry.track.id}`);
+    if (running) return running.then(result => ({ ok: true as const, ...result }), () => ({ ok: true as const, credits: [], complete: false }));
+    const credits = await readCachedCredits(found.entry.track, requestMetadata(found.signal, () => false));
+    return { ok: true, credits: credits ?? [], complete: credits !== undefined };
+  }
+  try {
+    return { ok: true, ...await loadCredits(found.entry, found.generation, found.signal) };
+  } catch {
+    throw new AppError("errCreditsFailed");
+  }
 }
 
 function scheduleMetadataBatch(retry = false): void {
@@ -2023,7 +2079,7 @@ async function globalAiDashboard(message: Extract<GlobalAiDashboardRequest, { pe
 
 type NetworkDashboardRequest = Extract<DashboardRequest, { type: "spotify-connect" | "spotify-import" | "enrich" | "library-add" }>;
 
-async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promise<void | LibraryAddResult> {
+async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promise<void | LibraryAddResult | EnrichResult> {
   switch (message.type) {
     case "library-add": {
       if (message.url === undefined) {
@@ -2087,8 +2143,13 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       });
       await enrichEntry(entry, generation, signal, true);
       if (signal.aborted) throw new AppError("errEnrichAbortedByPrivacy");
+      // Enrichment may merge entries and change the track ID; the dashboard needs the current one.
+      const current = await run(async () => generation === dataGeneration ? findCurrentEntry(entry) : undefined);
+      // Credits are fetched only on this manual path, never by the automatic batch. The reply does not wait for
+      // them: the dashboard asks with cachedOnly, which shares this lookup while it runs.
+      if (current && creditsAllowed(current) && !signal.aborted) void loadCredits(current, generation, signal).catch(() => undefined);
       aiQueue.schedule();
-      break;
+      return current && current.track.id !== entry.track.id ? { ok: true, trackId: current.track.id } : { ok: true };
     }
   }
 }
@@ -2558,7 +2619,7 @@ async function diagnosticRequest(message: NetworkDiagnosticsRequest): Promise<Ne
   return result([...networkDiagnostics.snapshot(), ...(offscreenEntries ?? [])].sort((left, right) => left.time - right.time));
 }
 
-chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | LibraryAddResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | { version: number; count: number }[]) => void) => {
+chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | LibraryAddResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | TrackCreditsResult | EnrichResult | { version: number; count: number }[]) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -2791,6 +2852,10 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | OffscreenEvent | 
   if (request.type === "playback-retry-link") {
     void run(() => player.retryWithYouTubeLink(request.trackId, request.url, playbackOrigin(sender.tab)))
       .then(reply, () => reply({ ok: false, errorCode: "playbackLinkFailed", error: t("playbackLinkFailed") }));
+    return true;
+  }
+  if (request.type === "track-credits") {
+    void trackCredits(request.trackId, request.cachedOnly === true).then(reply, error => reply(errorResult(error)));
     return true;
   }
   if (request.type === "ai-probe-mistl" || request.type === "ai-models") {

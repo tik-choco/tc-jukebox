@@ -29,10 +29,11 @@ import { sanitizeArtwork } from "../core/protocol";
 import { peerSimilarities } from "../core/recommender";
 import { RecommendationEmpty, getRecommendationEmptyReason } from "./recommendation-empty";
 import type { LibraryEntry, PeerState, Track, Vec3 } from "../core/types";
-import type { DashboardRequest, DashboardResult, LibraryPatch, PlaylistMutationResult } from "../shared/messages";
+import type { DashboardRequest, DashboardResult, EnrichResult, LibraryPatch, PlaylistMutationResult } from "../shared/messages";
 import { defaultSettings, displayNameOrDefault, normalizeOverlaySite, readLocal } from "../shared/storage";
 import { formatRecommendationReason } from "../shared/recommendation-reasons";
-import { playerTrackArtist } from "../shared/ai-songs";
+import { isAiSongTrack, playerTrackArtist } from "../shared/ai-songs";
+import { createCreditsStore, TrackCreditsDetails } from "./track-credits";
 import type { LocalData, Settings } from "../shared/storage";
 import { ConsentPanel } from "./onboarding";
 import { hasRestrictedSpotifyMetadata } from "../shared/spotify-metadata";
@@ -176,6 +177,9 @@ function App() {
     void radioEnded.current(playerState?.radioEnded).then(show => { if (show) setStatus({ text: t("radioEnded") }); });
   }, [playerState?.radioEnded?.at]);
   const [enriching, setEnriching] = useState<string>();
+  const creditsStore = useMemo(() => createCreditsStore(), []);
+  // Credits shown for the previous consent or data are dropped when setup changes, is withdrawn or data is erased.
+  useEffect(() => creditsStore.reset(), [creditsStore, data.consent?.decidedAt, data.consent?.global]);
   const [url, setUrl] = useState("");
   const [tags, setTags] = useState("");
   const [submittedAddError, setAddError] = useState<LibraryAddError | "duplicate">();
@@ -330,15 +334,16 @@ function App() {
     return () => { active = false; chrome.storage.onChanged.removeListener(changed); };
   }, []);
 
-  const send = useCallback(async (message: Command | { type: "ai-song-play"; id: string }, success = t("dashboardSaved"), result?: Parameters<PlaylistSend>[2]) => {
+  const send = useCallback(async (message: Command | { type: "ai-song-play"; id: string }, success = t("dashboardSaved"), result?: (reply: Parameters<NonNullable<Parameters<PlaylistSend>[2]>>[0] & { trackId?: string }) => void) => {
     setPending(value => value + 1);
     setStatus(undefined);
     try {
-      const reply: (DashboardResult | PlaylistMutationResult | SmartMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback", "radio-start"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
+      const reply: (DashboardResult | EnrichResult | PlaylistMutationResult | SmartMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback", "radio-start"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error(t("dashboardNoResponse"));
       if (!reply.ok) throw new Error(formatAppError(reply, "dashboardFailed"));
       setStatus({ text: success });
       if (message.type === "clear-data") {
+        creditsStore.reset();
         setShowFirstSong(false);
         setTab("onboardingWelcome");
         history.replaceState(history.state, "", location.pathname + location.search);
@@ -347,6 +352,7 @@ function App() {
         playlist: "playlist" in reply ? reply.playlist : undefined,
         smartPlaylist: "smartPlaylist" in reply ? reply.smartPlaylist : undefined,
         deletedAt: "deletedAt" in reply ? reply.deletedAt : undefined,
+        trackId: "trackId" in reply ? reply.trackId : undefined,
       });
       return true;
     } catch (error) {
@@ -393,8 +399,14 @@ function App() {
   };
   const enrich = async (trackId: string) => {
     setEnriching(trackId);
-    try { await send({ type: "enrich", trackId }, t("dashboardMetadataUpdated")); }
-    finally { setEnriching(undefined); }
+    let currentId = trackId;
+    try {
+      const done = await send({ type: "enrich", trackId }, t("dashboardMetadataUpdated"), reply => { currentId = reply.trackId ?? trackId; });
+      // "Fill in track info" also starts the credit lookup; this waits for it from the cache without a new lookup.
+      // A failed fill-in may still have merged entries under an unknown ID, so every row is checked again.
+      if (done) void creditsStore.refreshCached(currentId);
+      else creditsStore.reset();
+    } finally { setEnriching(undefined); }
   };
   const play = (source: "library" | "recommendations" | "mix", trackId?: string) => void send({ type: "play", source, trackId }, t("dashboardPlaybackStarted"));
   const update = (trackId: string, patch: LibraryPatch) => void send({ type: "library-update", trackId, patch });
@@ -512,6 +524,7 @@ function App() {
           </div>
           {!entry.track.localAudioId && <label class="friend-visibility toggle-row"><input type="checkbox" role="switch" checked={entry.friendHidden === true} onChange={event => update(entry.track.id, { friendHidden: event.currentTarget.checked })} />{t("dashboardHideFromFriends")}</label>}
           <label class="tag-editor"><span>{t("dashboardTags")}</span><input key={entry.track.tags.join(",")} defaultValue={entry.track.tags.join(", ")} aria-label={t("dashboardTrackTags").replace("$1", () => entry.track.title)} onBlur={event => updateTags(entry, event.currentTarget.value)} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
+          {!isAiSongTrack(entry.track) && !(consentPending && entry.metadataPermission !== "manual") && <TrackCreditsDetails store={creditsStore} trackId={entry.track.id} />}
         </TrackRow>} />
       </>}
 

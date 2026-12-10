@@ -403,6 +403,18 @@ export async function lookupRecordingCredits(mbid: string, fetchImpl: FetchImpl 
   return buildTrackCredits(pairs);
 }
 
+/** Returns credits already saved in the cache without any network request, or undefined when none are saved. */
+export async function readCachedCredits(track: Track, deps: MetadataDeps = defaultDeps): Promise<TrackCredits | undefined> {
+  if (track.localAudioId) return [];
+  const key = metadataCacheKey(track.artist, track.title);
+  const entry = await deps.cacheQueue(async () => {
+    if (!deps.storage) return;
+    const stored = await deps.storage.get("metaCache");
+    return selectCacheEntry(pruneMetaCache((stored.metaCache ?? {}) as MetaCache, deps.now()), key)?.[1];
+  });
+  return entry?.creditsComplete === true ? readStoredCredits(entry.credits) : undefined;
+}
+
 /**
  * Returns cached credits, or searches and fetches them once and caches the result, including an empty one.
  * Failures are not cached and are not retried here.
