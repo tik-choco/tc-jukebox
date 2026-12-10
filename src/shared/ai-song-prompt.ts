@@ -1,3 +1,4 @@
+import { localizedLanguage, localizedMessage as t } from "./localized-message";
 import { entryWeight, tasteProfile } from "../core/features";
 import { canonicalTagNames } from "../core/tag-vocabulary";
 import type { LibraryEntry } from "../core/types";
@@ -15,8 +16,14 @@ export function aiSongPreferencePrompt(library: readonly LibraryEntry[]): string
   }
   const tags = [...scores].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5).map(([tag]) => tag);
   const position = tasteProfile(library).position;
-  const mood = [position[0] > 0.15 ? "エネルギッシュ" : position[0] < -0.15 ? "穏やか" : "自然な抑揚",
-    position[1] > 0.15 ? "明るい雰囲気" : position[1] < -0.15 ? "落ち着いた雰囲気" : "親しみやすい雰囲気",
-    position[2] > 0.15 ? "電子的な音色" : position[2] < -0.15 ? "アコースティックな音色" : "バランスのよい音色"];
-  return `私の好みに合うオリジナル曲を作ってください。${tags.length ? `好きなタグは ${tags.join("、")} です。` : ""}${mood.join("、")}を取り入れてください。`.slice(0, 500);
+  const language = localizedLanguage();
+  const tagList = new Intl.ListFormat(language, { style: "narrow", type: "conjunction" });
+  const moodList = new Intl.ListFormat(language, { style: "long", type: "conjunction" });
+  const mood = [position[0] > 0.15 ? t("aiPromptEnergyHigh") : position[0] < -0.15 ? t("aiPromptEnergyLow") : t("aiPromptEnergyMid"),
+    position[1] > 0.15 ? t("aiPromptMoodBright") : position[1] < -0.15 ? t("aiPromptMoodCalm") : t("aiPromptMoodWarm"),
+    position[2] > 0.15 ? t("aiPromptSoundElectronic") : position[2] < -0.15 ? t("aiPromptSoundAcoustic") : t("aiPromptSoundBalanced")];
+  const moodText = moodList.format(mood);
+  return (tags.length
+    ? t("aiPromptTemplateWithTags", tagList.format(tags), moodText)
+    : t("aiPromptTemplate", moodText)).slice(0, 500);
 }

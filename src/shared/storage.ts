@@ -1,4 +1,4 @@
-import { localizedLanguage, localizedMessage as t } from "./localized-message";
+import { isLegacyDefaultDisplayName, localizedLanguage, localizedMessage as t } from "./localized-message";
 import type { LibraryEntry, PeerState, Recommendation, Track } from "../core/types";
 import { FEATURE_DIM, PROTOCOL_VERSION } from "../core/constants";
 import { recommend } from "../core/recommender";
@@ -162,7 +162,7 @@ function playlistReadError(key: PlaylistStorageKey, error: unknown): string {
 
 export const defaultSettings: Settings = {
   ...defaultThemeSettings,
-  displayName: "名無しのリスナー",
+  displayName: "",
   shareByDefault: false,
   overlayEnabled: true,
   overlayHiddenSites: [],
@@ -181,7 +181,11 @@ export const defaultSettings: Settings = {
 
 export const defaultPlayer: PlayerState = { queue: [], queueIndex: -1, source: "mix" };
 
-export const anonymousPeerName = (id: string): string => `匿名のリスナー ${id.slice(0, 8)}`;
+export const anonymousPeerName = (_id?: string): string => "";
+
+export function displayNameOrDefault(name?: string): string {
+  return name?.trim() || t("defaultListenerName");
+}
 
 export function anonymousShareMigration(data: LocalData): Partial<LocalData> | undefined {
   if (data.migrations?.anonShareV2) return;
@@ -267,6 +271,8 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   const settings: Settings = {
     ...defaultSettings, ...savedSettings,
     ...normalizeThemeSettings(savedSettings),
+    displayName: typeof savedSettings.displayName === "string" && !isLegacyDefaultDisplayName(savedSettings.displayName)
+      ? savedSettings.displayName : "",
     overlayHiddenSites: readOverlayHiddenSites(savedSettings.overlayHiddenSites),
     playbackTarget: savedSettings.playbackTarget === "panel" ? "panel" : "tab",
     volume: isVolume(savedSettings.volume) ? savedSettings.volume : DEFAULT_VOLUME,

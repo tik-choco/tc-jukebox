@@ -1,6 +1,7 @@
 import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LibraryEntry } from "../core/types";
+import { playerTrackArtist } from "../shared/ai-songs";
 import type { Playlist, PlaylistStore } from "../shared/playlists";
 import type { LocalData } from "../shared/storage";
 import type { PlaylistSend } from "./playlist-picker";
@@ -129,7 +130,7 @@ function PlaylistDetail({ playlist, pending, send, back, deleted }: {
           event.preventDefault(); void move(index, index + (event.key === "ArrowUp" ? -1 : 1));
         }
       }}>↕</button>
-      <span class="playlist-track-title">{track.title}<span class="description">{track.artist}</span></span>
+      <span class="playlist-track-title">{track.title}<span class="description">{playerTrackArtist(track)}</span></span>
       <div class="actions"><button disabled={pending} onClick={() => void send({ type: "play", source: `playlist:${playlist.id}`, index }, t("dashboardPlaybackStarted"))}>{t("playlistsPlayFromThisTrack")}</button>
         <button class="danger text" disabled={pending} aria-label={t("playlistsRemove1FromPlaylist", track.title)} onClick={() => void send({ type: "playlist-remove", id: playlist.id, index }, t("dashboardDeletedTrack"))}>{t("dashboardDelete")}</button></div>
       <QueueTrackActions track={track} pending={pending} send={send} />

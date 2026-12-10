@@ -11,7 +11,9 @@ import type { LibrarySort, LibraryView } from "./library-view";
 
 const PAGE_SIZE = 40;
 const TAG_PAGE_SIZE = 24;
-const ORIGIN_LABELS: Record<TrackOrigin, string> = { youtube: "YouTube", spotify: "Spotify", ai: t("smartRulesAITrack") };
+function originLabel(origin: TrackOrigin): string {
+  return origin === "youtube" ? "YouTube" : origin === "spotify" ? "Spotify" : t("smartRulesAITrack");
+}
 
 function toggle<T>(values: T[], item: T): T[] {
   return values.includes(item) ? values.filter(value => value !== item) : [...values, item];
@@ -87,7 +89,7 @@ export function LibraryBrowser({ library, renderRow, mixAction, help, shownTrack
         </div>
         <div class="filter-chip-group" role="group" aria-label={t("smartRulesSource")}>
           {TRACK_ORIGINS.map(origin => <FilterChip key={origin} selected={origins.includes(origin)}
-            onClick={() => update({ origins: toggle(origins, origin) })}>{ORIGIN_LABELS[origin]}</FilterChip>)}
+            onClick={() => update({ origins: toggle(origins, origin) })}>{originLabel(origin)}</FilterChip>)}
         </div>
         <button class="text" type="button" disabled={!hasFilters} onClick={() => {
           setQuery("");

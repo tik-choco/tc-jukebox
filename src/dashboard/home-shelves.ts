@@ -1,7 +1,7 @@
 import type { Track } from "../core/types";
 import { sanitizeArtwork } from "../core/protocol";
 import { localizedMessage as t } from "../shared/localized-message";
-import { aiSongTrack } from "../shared/ai-songs";
+import { aiSongTrack, playerTrackArtist } from "../shared/ai-songs";
 import type { PlaySource } from "../shared/messages";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
 import type { LocalData } from "../shared/storage";
@@ -27,7 +27,7 @@ interface HomeShelf {
 
 function trackCard(track: Track, source: "library" | "recommendations"): HomeCard {
   return {
-    id: track.id, title: track.title, subtitle: track.artist, artwork: track.artwork, tracks: [track],
+    id: track.id, title: track.title, subtitle: playerTrackArtist(track), artwork: track.artwork, tracks: [track],
     play: { type: "play", source, trackId: track.id },
   };
 }

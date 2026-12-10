@@ -80,10 +80,17 @@ export interface PeerState {
   nearby: boolean;
 }
 
+export type RecommendationReason =
+  | { type: "peer-likes"; count: number }
+  | { type: "similar-peer"; peerId: string; name?: string }
+  | { type: "shared-tags"; tags: string[] }
+  | { type: "friend-liked"; name: string }
+  | string;
+
 export interface Recommendation {
   track: Track;
   score: number;
   /** この曲をいいねしたピアの数。 */
   likedBy: number;
-  reasons: string[];
+  reasons: RecommendationReason[];
 }

@@ -55,6 +55,10 @@ export type FriendReply =
   | { ok: true; inviteId?: string; invite?: FriendInvitePreview }
   | Extract<DashboardResult, { ok: false }>;
 
+export function shortDid(did: string): string {
+  return did.length > 27 ? `${did.slice(0, 18)}…${did.slice(-8)}` : did;
+}
+
 export function friendInviteDisplayKey(inviteId: string): string {
   return `tc-jukebox:friend-invite-display:${inviteId}`;
 }

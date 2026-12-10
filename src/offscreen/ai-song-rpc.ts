@@ -63,7 +63,7 @@ export function createAiSongRpc(isCurrent: () => boolean, ensureRoomNode: () => 
           progress: { stage: progress.stage, progress: progress.progress, bytesReceived: progress.bytesReceived } }).catch(() => {});
       });
       if (!stillCurrent()) throw cancelled();
-      const song = await storeAiSong(audio.bytes, { title: "無題の AI 曲", prompt: message.prompt, model: message.model }, stillCurrent);
+      const song = await storeAiSong(audio.bytes, { title: "", prompt: message.prompt, model: message.model }, stillCurrent);
       return { ok: true, song };
     } finally { if (active === request) active = undefined; }
   }

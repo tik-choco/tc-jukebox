@@ -143,14 +143,14 @@ it("returns to home when browser history restores the empty hash from settings",
 
 it("keeps an unsaved display name while moving between settings tabs", async () => {
   await mount("#settings/general");
-  const name = container.querySelector<HTMLInputElement>('input[maxlength="80"]')!;
+  const name = container.querySelector<HTMLInputElement>('input[maxlength="40"]')!;
   await act(async () => {
     name.value = "保存前の名前";
     name.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await click("詳細");
   await click("一般");
-  expect(container.querySelector<HTMLInputElement>('input[maxlength="80"]')?.value).toBe("保存前の名前");
+  expect(container.querySelector<HTMLInputElement>('input[maxlength="40"]')?.value).toBe("保存前の名前");
   expect(sendMessage.mock.calls.some(([message]) => message.type === "settings-update")).toBe(false);
 });
 
@@ -314,7 +314,7 @@ it("removes a restored site from the list when storage changes", async () => {
 
 it("preserves an unsaved basic setting when the hidden site list changes", async () => {
   await mount();
-  const input = container.querySelector<HTMLInputElement>('input[maxlength="80"]')!;
+  const input = container.querySelector<HTMLInputElement>('input[maxlength="40"]')!;
   await act(async () => {
     input.value = "編集中の名前";
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -341,7 +341,7 @@ it.each([
 
 it("reflects popup preference changes while preserving an unsaved name and excluding quick settings from form saves", async () => {
   await mount();
-  const name = container.querySelector<HTMLInputElement>('input[maxlength="80"]')!;
+  const name = container.querySelector<HTMLInputElement>('input[maxlength="40"]')!;
   await act(async () => {
     name.value = "編集中の名前";
     name.dispatchEvent(new Event("input", { bubbles: true }));

@@ -1,6 +1,6 @@
 import { cosine, normalizeTag, tasteProfile, trackVector } from "./features";
 import { canonicalTagNames } from "./tag-vocabulary";
-import type { LibraryEntry, PeerState, Recommendation, Track } from "./types";
+import type { LibraryEntry, PeerState, Recommendation, RecommendationReason, Track } from "./types";
 
 /**
  * 推薦アルゴリズム (ユーザーベース協調フィルタリング + 内容ベースのハイブリッド)
@@ -108,7 +108,7 @@ export function recommend(
     /** この曲を共有したピアの類似度の合計 (CF の分母)。 */
     raterSim: number;
     likedBy: number;
-    topPeer?: { name: string; sim: number };
+    topPeer?: { id: string; name: string; sim: number };
   }
   const cands = new Map<string, Cand>();
   const keyIndex = new Map<string, string>();
@@ -133,7 +133,7 @@ export function recommend(
       c.cfSum += sim * shared.rating;
       c.raterSim += sim;
       if (shared.rating >= LIKED_RATING) c.likedBy += 1;
-      if (!c.topPeer || sim > c.topPeer.sim) c.topPeer = { name: peer.name, sim };
+      if (!c.topPeer || sim > c.topPeer.sim) c.topPeer = { id: peer.id, name: peer.name, sim };
     }
   }
 
@@ -145,13 +145,15 @@ export function recommend(
 
   const myTags = new Set(library.filter((e) => e.liked).flatMap((e) => e.track.tags.flatMap(canonicalTagNames)));
   const ranked = scored.map(({ c, cf, content }) => {
-    const reasons: string[] = [];
-    if (c.likedBy > 0) reasons.push(`${c.likedBy}人のピアがいいね`);
-    if (c.topPeer && c.topPeer.sim >= 0.5) reasons.push(`好みが近い ${c.topPeer.name} さんの曲`);
+    const reasons: RecommendationReason[] = [];
+    if (c.likedBy > 0) reasons.push({ type: "peer-likes", count: c.likedBy });
+    if (c.topPeer && c.topPeer.sim >= 0.5) {
+      reasons.push({ type: "similar-peer", peerId: c.topPeer.id, ...(c.topPeer.name ? { name: c.topPeer.name } : {}) });
+    }
     if (content >= 0.3) {
       const tags = new Set(c.track.tags.flatMap(canonicalTagNames));
       const common = [...tags].filter((tag) => myTags.has(tag)).slice(0, 2);
-      if (common.length) reasons.push(`タグ: ${common.join(", ")}`);
+      if (common.length) reasons.push({ type: "shared-tags", tags: common });
     }
     return {
       track: c.track,

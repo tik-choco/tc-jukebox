@@ -33,7 +33,7 @@ export class FriendNetwork extends FriendEvents {
     this.songSharing = new SongSharing(hooks, async (did, message) => {
       for (const room of this.rooms.values()) if (room.kind === "friend" && room.did === did && room.ready) await this.sendAuthenticated(room, message);
     }, did => !this.stopped && [...this.authenticated.values()].includes(did) && this.saved.friends.some(friend => friend.did === did),
-    did => this.saved.friends.find(friend => friend.did === did)?.name ?? "フレンド");
+    did => this.saved.friends.find(friend => friend.did === did)?.name ?? "");
   }
 
   async shareSong(id: string): Promise<void> {

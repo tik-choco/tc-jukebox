@@ -40,6 +40,6 @@ export function recommendationsWithFriends(
     const source = trackKeys(item.track).map(key => likes.get(key))
       .reduce<FriendLike | undefined>((best, match) =>
         match && match.sim > (best?.sim ?? 0) ? match : best, undefined);
-    return source ? { ...item, reasons: [`フレンドの ${source.name} さんがいいね`, ...item.reasons] } : item;
+    return source ? { ...item, reasons: [{ type: "friend-liked", name: source.name }, ...item.reasons] } : item;
   });
 }

@@ -1,15 +1,16 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import type { LibraryEntry } from "../core/types";
 import { resolveTag } from "../core/tag-vocabulary";
+import { playerTrackArtist } from "../shared/ai-songs";
 import { normalizeMusicSearch, TRACK_ORIGINS, trackOrigin, type TrackOrigin } from "../shared/music-search";
 
 export const LIBRARY_SORTS = {
-  newest: t("libraryViewDateAddedNewestFirst"),
-  oldest: t("libraryViewDateAddedOldestFirst"),
-  title: t("aiSongsRowTrackTitle"),
-  artist: t("libraryViewArtist"),
-  plays: t("libraryViewPlayCount"),
-  lastPlayed: t("libraryViewLastPlayed"),
+  get newest() { return t("libraryViewDateAddedNewestFirst"); },
+  get oldest() { return t("libraryViewDateAddedOldestFirst"); },
+  get title() { return t("aiSongsRowTrackTitle"); },
+  get artist() { return t("libraryViewArtist"); },
+  get plays() { return t("libraryViewPlayCount"); },
+  get lastPlayed() { return t("libraryViewLastPlayed"); },
 } as const;
 export type LibrarySort = keyof typeof LIBRARY_SORTS;
 export interface LibraryView {
@@ -26,7 +27,9 @@ export const DEFAULT_LIBRARY_VIEW: LibraryView = {
 };
 export const MAX_LIBRARY_QUERY = 200;
 const STORAGE_KEY = "tc-jukebox.library-view.v1";
-const collator = new Intl.Collator("ja", { numeric: true, sensitivity: "base" });
+function libraryCollator(): Intl.Collator {
+  return new Intl.Collator(localizedLanguage(), { numeric: true, sensitivity: "base" });
+}
 
 export function readLibraryView(): LibraryView {
   try {
@@ -52,6 +55,7 @@ function resolvedTagKey(raw: string): string {
   return normalizeMusicSearch(resolveTag(raw).canonical ?? raw);
 }
 export function indexLibrary<T extends LibraryEntry>(library: readonly T[]) {
+  const collator = libraryCollator();
   const labels = new Map<string, string>();
   const entries = library.map(entry => {
     const { track } = entry;
@@ -64,7 +68,7 @@ export function indexLibrary<T extends LibraryEntry>(library: readonly T[]) {
       tags.add(resolvedTagKey(label));
       if (!labels.has(search)) labels.set(search, label);
     }
-    return { entry, title: normalizeMusicSearch(track.title), artist: normalizeMusicSearch(track.artist), tags, searchTags: [...searchTags], origin: trackOrigin(track, entry.source) };
+    return { entry, title: normalizeMusicSearch(track.title), artist: normalizeMusicSearch(playerTrackArtist(track)), tags, searchTags: [...searchTags], origin: trackOrigin(track, entry.source) };
   });
   return {
     entries,
@@ -74,6 +78,7 @@ export function indexLibrary<T extends LibraryEntry>(library: readonly T[]) {
 }
 
 export function selectLibrary<T extends LibraryEntry>(index: ReturnType<typeof indexLibrary<T>>, view: LibraryView): T[] {
+  const collator = libraryCollator();
   const query = normalizeMusicSearch(view.query);
   const selectedTags = view.tags.map(raw => ({ canonical: resolvedTagKey(raw), search: normalizeMusicSearch(raw) }));
   const matches = index.entries.filter(item =>

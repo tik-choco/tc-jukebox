@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { MotionIcon, useCopyFeedback } from "../shared/motion-icon";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { diagnosticBrowserVersion, exportNetworkDiagnostics, NETWORK_DIAGNOSTICS_KEY } from "../shared/network-diagnostics";
@@ -109,6 +109,6 @@ function NetworkDiagnosticsControls() {
 }
 
 function LogRow({ entry }: { entry: NetworkDiagnosticEntry }) {
-  return <tr><td><time dateTime={new Date(entry.time).toISOString()}>{new Date(entry.time).toLocaleTimeString()}</time></td>
+  return <tr><td><time dateTime={new Date(entry.time).toISOString()}>{new Date(entry.time).toLocaleTimeString(localizedLanguage())}</time></td>
     <td>{entry.source}</td><td>{entry.kind} / {entry.level}</td><td><code>{JSON.stringify(entry.details)}</code></td></tr>;
 }

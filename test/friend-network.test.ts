@@ -3,7 +3,7 @@ import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import type { DidIdentity, RoomEventHandler } from "@tik-choco/mistseed";
 import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
 import { FriendNetwork } from "../src/offscreen/friend-network";
-import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS } from "../src/shared/friends";
+import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS, shortDid } from "../src/shared/friends";
 import type { FriendState } from "../src/shared/friends";
 import { deriveInviteRoom, derivePairRoom, encodeInvite, parseInvite, randomSecret, requestMac, signFriendProof } from "../src/offscreen/friend-protocol";
 import * as protocol from "../src/offscreen/friend-protocol";
@@ -648,5 +648,25 @@ describe("DID authenticated friend network", { timeout: 20_000 }, () => {
     });
     expect(JSON.parse(a.values.get("tc-jukebox:friends:v1")!).friends[0].pairKey).toBe([keyA, keyB].sort()[0]);
     expect(JSON.parse(b.values.get("tc-jukebox:friends:v1")!).friends[0].pairKey).toBe([keyA, keyB].sort()[0]);
+  });
+
+  it("uses language-neutral shortened DID fallback when invite or request name is blank", async () => {
+    const { endpoints: [a, b] } = await setup();
+    const created = await a.network.command({ type: "create", name: "   " });
+    expect(created.ok).toBe(true);
+    if (!created.ok || !created.inviteId) throw new Error("Invite creation failed");
+    const link = a.values.get(friendInviteDisplayKey(created.inviteId))!;
+    const parsed = await parseInvite(link);
+    expect(parsed?.name).toBe(shortDid(a.identity.did));
+
+    expect(await b.network.command({ type: "request", link, name: "" })).toEqual({ ok: true });
+    await waitFor(() => expect(a.state.pending.some(item => item.did === b.identity.did)).toBe(true));
+    const pending = a.state.pending.find(item => item.did === b.identity.did)!;
+    expect(pending.name).toBe(shortDid(b.identity.did));
+    expect(await a.network.command({ type: "approve", id: pending.id })).toEqual({ ok: true });
+    await waitFor(() => {
+      expect(a.state.friends.find(item => item.did === b.identity.did)?.name).toBe(shortDid(b.identity.did));
+      expect(b.state.friends.find(item => item.did === a.identity.did)?.name).toBe(shortDid(a.identity.did));
+    });
   });
 });

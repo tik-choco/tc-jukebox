@@ -1,3 +1,4 @@
+import { shortDid } from "./friends";
 import { localizedMessage as t } from "./localized-message";
 import type { Track } from "../core/types";
 
@@ -98,15 +99,17 @@ export function readAiSongs(value: unknown, strict = false): AiSongs {
 export function aiSongTrack(song: AiSong): Track {
   return {
     id: song.id, localAudioId: song.id, title: song.title, tags: [],
-    artist: song.source ? `フレンドの AI 曲 (${song.source.name}さん)` : AI_SONG_LABEL,
+    artist: song.source ? song.source.name.trim() || shortDid(song.source.did) : "",
     ...(song.durationSec === undefined ? {} : { durationSec: song.durationSec }),
   };
 }
 
 export function playerTrackArtist(track: Pick<Track, "artist" | "localAudioId">): string {
   if (!track.localAudioId) return track.artist;
+  if (!track.artist || track.artist === AI_SONG_LABEL) return t("dashboardAiTrack");
   const friend = /^フレンドの AI 曲 \((.*)さん\)$/.exec(track.artist);
-  return friend ? t("aiSongsRowFriendSAITrack1", friend[1]) : t("dashboardAiTrack");
+  if (friend) return friend[1].trim() ? t("aiSongsRowFriendSAITrack1", friend[1]) : t("aiSongsRowFriendSAITrackUnnamed");
+  return t("aiSongsRowFriendSAITrack1", track.artist);
 }
 
 export function isAiSongTrack(track: Pick<Track, "id" | "localAudioId">): boolean {

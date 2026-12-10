@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { VAULT_SETTING_FIELDS } from "../shared/vault-settings-fields";
 import { createVaultProxy } from "./vault-proxy";
@@ -111,7 +111,7 @@ export function VaultSettingsPanel({ active = true }: { active?: boolean; childr
       <button disabled={busy || !codeInput.trim()}>{t("vaultSettingsLoadCode")}</button>
     </form></details>
     <details><summary>{t("vaultSettingsWhatGetsBackedUp")}</summary>
-      <p class="description">{t("vaultSettingsIncludedInBackup")}</p><ul><li>{t("vaultSettingsTracksLikesAndDislikesPlayAndSkipCounts")}</li><li>{t("vaultSettingsPlaylistsAndMixes")}</li><li>{VAULT_SETTING_FIELDS.map(field => field.label).join("、")}</li><li>{t("vaultSettingsAttachmentsForGeneratedAudioInTheFuture")}</li></ul>
+      <p class="description">{t("vaultSettingsIncludedInBackup")}</p><ul><li>{t("vaultSettingsTracksLikesAndDislikesPlayAndSkipCounts")}</li><li>{t("vaultSettingsPlaylistsAndMixes")}</li><li>{new Intl.ListFormat(localizedLanguage(), { style: "long", type: "conjunction" }).format(VAULT_SETTING_FIELDS.map(field => field.label))}</li><li>{t("vaultSettingsAttachmentsForGeneratedAudioInTheFuture")}</li></ul>
       <p class="description">{t("vaultSettingsExcludedFromBackup")}</p><ul><li>{t("vaultSettingsDIDPrivateKeysFriendKeysAndInvitationSecrets")}</li><li>{t("vaultSettingsAIAPIKeysAndEndpointsAndSpotifyTokens")}</li><li>{t("vaultSettingsDisplayNameVolumeMiniPlayerPositionCachePeer")}</li></ul>
     </details>
   </section>;

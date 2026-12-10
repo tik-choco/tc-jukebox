@@ -8,7 +8,7 @@ import { vaultLocal } from "./vault-fixtures";
 afterEach(() => vi.unstubAllGlobals());
 
 function storage(peersProtocol?: number) {
-  const peer = { id: "dummy-peer", name: "匿名のリスナー dummy-pe", profile: tasteProfile([]), tracks: [], lastSeen: 1, nearby: true };
+  const peer = { id: "dummy-peer", name: "", profile: tasteProfile([]), tracks: [], lastSeen: 1, nearby: true };
   const values: Record<string, unknown> = {
     ...vaultLocal(), peersProtocol, peers: { [peer.id]: peer }, onlinePeerIds: [peer.id],
     consent: { version: 1, decidedAt: 1, global: "receive", autoImport: false, allSites: false },
@@ -48,7 +48,7 @@ it("clears unversioned profiles once and preserves newly versioned peers across 
   const { peer, values, set } = storage();
   await readLocal({ migratePeers: true });
   expect(values.peers).toEqual({});
-  const received = { ...peer, id: "dummy-new-peer", name: "匿名のリスナー dummy-ne" };
+  const received = { ...peer, id: "dummy-new-peer", name: "" };
   await writeLocal({ peers: { [received.id]: received } });
   expect(values.peersProtocol).toBe(PROTOCOL_VERSION);
   expect((await readLocal({ migratePeers: true })).peers).toEqual({ [received.id]: received });

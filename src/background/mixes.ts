@@ -9,6 +9,7 @@ import type { MixMember } from "../shared/mix-selection";
 import { hasRemovedMixMembers, MIX_COUNTS } from "../shared/mixes";
 import type { Mix } from "../shared/mixes";
 import type { LocalData } from "../shared/storage";
+import { displayNameOrDefault } from "../shared/storage";
 import { publicMusicLibrary } from "../shared/ai-songs";
 
 interface MixDeps {
@@ -20,7 +21,7 @@ interface MixDeps {
 }
 
 function getMembers(data: LocalData, requested: string[]): MixMember[] {
-  const members: MixMember[] = [{ id: "self", name: data.settings.displayName, library: publicMusicLibrary(data.library) }];
+  const members: MixMember[] = [{ id: "self", name: displayNameOrDefault(data.settings.displayName), library: publicMusicLibrary(data.library) }];
   if (!Array.isArray(requested) || requested.length < 2 || !requested.includes("self") || new Set(requested).size !== requested.length) {
     throw new Error(t("mixesSelectYourselfAndAtLeastOneFriend"));
   }

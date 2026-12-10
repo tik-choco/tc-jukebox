@@ -94,7 +94,8 @@ export class GlobalAiSongs {
     if (this.consent === "share") for (const song of this.songs) {
       if (next.size >= 8) break;
       if (song.globalShare !== true || song.source || song.bytes < 1 || song.bytes > MAX_GLOBAL_AI_SONG_BYTES) continue;
-      const title = cleanGlobalTitle(song.title) || "無題の AI 曲";
+      const title = cleanGlobalTitle(song.title);
+      if (!title) continue;
       const gid = this.ids.get(song.id) ?? randomId(); this.ids.set(song.id, gid);
       const offer: GlobalAiWireSong = { gid, title, mime: song.mime, bytes: song.bytes,
         ...(song.durationSec === undefined ? {} : { durationSec: song.durationSec }) };

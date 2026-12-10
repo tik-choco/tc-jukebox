@@ -8,12 +8,12 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Track } from "../core/types";
 import type { DashboardRequest, FriendStatus } from "../shared/messages";
 import type { FriendReply, FriendState } from "../shared/friends";
-import { friendInviteDisplayKey, friendInviteInputKey } from "../shared/friends";
+import { friendInviteDisplayKey, friendInviteInputKey, shortDid } from "../shared/friends";
 
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
 type Command = WithoutTarget<DashboardRequest>;
 
-export function shortDid(did: string): string { return `${did.slice(0, 18)}…${did.slice(-8)}`; }
+export { shortDid };
 
 export function FriendsPanel({ state, status, pending, consentPending, send, addTrack, renderTrack }: {
   state: FriendState;

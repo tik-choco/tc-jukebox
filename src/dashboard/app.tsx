@@ -28,7 +28,9 @@ import { peerSimilarities } from "../core/recommender";
 import { RecommendationEmpty, getRecommendationEmptyReason } from "./recommendation-empty";
 import type { LibraryEntry, PeerState, Track, Vec3 } from "../core/types";
 import type { DashboardRequest, DashboardResult, LibraryPatch, PlaylistMutationResult } from "../shared/messages";
-import { defaultSettings, normalizeOverlaySite, readLocal } from "../shared/storage";
+import { defaultSettings, displayNameOrDefault, normalizeOverlaySite, readLocal } from "../shared/storage";
+import { formatRecommendationReason } from "../shared/recommendation-reasons";
+import { playerTrackArtist } from "../shared/ai-songs";
 import type { LocalData, Settings } from "../shared/storage";
 import { ConsentPanel } from "./onboarding";
 import { hasRestrictedSpotifyMetadata } from "../shared/spotify-metadata";
@@ -428,7 +430,7 @@ function App() {
       <header class="page-header"><h1 ref={heading} tabIndex={tab === "dashboardNowPlaying" ? -1 : undefined}>{tab ? t(tab) : "TC Jukebox"}</h1>{tab !== "dashboardNowPlaying" && <><button class="tonal" disabled={pending > 0 || starting || playerState?.preparing} onClick={() => {
         setStarting(data.settings.playbackTarget === "tab" && !playerState?.playing && !playerState?.preview && !playerState?.current?.track.localAudioId);
         void send({ type: "start-playback" }, t("dashboardPlaybackRequested")).finally(() => setStarting(false));
-      }}>{starting || playerState?.preparing ? t("dashboardPreparingYouTube") : t("dashboardPlay")}</button><button class="text" type="button" aria-label={t("dashboardOpenQueue")} onClick={openDashboardQueue}>{t("dashboardQueue")}</button></>}<span class="user-name">{data.settings.displayName}</span></header>
+      }}>{starting || playerState?.preparing ? t("dashboardPreparingYouTube") : t("dashboardPlay")}</button><button class="text" type="button" aria-label={t("dashboardOpenQueue")} onClick={openDashboardQueue}>{t("dashboardQueue")}</button></>}<span class="user-name">{displayNameOrDefault(data.settings.displayName)}</span></header>
       {consentPending && tab && tab !== "onboardingWelcome" && tab !== "dashboardSettings" && <div class="notice panel"><p>{t("dashboardSetupNotice")}</p><button onClick={() => openPage("onboardingWelcome")}>{t("dashboardChoosePreferences")}</button></div>}
       {!consentPending && data.friendState?.listenInvites && <ListenInvites state={data.friendState} pending={pending > 0} send={friendSend} />}
       {tab === "onboardingWelcome" && <ConsentPanel consent={data.consent} pending={pending > 0} send={async (request, success) => {
@@ -485,7 +487,7 @@ function App() {
         <div class="section-toolbar"><span><Odometer value={data.recommendations.length} {...countAffixes("dashboardTrackCount")} /></span>{!recommendationEmptyReason && <button class="filled motion-press" onClick={() => play("mix")}>{t("dashboardRecommendedMix")}</button>}</div>
         <div class="track-list">{(globalEnabled ? data.recommendations : []).map(item => <TrackRow key={item.track.id} track={item.track}>
           {playlistAction(item.track)}
-          <p class="reasons">{item.reasons.length ? item.reasons.join(t("dashboardReasonSeparator")) : t("dashboardRecommendationReason")}<span class="score">{t("dashboardScore").replace("$1", String(Math.round(item.score * 100)))}</span></p>
+          <p class="reasons">{item.reasons.length ? item.reasons.map(formatRecommendationReason).join(t("dashboardReasonSeparator")) : t("dashboardRecommendationReason")}<span class="score">{t("dashboardScore").replace("$1", String(Math.round(item.score * 100)))}</span></p>
           <div class="actions"><button onClick={() => play("recommendations", item.track.id)}>{t("dashboardPlay")}</button><button class="icon-label" onClick={() => addTrack(item.track, true)}><MotionIcon icon={Heart} filled={data.library.some(entry => entry.track.id === item.track.id && entry.liked)} like identity={item.track.id} />{t("dashboardLike")}</button><button onClick={() => addTrack(item.track)}>{t("dashboardAddToLibrary")}</button></div>
         </TrackRow>)}</div>
         {recommendationEmptyReason && <RecommendationEmpty reason={recommendationEmptyReason} pending={pending > 0} connection={globalConnection} retryConnection={retryGlobalConnection}
@@ -502,7 +504,7 @@ function App() {
 
       {tab === "dashboardFriends" && <ListenPanel friends={data.friendState?.friends ?? []} pending={pending > 0 || consentPending} send={friendSend} />}
       {tab === "dashboardFriends" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track)}</TrackRow>} />}
-      {tab === "dashboardMixes" && <MixesPanel mixes={visibleMixes} deleteMix={mix => deletion.remove(`mix:${mix.id}`, mix.name, () => send({ type: "mix-delete", id: mix.id }, t("dashboardDeletedMix")))} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={data.settings.displayName} pending={pending > 0 || consentPending} consentPending={consentPending} send={send} playlistAction={playlistAction} />}
+      {tab === "dashboardMixes" && <MixesPanel mixes={visibleMixes} deleteMix={mix => deletion.remove(`mix:${mix.id}`, mix.name, () => send({ type: "mix-delete", id: mix.id }, t("dashboardDeletedMix")))} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={displayNameOrDefault(data.settings.displayName)} pending={pending > 0 || consentPending} consentPending={consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "dashboardPlaylists" && <PlaylistsPanel playlists={data.playlists} smartPlaylists={data.smartPlaylistsV1} readErrors={data.playlistReadErrors} library={visibleLibrary} pending={pending > 0} send={send} />}
       {tab === "dashboardCompose" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => openSettings("ai")} playlistAction={playlistAction} />}
       {tab === "dashboardTasteMap" && <TasteMap library={data.library} peers={peers} />}
@@ -518,7 +520,7 @@ function parseTags(value: string) { return normalizeTags(value.split(/[,\u3001\n
 
 function TrackRow({ track, source, children }: { track: Track; source?: string; children: preact.ComponentChildren }) {
   const artwork = sanitizeArtwork(track.artwork);
-  return <article class="panel track-row state-layer"><div class="artwork">{artwork ? <img src={artwork} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <Icon icon={Music} className="artwork-icon" />}</div><div class="track-content"><h2 title={track.title}>{track.title}</h2><p class="artist">{track.artist}</p>{track.localAudioId && <p class="track-source">{t("dashboardAiTrack")}</p>}{source && <p class="track-source">{t("dashboardPlaybackSource").replace("$1", () => source)}</p>}{children}</div></article>;
+  return <article class="panel track-row state-layer"><div class="artwork">{artwork ? <img src={artwork} alt="" loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <Icon icon={Music} className="artwork-icon" />}</div><div class="track-content"><h2 title={track.title}>{track.title}</h2><p class="artist">{playerTrackArtist(track)}</p>{track.localAudioId && <p class="track-source">{t("dashboardAiTrack")}</p>}{source && <p class="track-source">{t("dashboardPlaybackSource").replace("$1", () => source)}</p>}{children}</div></article>;
 }
 
 function Empty({ children }: { children: preact.ComponentChildren }) { return <p class="empty panel">{children}</p>; }
@@ -582,7 +584,7 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
     <SettingsTabPanel id="general" selected={selected}>
       <form class="panel settings-panel" onSubmit={event => { event.preventDefault(); void save(); }}>
         <h2>{t("dashboardBasicSettings")}</h2>
-        <label>{t("dashboardDisplayName")}<input required maxLength={80} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label>
+        <label>{t("dashboardDisplayName")}<input maxLength={40} placeholder={t("defaultListenerName")} value={draft.displayName} onInput={event => set("displayName", event.currentTarget.value)} /></label>
         <label class="toggle-row"><input type="checkbox" role="switch" checked={draft.shareByDefault} disabled={pending || sharingDisabled} aria-describedby={sharingDisabled ? "default-sharing-help" : undefined} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.shareByDefault; void setQuickSetting("shareByDefault", value); }} />{t("dashboardShareNewTracks")}</label>
         {sharingDisabled && <p id="default-sharing-help" class="description">{withLink("dashboardDefaultSharingHelp", <a href="#settings/privacy">{t("dashboardSharingPrivacy")}</a>)}</p>}
         <label id="overlay-enabled" class={`toggle-row overlay-setting${focusGlobal ? " overlay-highlight" : ""}`}>

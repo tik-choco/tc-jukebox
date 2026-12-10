@@ -12,8 +12,17 @@ export function localizedLanguage(): "ja" | "en" | "zh-CN" {
 }
 
 const catalogs = { ja, en, "zh-CN": zhCN };
+export type MessageKey = keyof typeof ja;
 
-export function localizedMessage(key: keyof typeof ja, ...values: (string | number)[]): string {
+export function isMessageKey(value: unknown): value is MessageKey {
+  return typeof value === "string" && Object.hasOwn(ja, value);
+}
+
+export function isLegacyDefaultDisplayName(value: unknown): boolean {
+  return value === ja.defaultListenerName.message;
+}
+
+export function localizedMessage(key: MessageKey, ...values: (string | number)[]): string {
   const message = catalogs[localizedLanguage()][key].message;
   return values.length
     ? message.replace(/\$(\d+)/g, (placeholder, index) => String(values[Number(index) - 1] ?? placeholder))

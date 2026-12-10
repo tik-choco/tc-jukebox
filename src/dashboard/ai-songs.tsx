@@ -1,4 +1,4 @@
-import { localizedMessage as t } from "../shared/localized-message";
+import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { confirmDialog } from "../shared/confirm-dialog";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -222,7 +222,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       <p id="ai-compose-help" class="description">{!allowed ? t("aiSongsToComposeATrackConsentToSendingData") : !modelOptions.length ? t("aiSongsFetchCompositionModelsOrCheckTheEndpointIn") : !prompt.trim() || !model.trim() ? t("aiSongsEnterAPromptAndSelectACompositionModel") : t("aiSongsYouCanReviewWhatWillBeSentBefore")}</p>
       <div class="actions"><button aria-describedby="ai-compose-help" disabled={!allowed || busy || loadingModels} onClick={() => void loadModels()}>{loadingModels ? t("aiSongsFetchingModels") : t("aiSongsFetchCompositionModels2")}</button><button class="filled" aria-describedby="ai-compose-help" disabled={!allowed || busy || loadingModels || !prompt.trim() || !model.trim()} onClick={() => void compose()}>{busy ? t("aiSongsComposing2") : t("aiSongsCompose")}</button>{busy && <button onClick={() => void cancel()}>{t("commonCancel")}</button>}</div>
       <p role="status" aria-live="polite">{busy ? progress
-        ? t("aiSongs123BytesReceived", `${progressStage ?? ""}${progressPercent !== undefined ? ` · ${progressPercent}%` : ""}`, progress.bytesReceived.toLocaleString())
+        ? t("aiSongs123BytesReceived", `${progressStage ?? ""}${progressPercent !== undefined ? ` · ${progressPercent}%` : ""}`, progress.bytesReceived.toLocaleString(localizedLanguage()))
         : t("aiSongsStartingComposition") : loadingModels ? t("aiSongsFetchingCompositionModels")
         : message instanceof MistlOriginNotAllowedError ? <>{formatAiError(message)} <a href={MISTL_ORIGIN_HELP_HREF}>{t("aiErrorOriginHelp")}</a></> : message}</p>
       {structure !== undefined && <details open><summary>{t("aiSongsResponseStructure")}</summary><pre class="ai-song-structure">{typeof structure === "string" ? structure : JSON.stringify(structure, null, 2)}</pre></details>}

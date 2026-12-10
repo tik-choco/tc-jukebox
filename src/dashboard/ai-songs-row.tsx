@@ -3,6 +3,7 @@ import { confirmDialog } from "../shared/confirm-dialog";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { AiSong } from "../shared/ai-songs";
+import { shortDid } from "../shared/friends";
 import { DEFAULT_MAX_PART_BYTES } from "@tik-choco/mistvault";
 import { MAX_GLOBAL_AI_SONG_BYTES } from "../shared/global-ai";
 
@@ -21,7 +22,7 @@ export function AiSongRow({ song, backup, pending, sharingAllowed, globalSharing
   const backupLabel = song.bytes > DEFAULT_MAX_PART_BYTES || backup?.status === "too-large" ? t("aiSongsRowTooLargeToSendOrBackUpSaved")
     : backup?.status === "synced" && backup.updatedAt === song.updatedAt ? t("aiSongsRowSynced") : t("aiSongsRowNotSynced");
   return <article class="panel ai-song-row">
-    <h2>{song.title}</h2><p class="description">{song.source ? t("aiSongsRowFriendSAITrack1", song.source.name) : t("dashboardAiTrack")}{t("dashboardReasonSeparator")}{(song.bytes / 1024 / 1024).toFixed(2)}{t("aiSongsRowMiB")}{new Date(song.createdAt).toLocaleString(localizedLanguage())}</p>
+    <h2>{song.title}</h2><p class="description">{song.source ? t("aiSongsRowFriendSAITrack1", song.source.name.trim() || shortDid(song.source.did)) : t("dashboardAiTrack")}{t("dashboardReasonSeparator")}{(song.bytes / 1024 / 1024).toFixed(2)}{t("aiSongsRowMiB")}{new Date(song.createdAt).toLocaleString(localizedLanguage())}</p>
     <p class="description">{t("aiSongsRowBackup")}{backupLabel}</p>
     <form onSubmit={event => { event.preventDefault(); void send({ type: "ai-song-rename", id: song.id, title }); }}>
       <label>{t("aiSongsRowTrackTitle")}<input maxLength={80} value={title} disabled={pending} onInput={event => setTitle(event.currentTarget.value)} /></label><button disabled={pending || !title.trim() || title === song.title}>{t("aiSongsRowRename")}</button>

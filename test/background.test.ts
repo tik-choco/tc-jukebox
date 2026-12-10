@@ -2935,11 +2935,11 @@ it("migrates all legacy sharing flags to false once and retains later explicit s
 it("anonymizes cached and incoming peer names and cached recommendation reasons", async () => {
   const oldPeer = { id: "dummy-peer", name: "Old Display Name", profile: tasteProfile([libraryEntry]), tracks: [{ track: youtubeTrack, rating: 1 }], lastSeen: Date.now(), nearby: true };
   const { chrome, data } = await startBackground({ migrations: undefined, peersProtocol: PROTOCOL_VERSION, peers: { [oldPeer.id]: oldPeer }, recommendations: [{ track: youtubeTrack, score: 1, likedBy: 1, reasons: ["Old Display Name"] }] });
-  expect(data.peers?.[oldPeer.id].name).toBe("匿名のリスナー dummy-pe");
+  expect(data.peers?.[oldPeer.id].name).toBe("");
   expect(JSON.stringify(data.recommendations)).not.toContain("Old Display Name");
   chrome.runtime.onMessage.emit({ target: "background", type: "peer-hello", id: "another-peer", name: "Ignored Name", profile: oldPeer.profile, rev: 1, count: 1 } as OffscreenEvent,
     { id: "test", url: chrome.runtime.getURL("offscreen.html") }, () => {});
-  await vi.waitFor(() => expect(data.peers?.["another-peer"]?.name).toBe("匿名のリスナー another-"));
+  await vi.waitFor(() => expect(data.peers?.["another-peer"]?.name).toBe(""));
   expect(JSON.stringify(data.peers)).not.toContain("Ignored Name");
 });
 
@@ -3529,7 +3529,7 @@ it("shares listener tags while using MusicBrainz tags in local recommendations",
   expect(enriched).toMatchObject({ listenerTags: ["study"], track: { tags: ["study", "pop", "jazz"] } });
   await vi.advanceTimersByTimeAsync(1100);
   expect(data.recommendations).toEqual([expect.objectContaining({
-    track: candidate, reasons: expect.arrayContaining(["タグ: jazz"]),
+    track: candidate, reasons: expect.arrayContaining([{ type: "shared-tags", tags: ["jazz"] }]),
   })]);
 
   const published = chrome.runtime.sendMessage.mock.calls.map(([message]) => message).reverse().find(message => message.type === "publish");

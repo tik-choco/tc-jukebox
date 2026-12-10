@@ -1,7 +1,9 @@
 import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { useEffect, useState } from "preact/hooks";
 import type { Track } from "../core/types";
+import { playerTrackArtist } from "../shared/ai-songs";
 import type { FriendState } from "../shared/friends";
+import { displayNameOrDefault } from "../shared/storage";
 import type { DashboardRequest } from "../shared/messages";
 import type { Mix, MixCount, MixTrackSnapshots } from "../shared/mixes";
 import { hasRemovedMixMembers, MIX_COUNTS } from "../shared/mixes";
@@ -23,6 +25,7 @@ export function MixesPanel({ mixes, tracks, friends, selfName, pending, consentP
   const [creating, setCreating] = useState(false);
   const [members, setMembers] = useState<string[]>([]);
   const [count, setCount] = useState<MixCount>(30);
+  const displaySelfName = displayNameOrDefault(selfName);
   useEffect(() => {
     setMembers(previous => previous.filter(did => friends.friends.some(friend => friend.did === did)));
   }, [friends.friends]);
@@ -35,7 +38,7 @@ export function MixesPanel({ mixes, tracks, friends, selfName, pending, consentP
     }}>
       <fieldset disabled={pending}>
         <legend>{t("mixesMembers")}</legend>
-        <label class="check"><input type="checkbox" checked disabled />{selfName}{t("mixesYou")}</label>
+        <label class="check"><input type="checkbox" checked disabled />{displaySelfName}{t("mixesYou")}</label>
         {friends.friends.map(friend => <label class="check" key={friend.did}><input type="checkbox" checked={members.includes(friend.did)} onChange={event => {
           const checked = event.currentTarget.checked;
           setMembers(previous => checked ? [...previous, friend.did] : previous.filter(did => did !== friend.did));
@@ -67,7 +70,8 @@ function MixCard({ mix, tracks, friends, selfName, pending, send, playlistAction
   const removed = hasRemovedMixMembers(mix, friends.friends);
   const remakeHelp = `mix-remake-help-${mix.id}`;
   const playHelp = `mix-play-help-${mix.id}`;
-  const memberNames = mix.members.map(did => did === "self" ? t("mixes1You", selfName) : friends.friends.find(friend => friend.did === did)?.name ?? t("mixesRemovedMember"));
+  const displaySelfName = displayNameOrDefault(selfName);
+  const memberNames = mix.members.map(did => did === "self" ? t("mixes1You", displaySelfName) : friends.friends.find(friend => friend.did === did)?.name ?? t("mixesRemovedMember"));
   return <article class="panel mix-card">
     <h2>{mix.name}</h2>
     {mix.description && <p class="description">{mix.description}</p>}
@@ -87,6 +91,6 @@ function MixCard({ mix, tracks, friends, selfName, pending, send, playlistAction
     </div>
     {removed && <p id={remakeHelp} class="description">{t("mixesYouMustBeFriendsWithAllMembersTo")}</p>}
     {!mix.trackKeys.length && <p id={playHelp} class="description">{t("mixesAddEligibleTracksToPlayThisMix")}</p>}
-    <details><summary>{t("mixesTrackList")}</summary><ol class="mix-tracks">{mix.trackKeys.map(key => <li key={key}>{tracks[key] ? <>{`${tracks[key].title} — ${tracks[key].artist}`}{playlistAction?.(tracks[key])}</> : t("mixesTrackDetailsUnavailable")}</li>)}</ol></details>
+    <details><summary>{t("mixesTrackList")}</summary><ol class="mix-tracks">{mix.trackKeys.map(key => <li key={key}>{tracks[key] ? <>{`${tracks[key].title} — ${playerTrackArtist(tracks[key])}`}{playlistAction?.(tracks[key])}</> : t("mixesTrackDetailsUnavailable")}</li>)}</ol></details>
   </article>;
 }

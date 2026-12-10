@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "./localized-message";
+import { playerTrackArtist } from "./ai-songs";
 import type { Track } from "../core/types";
 import { ArrowDown, ArrowUp, X, type IconNode } from "lucide";
 import { createIcon } from "./icons";
@@ -53,7 +54,7 @@ export function createQueueEditor(options: { request: (request: QueueRequest) =>
         row.append(node);
         return node;
       };
-      const select = button(`${track.title} — ${track.artist}`, "select", t("homePlayCard", track.title), () => options.request({ type: "queue-select", index, revision: nextRevision }));
+      const select = button(`${track.title} — ${playerTrackArtist(track)}`, "select", t("homePlayCard", track.title), () => options.request({ type: "queue-select", index, revision: nextRevision }));
       select.setAttribute("aria-current", String(index === queueIndex));
       const move = (to: number) => { movedFocus = to; options.request({ type: "queue-move", from: index, to, revision: nextRevision }); };
       button(ArrowUp, "up", t("queueEditorMove1Up", track.title), () => move(index - 1)).disabled = index === 0;

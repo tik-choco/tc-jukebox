@@ -41,7 +41,7 @@ it("passes exactly 1.2x friend similarity to collaborative filtering and names t
   const [friend, ordinary] = recommendationsWithFriends([], [anonymous], state);
   expect(friend.track).toEqual(liked.track);
   expect(friend.score).toBeCloseTo(0.65 * 0.6 / 1.6);
-  expect(friend.reasons[0]).toBe("フレンドの テスト友人 さんがいいね");
+  expect(friend.reasons[0]).toEqual({ type: "friend-liked", name: "テスト友人" });
   expect(ordinary.score).toBeCloseTo(0.65 * 0.5 / 1.5);
-  expect(ordinary.reasons.some(reason => reason.includes("テスト友人"))).toBe(false);
+  expect(ordinary.reasons.some(reason => typeof reason !== "string" && reason.type === "friend-liked" && reason.name.includes("テスト友人"))).toBe(false);
 });

@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { playerTrackArtist } from "../shared/ai-songs";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LibraryEntry } from "../core/types";
 import { resolveSmartPlaylist } from "../shared/smart-playlists";
@@ -59,7 +60,7 @@ export function SmartPlaylistDetail({ playlist, library, pending, send, back, de
     {editing && <SmartPlaylistEditor key={playlist.updatedAt} playlist={playlist} pending={pending} send={send} close={() => setEditing(false)} />}
     {!tracks.length && <p class="empty panel">{t("smartPlaylistsNoTracksMatchTheseRules")}</p>}
     <ol class="playlist-tracks">{tracks.slice(0, visible).map(track => <li class="panel" key={track.id}>
-      <span class="playlist-track-title">{track.title}<span class="description">{track.artist}</span></span>
+      <span class="playlist-track-title">{track.title}<span class="description">{playerTrackArtist(track)}</span></span>
       <button disabled={pending} onClick={() => void send({ type: "play", source: `smart-playlist:${playlist.id}`, trackId: track.id }, t("dashboardPlaybackStarted"))}>{t("playlistsPlayFromThisTrack")}</button>
       <QueueTrackActions track={track} pending={pending} send={send} />
     </li>)}</ol>

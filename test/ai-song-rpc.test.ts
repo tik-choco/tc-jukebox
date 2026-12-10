@@ -44,7 +44,7 @@ it("relays progress without job or status values and stores the received audio",
   expect(await rpc.handle(request)).toEqual({ ok: true, song: { id: "saved-song" } });
   expect(mocks.send).toHaveBeenCalledExactlyOnceWith({ target: "dashboard", type: "ai-song-progress", requestId: "request-1",
     progress: { stage: "downloading", progress: 0.5, bytesReceived: 8 } });
-  expect(mocks.store).toHaveBeenCalledWith(audio.bytes, { title: "無題の AI 曲", prompt: request.prompt, model: request.model }, expect.any(Function));
+  expect(mocks.store).toHaveBeenCalledWith(audio.bytes, { title: "", prompt: request.prompt, model: request.model }, expect.any(Function));
 });
 
 it("aborts the composer and discards late progress and audio after cancellation", async () => {

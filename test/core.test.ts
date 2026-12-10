@@ -127,7 +127,7 @@ describe("recommender", () => {
     const liked = track("Dummy Track A", "Dummy Artist A", ["lofi", "synth-pop"]);
     const candidate = track("Dummy Track B", "Dummy Artist B", ["lo-fi", "lofi", "synthpop"]);
     const [rec] = recommend([entry(liked)], [peer("dummy-peer", [candidate])]);
-    expect(rec.reasons).toContain("タグ: lo-fi, synthpop");
+    expect(rec.reasons).toContainEqual({ type: "shared-tags", tags: ["lo-fi", "synthpop"] });
     expect(rec.track.tags).toEqual(["lo-fi", "lofi", "synthpop"]);
   });
 
@@ -135,9 +135,9 @@ describe("recommender", () => {
     const liked = track("Dummy Track C", "Dummy Artist C", ["hip-hop/rap"]);
     const candidate = track("Dummy Track D", "Dummy Artist D", ["hip hop"]);
     const [rec] = recommend([entry(liked)], [peer("dummy-peer", [candidate])]);
-    expect(rec.reasons).toContain("タグ: hip hop");
+    expect(rec.reasons).toContainEqual({ type: "shared-tags", tags: ["hip hop"] });
     const same = recommend([entry(liked)], [peer("dummy-peer", [track("Dummy Track E", "Dummy Artist E", ["hip-hop/rap"])])])[0];
-    expect(same.reasons.find(reason => reason.startsWith("タグ: "))).toBe("タグ: hip hop, rap");
+    expect(same.reasons.find(reason => typeof reason !== "string" && reason.type === "shared-tags")).toEqual({ type: "shared-tags", tags: ["hip hop", "rap"] });
   });
 
   it("trackKeys はタグ専用の表記解決を曲名やアーティスト名に適用しない", () => {
@@ -152,7 +152,7 @@ describe("recommender", () => {
     expect(ids).not.toContain(rock[0].id);
     expect(ids.slice(0, 2).sort()).toEqual([rock[1].id, rock[2].id].sort());
     expect(recs[0].likedBy).toBe(1);
-    expect(recs[0].reasons[0]).toBe("1人のピアがいいね");
+    expect(recs[0].reasons[0]).toEqual({ type: "peer-likes", count: 1 });
   });
 
   it("複数ピアがいいねした曲が上位に来る", () => {

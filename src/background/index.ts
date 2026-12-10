@@ -33,7 +33,7 @@ import { createMetadataDeps, enrichKeyless, MetadataError } from "../shared/meta
 import { connectSpotify, importSpotifyUrl, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError } from "../shared/spotify";
 import { resolveSpotifyClientId } from "../shared/spotify-config";
 import { parseSpotifyUrl } from "../shared/spotify-url";
-import { anonymousPeerName, anonymousShareMigration, defaultSettings, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
+import { anonymousPeerName, anonymousShareMigration, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
 import type { LocalData, LocalLibraryEntry, Settings, SpotifyAuth } from "../shared/storage";
 import { changesVaultData, preparePersistencePatch } from "../shared/persistence";
 import { pruneLibraryTombstones } from "../shared/library-tombstones";
@@ -1805,7 +1805,7 @@ async function updateSettings(patch: Partial<Settings>, request?: Extract<Dashbo
     ...(Object.hasOwn(patch, "appearance") ? { appearance: patch.appearance } : {}),
     ...(Object.hasOwn(patch, "customThemes") ? { customThemes: patch.customThemes } : {}),
   }));
-  if (typeof patch.displayName === "string") settings.displayName = patch.displayName.trim().slice(0, 40) || defaultSettings.displayName;
+  if (typeof patch.displayName === "string") settings.displayName = [...patch.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("");
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
   for (const key of ["shareByDefault", "overlayEnabled", "aiTaggingEnabled", "showDeveloperInfo"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
@@ -2060,7 +2060,7 @@ async function sendListenCommand(command: ListenCommand): Promise<FriendReply> {
 }
 
 function friendDisplayName(): string {
-  return [...local.settings.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("") || defaultSettings.displayName;
+  return [...local.settings.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("");
 }
 
 async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashboardRequest>, origin?: PlaybackOrigin): Promise<void | FriendReply | AiSettingsUpdateResult> {

@@ -1,3 +1,4 @@
+import { localizedMessage as t } from "../shared/localized-message";
 import { AiConsentRequiredError } from "../shared/ai-errors";
 import type { Track } from "../core/types";
 import { aiTarget, hasAiConsent } from "../shared/ai-consent";
@@ -136,7 +137,11 @@ export function createAiSongManager(deps: Deps) {
       return run(async () => {
         if (request.cancelled || deps.isCurrent() !== plan.generation
           || requireConnection({ consentTarget: plan.target, aiRevision: plan.revision }) !== plan.target) throw cancelled();
-        const song = reply?.song && parseAiSong(reply.song, reply.song.id);
+        const candidate = reply?.song && {
+          ...reply.song,
+          title: typeof reply.song.title === "string" && reply.song.title.trim() ? reply.song.title : t("aiSongUntitled"),
+        };
+        const song = candidate && parseAiSong(candidate, candidate.id);
         if (!song || song.source) throw new Error("AI 曲を保存できませんでした。");
         return { ...success, song: await insert(song) };
       });

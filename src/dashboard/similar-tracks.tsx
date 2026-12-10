@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { playerTrackArtist } from "../shared/ai-songs";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import { similarTracks } from "../core/similar";
 import type { LibraryEntry, Recommendation, Track } from "../core/types";
@@ -28,7 +29,7 @@ export function SimilarTracks({ reference, library, recommendations, pending, se
     <p class="description">{reference.title}{t("similarTracksSimilarTracks")}{items.length}{t("friendsTrackCountSuffix")}</p>
     <div class="track-list">{items.map(item => <article key={item.track.id} class="panel track-row">
       <div class="track-content">
-        <h3>{item.track.title}</h3><p class="artist">{item.track.artist}</p>
+        <h3>{item.track.title}</h3><p class="artist">{playerTrackArtist(item.track)}</p>
         <div class="actions"><button class="tonal" type="button" disabled={pending} aria-label={t("homePlayCard", item.track.title)} onClick={() => void send({ type: "play", source: item.source, trackId: item.track.id }, t("dashboardPlaybackStarted"))}>{t("dashboardPlay")}</button>
           <QueueTrackActions track={item.track} pending={pending} send={send} />
         </div>

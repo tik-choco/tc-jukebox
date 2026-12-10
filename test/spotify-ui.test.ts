@@ -60,7 +60,7 @@ it.each([true, false])("dashboard switches the built-in login UI (%s)", async en
 it("dashboard saves the custom choice before login and preserves an unsaved name", async () => {
   vi.stubGlobal("__SPOTIFY_CLIENT_ID__", builtIn);
   const ui = await dashboard();
-  const name = ui.container.querySelector<HTMLInputElement>('input[maxlength="80"]')!;
+  const name = ui.container.querySelector<HTMLInputElement>('input[maxlength="40"]')!;
   await ui.click("一般");
   await ui.act(async () => {
     name.value = "編集中の名前";
