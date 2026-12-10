@@ -132,6 +132,10 @@ The record stays only on this device. It is never sent to friends, GLOBAL or AI,
 
 Open **Credits** on a library track to look up its lyricist, composer, arranger, and producer on MusicBrainz. The lookup runs only when you open it or press **Fill in track info**, never in bulk. Only the title and artist are sent; the track length is used locally to pick the right match and is not sent. If nothing is found, the section is hidden. Results share the metadata cache (up to 500 entries, 30 days). Credits are not shown for AI-generated tracks or before you give consent.
 
+### Lyrics translation and reading (AI)
+
+With AI configured, turn on **Lyrics translation and reading** under Settings → Integrations (off by default) to show a **Translate** button above the lyrics. Pressing it shows the destination, model, and the number of lines and characters, and only after you confirm sends the lines of the displayed lyrics to the AI. Each line then shows a reading (hiragana for Japanese, pinyin for Chinese, romanization for Korean) and a translation into your display language. The title, artist and playback position are not sent. Nothing is sent automatically; you press the button for each track. Results are cached on this device for up to 100 tracks and 30 days, and cached tracks are shown without asking again. Translations are not shared or backed up. Erasing data or withdrawing AI consent clears the cache.
+
 ### Visualizer
 
 In **Now Playing**, switching to **Visualizer** displays noise sphere, spray, or spectrum visuals with fullscreen, pause, motion, and flash controls. Audio-reactive analysis runs only while playing local audio sources and composed tracks. YouTube audio is never captured or analyzed; during YouTube playback, the visualizer gently animates in sync with playback position.
