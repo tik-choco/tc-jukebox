@@ -106,6 +106,12 @@ In **Friends** → **Listen together**, select **Create a room** and share the `
 - If the browser blocks autoplay, guests can select **Tap to listen together** to resume from the host’s current position.
 - If the host selects **Leave** or disconnects for about 15 seconds or more without selecting **End for everyone**, host control passes to another participant (in rooms of 3 or more, taking over from a disconnected host requires a majority to be connected) with guest controls reset to off.
 
+### Radio
+
+Select **Radio from this track** in Now Playing, **Radio from this track** or **Radio from this artist** in a track menu, or **Radio for you** on Home to keep playing tracks close to the chosen track, artist, or your own taste. Tracks are chosen on your device from existing tags and features, and the radio sends nothing new. Candidates come from your library, recommendations while GLOBAL is set to receive only or share anonymously, and your current friends' libraries. Disliked tracks are skipped. Tracks this radio already played and back-to-back tracks by the same artist are allowed only when there are not enough candidates.
+
+When two or fewer tracks remain after the current one, the radio adds 10 more. You can still edit the queue during radio. Select **Stop radio** in the queue, player bar, toolbar menu, or side panel to return to normal playback; clearing the queue or starting other playback also ends it. When no candidates remain, the radio tells you once and stops. Repeat all is unavailable during radio, and you cannot start radio while following a host in Listen together. Radio state is not included in backups.
+
 ### Visualizer
 
 In **Now Playing**, switching to **Visualizer** displays noise sphere, spray, or spectrum visuals with fullscreen, pause, motion, and flash controls. Audio-reactive analysis runs only while playing local audio sources and composed tracks. YouTube audio is never captured or analyzed; during YouTube playback, the visualizer gently animates in sync with playback position.
