@@ -30,6 +30,7 @@ import type { AiSongBackup, AiSongs } from "./ai-songs";
 import { defaultThemeSettings, normalizeThemeSettings } from "./theme-settings";
 import type { ThemeSettings } from "./theme-settings";
 import { validBeatLockScore } from "./beat-lock-score";
+import { isListeningLogKey } from "../core/listening-log";
 
 export interface Settings extends ThemeSettings {
   displayName: string;
@@ -43,6 +44,8 @@ export interface Settings extends ThemeSettings {
   shuffled?: boolean;
   autoImport: boolean;
   aiTaggingEnabled: boolean;
+  /** Keep the on-device listening log (default true). Turning it off keeps the stored log. */
+  listeningLogEnabled: boolean;
   /** 近くのピアの数など、開発者向けの情報をミニプレーヤーとダッシュボードに出す (既定 false)。 */
   showDeveloperInfo: boolean;
   spotifyClientId: string;
@@ -196,6 +199,7 @@ export const defaultSettings: Settings = {
   shuffled: false,
   autoImport: false,
   aiTaggingEnabled: true,
+  listeningLogEnabled: true,
   showDeveloperInfo: false,
   spotifyClientId: "",
   ai: emptyLlmConfig(),
@@ -250,7 +254,9 @@ function readOverlayHiddenSites(value: unknown): string[] {
 }
 
 export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarget = false, migratePeers = false, migrateAi = false } = {}): Promise<LocalData> {
-  const { overlayUi, lyricsCache: _lyricsCache, ...stored } = await chrome.storage.local.get<Partial<LocalData> & { lyricsCache?: unknown }>();
+  const { overlayUi, lyricsCache: _lyricsCache, ...everything } = await chrome.storage.local.get<Partial<LocalData> & { lyricsCache?: unknown }>();
+  // The listening log lives in its own keys and never enters LocalData, so nothing derived from LocalData can carry it.
+  const stored = Object.fromEntries(Object.entries(everything).filter(([key]) => !isListeningLogKey(key))) as Partial<LocalData>;
   const consent = currentConsent(stored.consent);
   const globalEnabled = consent !== undefined && consent.global !== "off";
   const overlayUiDefault = stored.overlayUiDefault ?? overlayUi;
@@ -304,6 +310,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     shuffled: savedSettings.shuffled === true,
     autoImport: consent?.autoImport ?? false,
     aiTaggingEnabled: savedSettings.aiTaggingEnabled !== false,
+    listeningLogEnabled: savedSettings.listeningLogEnabled !== false,
     ai,
     aiLocal,
   };

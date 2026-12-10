@@ -136,6 +136,8 @@ export interface PlayerDependencies {
   followTarget?(): { track: Track; positionMs: number } | undefined;
   /** Asks that host for a change; undefined unless the host allows it. */
   propose?(): ((action: ListenAction) => Promise<void>) | undefined;
+  /** Called once each time a library play count increases. Must not throw or block playback. */
+  playCounted?(track: Track): void;
 }
 
 const MAX_RECEIVED_KEYS = 2_000;
@@ -621,6 +623,10 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       data.library.push({ track, liked: false, disliked: false, shared: newEntryShared(track, data), plays: 1, skips: 0, addedAt: Date.now(), lastPlayedAt: Date.now() });
     } else return;
     await dependencies.save({ library: data.library });
+    // Every play count increase is also one listening log entry; the log never affects playback.
+    if (completed) {
+      try { dependencies.playCounted?.(existing?.track ?? track); } catch { /* The log is best effort. */ }
+    }
   }
   async function next(countSkip = true) {
     if (countSkip) await record(false);

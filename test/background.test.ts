@@ -24,6 +24,8 @@ import type { LocalData, LocalLibraryEntry, SpotifyAuth } from "../src/shared/st
 import { PLAYLIST_TOMBSTONE_TTL } from "../src/shared/playlists";
 import { externalTrackId } from "../src/shared/playlist-track";
 import { portableTrack } from "../src/shared/vault-library";
+import { createVaultSnapshot } from "../src/shared/vault-data";
+import { listeningLogMonthKey, localDateKey, localMonthKey } from "../src/core/listening-log";
 import { sharedLibraryFixture } from "./fixtures/shared-library";
 import { ProtocolHost } from "../src/offscreen/protocol";
 import { fetchYouTubeTrack, youtubeThumbnail } from "../src/shared/youtube";
@@ -2560,6 +2562,39 @@ it("records a playback on an existing track using its normalized artist and titl
   }]);
 });
 
+it("logs each counted play on the device and keeps the log out of LocalData, backups and every sent message", async () => {
+  // Nothing is shared, so no message may carry a test track for any reason.
+  const { chrome, data, dashboard, listen } = await startBackground({ library: [libraryEntry], settings: { ...defaultSettings, autoImport: true, shareByDefault: false } });
+  const stored = data as Record<string, unknown>;
+  const monthKey = listeningLogMonthKey(localMonthKey(Date.now()));
+  const today = localDateKey(Date.now());
+  expect(await listen()).toEqual({ accepted: true });
+  expect(await listen({ title: "Dummy other", artist: "Dummy artist" })).toEqual({ accepted: true });
+  await vi.waitFor(() => expect(Object.values((stored[monthKey] as Record<string, Record<string, number>>)?.[today] ?? {})).toEqual([1, 1]));
+  expect(stored[monthKey]).toEqual({ [today]: { "yt:dummyVid001": 1, [data.library![1].track.id]: 1 } });
+  expect(stored.listeningLogTracks).toMatchObject({ "yt:dummyVid001": { title: "Track", artist: "Artist" } });
+
+  await dashboard({ type: "settings-update", settings: { listeningLogEnabled: false } });
+  expect(await listen()).toEqual({ accepted: true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(data.library![0].plays).toBe(2);
+  expect((stored[monthKey] as Record<string, Record<string, number>>)[today]["yt:dummyVid001"]).toBe(1);
+
+  const local = await readLocal();
+  expect(Object.keys(local).filter(key => key.startsWith("listeningLog"))).toEqual([]);
+  expect(JSON.stringify(createVaultSnapshot(local))).not.toContain("listeningLog");
+  const sent = [...chrome.runtime.sendMessage.mock.calls, ...chrome.tabs.sendMessage.mock.calls];
+  expect(sent.length).toBeGreaterThan(0);
+  for (const marker of ["listeningLog", "dummyVid001", data.library![1].track.id, "Dummy other"]) expect(JSON.stringify(sent)).not.toContain(marker);
+
+  const erasedAt = Date.now();
+  expect(await dashboard({ type: "clear-data" })).toEqual({ ok: true });
+  // Recording restarts from the time of the erase.
+  expect(Object.keys(stored).filter(key => key.startsWith("listeningLog"))).toEqual(["listeningLogMeta"]);
+  expect(stored.listeningLogMeta).toEqual({ version: 1, startedAt: expect.any(Number), months: [] });
+  expect((stored.listeningLogMeta as { startedAt: number }).startedAt).toBeGreaterThanOrEqual(erasedAt);
+});
+
 it("keeps a Spotify track out of the GLOBAL payload even with sharing enabled", async () => {
   const spotifyId = "0123456789012345678901";
   const { chrome, data, listen } = await startBackground({ settings: { ...defaultSettings, shareByDefault: true } });
@@ -3250,7 +3285,8 @@ it("clears local and session stores and returns to onboarding without restarting
   const first = await startBackground({ library: [libraryEntry] }, {}, session);
   first.chrome.runtime.sendMessage.mockClear();
   expect(await first.dashboard({ type: "clear-data" })).toEqual({ ok: true });
-  expect(first.data).toEqual({});
+  // Only the restarted listening log remains.
+  expect(first.data).toEqual({ listeningLogMeta: { version: 1, startedAt: expect.any(Number), months: [] } });
   expect(session).toEqual({});
   expect(databases.size).toBe(0);
   expect(first.chrome.storage.local.clear).toHaveBeenCalledOnce();
@@ -3353,7 +3389,7 @@ it("aborts iTunes on erase and discards its late reply and already queued enrich
   chrome.alarms.onAlarm.emit({ name: "metadata-enrichment" });
   await vi.advanceTimersByTimeAsync(1100);
   expect(fetchImpl).toHaveBeenCalledOnce();
-  expect(data).toEqual({});
+  expect(data).toEqual({ listeningLogMeta: { version: 1, startedAt: expect.any(Number), months: [] } });
 });
 
 it("discards automatic enrichment when auto-import consent is withdrawn, even after re-enabling", async () => {

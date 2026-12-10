@@ -64,6 +64,7 @@ import { reconcilePlaylistQueue } from "./playlist-playback";
 import { createOverlayTabs } from "./overlay-tabs";
 import type { PlaybackOrigin } from "./tab-start";
 import { deleteExtensionDatabases } from "./clear-data";
+import { createListeningLog } from "./listening-log";
 import { createAiSongManager, songReferencePatch } from "./ai-songs";
 import { AI_SONG_ID, isAiSongTrack, publicMusicLibrary } from "../shared/ai-songs";
 import { isAiSongDashboardRequest, isAiSongInternalRequest } from "../shared/ai-song-messages";
@@ -118,6 +119,7 @@ const lyrics = createLyricsService({ storage: chrome.storage.local, permissions:
   version: chrome.runtime.getManifest().version,
   isCurrent: id => !player.preview.current && local.player.queue[local.player.queueIndex]?.id === id });
 chrome.permissions.onRemoved?.addListener(() => { void lyrics.permissionsRemoved().catch(() => {}); });
+const listeningLog = createListeningLog({ storage: chrome.storage.local, enabled: () => local.settings.listeningLogEnabled !== false });
 chrome.storage.onChanged?.addListener((changes, area) => {
   if (area === "local" && changes.lyricsConsent) lyrics.cancel();
   // A running composition re-checks its consent and destination; offscreen documents cannot observe storage.
@@ -352,6 +354,7 @@ const player = createPlayerController({
     return selection?.page.site === "YouTube" ? selection.tabId : undefined;
   },
   onTabAdopted: id => setPagePlayback(id),
+  playCounted: track => { void listeningLog.count(track); },
 });
 const visualizer = createVisualizerRouter(chrome.runtime.id, () => player.analysisTarget);
 const sleepTimer = createSleepTimer({ pause: async () => {
@@ -960,6 +963,7 @@ async function initialize(): Promise<void> {
   spotifyError = typeof spotifySession.spotifyError === "string" ? spotifyLoginError(new Error(spotifySession.spotifyError)) : undefined;
   await persistLocalPatch({ mixStore: local.mixStore });
   await expireTombstones();
+  await listeningLog.prune();
   await overlayTabs.load();
   const session = await chrome.storage.session.get<{
     pagePlaybackByTab?: typeof pagePlaybackByTab; nodeId?: string; offscreenRecovery?: OffscreenRecovery | null;
@@ -1543,15 +1547,18 @@ async function recordListened(track: Track, source: string, eventId?: string, ai
         plays: entry.plays + 1, lastPlayedAt: now }
       : entry);
     await player.updateLibraryTrack(library, existing.track, updated, [], persist);
+    void listeningLog.count(updated);
     return;
   }
+  const added = newListenedEntry(track, source, now);
   await persist({
     library: [...local.library, {
-      ...newListenedEntry(track, source, now), plays: 1, lastPlayedAt: now,
+      ...added, plays: 1, lastPlayedAt: now,
       metadataPermission: "auto",
       ...(aiVideoSource ? { aiTitleFallback: true, aiVideoSource: { ...aiVideoSource, durationSec: track.durationSec } } : {}),
     }],
   });
+  void listeningLog.count(added.track);
   scheduleMetadataBatch();
 }
 
@@ -1840,7 +1847,7 @@ async function updateSettings(patch: Partial<Settings>, request?: Extract<Dashbo
   }));
   if (typeof patch.displayName === "string") settings.displayName = [...patch.displayName.trim()].slice(0, MAX_FRIEND_NAME).join("");
   if (typeof patch.spotifyClientId === "string") settings.spotifyClientId = patch.spotifyClientId.trim();
-  for (const key of ["shareByDefault", "overlayEnabled", "aiTaggingEnabled", "showDeveloperInfo"] as const) {
+  for (const key of ["shareByDefault", "overlayEnabled", "aiTaggingEnabled", "listeningLogEnabled", "showDeveloperInfo"] as const) {
     if (typeof patch[key] === "boolean") settings[key] = patch[key];
   }
   if (patch.playbackTarget === "panel" || patch.playbackTarget === "tab") settings.playbackTarget = patch.playbackTarget;
@@ -1931,6 +1938,16 @@ async function clearData(): Promise<void> {
   spotifyGeneration++;
   spotifyError = undefined;
   dataGeneration++;
+  // No play is logged while everything is erased; recording restarts afterwards.
+  await listeningLog.suspend();
+  try {
+    await clearAllData();
+  } finally {
+    await listeningLog.resume();
+  }
+}
+
+async function clearAllData(): Promise<void> {
   highScoreGeneration = undefined;
   aiQueue.cancel();
   aiSongs.stopActive();

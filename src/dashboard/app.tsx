@@ -57,6 +57,7 @@ import { SimilarTracks } from "./similar-tracks";
 import { emptyFriendState } from "../shared/friends";
 import type { FriendReply } from "../shared/friends";
 import { emptyPlaylists } from "../shared/playlists";
+import { isListeningLogKey } from "../core/listening-log";
 import "./style.css";
 import "./discovery.css";
 
@@ -317,8 +318,10 @@ function App() {
         setTab(current => current ?? (stored.consent ? "dashboardHome" : "onboardingWelcome"));
       }
     };
-    const changed = (_changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      if (area === "local") void load().catch(() => setStatus({ text: t("dashboardLoadFailed"), error: true }));
+    const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      // A play logged on the device alone does not change anything this page reads.
+      const keys = Object.keys(changes);
+      if (area === "local" && !(keys.length && keys.every(isListeningLogKey))) void load().catch(() => setStatus({ text: t("dashboardLoadFailed"), error: true }));
     };
     chrome.storage.onChanged.addListener(changed);
     void load().catch(() => setStatus({ text: t("dashboardLoadFailedReload"), error: true }));

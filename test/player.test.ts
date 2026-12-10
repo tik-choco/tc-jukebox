@@ -168,6 +168,28 @@ describe("再生タブと再生履歴", () => {
     await controller.handleYoutube(7, { type: "yt-ended", videoId: "lmnopqrstuv" });
     expect(data.library[1].plays).toBe(1);
   });
+  it("counts the listening log exactly where the play count increases, never for a skip", async () => {
+    const playCounted = vi.fn();
+    const controller = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); }, changed: vi.fn(), playCounted });
+    await controller.play("library");
+    controller.connectYoutube({ sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port);
+    await controller.handleYoutube(7, state());
+    await controller.command("next");
+    expect(data.library[0]).toMatchObject({ plays: 0, skips: 1 });
+    expect(playCounted).not.toHaveBeenCalled();
+    await controller.handleYoutube(7, { type: "yt-ended", videoId: "lmnopqrstuv" });
+    await controller.handleYoutube(7, { type: "yt-ended", videoId: "lmnopqrstuv" });
+    expect(data.library[1].plays).toBe(1);
+    expect(playCounted).toHaveBeenCalledExactlyOnceWith(data.library[1].track);
+  });
+  it("keeps playing and counting plays when the listening log throws", async () => {
+    const controller = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); }, changed: vi.fn(),
+      playCounted: () => { throw new Error("log failed"); } });
+    await controller.play("library", 1);
+    controller.connectYoutube({ sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port);
+    await controller.handleYoutube(7, { type: "yt-ended", videoId: "lmnopqrstuv" });
+    expect(data.library[1].plays).toBe(1);
+  });
   it("完走後に YouTube 側で同じ曲を頭から再生し直しても次の完走を記録する", async () => {
     const controller = setup();
     await controller.play("library", 1);
