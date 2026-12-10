@@ -2,19 +2,24 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
-import type { VaultView } from "@tik-choco/mistvault";
+import { exposeVaultController } from "@tik-choco/mistvault";
+import type { VaultController, VaultMode, VaultView } from "@tik-choco/mistvault";
 import { VaultSettingsPanel } from "../src/dashboard/vault-settings";
 import { createVaultSnapshot } from "../src/shared/vault-data";
+import { VAULT_CHANNEL_NAME, broadcastVaultChannel } from "../src/shared/vault-channel";
 import { VAULT_SETTING_FIELDS } from "../src/shared/vault-settings-fields";
 import { vaultLocal } from "./vault-fixtures";
 
 let container: HTMLDivElement;
 let view: VaultView;
-const sendMessage = vi.fn();
-const secretMethods: string[] = [];
+let failGetView = false;
+const calls: [string, unknown[]][] = [];
 const dummyCode = "dummy-code-created-for-this-test";
 let replyImmediately: boolean;
-let replySecret: (() => void) | undefined;
+let releaseSecret: (() => void) | undefined;
+let stopExpose: (() => void) | undefined;
+let serverChannel: BroadcastChannel | undefined;
+const runtimeSendMessage = vi.fn();
 
 beforeEach(() => {
   container = document.createElement("div");
@@ -24,31 +29,98 @@ beforeEach(() => {
     status: "off", savedAt: 0, restoredAt: 0, lastSeq: 0,
     parts: { stored: 0, pending: 0, omitted: 0 },
   };
-  secretMethods.length = 0;
+  failGetView = false;
+  calls.length = 0;
   replyImmediately = true;
-  replySecret = undefined;
-  sendMessage.mockReset().mockImplementation(async (request: { method: string }) => {
-    if (request.method === "enable") view = { ...view, mode: "auto", hasCode: true, room: "dummy-room", autoRoom: "dummy-room" };
-    return { ok: true, value: request.method === "getView" ? view : undefined };
+  releaseSecret = undefined;
+  runtimeSendMessage.mockReset();
+
+  const peers = new Set<{ listeners: Set<(event: MessageEvent) => void>; closed: boolean }>();
+  vi.stubGlobal("BroadcastChannel", class {
+    private endpoint = { listeners: new Set<(event: MessageEvent) => void>(), closed: false };
+    constructor(public name: string) { peers.add(this.endpoint); }
+    postMessage(data: unknown) {
+      if (this.endpoint.closed) return;
+      for (const other of [...peers]) {
+        if (other === this.endpoint || other.closed) continue;
+        queueMicrotask(() => {
+          if (other.closed) return;
+          const event = { data } as MessageEvent;
+          for (const listener of [...other.listeners]) listener(event);
+        });
+      }
+    }
+    addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+      if (type === "message" && typeof listener === "function") this.endpoint.listeners.add(listener as (event: MessageEvent) => void);
+    }
+    removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+      if (type === "message" && typeof listener === "function") this.endpoint.listeners.delete(listener as (event: MessageEvent) => void);
+    }
+    close() { this.endpoint.closed = true; this.endpoint.listeners.clear(); peers.delete(this.endpoint); }
   });
   vi.stubGlobal("chrome", { runtime: {
-    id: "dummy-extension", sendMessage, getURL: (path: string) => `chrome-extension://dummy-extension/${path}`,
+    id: "dummy-extension", sendMessage: runtimeSendMessage, getURL: (path: string) => `chrome-extension://dummy-extension/${path}`,
     onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
   } });
-  vi.stubGlobal("BroadcastChannel", class {
-    onmessage?: (event: { data: unknown }) => void;
-    close() {}
-    postMessage(request: { id: string; method: string }) {
-      secretMethods.push(request.method);
-      replySecret = () => this.onmessage?.({ data: { id: request.id, ok: true, value: dummyCode } });
-      if (replyImmediately) queueMicrotask(replySecret);
-    }
+
+  const listeners = new Set<(v: VaultView) => void>();
+  const controller: VaultController = {
+    getView() {
+      if (failGetView) throw new Error("dummy vault unavailable");
+      return view;
+    },
+    subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); },
+    enable() {
+      calls.push(["enable", []]);
+      view = { ...view, mode: "auto", hasCode: true, room: "dummy-room", autoRoom: "dummy-room" };
+      listeners.forEach(cb => cb(view));
+    },
+    disable() {
+      calls.push(["disable", []]);
+      view = { ...view, mode: "off", room: "" };
+      listeners.forEach(cb => cb(view));
+    },
+    setAppEnabled(on) {
+      calls.push(["setAppEnabled", [on]]);
+      view = { ...view, appEnabled: on };
+      listeners.forEach(cb => cb(view));
+    },
+    configure(mode: VaultMode, room?: string) {
+      calls.push(["configure", room === undefined ? [mode] : [mode, room]]);
+      view = { ...view, mode, room: room ?? "" };
+      listeners.forEach(cb => cb(view));
+      return true;
+    },
+    importCode(code) { calls.push(["importCode", [code]]); return true; },
+    revealCode() {
+      calls.push(["revealCode", []]);
+      return dummyCode;
+    },
+    async saveNow() { calls.push(["saveNow", []]); },
+    async restoreNow() { calls.push(["restoreNow", []]); },
+    dispose() { listeners.clear(); },
+  };
+  // Intercept revealCode delay when replyImmediately is false.
+  serverChannel = new BroadcastChannel(VAULT_CHANNEL_NAME);
+  const rawChannel = broadcastVaultChannel(serverChannel);
+  stopExpose = exposeVaultController(controller, {
+    send: msg => rawChannel.send(msg),
+    onMessage: cb => rawChannel.onMessage(msg => {
+      const m = msg as { method?: unknown };
+      if (!replyImmediately && m?.method === "revealCode") {
+        releaseSecret = () => cb(msg);
+        return;
+      }
+      cb(msg);
+    }),
   });
 });
 
 afterEach(() => {
   render(null, container);
   container.remove();
+  stopExpose?.();
+  serverChannel?.close();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -71,8 +143,8 @@ async function enable() {
 it("opens with backup off and explains the included and excluded data", async () => {
   await mount();
   expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
-  expect(sendMessage.mock.calls.map(([request]) => request.method)).toEqual(["getView"]);
-  expect(secretMethods).toEqual([]);
+  expect(calls).toEqual([]);
+  expect(runtimeSendMessage).not.toHaveBeenCalled();
   expect(container.textContent).toContain("DID の秘密鍵");
   expect(container.textContent).toContain("Spotify のトークン");
   expect(container.textContent).toContain("プレイリスト、ミックス");
@@ -81,7 +153,7 @@ it("opens with backup off and explains the included and excluded data", async ()
 it("enables backup and shows the room registration and restart instructions", async () => {
   await mount();
   await enable();
-  expect(sendMessage).toHaveBeenCalledWith({ target: "offscreen", type: "vault-command", method: "enable", args: [] });
+  expect(calls).toContainEqual(["enable", []]);
   expect(container.textContent).toContain("dummy-room");
   expect(container.textContent).toContain("Storage → 分散保管庫");
   expect(container.textContent).toContain("mistl escrow rooms add <room>");
@@ -92,18 +164,18 @@ it("reveals only after pressing the button and hides the code again", async () =
   await mount();
   await enable();
   expect(container.textContent).not.toContain(dummyCode);
-  expect(secretMethods).toEqual([]);
+  expect(calls.some(([method]) => method === "revealCode")).toBe(false);
   await act(async () => { button("コードを表示").click(); });
   await settle();
   expect(container.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe(dummyCode);
-  expect(secretMethods).toEqual(["revealCode"]);
-  expect(JSON.stringify(sendMessage.mock.calls)).not.toContain(dummyCode);
+  expect(calls.filter(([method]) => method === "revealCode")).toHaveLength(1);
+  expect(runtimeSendMessage).not.toHaveBeenCalled();
   await act(async () => { button("コードを隠す").click(); });
   expect(container.querySelector('input[readonly]')).toBeNull();
 });
 
 it("reports an offscreen failure in the settings panel", async () => {
-  sendMessage.mockResolvedValueOnce({ ok: false, error: "dummy vault unavailable" });
+  failGetView = true;
   await mount();
   expect(container.querySelector('[role="status"]')?.textContent).toBe("dummy vault unavailable");
 });
@@ -137,7 +209,7 @@ it("clears the displayed code and input after 60 seconds", async () => {
   await enable();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await act(async () => { button("コードを表示").click(); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); });
   const revealed = container.querySelector<HTMLInputElement>('input[readonly]')!;
   const imported = container.querySelector<HTMLInputElement>('input[type="password"]')!;
   await act(async () => {
@@ -184,7 +256,7 @@ it("keeps the unsaved recovery code when switching between settings tabs", async
   await act(async () => { render(h(VaultSettingsPanel, { active: true }), container); });
   expect(inputs.imported.value).toBe("dummy-import-code");
   expect(button("コードを読み込む").disabled).toBe(false);
-  expect(secretMethods).toEqual(["revealCode"]);
+  expect(calls.filter(([method]) => method === "revealCode")).toHaveLength(1);
 });
 
 it("keeps an unsaved room name when switching between settings tabs", async () => {
@@ -198,7 +270,7 @@ it("keeps an unsaved room name when switching between settings tabs", async () =
   await act(async () => { render(h(VaultSettingsPanel, { active: false }), container); });
   await act(async () => { render(h(VaultSettingsPanel, { active: true }), container); });
   expect(room.value).toBe("dummy-draft-room");
-  expect(sendMessage.mock.calls.some(([request]) => request.method === "configure")).toBe(false);
+  expect(calls.some(([method]) => method === "configure")).toBe(false);
 });
 
 it("ignores a reveal response arriving after leaving the backup settings tab", async () => {
@@ -207,7 +279,8 @@ it("ignores a reveal response arriving after leaving the backup settings tab", a
   replyImmediately = false;
   await act(async () => { button("コードを表示").click(); });
   await act(async () => { render(h(VaultSettingsPanel, { active: false }), container); });
-  await act(async () => { replySecret!(); });
+  await act(async () => { releaseSecret!(); });
+  await settle();
   await act(async () => { render(h(VaultSettingsPanel, { active: true }), container); });
   expect(container.querySelector('input[readonly]')).toBeNull();
 });
@@ -218,7 +291,8 @@ it("ignores a reveal response arriving after the page was hidden", async () => {
   replyImmediately = false;
   await act(async () => { button("コードを表示").click(); });
   await act(async () => { window.dispatchEvent(new Event("pagehide")); });
-  await act(async () => { replySecret!(); });
+  await act(async () => { releaseSecret!(); });
+  await settle();
   expect(container.querySelector('input[readonly]')).toBeNull();
 });
 

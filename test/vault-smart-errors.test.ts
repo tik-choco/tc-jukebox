@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { connectVaultController } from "@tik-choco/mistvault";
 import type { VaultView } from "@tik-choco/mistvault";
 import en from "../public/_locales/en/messages.json";
 import ja from "../public/_locales/ja/messages.json";
 import zh_CN from "../public/_locales/zh_CN/messages.json";
 import { createVaultRuntime } from "../src/offscreen/vault-runtime";
+import { VAULT_CHANNEL_NAME, broadcastVaultChannel } from "../src/shared/vault-channel";
 import { localizedMessage } from "../src/shared/localized-message";
 import { parseSmartVault } from "../src/shared/smart-vault";
 
@@ -11,13 +13,14 @@ const smart = vi.hoisted(() => ({
   view: { status: "off" } as VaultView,
   listener: undefined as undefined | (() => void),
   dispose: vi.fn(),
+  saveNow: vi.fn(async () => {}),
   restoreNow: vi.fn(async () => {}),
   unsubscribe: vi.fn(),
 }));
 vi.mock("../src/offscreen/smart-vault", () => ({ createSmartVaultRuntime: () => ({
   controller: { getView: () => smart.view, subscribe: (listener: () => void) => {
     smart.listener = listener; return smart.unsubscribe;
-  }, restoreNow: smart.restoreNow }, dispose: smart.dispose,
+  }, saveNow: smart.saveNow, restoreNow: smart.restoreNow }, dispose: smart.dispose,
 }) }));
 vi.mock("../src/offscreen/vault-adapter", () => ({ createVaultAdapter: () => ({
   adapter: { app: "tc-jukebox", schema: "tc-jukebox/v1", snapshot: vi.fn(), parse: vi.fn(),
@@ -38,6 +41,35 @@ it.each(Object.entries({ ja, en, zh_CN }))("provides every vault error in %s", (
   expect(() => parseSmartVault({ items, deleted: {}, prunedBefore: 0 })).toThrow(catalog.vaultErrorSmartCount.message);
 });
 
+function createChannelBus() {
+  const peers = new Set<{ listeners: Set<(event: MessageEvent) => void>; closed: boolean }>();
+  return (name: string) => {
+    const endpoint = { listeners: new Set<(event: MessageEvent) => void>(), closed: false };
+    peers.add(endpoint);
+    return {
+      name,
+      postMessage(data: unknown) {
+        if (endpoint.closed) return;
+        for (const other of [...peers]) {
+          if (other === endpoint || other.closed) continue;
+          queueMicrotask(() => {
+            if (other.closed) return;
+            const event = { data } as MessageEvent;
+            for (const listener of [...other.listeners]) listener(event);
+          });
+        }
+      },
+      addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        if (type === "message" && typeof listener === "function") endpoint.listeners.add(listener as (event: MessageEvent) => void);
+      },
+      removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        if (type === "message" && typeof listener === "function") endpoint.listeners.delete(listener as (event: MessageEvent) => void);
+      },
+      close() { endpoint.closed = true; endpoint.listeners.clear(); peers.delete(endpoint); },
+    } as unknown as BroadcastChannel;
+  };
+}
+
 function fixture() {
   smart.view = { mode: "auto", appEnabled: true, status: "saved" } as VaultView;
   const values = new Map<string, string>();
@@ -49,23 +81,32 @@ function fixture() {
     removeItem: (key: string) => { values.delete(key); }, clear: () => values.clear(),
   };
   vi.stubGlobal("window", new EventTarget());
-  let receive: (message: unknown, sender: chrome.runtime.MessageSender, reply: (response: unknown) => void) => unknown;
-  const sendMessage = vi.fn(async (_message: unknown) => {});
   vi.stubGlobal("chrome", { runtime: {
     id: "dummy-extension", getURL: (path: string) => `chrome-extension://dummy-extension/${path}`,
-    sendMessage, onMessage: { addListener: (listener: typeof receive) => { receive = listener; }, removeListener: vi.fn() },
+    sendMessage: vi.fn(async () => {}), onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
   } });
-  vi.stubGlobal("BroadcastChannel", class { close() {} });
-  const vault = createVaultRuntime(async () => {}, { storage, isCurrent: () => true, invalidate: vi.fn() });
+  const openChannel = createChannelBus();
+  const vault = createVaultRuntime(async () => {}, { storage, isCurrent: () => true, invalidate: vi.fn() }, openChannel);
   let mainView = { ...vault.controller.getView(), mode: "auto", appEnabled: true, status: "saved" } as VaultView;
   vi.spyOn(vault.controller, "getView").mockImplementation(() => mainView);
-  const command = (method: string) => {
-    const reply = vi.fn();
-    receive({ target: "offscreen", type: "vault-command", method, args: [] },
-      { id: "dummy-extension", url: "chrome-extension://dummy-extension/dashboard.html" }, reply);
-    return reply;
+  const views: VaultView[] = [];
+  const clientChannel = openChannel(VAULT_CHANNEL_NAME);
+  const remote = connectVaultController(broadcastVaultChannel(clientChannel), { timeoutMs: 200 });
+  const unsub = remote.subscribe(next => views.push(next));
+  async function getViewRpc(): Promise<VaultView> {
+    const probeChannel = openChannel(VAULT_CHANNEL_NAME);
+    try {
+      const probe = connectVaultController(broadcastVaultChannel(probeChannel), { timeoutMs: 200 });
+      return await new Promise<VaultView>(resolve => {
+        const stop = probe.subscribe(view => { stop(); probe.dispose(); resolve(view); });
+      });
+    } finally { probeChannel.close(); }
+  }
+  return {
+    vault, remote, views, getViewRpc,
+    mainView: (patch: Partial<VaultView>) => { mainView = { ...mainView, ...patch }; },
+    dispose() { unsub(); remote.dispose(); clientChannel.close(); vault.dispose(); },
   };
-  return { vault, sendMessage, command, mainView: (patch: Partial<VaultView>) => { mainView = { ...mainView, ...patch }; } };
 }
 
 it("publishes automatic smart sync errors and serves them when the dashboard refreshes", async () => {
@@ -73,15 +114,12 @@ it("publishes automatic smart sync errors and serves them when the dashboard ref
   try {
     smart.view = { ...smart.view, status: "error", error: localizedMessage("vaultErrorSmartSize") };
     smart.listener!();
-    expect(app.sendMessage).toHaveBeenLastCalledWith({ target: "dashboard", type: "vault-view",
-      view: expect.objectContaining(smart.view) });
-    const reply = app.command("getView");
-    await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true, value: expect.objectContaining(smart.view) }));
+    await vi.waitFor(() => expect(app.views.at(-1)).toMatchObject(smart.view));
+    expect(await app.getViewRpc()).toMatchObject(smart.view);
     smart.view = { ...smart.view, status: "restored", error: undefined };
     smart.listener!();
-    expect(app.sendMessage).toHaveBeenLastCalledWith({ target: "dashboard", type: "vault-view",
-      view: expect.objectContaining({ status: "saved" }) });
-  } finally { app.vault.dispose(); }
+    await vi.waitFor(() => expect(app.views.at(-1)).toMatchObject({ status: "saved" }));
+  } finally { app.dispose(); }
   expect(smart.unsubscribe).toHaveBeenCalledOnce();
 });
 
@@ -92,11 +130,9 @@ it("keeps a caught smart restore failure visible after a manual command resolves
       smart.view = { ...smart.view, status: "error", error: localizedMessage("vaultErrorSmartCount") };
       smart.listener!();
     });
-    const restored = app.command("restoreNow");
-    await vi.waitFor(() => expect(restored).toHaveBeenCalledWith({ ok: true, value: undefined }));
-    const refreshed = app.command("getView");
-    await vi.waitFor(() => expect(refreshed).toHaveBeenCalledWith({ ok: true, value: expect.objectContaining(smart.view) }));
-  } finally { app.vault.dispose(); }
+    await app.remote.restoreNow();
+    expect(await app.getViewRpc()).toMatchObject(smart.view);
+  } finally { app.dispose(); }
 });
 
 it.each(["saving", "restoring"] as const)("preserves the main %s status while exposing the smart error", async status => {
@@ -105,33 +141,30 @@ it.each(["saving", "restoring"] as const)("preserves the main %s status while ex
     app.mainView({ status });
     smart.view = { ...smart.view, status: "error", error: "スマート同期のエラー" };
     smart.listener!();
-    expect(app.sendMessage).toHaveBeenLastCalledWith({ target: "dashboard", type: "vault-view",
-      view: expect.objectContaining({ status, error: smart.view.error }) });
-    const refreshed = app.command("getView");
-    await vi.waitFor(() => expect(refreshed).toHaveBeenCalledWith({ ok: true,
-      value: expect.objectContaining({ status, error: smart.view.error }) }));
-  } finally { app.vault.dispose(); }
+    await vi.waitFor(() => expect(app.views.at(-1)).toMatchObject({ status, error: smart.view.error }));
+    expect(await app.getViewRpc()).toMatchObject({ status, error: smart.view.error });
+  } finally { app.dispose(); }
 });
 
-it("retains simultaneous main and smart error reasons", () => {
+it("retains simultaneous main and smart error reasons", async () => {
   const app = fixture();
   try {
     app.mainView({ status: "error", error: "保管庫のエラー" });
     smart.view = { ...smart.view, status: "error", error: "スマート同期のエラー" };
     smart.listener!();
-    expect(app.sendMessage).toHaveBeenLastCalledWith({ target: "dashboard", type: "vault-view",
-      view: expect.objectContaining({ status: "error", error: "保管庫のエラー\nスマート同期のエラー" }) });
-  } finally { app.vault.dispose(); }
+    await vi.waitFor(() => expect(app.views.at(-1)).toMatchObject({
+      status: "error", error: "保管庫のエラー\nスマート同期のエラー",
+    }));
+  } finally { app.dispose(); }
 });
 
-it.each([{ mode: "off" as const }, { appEnabled: false }])("hides stale smart errors when sync is disabled with %j", disabled => {
+it.each([{ mode: "off" as const }, { appEnabled: false }])("hides stale smart errors when sync is disabled with %j", async disabled => {
   const app = fixture();
   try {
     app.mainView({ ...disabled, status: "off" });
     smart.view = { ...smart.view, status: "error", error: "以前のエラー" };
     smart.listener!();
-    expect(app.sendMessage).toHaveBeenLastCalledWith({ target: "dashboard", type: "vault-view",
-      view: expect.objectContaining({ status: "off" }) });
-    expect((app.sendMessage.mock.lastCall![0] as { view: VaultView }).view.error).toBeUndefined();
-  } finally { app.vault.dispose(); }
+    await vi.waitFor(() => expect(app.views.at(-1)).toMatchObject({ status: "off" }));
+    expect(app.views.at(-1)!.error).toBeUndefined();
+  } finally { app.dispose(); }
 });

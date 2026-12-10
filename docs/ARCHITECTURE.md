@@ -354,9 +354,9 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 
 ## 暗号化バックアップと端末間同期
 
-- `@tik-choco/mistvault@0.4.0` のコントローラは offscreen document に置き、既定はオフ。background が `chrome.storage.local` のスナップショット取得、適用、変更通知をメッセージで処理する。常時非表示の offscreen 文書でも継続するため `poll: { whenHidden: true }` を指定し、ローカル変更の通知ポートと 60 秒ごとの同期確認は同期が有効な間だけ動作する。スナップショットの取得後にローカルで変わったレコードを background のリビジョン照合で保護する。
+- `@tik-choco/mistvault@0.4.0` のコントローラは offscreen document に置き、既定はオフ。background が `chrome.storage.local` のスナップショット取得、適用、変更通知をメッセージで処理する。常時非表示の offscreen 文書でも継続するため `poll: { whenHidden: true }` を指定し、ローカル変更の通知ポートと 60 秒ごとの同期確認は同期が有効な間だけ動作する。スナップショットの取得後にローカルで変わったレコードを background のリビジョン照合で保護する。設定画面 (ダッシュボード) と offscreen の操作・状態購読は `exposeVaultController` と `connectVaultController` を用いて同一オリジンの `BroadcastChannel` (`tc-jukebox-vault-secret`) で直接結び、service worker を経由しない。
 - `tc-jukebox/v1` はライブラリ (評価、再生とスキップ回数、共有、フレンド非表示、追加日時、別名キーを含む)、プレイリスト、曲のスナップショット付きミックス、ミニプレーヤーの表示・開発者向け表示の設定に限定する。ミックスは参加メンバーの公開識別子を参照として持つ。受信 JSON は型、サイズ、曲、ID、時刻を検証してから適用する。
-- DID の秘密鍵、フレンドのペア鍵と招待の秘密値、AI キーや接続設定、Spotify のトークン、キャッシュ、ピア情報、表示名、音量、ミニプレーヤーの位置、保管庫のコードはバックアップ対象外。mistvault はコードとルーム設定を拡張機能オリジンの `localStorage` に保存する。コードの取り込みと表示はダッシュボードと offscreen 間の同一オリジンの `BroadcastChannel` で一時的に扱い、background、ログ、`chrome.storage` に渡さない。
+- DID の秘密鍵、フレンドのペア鍵と招待の秘密値、AI キーや接続設定、Spotify のトークン、キャッシュ、ピア情報、表示名、音量、ミニプレーヤーの位置、保管庫のコードはバックアップ対象外。mistvault はコードとルーム設定を拡張機能オリジンの `localStorage` に保存する。設定操作とコードの取り込み・表示はすべて同一拡張オリジン内の文書（ダッシュボード等）と offscreen 間の `BroadcastChannel` 上で扱い、service worker・background・ログ・`chrome.storage` に渡さない。
 - ライブラリは `trackKeys` の主キーごとの `updatedAt` と `libraryDeleted` の削除時刻を比較する。`updatedAt` はスナップショットに含む項目の変更時に進める。90 日を超えた墓標と、20,000 件を超えた分の最も古い墓標を整理すると `libraryPrunedBefore` が進む。同期時は手元に無く、境界より古い曲の復活を防ぐ。プレイリストとミックスも `items`、`deleted`、`prunedBefore` を持つ。同時刻では墓標、同時刻のレコード同士では正規化した JSON の辞書順を優先する。同期する設定も更新時刻で比較する。
 - `createMistVaultTransport` はルームごとに mistseed の単一ノードの新しい共有ハンドルを受け取る。mistlib のノードストレージを使う `storageAdd` / `storageGet` が扱う本体は暗号化済み。mistl の「Storage → 分散保管庫」で設定画面に表示されたルームを登録する (`mistl escrow rooms add <room>`)。mistl の再起動と外部接続が必要。コードの所持者は保管庫を読み書きできるため、安全に保管する。 [mistl の分散保管庫の設定](https://github.com/tik-choco/mistl/blob/main/docs/escrow.md)
 - 添付ファイルは拡張機能オリジンの IndexedDB `tc-jukebox-parts` に置く。`f:` と SHA-256 の 16 進表記を連結した ID を使い、書き込み時に内容と照合する。保管庫の `parts.list` はスナップショットの `aiSongs.items` から音声の添付 ID と実サイズを取得する。

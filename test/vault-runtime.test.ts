@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { generateVaultCode } from "@tik-choco/mistvault";
+import { connectVaultController, generateVaultCode } from "@tik-choco/mistvault";
+import { VAULT_CHANNEL_NAME, broadcastVaultChannel } from "../src/shared/vault-channel";
 
 const createVaultCalls = vi.hoisted(() => [] as unknown[]);
 vi.mock("@tik-choco/mistvault", async importOriginal => {
@@ -18,6 +19,45 @@ vi.mock("../src/offscreen/vault-adapter", () => ({ createVaultAdapter: () => ({
 
 afterEach(() => { createVaultCalls.length = 0; vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
+function createChannelBus() {
+  const peers = new Set<{ listeners: Set<(event: MessageEvent) => void>; closed: boolean }>();
+  const messages: unknown[] = [];
+  const channels: { close: ReturnType<typeof vi.fn> }[] = [];
+  const openChannel = (name: string) => {
+    const endpoint = { listeners: new Set<(event: MessageEvent) => void>(), closed: false };
+    peers.add(endpoint);
+    const close = vi.fn(() => {
+      endpoint.closed = true;
+      endpoint.listeners.clear();
+      peers.delete(endpoint);
+    });
+    channels.push({ close });
+    return {
+      name,
+      postMessage(data: unknown) {
+        if (endpoint.closed) return;
+        messages.push(data);
+        for (const other of [...peers]) {
+          if (other === endpoint || other.closed) continue;
+          queueMicrotask(() => {
+            if (other.closed) return;
+            const event = { data } as MessageEvent;
+            for (const listener of [...other.listeners]) listener(event);
+          });
+        }
+      },
+      addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        if (type === "message" && typeof listener === "function") endpoint.listeners.add(listener as (event: MessageEvent) => void);
+      },
+      removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        if (type === "message" && typeof listener === "function") endpoint.listeners.delete(listener as (event: MessageEvent) => void);
+      },
+      close,
+    } as unknown as BroadcastChannel;
+  };
+  return { openChannel, messages, channels };
+}
+
 async function runtime() {
   const values = new Map<string, string>();
   vi.stubGlobal("localStorage", {
@@ -26,23 +66,25 @@ async function runtime() {
     get length() { return values.size; }, key: (index: number) => [...values.keys()][index] ?? null,
   });
   vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
-  let handler: (message: unknown, sender: chrome.runtime.MessageSender, reply: (response: unknown) => void) => unknown = () => {};
   const sendMessage = vi.fn(async (_message: unknown) => {});
   vi.stubGlobal("chrome", { runtime: {
     id: "dummy-extension", getURL: (path: string) => `chrome-extension://dummy-extension/${path}`,
-    sendMessage, onMessage: { addListener: (next: typeof handler) => { handler = next; }, removeListener: vi.fn() },
+    sendMessage, onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
   } });
-  const channel = { onmessage: undefined as undefined | ((event: { data: unknown }) => void), postMessage: vi.fn(), close: vi.fn() };
-  vi.stubGlobal("BroadcastChannel", class { constructor() { return channel; } });
+  const bus = createChannelBus();
   const { createVaultRuntime } = await import("../src/offscreen/vault-runtime");
   const ensureReady = vi.fn(async () => {});
-  const vault = createVaultRuntime(ensureReady);
-  return { ...vault, ensureReady, sendMessage, channel, receive: (method: string, args: unknown[] = [], url = "dashboard.html") => {
-    const reply = vi.fn();
-    handler({ target: "offscreen", type: "vault-command", method, args },
-      { id: "dummy-extension", url: `chrome-extension://dummy-extension/${url}` }, reply);
-    return reply;
-  } };
+  let current = true;
+  const vault = createVaultRuntime(ensureReady, {
+    storage: localStorage, isCurrent: () => current, invalidate: () => { current = false; },
+  }, bus.openChannel);
+  const clientChannel = bus.openChannel(VAULT_CHANNEL_NAME);
+  const remote = connectVaultController(broadcastVaultChannel(clientChannel), { timeoutMs: 200 });
+  return {
+    ...vault, ensureReady, sendMessage, remote, bus, clientChannel,
+    invalidateCurrent() { current = false; },
+    disposeAll() { remote.dispose(); clientChannel.close(); vault.dispose(); },
+  };
 }
 
 describe("offscreen vault runtime", () => {
@@ -57,34 +99,39 @@ describe("offscreen vault runtime", () => {
       await Promise.resolve();
       expect(transport).not.toHaveBeenCalled();
       expect(vault.ensureReady).not.toHaveBeenCalled();
-      expect(vault.sendMessage.mock.calls.every(([message]) => (message as { type: string }).type === "vault-view")).toBe(true);
-    } finally { vault.dispose(); }
+      expect(vault.sendMessage).not.toHaveBeenCalled();
+    } finally { vault.disposeAll(); }
   });
 
-  it("serves public commands only to the dashboard and rejects secret runtime commands", async () => {
+  it("rejects reserved rooms, overly long inputs, and invalid RPC methods", async () => {
     const vault = await runtime();
     try {
-      const view = vault.receive("getView");
-      await vi.waitFor(() => expect(view).toHaveBeenCalledWith({ ok: true, value: expect.objectContaining({ mode: "off" }) }));
-      const untrusted = vault.receive("enable", [], "other.html");
-      expect(untrusted).not.toHaveBeenCalled();
-      const secret = vault.receive("revealCode");
-      expect(secret).toHaveBeenCalledWith({ ok: false, error: expect.any(String) });
-      expect(vault.receive("configure", ["custom", "tc-jukebox"])).toHaveBeenCalledWith({ ok: false, error: expect.any(String) });
+      await expect(vault.remote.configure("custom", "tc-jukebox")).resolves.toBe(false);
+      await expect(vault.remote.importCode("x".repeat(257))).resolves.toBe(false);
       expect(vault.controller.getView().mode).toBe("off");
-    } finally { vault.dispose(); }
+      const raw = broadcastVaultChannel(vault.clientChannel);
+      const reply = await new Promise<{ ok: boolean; error?: string }>(resolve => {
+        const stop = raw.onMessage(msg => {
+          const res = msg as { type?: string; id?: string; ok: boolean; error?: string };
+          if (res?.type === "response" && res.id === "bad-1") { stop(); resolve(res); }
+        });
+        raw.send({ mistvault: "vault-rpc", type: "request", id: "bad-1", method: "unknownMethod", args: [] });
+      });
+      expect(reply.ok).toBe(false);
+      expect(typeof reply.error).toBe("string");
+    } finally { vault.disposeAll(); }
   });
 
-  it("imports and reveals generated codes through the private document channel only", async () => {
+  it("imports and reveals generated codes via exposeVaultController without touching chrome.runtime", async () => {
     const vault = await runtime();
     try {
       const code = generateVaultCode();
-      vault.channel.onmessage!({ data: { id: "dummy-import", method: "importCode", args: [code] } });
-      expect(vault.channel.postMessage).toHaveBeenCalledWith({ id: "dummy-import", ok: true, value: true });
-      vault.channel.onmessage!({ data: { id: "dummy-reveal", method: "revealCode", args: [] } });
-      expect(vault.channel.postMessage).toHaveBeenCalledWith({ id: "dummy-reveal", ok: true, value: code });
-      expect(JSON.stringify(vault.sendMessage.mock.calls)).not.toContain(code);
-    } finally { vault.dispose(); }
-    expect(vault.channel.close).toHaveBeenCalledOnce();
+      expect(await vault.remote.importCode(code)).toBe(true);
+      expect(await vault.remote.revealCode()).toBe(code);
+      expect(vault.sendMessage).not.toHaveBeenCalled();
+      vault.invalidateCurrent();
+      await expect(vault.remote.revealCode()).rejects.toThrow();
+    } finally { vault.disposeAll(); }
+    expect(vault.bus.channels[0].close).toHaveBeenCalledOnce();
   });
 });
