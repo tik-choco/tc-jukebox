@@ -1387,5 +1387,18 @@
   "summaryPlayCountOne": {"message":"$1 play"},
   "summaryRetention": {"message":"Only this year and last year are shown. Older history is removed automatically."},
   "summaryClearHeading": {"message":"Clear listening history"},
-  "summaryClearSectionDescription": {"message":"Erases all listening history stored on this device. Your music library and play counts stay the same."}
+  "summaryClearSectionDescription": {"message":"Erases all listening history stored on this device. Your music library and play counts stay the same."},
+  "moodPresetFocus": {"message":"Focus"},
+  "moodPresetWorkout": {"message":"Workout"},
+  "moodPresetChill": {"message":"Chill"},
+  "moodPresetUpbeat": {"message":"Upbeat"},
+  "moodPresetMellow": {"message":"Mellow"},
+  "moodPresetAcoustic": {"message":"Acoustic"},
+  "smartRulesUnsupportedRule": {"message":"This version can't use this rule (you can only remove it)"},
+  "smartRulesEnergyAtLeast": {"message":"Energy at least $1"},
+  "smartRulesEnergyAtMost": {"message":"Energy at most $1"},
+  "smartRulesMoodAtLeast": {"message":"Mood at least $1"},
+  "smartRulesMoodAtMost": {"message":"Mood at most $1"},
+  "smartRulesSoundAtLeast": {"message":"Sound at least $1"},
+  "smartRulesSoundAtMost": {"message":"Sound at most $1"}
 }

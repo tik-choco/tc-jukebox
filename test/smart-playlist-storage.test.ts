@@ -33,7 +33,7 @@ describe("smart playlist persistence", () => {
     await app.handle({ type: "smart-playlist-update", id: result.id, name: "Edited", definition: { ...definition, limit: 2 } });
     expect(app.data.smartPlaylistsV1!.items[result.id].updatedAt).toBeGreaterThan(first.updatedAt);
     expect(app.data.playlists).toEqual(original);
-    await expect(app.handle({ type: "smart-playlist-create", name: "bad", definition: { ...definition, limit: 501 } })).rejects.toThrow();
+    await expect(app.handle({ type: "smart-playlist-create", name: "bad", definition: { ...definition, limit: 0 } })).rejects.toThrow();
     expect(Object.keys(app.data.smartPlaylistsV1!.items)).toHaveLength(1);
   });
   it("records a tombstone and restores a validated snapshot with a later timestamp", async () => {

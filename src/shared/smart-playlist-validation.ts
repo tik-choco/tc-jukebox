@@ -1,5 +1,6 @@
 import { localizedError } from "./localized-message";
-import type { SmartDefinition, SmartField, SmartPlaylist, SmartPlaylistStore, SmartRule } from "./smart-playlists";
+import { isSmartAxisField } from "./smart-playlists";
+import type { SmartDefinition, SmartField, SmartPlaylist, SmartPlaylistStore, SmartRule, UnknownSmartField, UnknownSmartValue } from "./smart-playlists";
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw localizedError("vaultErrorSmartFormat");
@@ -16,17 +17,34 @@ function number(value: unknown, maximum: number): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > maximum) throw localizedError("vaultErrorSmartNumber");
   return value;
 }
+/** Identifiers written by newer versions: a letter, then letters, digits, "_" or "-", 64 characters at most. */
+function futureIdentifier(value: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(value) && !["__proto__", "constructor", "prototype"].includes(value);
+}
+/** Enumerated values (mode, sort, source) written by newer versions. */
+const futureToken = (value: unknown): value is UnknownSmartValue => typeof value === "string" && /^[a-z0-9-]{1,32}$/.test(value);
+/** Primitive values written by newer versions. */
+const futureValue = (value: unknown): value is string | number | boolean =>
+  typeof value === "boolean" || typeof value === "number" && Number.isFinite(value) || typeof value === "string" && value.length <= 200;
+const DEFINITION_FIELDS = ["mode", "rules", "sort", "limit"];
+/**
+ * Validates a definition without rewriting what a newer version may have written: unknown rules, an unknown mode, sort or source,
+ * a limit above SMART_TRACK_LIMIT, unknown axis bounds outside -1..1 and up to 8 unknown primitive properties are kept as they are.
+ * resolveSmartPlaylist treats them as not matching (or caps / falls back). The rule count, types and lengths stay bounded.
+ */
 export function parseSmartDefinition(value: unknown): SmartDefinition {
   const raw = object(value);
-  fields(raw, ["mode", "rules", "sort", "limit"]);
-  if (raw.mode !== "and" && raw.mode !== "or") throw localizedError("vaultErrorSmartMode");
-  if (typeof raw.sort !== "string" || !["added-desc", "added-asc", "plays-desc", "plays-asc", "random"].includes(raw.sort)) throw localizedError("vaultErrorSmartSort");
+  const extras = Object.keys(raw).filter(key => !DEFINITION_FIELDS.includes(key));
+  if (extras.length > 8 || extras.some(key => !futureIdentifier(key) || !futureValue(raw[key]))) throw localizedError("vaultErrorSmartFields");
+  if (raw.mode !== "and" && raw.mode !== "or" && !futureToken(raw.mode)) throw localizedError("vaultErrorSmartMode");
+  if (!futureToken(raw.sort)) throw localizedError("vaultErrorSmartSort");
   if (!Array.isArray(raw.rules) || raw.rules.length < 1 || raw.rules.length > 20) throw localizedError("vaultErrorSmartRuleCount");
   const rules = raw.rules.map((value): SmartRule => {
     const rule = object(value);
     fields(rule, ["field", "value"]);
-    const field = rule.field as SmartField;
-    if (["tag", "tagNot", "title", "artist"].includes(field)) return { field, value: smartText(rule.value, 200) };
+    const field = rule.field;
+    if (typeof field !== "string") throw localizedError("vaultErrorSmartRule");
+    if (["tag", "tagNot", "title", "artist"].includes(field)) return { field: field as SmartField, value: smartText(rule.value, 200) };
     if (field === "liked" || field === "excludeDisliked") {
       if (typeof rule.value !== "boolean") throw localizedError("vaultErrorSmartBoolean");
       return { field, value: rule.value };
@@ -34,12 +52,22 @@ export function parseSmartDefinition(value: unknown): SmartDefinition {
     if (field === "playsMin" || field === "playsMax" || field === "addedWithinDays") {
       return { field, value: number(rule.value, field === "addedWithinDays" ? 36500 : 1_000_000_000) };
     }
-    if (field === "source" && typeof rule.value === "string" && ["youtube", "spotify", "ai"].includes(rule.value)) return { field, value: rule.value };
+    if (isSmartAxisField(field)) {
+      // Kept as written; selection clamps it to -1..1. Rounding for display belongs to the editor.
+      if (typeof rule.value !== "number" || !Number.isFinite(rule.value)) throw localizedError("vaultErrorSmartNumber");
+      return { field, value: rule.value };
+    }
+    if (field === "source") {
+      // Unknown sources from newer versions never equal a track's origin.
+      if (futureToken(rule.value)) return { field, value: rule.value };
+      throw localizedError("vaultErrorSmartRule");
+    }
+    if (futureIdentifier(field) && futureValue(rule.value)) return { field: field as UnknownSmartField, value: rule.value };
     throw localizedError("vaultErrorSmartRule");
   });
-  const limit = number(raw.limit, 500);
+  const limit = number(raw.limit, Number.MAX_SAFE_INTEGER);
   if (!limit) throw localizedError("vaultErrorSmartTrackLimit");
-  return { mode: raw.mode, rules, sort: raw.sort as SmartDefinition["sort"], limit };
+  return { ...Object.fromEntries(extras.map(key => [key, raw[key]])), mode: raw.mode, rules, sort: raw.sort, limit };
 }
 export function parseSmartPlaylist(value: unknown, key?: string): SmartPlaylist {
   const raw = object(value);

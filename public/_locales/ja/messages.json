@@ -1387,5 +1387,18 @@
   "summaryPlayCountOne": {"message":"$1 回"},
   "summaryRetention": {"message":"今年と前年の分だけ表示します。それより前の記録は自動で消えます。"},
   "summaryClearHeading": {"message":"聴取の記録の消去"},
-  "summaryClearSectionDescription": {"message":"この端末に保存した聴取の記録をすべて消します。消しても音楽ライブラリと再生回数は変わりません。"}
+  "summaryClearSectionDescription": {"message":"この端末に保存した聴取の記録をすべて消します。消しても音楽ライブラリと再生回数は変わりません。"},
+  "moodPresetFocus": {"message":"集中"},
+  "moodPresetWorkout": {"message":"運動"},
+  "moodPresetChill": {"message":"落ち着く"},
+  "moodPresetUpbeat": {"message":"明るい気分"},
+  "moodPresetMellow": {"message":"しっとり"},
+  "moodPresetAcoustic": {"message":"アコースティック"},
+  "smartRulesUnsupportedRule": {"message":"この版では使えない条件です (削除だけできます)"},
+  "smartRulesEnergyAtLeast": {"message":"エネルギーが $1 以上"},
+  "smartRulesEnergyAtMost": {"message":"エネルギーが $1 以下"},
+  "smartRulesMoodAtLeast": {"message":"ムードが $1 以上"},
+  "smartRulesMoodAtMost": {"message":"ムードが $1 以下"},
+  "smartRulesSoundAtLeast": {"message":"サウンドが $1 以上"},
+  "smartRulesSoundAtMost": {"message":"サウンドが $1 以下"}
 }

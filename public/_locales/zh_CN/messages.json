@@ -1387,5 +1387,18 @@
   "summaryPlayCountOne": {"message":"$1 次"},
   "summaryRetention": {"message":"只显示今年和去年的记录。更早的记录会自动删除。"},
   "summaryClearHeading": {"message":"清除收听记录"},
-  "summaryClearSectionDescription": {"message":"将清除本设备中保存的所有收听记录。音乐库和播放次数不会改变。"}
+  "summaryClearSectionDescription": {"message":"将清除本设备中保存的所有收听记录。音乐库和播放次数不会改变。"},
+  "moodPresetFocus": {"message":"专注"},
+  "moodPresetWorkout": {"message":"运动"},
+  "moodPresetChill": {"message":"放松"},
+  "moodPresetUpbeat": {"message":"好心情"},
+  "moodPresetMellow": {"message":"抒情"},
+  "moodPresetAcoustic": {"message":"原声"},
+  "smartRulesUnsupportedRule": {"message":"此版本无法使用该规则（只能删除）"},
+  "smartRulesEnergyAtLeast": {"message":"能量不低于 $1"},
+  "smartRulesEnergyAtMost": {"message":"能量不高于 $1"},
+  "smartRulesMoodAtLeast": {"message":"情绪不低于 $1"},
+  "smartRulesMoodAtMost": {"message":"情绪不高于 $1"},
+  "smartRulesSoundAtLeast": {"message":"声音不低于 $1"},
+  "smartRulesSoundAtMost": {"message":"声音不高于 $1"}
 }

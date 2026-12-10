@@ -135,3 +135,26 @@ it("offers every requested rule and prevents removal of the last condition", asy
   const selects = container.querySelectorAll<HTMLSelectElement>(".smart-rule select");
   expect([...selects[1].options].map(option => option.value)).toEqual(["youtube", "spotify", "ai"]);
 });
+
+it("shows axis rules and rules from newer versions read-only and keeps them unchanged", async () => {
+  const definition = { mode: "and", sort: "added-desc", limit: 20, rules: [
+    { field: "energyMin", value: 0.123456 }, { field: "tempoMin", value: 120 }, { field: "source", value: "local-file" }, { field: "liked", value: true },
+  ] } as unknown as SmartPlaylist["definition"];
+  store = { items: { [playlist.id]: { ...structuredClone(playlist), definition } }, deleted: {}, prunedBefore: 0 };
+  await detail(); await click("条件を編集");
+  const rows = [...container.querySelectorAll<HTMLElement>(".smart-rule")];
+  expect(rows.map(row => row.querySelector(".smart-rule-fixed-text")?.textContent ?? null))
+    .toEqual(["エネルギーが 0.12 以上", "この版では使えない条件です (削除だけできます)", "この版では使えない条件です (削除だけできます)", null]);
+  for (const row of rows.slice(0, 3)) expect(row.querySelectorAll("select, input")).toHaveLength(0);
+  // Editing another rule leaves the read-only rules exactly as stored.
+  await input(rows[3].querySelectorAll<HTMLSelectElement>("select")[1], "false");
+  await click("条件を保存");
+  expect(send).toHaveBeenLastCalledWith({ type: "smart-playlist-update", id: playlist.id, name: playlist.name,
+    definition: { ...definition, rules: [...definition.rules.slice(0, 3), { field: "liked", value: false }] } }, expect.any(String));
+  // They can only be removed.
+  await click("条件を編集");
+  await act(async () => container.querySelectorAll<HTMLElement>(".smart-rule")[1].querySelector<HTMLButtonElement>("button")!.click());
+  await click("条件を保存");
+  expect(send).toHaveBeenLastCalledWith({ type: "smart-playlist-update", id: playlist.id, name: playlist.name,
+    definition: { ...definition, rules: [definition.rules[0], definition.rules[2], definition.rules[3]] } }, expect.any(String));
+});

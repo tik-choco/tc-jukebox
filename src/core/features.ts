@@ -139,8 +139,8 @@ export function trackVectorForDimension(track: Pick<Track, "tags" | "artist">, d
   return normalize(v);
 }
 
-/** 曲の 3 次元座標。辞書で分かるジャンルは意味のある座標、残りは射影で補う。 */
-export function trackPosition(track: Pick<Track, "tags" | "artist">): Vec3 {
+/** 辞書で位置の分かるタグの座標 (同じ名前は 1 度だけ)。 */
+function knownTagPositions(track: Pick<Track, "tags">): Readonly<Vec3>[] {
   const known = new Map<string, Readonly<Vec3>>();
   for (const tag of track.tags) {
     const resolved = resolveTag(tag);
@@ -153,10 +153,27 @@ export function trackPosition(track: Pick<Track, "tags" | "artist">): Vec3 {
       }
     }
   }
+  return [...known.values()];
+}
+
+const meanPosition = (positions: readonly Readonly<Vec3>[]): Vec3 =>
+  [0, 1, 2].map((i) => positions.reduce((s, p) => s + p[i], 0) / positions.length) as Vec3;
+
+/**
+ * 意味のある 3 軸座標を返す唯一の入口。辞書で位置の分かるタグの平均だけを使い、ハッシュ射影は混ぜない。
+ * 位置の分かるタグが 1 つも無い曲は undefined。軸の条件やラジオはこれだけで判定する。
+ */
+export function knownTrackPosition(track: Pick<Track, "tags">): Vec3 | undefined {
+  const positions = knownTagPositions(track);
+  return positions.length ? meanPosition(positions).map((x) => clamp(x)) as Vec3 : undefined;
+}
+
+/** 曲の 3 次元座標。辞書で分かるジャンルは意味のある座標、残りは射影で補う。 */
+export function trackPosition(track: Pick<Track, "tags" | "artist">): Vec3 {
+  const positions = knownTagPositions(track);
   const projected = project3(trackVector(track));
-  if (known.size === 0) return projected.map((x) => x * FEATURE_WEIGHTS.unknownPosition) as Vec3;
-  const positions = [...known.values()];
-  const mean = [0, 1, 2].map((i) => positions.reduce((s, p) => s + p[i], 0) / positions.length);
+  if (positions.length === 0) return projected.map((x) => x * FEATURE_WEIGHTS.unknownPosition) as Vec3;
+  const mean = meanPosition(positions);
   return mean.map((m, i) => clamp(m * FEATURE_WEIGHTS.knownPosition + projected[i] * FEATURE_WEIGHTS.projectedPosition)) as Vec3;
 }
 

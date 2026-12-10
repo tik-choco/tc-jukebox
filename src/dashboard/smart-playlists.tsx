@@ -35,7 +35,7 @@ export function SmartPlaylistEditor({ playlist, pending, send, close }: {
         <option value="added-desc">{t("smartPlaylistsRecentlyAddedFirst")}</option><option value="added-asc">{t("smartPlaylistsOldestAddedFirst")}</option>
         <option value="plays-desc">{t("smartPlaylistsMostPlayedFirst")}</option><option value="plays-asc">{t("smartPlaylistsLeastPlayedFirst")}</option><option value="random">{t("smartPlaylistsRandom")}</option>
       </select></label>
-      <label>{t("smartPlaylistsMaximumTracks")}<input required disabled={pending} type="number" min={1} max={500} value={definition.limit} onInput={event => setDefinition({ ...definition, limit: Number(event.currentTarget.value) })} /></label>
+      <label>{t("smartPlaylistsMaximumTracks")}<input required disabled={pending} type="number" min={1} max={Math.max(500, playlist?.definition.limit ?? 0)} value={definition.limit} onInput={event => setDefinition({ ...definition, limit: Number(event.currentTarget.value) })} /></label>
     </div>
     <div class="actions"><button class="filled" disabled={pending}>{t("smartPlaylistsSaveRules")}</button><button type="button" disabled={pending} onClick={close}>{t("commonCancel")}</button></div>
   </form>;
