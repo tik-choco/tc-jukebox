@@ -106,6 +106,12 @@ In **Friends** → **Listen together**, select **Create a room** and share the `
 - If the browser blocks autoplay, guests can select **Tap to listen together** to resume from the host’s current position.
 - If the host selects **Leave** or disconnects for about 15 seconds or more without selecting **End for everyone**, host control passes to another participant (in rooms of 3 or more, taking over from a disconnected host requires a majority to be connected) with guest controls reset to off.
 
+### Pick by mood
+
+**Pick by mood** in Playlists offers six presets (Focus, Workout, Chill, Upbeat, Mellow and Acoustic) and shows how many tracks match each. **Play** plays up to 50 matching tracks without saving anything and picks again each time. **Play as radio** starts a radio from your library, recommendations and friends' tracks within the preset's range. **Edit and save** creates a smart playlist with the preset's conditions.
+
+Presets pick tracks by ranges on three axes: energy (calm to intense), mood (dark to bright) and sound (acoustic to electronic). The axes are estimated from genre and mood tags, not from analyzing the audio, and tracks without such tags never match an axis condition. Fewer than 10 matches are marked as few, and with no matches the card tells you whether tags are missing or nothing fits. If tags are scarce, use **Fill in track info** in Library. Smart playlists can also set lower and upper limits from -1 to 1 on each axis.
+
 ### Radio
 
 Select **Radio from this track** in Now Playing, **Radio from this track** or **Radio from this artist** in a track menu, or **Radio for you** on Home to keep playing tracks close to the chosen track, artist, or your own taste. Tracks are chosen on your device from existing tags and features, and the radio sends nothing new. Candidates come from your library, recommendations while GLOBAL is set to receive only or share anonymously, and your current friends' libraries. Disliked tracks are skipped. Tracks this radio already played and back-to-back tracks by the same artist are allowed only when there are not enough candidates.
