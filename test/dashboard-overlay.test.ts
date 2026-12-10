@@ -232,6 +232,17 @@ it("saves the developer information toggle immediately from advanced settings", 
   expect(input.checked).toBe(true);
 });
 
+it("saves the listening history toggle immediately from privacy settings", async () => {
+  await mount("#settings/privacy");
+  const input = selectedSettingsPanel().querySelector<HTMLInputElement>("#listening-log-enabled")!;
+  expect(input.checked).toBe(true);
+  expect(selectedSettingsPanel().textContent).toContain("送信はしません");
+  await act(async () => { input.click(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { listeningLogEnabled: false } });
+  expect(input.checked).toBe(false);
+});
+
 it("shows initial consent before the settings tabs without enabling backup", async () => {
   data.consent = undefined;
   await mount("#settings/backup");

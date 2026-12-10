@@ -61,7 +61,7 @@ describe("listening summary", () => {
     }));
     expect(summary.trackCount).toBe(1);
     expect(summary.topTracks).toEqual([{ keys: ["sp:dummySpotify01", "yt:dummyVid001"], title: "Alpha", artist: "Band A", tags: [],
-      plays: 3, lastDate: "2026-12-02", inLibrary: true }]);
+      plays: 3, lastDate: "2026-12-02", inLibrary: true, track: current }]);
   });
 
   it("merges removed songs by their snapshot and keeps them in the summary", () => {

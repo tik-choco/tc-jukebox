@@ -385,4 +385,6 @@ export type DashboardRequest = { target: "background" } & (
   | { type: "spotify-disconnect" }
   | { type: "spotify-import" }
   | { type: "clear-data" }
+  /** Erases the on-device listening log only; recording restarts now. */
+  | { type: "listening-log-clear" }
 );

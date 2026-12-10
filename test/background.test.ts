@@ -2595,6 +2595,18 @@ it("logs each counted play on the device and keeps the log out of LocalData, bac
   expect((stored.listeningLogMeta as { startedAt: number }).startedAt).toBeGreaterThanOrEqual(erasedAt);
 });
 
+it("erases only the listening log from the Recap and restarts it now", async () => {
+  const { data, dashboard, listen } = await startBackground({ library: [libraryEntry] });
+  const stored = data as Record<string, unknown>;
+  expect(await listen()).toEqual({ accepted: true });
+  await vi.waitFor(() => expect(stored[listeningLogMonthKey(localMonthKey(Date.now()))]).toBeDefined());
+  const erasedAt = Date.now();
+  expect(await dashboard({ type: "listening-log-clear" })).toEqual({ ok: true });
+  expect(Object.keys(stored).filter(key => key.startsWith("listeningLog"))).toEqual(["listeningLogMeta"]);
+  expect((stored.listeningLogMeta as { startedAt: number }).startedAt).toBeGreaterThanOrEqual(erasedAt);
+  expect(data.library).toEqual([expect.objectContaining({ plays: 1 })]);
+});
+
 it("keeps a Spotify track out of the GLOBAL payload even with sharing enabled", async () => {
   const spotifyId = "0123456789012345678901";
   const { chrome, data, listen } = await startBackground({ settings: { ...defaultSettings, shareByDefault: true } });

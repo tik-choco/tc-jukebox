@@ -5,7 +5,7 @@ import { radioTrackKeys } from "./radio";
 import { trackKeys } from "./recommender";
 import { canonicalTagNames } from "./tag-vocabulary";
 import { keyGroupRoots } from "./track-groups";
-import type { LibraryEntry } from "./types";
+import type { LibraryEntry, Track } from "./types";
 
 /**
  * Monthly and yearly listening summaries (pure). Computed from the daily log on demand;
@@ -38,6 +38,8 @@ export interface ListeningSummaryTrack {
   lastDate: string;
   /** False when the song was removed from the library; the stored snapshot is shown instead. */
   inLibrary: boolean;
+  /** The current library track, when the song is still in the library. */
+  track?: Track;
 }
 
 export interface ListeningSummaryRank {
@@ -213,6 +215,7 @@ export function summarizeListening(input: ListeningSummaryInput): ListeningSumma
       plays,
       lastDate,
       inLibrary: listed !== undefined,
+      ...(listed?.entry ? { track: listed.entry.track } : {}),
     });
   }
   songs.sort((a, b) => b.plays - a.plays || compare(b.lastDate, a.lastDate) || compare(a.title, b.title) || compare(a.keys[0], b.keys[0]));

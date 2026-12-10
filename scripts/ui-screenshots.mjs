@@ -224,6 +224,17 @@ async function captureAll() {
     const playlist = { id: "00000000-0000-4000-8000-000000000001", name: "午後のプレイリスト",
       tracks, createdAt: now, updatedAt: now, visibility: "private" };
     const songId = 'ai:' + 'a'.repeat(64);
+    // A local listening log for the Recap page, with one song that is no longer in the library.
+    const pad = value => String(value).padStart(2, "0");
+    const day = at => { const date = new Date(at); return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate()); };
+    const today = day(now);
+    const month = today.slice(0, 7);
+    const listeningLog = {
+      listeningLogMeta: { version: 1, startedAt: new Date(new Date(now).getFullYear(), new Date(now).getMonth(), 1).getTime(), months: [month] },
+      listeningLogTracks: Object.fromEntries([...tracks.map(track => [track.id, { title: track.title, artist: track.artist, tags: track.tags }]),
+        ["yt:dummyVid009", { title: "消えた曲", artist: "ローカルの表示用アーティスト", tags: ["piano"] }]]),
+      ["listeningLog:" + month]: { [today]: { "yt:dummyVid001": 6, "yt:dummyVid002": 3, "yt:dummyVid003": 2, "yt:dummyVid009": 1 } },
+    };
     return chrome.storage.local.get("settings").then(({ settings }) => chrome.storage.local.set({
       settings: { ...settings, theme: "neon", appearance: "system" },
       library: tracks.map((track, index) => ({ track, liked: index !== 1, disliked: false,
@@ -233,6 +244,7 @@ async function captureAll() {
       aiSongs: { items: { [songId]: { id: songId, title: "雨上がりのメロディ", prompt: "",
         model: "dummy-model", mime: "audio/wav", bytes: 44, partId: 'f:' + 'a'.repeat(64),
         createdAt: now, updatedAt: now, visibility: "private" } }, deleted: {} },
+      ...listeningLog,
     }));
   })()`);
   if (mode === "--store") {
@@ -245,7 +257,7 @@ async function captureAll() {
   const pages = [
     ["welcome", "はじめに"],
     ["home", "ホーム"],
-    ["playlists", "プレイリスト"],
+    ["playlists", "プレイリスト"], ["summary", "まとめ"],
     ["library", "ライブラリ"], ["recommendations", "おすすめ"], ["friends", "フレンド"],
     ["mixes", "ミックス"], ["ai-composition", "AI で作曲"],
     ["peers", "ピア"], ["taste-map", "好みマップ"], ["settings", "設定"],

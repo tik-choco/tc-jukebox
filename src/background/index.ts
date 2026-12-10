@@ -2224,6 +2224,9 @@ async function dashboardMessage(message: Exclude<DashboardRequest, NetworkDashbo
     case "clear-data":
       await clearData();
       break;
+    case "listening-log-clear":
+      await listeningLog.clear();
+      break;
   }
 }
 

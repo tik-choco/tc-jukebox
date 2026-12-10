@@ -19,6 +19,7 @@ import { AboutSection } from "./about";
 import { AppearanceSettings } from "./appearance-settings";
 import type { PlayerView } from "../shared/messages";
 import { QueueTrackActions } from "./queue-track-actions";
+import { ListeningSummaryPanel } from "./listening-summary";
 import { openDashboardQueue } from "./queue-dialog";
 import { useUndoDelete } from "./undo-delete";
 import { render, type VNode } from "preact";
@@ -68,7 +69,7 @@ const defaults: LocalData = {
 const tabs = [
   "onboardingWelcome", "dashboardHome", "dashboardNowPlaying", "dashboardLibrary",
   "dashboardRecommendations", "dashboardFriends", "dashboardMixes", "dashboardPlaylists",
-  "dashboardCompose", "dashboardPeers", "dashboardTasteMap", "dashboardSettings",
+  "dashboardSummary", "dashboardCompose", "dashboardPeers", "dashboardTasteMap", "dashboardSettings",
 ] as const;
 type Tab = typeof tabs[number];
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
@@ -527,6 +528,8 @@ function App() {
       {tab === "dashboardFriends" && <FriendsPanel state={data.friendState ?? emptyFriendState()} status={data.friendStatus} pending={pending > 0 || consentPending} consentPending={consentPending} send={friendSend} addTrack={addTrack} renderTrack={(track, children) => <TrackRow track={track}>{children}{playlistAction(track, "track")}</TrackRow>} />}
       {tab === "dashboardMixes" && <MixesPanel mixes={visibleMixes} deleteMix={mix => deletion.remove(`mix:${mix.id}`, mix.name, () => send({ type: "mix-delete", id: mix.id }, t("dashboardDeletedMix")))} tracks={data.mixTracks ?? {}} friends={data.friendState ?? emptyFriendState()} selfName={displayNameOrDefault(data.settings.displayName)} pending={pending > 0 || consentPending} consentPending={consentPending} send={send} playlistAction={playlistAction} />}
       {tab === "dashboardPlaylists" && <PlaylistsPanel playlists={data.playlists} smartPlaylists={data.smartPlaylistsV1} readErrors={data.playlistReadErrors} library={visibleLibrary} pending={pending > 0} send={send} />}
+      {tab === "dashboardSummary" && <ListeningSummaryPanel library={visibleLibrary} enabled={data.settings.listeningLogEnabled !== false}
+        pending={pending > 0} send={send} onSettings={() => openSettings("privacy")} />}
       {tab === "dashboardCompose" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => openSettings("ai")} playlistAction={playlistAction} />}
       {tab === "dashboardTasteMap" && <TasteMap library={data.library} peers={peers} />}
       {tab === "dashboardSettings" && <SettingsForm selected={settingsTab} onSelect={openSettings} consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} onAiSettingsSaved={onAiSettingsSaved} onAiOriginCopied={onAiOriginCopied} />}
@@ -563,7 +566,7 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
     tablist.scrollLeft += Math.min(0, tabBounds.left - listBounds.left) + Math.max(0, tabBounds.right - listBounds.right);
   }, [selected]);
   useEffect(() => setDraft(previous => ({ ...previous, displayName: settings.displayName })), [settings.displayName]);
-  useEffect(() => setDraft(previous => ({ ...previous, shareByDefault: settings.shareByDefault, autoImport: settings.autoImport, overlayEnabled: settings.overlayEnabled, showDeveloperInfo: settings.showDeveloperInfo })), [settings.shareByDefault, settings.autoImport, settings.overlayEnabled, settings.showDeveloperInfo]);
+  useEffect(() => setDraft(previous => ({ ...previous, shareByDefault: settings.shareByDefault, autoImport: settings.autoImport, overlayEnabled: settings.overlayEnabled, showDeveloperInfo: settings.showDeveloperInfo, listeningLogEnabled: settings.listeningLogEnabled })), [settings.shareByDefault, settings.autoImport, settings.overlayEnabled, settings.showDeveloperInfo, settings.listeningLogEnabled]);
   useEffect(() => setDraft(previous => ({ ...previous, playbackTarget: settings.playbackTarget })), [settings.playbackTarget]);
   const hiddenSites = settings.overlayHiddenSites;
   const siteToHide = normalizeOverlaySite(siteInput.trim());
@@ -580,7 +583,7 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
     target?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
   }, [overlayFocus, focusSite, selected]);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setDraft(previous => ({ ...previous, [key]: value }));
-  const setQuickSetting = async (key: "shareByDefault" | "autoImport" | "overlayEnabled" | "showDeveloperInfo", value: boolean) => {
+  const setQuickSetting = async (key: "shareByDefault" | "autoImport" | "overlayEnabled" | "showDeveloperInfo" | "listeningLogEnabled", value: boolean) => {
     if (await send({ type: "settings-update", settings: { [key]: value } })) set(key, value);
   };
   const save = () => {
@@ -650,6 +653,11 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
     <SettingsTabPanel id="appearance" selected={selected}><AppearanceSettings settings={settings} pending={pending} send={send} /></SettingsTabPanel>
     <SettingsTabPanel id="privacy" selected={selected}>
       {consent ? <ConsentPanel consent={consent} pending={pending} send={send} /> : <section class="panel settings-panel"><h2>{t("dashboardSharingPrivacy")}</h2><p class="description">{t("dashboardChooseAbove")}</p><button type="button" onClick={() => { const target = document.getElementById("settings-consent"); target?.focus(); target?.scrollIntoView?.({ block: "start" }); }}>{t("dashboardChoosePreferences")}</button></section>}
+      <section class="panel settings-panel" aria-labelledby="listening-log-heading">
+        <h2 id="listening-log-heading">{t("dashboardListeningLog")}</h2>
+        <label class="toggle-row"><input id="listening-log-enabled" type="checkbox" role="switch" checked={draft.listeningLogEnabled !== false} disabled={pending} aria-describedby="listening-log-description" onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.listeningLogEnabled !== false; void setQuickSetting("listeningLogEnabled", value); }} />{t("dashboardListeningLogToggle")}</label>
+        <p id="listening-log-description" class="description">{t("dashboardListeningLogDescription")}</p>
+      </section>
     </SettingsTabPanel>
     <SettingsTabPanel id="integrations" selected={selected}>
       <SpotifySettings clientId={settings.spotifyClientId} connected={connected} displayName={spotifyDisplayName} pending={pending} consentPending={!consent} consentSettingsHref="#settings/privacy" send={send} />
