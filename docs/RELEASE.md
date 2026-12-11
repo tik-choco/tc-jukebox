@@ -2,27 +2,48 @@
 
 提出する版は[ストア審査前のチェックリスト](STORE_REVIEW.md)で確認します。
 
-## Spotify アプリの作成と設定
+## Spotify 連携のビルド切り替え
 
-Spotify 連携をログインボタンだけで使えるようにするには、公開者の tik-choco が Spotify アプリを用意し、その Client ID をビルド時に組み込みます。
+ストア向けのビルドは、既定で Spotify 連携なし（YouTube 中心版）です。環境変数 `TCJB_SPOTIFY` で切り替えます。`on` / `off`（`1` / `0`、`true` / `false` も可）を指定でき、未設定または空は `off` です。本番版（`npm run build`、`just package`）も開発版（`node scripts/build.mjs --dev`）も同じです。不正な値ではビルドが失敗します。CI と Chrome Web Store のワークフローはこの変数を設定しないため、CI の成果物とストア提出用のパッケージは Spotify 連携なしになります。
+
+Spotify 連携なしのビルドでは、`dist/manifest.json` から権限 `identity`、ホスト権限 `https://api.spotify.com/*`・`https://accounts.spotify.com/*`・`https://open.spotify.com/*`、content_scripts の `open.spotify.com` を外します。`TCJB_SPOTIFY_CLIENT_ID` を設定しても Client ID は組み込まず、ビルドログに無視したことを表示します。`public/manifest.json` は Spotify 連携ありの元のマニフェストのままで、`TCJB_SPOTIFY=on` を指定すると従来どおりのビルドになります。
+
+初回のストア提出には、Spotify 連携なしのビルドを使います。Spotify のポリシー適合を確認するまで、この方針を維持します。
+
+`node scripts/release-check.mjs` は、ビルドの種類を `Spotify 連携: 無効ビルド (Spotify なし)` または `有効ビルド` として表示します。無効ビルドでは、Spotify のホストや content_scripts の一致、`identity` が残っている場合と、Client ID が組み込まれている場合に失敗します。
+
+## Spotify アプリの作成と設定（`TCJB_SPOTIFY=on` のビルドのみ）
+
+次の手順は `TCJB_SPOTIFY=on` でビルドするときだけ必要です。Spotify 連携をログインボタンだけで使えるようにするには、公開者の tik-choco が Spotify アプリを用意し、その Client ID をビルド時に組み込みます。
 
 1. Spotify Developer Dashboard でアプリを作成し、使用する API に **Web API** を選択します。アプリの設定画面で Client ID を確認します。[Spotify アプリの公式手順](https://developer.spotify.com/documentation/web-api/concepts/apps)
 2. アプリの Redirect URIs に、開発版の `https://<開発版の拡張機能 ID>.chromiumapp.org/spotify` と、ストア公開用の `https://<ストアの拡張機能 ID>.chromiumapp.org/spotify` を登録します。開発版 ID は `scripts/dev-extension-key.txt` から計算され、`node scripts/build.mjs --dev` の表示と `dist-dev/dev-extension-id.txt` で確認できます。ストア版 ID は Chrome ウェブストアでアイテムを作成した後に確認し、公開前に登録します。URI は認可要求と完全一致させます。[Redirect URI の公式要件](https://developer.spotify.com/documentation/web-api/concepts/redirect_uri)
-3. ローカルでは環境変数 `TCJB_SPOTIFY_CLIENT_ID` に Client ID を設定してから、本番版または開発版をビルドします。PowerShell では次のように設定できます。
+3. ローカルでは環境変数 `TCJB_SPOTIFY=on` と `TCJB_SPOTIFY_CLIENT_ID` を設定してから、本番版または開発版をビルドします。PowerShell では次のように設定できます。
 
    ```powershell
+   $env:TCJB_SPOTIFY = "on"
    $env:TCJB_SPOTIFY_CLIENT_ID = "0123456789abcdef0123456789abcdef" # 実際の Client ID に置換
    npm.cmd run build
    node scripts/build.mjs --dev
    ```
 
-4. GitHub の Settings → Secrets and variables → Actions → Variables で、リポジトリ変数 `TCJB_SPOTIFY_CLIENT_ID` を設定します。CI と Chrome Web Store のワークフローが本番パッケージへ引き継ぎます。ログ上の値をマスクするため、同じリポジトリ内の再利用ワークフローへシークレット入力として渡します。追加の Secret 登録は不要です。
-5. Development Mode では、アプリの Settings → Users Management に利用者の名前と Spotify メールアドレスを登録します。未登録の利用者は認可を完了できても API が拒否される場合があります。アプリ所有者の Premium など、最新の利用条件も確認します。[Spotify の Quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
-6. 広く公開する場合は、Spotify の申請資格を確認して Extended Quota を申請し、承認を得ます。現在は組織向けの審査条件があります。承認まで、Spotify 連携は登録済みの利用者向けとして案内します。[Extended Quota の申請条件と手順](https://developer.spotify.com/documentation/web-api/concepts/quota-modes#extended-quota-mode)
+4. GitHub の Settings → Secrets and variables → Actions → Variables で、リポジトリ変数 `TCJB_SPOTIFY_CLIENT_ID` を設定します。CI と Chrome Web Store のワークフローが本番パッケージへ引き継ぎます。ログ上の値をマスクするため、同じリポジトリ内の再利用ワークフローへシークレット入力として渡します。追加の Secret 登録は不要です。ただしワークフローは `TCJB_SPOTIFY` を設定しないため、Spotify 連携ありの成果物が必要な場合は、ワークフローの環境変数に `TCJB_SPOTIFY=on` を追加する変更が別途必要です。
+5. 2026-12-08 の発表で、Development Mode は **Personal** に名称が変わりました（旧名称: Development Mode。個人・趣味の利用向けで、1 アプリあたり最大 5 人）。Personal では、アプリの Settings → Users Management に利用者の名前と Spotify メールアドレスを登録します。未登録の利用者は認可を完了できても API が拒否される場合があります。
+6. 広く公開する場合は **Business**（旧名称: Extended Quota Mode）が対象です。250K MAU の要件はなくなりましたが、KYB（事業者の確認）に合格する必要があります。審査待ちだった旧 Extended Quota の申請は、再申請が必要です。
+7. 更新後の開発者向け規約とポリシーは、既存の開発者には 2027-01-07 から適用され、新規の開発者には登録時から適用されます。[発表](https://developer.spotify.com/personal/blog/2026-12-08-updates-to-spotify-for-developers) · [開発者ポリシー](https://developer.spotify.com/business/documentation/policy)
 
 Client ID は公開識別子として拡張機能に含まれます。PKCE を使うため Client Secret は設定しません。未設定なら組み込みなしでビルドでき、不正な形式ならビルドが失敗します。ビルドログには組み込みの有無を表示します。
 
-利用者は、組み込みがある場合は「Spotify でログイン」から連携できます。「詳細設定 (自分の Spotify アプリを使う)」で指定した Client ID が優先され、切り替えると再ログインが必要です。
+利用者は、組み込みがある場合は「Spotify でログイン」から連携できます。「詳細設定 (自分の Spotify アプリを使う)」で指定した Client ID が優先され、切り替えると再ログインが必要です。Spotify 連携なしのビルドでは、これらの設定項目を表示せず、利用者が指定した Client ID も使えません。
+
+### Spotify 連携を有効に戻す前に確認すること
+
+- [ ] Personal は最大 5 人までなので、ストアの一般の利用者には提供できません。広く提供するには Business が必要で、事業者として KYB に合格する必要があります。
+- [ ] ポリシー III.14: Spotify Platform と Spotify のコンテンツを、AI モデルの学習や入力に使っていません。AI タグ付けや AI の曲の好みの入力に、Spotify 由来の曲を含めない動作を維持します。
+- [ ] ポリシー III.9: Spotify のデータを別のサービスへ転送できる仕組みを設けていません（利用者本人のデータと自分のプレイリストのメタデータは例外）。
+- [ ] ポリシー III.5: 別のサービスのストリームやコンテンツ（例として歌詞）と統合していません。YouTube で再生する TC Jukebox の設計がこれに当たらないか、確認が必要です。
+- [ ] 未解決: Spotify 由来の曲名・アーティスト名を iTunes Search / MusicBrainz の情報補完と LRCLIB の歌詞検索へ送る動作は、Spotify 連携ありのビルドで現在も行っています。変更するか、問題がないかを確認します。
+- [ ] [LISTING.md](store/LISTING.md)・英語・中国語の掲載情報、[PRIVACY.md](../PRIVACY.md)、[STORE_REVIEW.md](STORE_REVIEW.md) の Spotify の記述（権限の用途、データの使用、審査メモ）を連携ありの内容に戻します。
 
 ## 初回だけ行う作業
 
@@ -51,7 +72,7 @@ Client ID は公開識別子として拡張機能に含まれます。PKCE を�
 
 1. `just version patch` でバージョンを上げる。変更に応じて `minor`、`major`、または `x.y.z` 形式のバージョン番号も指定できる。
 2. `just package` で本番ビルドを作成し、`release/tc-jukebox-<version>.zip` とその SHA-256 を生成する。
-3. `just release-check` で本番ビルド、ZIP のサイズ、掲載・プライバシー文書を確認する。チェックが失敗した場合は提出前に修正する。
+3. `just release-check` で本番ビルド、Spotify 連携の有無、ZIP のサイズ、掲載・プライバシー文書を確認する。チェックが失敗した場合は提出前に修正する。
 4. `just cws-upload` と `just cws-publish` で送信予定の操作を確認する。送信する段階で `just cws-upload confirm=yes` を実行する。アップロード処理中の場合は `just cws-status` で完了を確認する。
 5. `just cws-publish confirm=yes` で審査へ提出する。承認されると既存の公開範囲で公開される。承認後に手動公開する場合は `node scripts/cws.mjs publish --publish-type STAGED_PUBLISH --confirm` を使う。初期配信率を指定する場合は `--deploy-percentage <0-100>` を指定する。公開範囲の変更は Dashboard で行う。[publish リファレンス](https://developer.chrome.com/docs/webstore/api/reference/rest/v2/publishers.items/publish) · [公開範囲の公式ガイド](https://developer.chrome.com/docs/webstore/using-api#publish_an_item)
 6. `just cws-status` または Dashboard で審査状況と公開中のバージョンを確認する。審査は Google が行い、CI が自動化するのは提出と状況取得まで。

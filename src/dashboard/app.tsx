@@ -37,6 +37,7 @@ import { createCreditsStore, TrackCreditsDetails } from "./track-credits";
 import type { LocalData, Settings } from "../shared/storage";
 import { ConsentPanel } from "./onboarding";
 import { hasRestrictedSpotifyMetadata } from "../shared/spotify-metadata";
+import { isSpotifyEnabled } from "../shared/spotify-config";
 import { SpotifySettings } from "../shared/spotify-settings";
 import { AiSettingsPanel } from "./ai-settings";
 import { formatAiError, MistlOriginNotAllowedError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED } from "../shared/ai-errors";
@@ -438,7 +439,7 @@ function App() {
       event.preventDefault();
       void addLibraryUrl();
     }}>
-      <label>{t("dashboardTrackUrl")}<input ref={libraryUrlInput} required type="url" value={url}
+      <label>{t(isSpotifyEnabled() ? "dashboardTrackUrl" : "dashboardTrackUrlNoSpotify")}<input ref={libraryUrlInput} required type="url" value={url}
         aria-describedby={addError ? "library-add-error" : undefined}
         aria-invalid={addError && addError !== "detailsPending" ? true : undefined}
         onInput={event => {
@@ -448,7 +449,7 @@ function App() {
           setDuplicateTrackId(undefined);
         }} placeholder="https://www.youtube.com/watch?v=…" /></label>
       {addError && <div class="library-add-feedback">
-        <p id="library-add-error" role="alert" class="status-error">{t(`libraryAdd_${addError}`)}</p>
+        <p id="library-add-error" role="alert" class="status-error">{t(!isSpotifyEnabled() && (addError === "empty" || addError === "unsupportedSite") ? `libraryAdd_${addError}NoSpotify` : `libraryAdd_${addError}`)}</p>
         {duplicateTrackId && <button type="button" class="text" onClick={() => {
           if (tab === "dashboardHome") openPage("dashboardLibrary");
           setShownTrack({ id: duplicateTrackId });
@@ -701,7 +702,7 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
       </section>
     </SettingsTabPanel>
     <SettingsTabPanel id="integrations" selected={selected}>
-      <SpotifySettings clientId={settings.spotifyClientId} connected={connected} displayName={spotifyDisplayName} pending={pending} consentPending={!consent} consentSettingsHref="#settings/privacy" send={send} />
+      {isSpotifyEnabled() && <SpotifySettings clientId={settings.spotifyClientId} connected={connected} displayName={spotifyDisplayName} pending={pending} consentPending={!consent} consentSettingsHref="#settings/privacy" send={send} />}
       <LyricsSettings />
       <LyricsTranslationSettings data={{ settings, consent, aiConsent }} pending={pending} send={send} onAiSettings={() => onSelect("ai")} />
     </SettingsTabPanel>

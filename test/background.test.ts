@@ -2626,7 +2626,7 @@ it("keeps a Spotify track out of the GLOBAL payload even with sharing enabled", 
   expect(payloads.flatMap(message => message.tracks)).toEqual([]);
 });
 
-it("publishes a Spotify entry only after the user supplies its YouTube link", async () => {
+it("keeps a Spotify entry unpublished after the user supplies its YouTube link", async () => {
   const spotifyId = "0123456789012345678901";
   const track = { ...youtubeTrack, id: `sp:${spotifyId}`, spotifyId, youtubeId: undefined };
   const { chrome, dashboard, data } = await startBackground({
@@ -2639,10 +2639,10 @@ it("publishes a Spotify entry only after the user supplies its YouTube link", as
   vi.mocked(fetchYouTubeTrack).mockResolvedValueOnce(youtubeTrack);
   await dashboard({ type: "library-add", url: "https://youtu.be/dummyVid001" });
   expect(data.library?.[0].userYouTubeId).toBe("dummyVid001");
-  await vi.waitFor(() => expect(publishedTracks().at(-1)).toEqual([
-    expect.objectContaining({ track: expect.objectContaining({ id: "yt:dummyVid001", youtubeId: "dummyVid001" }) }),
-  ]));
-  expect(publishedTracks().at(-1)?.[0].track).not.toHaveProperty("spotifyId");
+  // The merged row keeps the Spotify title and tags, so the YouTube link must not lift the restriction.
+  expect(data.library?.[0].track).toEqual(expect.objectContaining({ id: "yt:dummyVid001", spotifyId }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(publishedTracks().flat()).toEqual([]);
 });
 
 it("keeps a new ID-less entry local even when sharing is selected", async () => {

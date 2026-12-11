@@ -1,4 +1,5 @@
 import { localizedMessage as t } from "../shared/localized-message";
+import { isSpotifyEnabled } from "../shared/spotify-config";
 import { Odometer } from "../shared/odometer";
 import { Check } from "lucide";
 import { Icon } from "../shared/icons";
@@ -110,7 +111,7 @@ export function LibraryBrowser({ library, renderRow, mixAction, help, shownTrack
     {help}
     <div class="track-list" ref={trackList} tabIndex={shownEntry ? -1 : undefined}>{results.slice(0, limit).map(renderRow)}</div>
     {results.length > limit && <button class="tonal library-more" type="button" onClick={() => setLimit(value => value + PAGE_SIZE)}>{t("libraryBrowserShowMore")}{results.length - limit}{t("libraryBrowserRemaining")}</button>}
-    {!results.length && <p class="empty panel">{library.length ? t("libraryBrowserNoTracksMatchTheseFilters") : <>{t("libraryBrowserAddTracksUsingYouTubeOrSpotifyURLsEnable")}<a href="#settings/privacy">{t("dashboardSettingsPrivacy")}</a>{t("libraryBrowserSettings")}</>}</p>}
+    {!results.length && <p class="empty panel">{library.length ? t("libraryBrowserNoTracksMatchTheseFilters") : <>{t(isSpotifyEnabled() ? "libraryBrowserAddTracksUsingYouTubeOrSpotifyURLsEnable" : "libraryBrowserAddTracksUsingYouTubeURLsEnable")}<a href="#settings/privacy">{t("dashboardSettingsPrivacy")}</a>{t("libraryBrowserSettings")}</>}</p>}
   </>;
 }
 

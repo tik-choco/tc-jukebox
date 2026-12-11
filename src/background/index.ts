@@ -34,7 +34,7 @@ import { isYouTubeMusicMetadata } from "../shared/listening";
 import { createMetadataDeps, enrichKeyless, fetchTrackCredits, MetadataError, readCachedCredits } from "../shared/metadata";
 import type { TrackCredits } from "../shared/metadata";
 import { connectSpotify, importSpotifyUrl, importTopTracks, refreshSpotify, SpotifyApiError, spotifyLoginError, spotifyLoginLocalizedError } from "../shared/spotify";
-import { resolveSpotifyClientId } from "../shared/spotify-config";
+import { isSpotifyEnabled, resolveSpotifyClientId } from "../shared/spotify-config";
 import { parseSpotifyUrl } from "../shared/spotify-url";
 import { anonymousPeerName, anonymousShareMigration, MAX_OVERLAY_HIDDEN_SITES, normalizeOverlaySite, overlaySiteFromUrl, readLocal, writeLocal } from "../shared/storage";
 import type { LocalData, LocalLibraryEntry, Settings, SpotifyAuth } from "../shared/storage";
@@ -999,6 +999,8 @@ async function initialize(): Promise<void> {
     networkDiagnostics.record("status", "info", () => ({ event: "state", status: local.network, reason: "worker-start" }));
   }
   await globalAiCatalog.initialize();
+  // A build without Spotify never keeps tokens from an earlier Spotify-enabled build.
+  if (!isSpotifyEnabled() && local.spotifyAuth) local = { ...local, spotifyAuth: undefined };
   await persistLocalPatch({ spotifyAuth: local.spotifyAuth });
   const spotifySession = await chrome.storage.session.get<{ spotifyError?: string }>(["spotifyError"]);
   spotifyError = typeof spotifySession.spotifyError === "string" ? spotifyLoginError(new Error(spotifySession.spotifyError)) : undefined;
@@ -1106,7 +1108,12 @@ function entryKeys(entry: LibraryEntry): string[] {
 }
 
 function mergeAliasKeys(...keys: string[][]): string[] {
-  return [...new Set(keys.flat())].slice(0, 16);
+  const all = [...new Set(keys.flat())];
+  const kept = all.slice(0, 16);
+  // Spotify provenance (sp: keys) must survive the cap, otherwise a merged row could lose its restriction.
+  const spotify = all.find(key => key.startsWith("sp:"));
+  if (spotify && !kept.some(key => key.startsWith("sp:"))) kept[kept.length - 1] = spotify;
+  return kept;
 }
 
 function findCurrentEntry(entry: LibraryEntry): LocalLibraryEntry | undefined {
@@ -1700,7 +1707,13 @@ async function youtubeMessage(id: number, port: chrome.runtime.Port, message: Yo
 
 type OverlayAdd = Extract<OverlayInbound, { type: "add-current" | "add-page" | "add-page-url" }>;
 
+/** Defense in depth: every Spotify entry point in the background refuses to run in a build without Spotify. */
+function requireSpotifyEnabled(): void {
+  if (!isSpotifyEnabled()) throw new AppError("errSpotifyDisabled");
+}
+
 async function addSpotifyPage(port: chrome.runtime.Port, tabId: number): Promise<boolean> {
+  requireSpotifyEnabled();
   const generation = await run(async () => {
     if (tabId === player.tabId || !port.sender || nowPlayingSource(port.sender) !== "Spotify") {
       throw new AppError("errSpotifyOpenPage");
@@ -1811,6 +1824,7 @@ function verifySpotifyGeneration(generation: number): void {
 }
 
 async function refreshSpotifyAuth(clientId: string, generation: number, auth: SpotifyAuth): Promise<SpotifyAuth> {
+  requireSpotifyEnabled();
   verifySpotifyGeneration(generation);
   if (local.spotifyAuth && local.spotifyAuth !== auth) return local.spotifyAuth;
   if (spotifyRefresh?.auth === auth) return spotifyRefresh.promise;
@@ -1826,6 +1840,7 @@ async function refreshSpotifyAuth(clientId: string, generation: number, auth: Sp
 }
 
 async function spotifyCall<T>(call: (token: string) => Promise<T>): Promise<{ result: T; generation: number }> {
+  requireSpotifyEnabled();
   const { clientId, generation, auth } = await run(async () => ({
     clientId: resolveSpotifyClientId(local.settings.spotifyClientId), generation: spotifyGeneration, auth: local.spotifyAuth,
   }));
@@ -1840,12 +1855,14 @@ async function spotifyCall<T>(call: (token: string) => Promise<T>): Promise<{ re
 }
 
 async function resolveSpotifyUrl(url: string): Promise<Track[]> {
+  requireSpotifyEnabled();
   const { result, generation } = await spotifyCall(token => importSpotifyUrl(url, token));
   verifySpotifyGeneration(generation);
   return result;
 }
 
 async function spotifyConnect(): Promise<void> {
+  requireSpotifyEnabled();
   if (spotifyConnecting) throw new AppError("errSpotifyConnecting");
   spotifyConnecting = true;
   let connectingGeneration: number | undefined;
@@ -2163,10 +2180,12 @@ async function dashboardNetworkMessage(message: NetworkDashboardRequest): Promis
       }
     }
     case "spotify-connect":
+      requireSpotifyEnabled();
       await run(async () => { if (!local.consent) throw new AppError("errSetupRequired"); });
       await spotifyConnect();
       break;
     case "spotify-import": {
+      requireSpotifyEnabled();
       await run(async () => { if (!local.consent) throw new AppError("errSetupRequired"); });
       const { result, generation } = await spotifyCall(importTopTracks);
       await run(async () => {

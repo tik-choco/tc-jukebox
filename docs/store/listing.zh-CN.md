@@ -41,7 +41,6 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 |---|---|
 | `storage` | 在设备上保存曲库、评分、播放列表、设置和同意记录。 |
 | `offscreen` | 维持基于 WebRTC 的分享与同步，并播放创作的曲目和试听音频。用户删除数据时也用于清除存储。 |
-| `identity` | 为可选的 Spotify 连接打开 OAuth（PKCE）登录页面（`chrome.identity.launchWebAuthFlow`）。 |
 | `alarms` | 定期恢复曲目信息补全和点对点重新连接，并在睡眠定时器到期时暂停播放。 |
 | `idle` | 设备恢复活动状态时重新连接推荐网络（仅在用户开启推荐时）。 |
 | `sidePanel` | 在侧边栏中显示并播放 YouTube 官方嵌入式播放器。 |
@@ -54,11 +53,8 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 |---|---|
 | `https://www.youtube.com/*` | 控制用于播放的 YouTube 标签页，并显示迷你播放器。 |
 | `https://www.youtube-nocookie.com/*` | 用于为侧边栏 YouTube 嵌入内容添加 Referer 的 declarativeNetRequest 规则。不会在嵌入内容中运行内容脚本，也不会获取其音频。 |
-| `https://api.spotify.com/*` | 登录 Spotify 后，获取账户显示名称和常听曲目，并在导入 Spotify 曲目、专辑或播放列表链接时获取曲目信息。 |
-| `https://accounts.spotify.com/*` | 为可选的 Spotify 连接获取和刷新令牌。 |
 | `https://itunes.apple.com/*` | 补全所添加曲目的正式曲名、时长和流派（iTunes Search API）。 |
 | `https://musicbrainz.org/*` | 补全所添加曲目的艺人标签。 |
-| `https://open.spotify.com/*` | 显示和导入 Spotify 上正在播放的曲目（自动导入仅在同意后进行），并识别可通过迷你播放器导入的曲目、专辑和播放列表页面。 |
 | `https://music.youtube.com/*` | 显示和导入 YouTube Music 上正在播放的曲目（自动导入仅在同意后进行）。 |
 | `https://music.apple.com/*` | 显示和导入 Apple Music 上正在播放的曲目（自动导入仅在同意后进行）。 |
 | `https://soundcloud.com/*` | 显示和导入 SoundCloud 上正在播放的曲目（自动导入仅在同意后进行）。 |
@@ -75,13 +71,24 @@ https://github.com/tik-choco/tc-jukebox/blob/main/PRIVACY.md
 | `https://lrclib.net/*` | 用户开启歌词时请求，用于获取当前曲目的歌词。 |
 | `https://*/*` | 用于音乐创作和标签的 HTTPS API 主机由用户指定，无法预先确定。浏览器只会请求用户设置的具体主机，用于获取模型列表和音乐功能请求。 |
 
+### 仅在启用 Spotify 连接的构建中使用的权限（不包含在首次提交的版本中）
+
+只有使用 `TCJB_SPOTIFY=on` 构建时，这些条目才会出现在清单中。首次提交的无 Spotify 连接构建不包含它们，因此不列入上面的表格，也不在 Dashboard 中填写。
+
+| 权限 / 主机 | 理由 |
+|---|---|
+| `identity` | 为可选的 Spotify 连接打开 OAuth（PKCE）登录页面（`chrome.identity.launchWebAuthFlow`）。 |
+| `https://api.spotify.com/*` | 登录 Spotify 后，获取账户显示名称和常听曲目，并在导入 Spotify 曲目、专辑或播放列表链接时获取曲目信息。 |
+| `https://accounts.spotify.com/*` | 为可选的 Spotify 连接获取和刷新令牌。 |
+| `https://open.spotify.com/*` | 显示和导入 Spotify 上正在播放的曲目（自动导入仅在同意后进行），并识别可通过迷你播放器导入的曲目、专辑和播放列表页面。 |
+
 ## 远程代码
 
 不使用。所有可执行代码和 WebAssembly 均随扩展打包。
 
 ## 审核说明
 
-- Spotify 连接是可选功能，仅限在 Spotify 应用的 Development Mode 中预先登记的用户使用。审核人员无需登录 Spotify 即可测试主要功能。
+- 此版本不包含 Spotify 连接。审核人员无需任何外部账户即可测试主要功能。
 - 在“开始使用”中，GLOBAL 选择“关闭”，并保持自动导入关闭。在曲库中手动添加一个公开的 YouTube 音乐视频网址并播放。可以测试播放和暂停、迷你播放器和侧边栏的操作，以及创建播放列表并添加曲目。如需测试设备之间的推荐，请切换为“仅接收”。在收到候选曲目之前，推荐页面会显示原因和下一步操作。
 - 在用户于“开始使用”或设置中选择之前，不会进行任何分享、自动导入，也不会向音乐创作或标签服务发送数据。
 - 歌词仅在另行同意后启用，浏览器只会请求 LRCLIB 的权限。

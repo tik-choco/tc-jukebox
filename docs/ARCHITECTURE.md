@@ -135,7 +135,7 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。`PROTOCOL_VERSION = 5` とし�
 
 保存済みの一覧が整理された相手は、同じ `rev` を再度受け取った場合にも一覧を要求できる。
 
-共有候補は `shared: true` かつ YouTube ID または Spotify ID がある通常曲で、低評価または評価値 0 の曲を除く。候補が 150 曲を超える場合は、受信側の評価から推定した重みを使い、選択済みの曲のベクトルと座標の平均がライブラリ全体に近づく曲を 1 曲ずつ加える。ほぼ同じ誤差ならいいね、曲の重み、追加日時の新しさ、ID 順で決める。選定に使う再生回数を 3 回、スキップ回数を 2 回、ライブラリ平均の各成分を 0.005 刻みにして、小幅な履歴変化による入れ替わりを抑える。一覧は曲 ID 順に固定し、掲載する曲情報・評価の JSON が変わったときに `rev` を進める。
+共有候補は `shared: true` かつ YouTube ID がある通常曲で、Spotify 由来の行 (`hasRestrictedSpotifyMetadata`) は除く。低評価または評価値 0 の曲を除く。候補が 150 曲を超える場合は、受信側の評価から推定した重みを使い、選択済みの曲のベクトルと座標の平均がライブラリ全体に近づく曲を 1 曲ずつ加える。ほぼ同じ誤差ならいいね、曲の重み、追加日時の新しさ、ID 順で決める。選定に使う再生回数を 3 回、スキップ回数を 2 回、ライブラリ平均の各成分を 0.005 刻みにして、小幅な履歴変化による入れ替わりを抑える。一覧は曲 ID 順に固定し、掲載する曲情報・評価の JSON が変わったときに `rev` を進める。
 
 送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルは AI 曲を除いたライブラリから算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。許可外の画像には既存のフォールバックを表示する。
 
@@ -290,6 +290,14 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 - 認可: Authorization Code + PKCE を `chrome.identity.launchWebAuthFlow` で実行。redirect URI は `chrome.identity.getRedirectURL("spotify")` (設定画面に表示して Spotify Dashboard に登録してもらう)。scope: `user-top-read`。
 - `importTopTracks`: `/v1/me/top/tracks?limit=50` をいいね曲としてライブラリへ追加し、メタ情報補完に回す。
 - audio-features API は新規アプリで使えないため使わない。
+
+### ビルドフラグ (`TCJB_SPOTIFY`)
+
+`scripts/build.mjs` と `scripts/spotify-flag.mjs` が環境変数 `TCJB_SPOTIFY` (`on` / `off`、`1` / `0`、`true` / `false`) を読む。未設定または空は `off` で、不正な値はビルド失敗。`off` の `dist/manifest.json` は権限 `identity`、`api.spotify.com`・`accounts.spotify.com`・`open.spotify.com` のホスト権限、content_scripts の `open.spotify.com` を持たず、`TCJB_SPOTIFY_CLIENT_ID` があっても Client ID を埋め込まない。設定の「連携」タブは Spotify の項目を隠し、background は `spotify-connect` / `spotify-import` / トークン更新 / Spotify URL の取り込み / ミニプレーヤーの Spotify ページ取り込みを `errSpotifyDisabled` で拒否する。Spotify URL は未対応サイトとして扱い、以前のビルドで保存したトークンは起動時に破棄する。`public/manifest.json` は連携ありの元のマニフェストで、`on` では従来と同じ動作になる。`scripts/release-check.mjs` はビルドの種類を表示し、`off` で Spotify のホスト・content_scripts の一致・`identity` が残る場合や Client ID が埋め込まれている場合に失敗する。
+
+### Spotify 由来の曲の扱い
+
+`src/shared/spotify-metadata.ts` の `hasRestrictedSpotifyMetadata` が、`sp:` の曲 ID、Spotify ID、`sp:` の別名キー、取り込み元「Spotify」のいずれかを持つ行を Spotify 由来と判定する。AI タグ付け・AI での名前の照会・AI 曲の好みのプロンプト、共有候補の選定 (GLOBAL)、`friendShare` が、この判定の行を除外する。あとから YouTube のリンクを追加して統合しても、曲名・アーティスト・タグに Spotify の値が残るため除外は解けない。一緒に聴くは `sp:` または `spotifyId` を持つ曲の再生中は何も報告しない。判定の印は別名キーの上限処理と保管庫のバックアップ・復元でも保たれる。
 
 ### Spotify URL の登録不要取り込み
 

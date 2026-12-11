@@ -2,6 +2,7 @@ import type { GlobalConnectionState } from "../shared/global-connection";
 import { GlobalConnectionNotice } from "../shared/global-connection-notice";
 import type { LocalData } from "../shared/storage";
 import { localizedMessage as t } from "../shared/localized-message";
+import { isSpotifyEnabled } from "../shared/spotify-config";
 
 export type RecommendationEmptyReason = "globalOff" | "noTaste" | "noPeers" | "noRecommendations";
 
@@ -31,14 +32,14 @@ export function RecommendationEmpty({ reason, pending, connection, retryConnecti
     {reason === "globalOff" && <>
       <p>{t("recsGlobalOff")}</p>
       <div class="actions">
-        <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>
+        <button type="button" class="tonal" onClick={openLibraryAdd}>{t(isSpotifyEnabled() ? "homeAddUrl" : "homeAddUrlNoSpotify")}</button>
         <button type="button" onClick={openPrivacy}>{t("recsOpenPrivacy")}</button>
       </div>
     </>}
     {reason === "noTaste" && <>
       <p>{t("recsNoTaste")}</p>
       <div class="actions">
-        <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>
+        <button type="button" class="tonal" onClick={openLibraryAdd}>{t(isSpotifyEnabled() ? "homeAddUrl" : "homeAddUrlNoSpotify")}</button>
         <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>
       </div>
     </>}

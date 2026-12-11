@@ -17,9 +17,9 @@ Chrome 120 以降、Edge 120 以降、または Chromium 120 以降を搭載し�
 
 1. **はじめに** を開きます。開かない場合や閉じてしまった場合は、ブラウザーの拡張機能一覧に戻り、**TC Jukebox** の **詳細** → **拡張機能のオプション** を選びます。
 2. GLOBAL の **使わない** を選び、**聴いた曲を自動で取り込む** をオフのままにして **始める** を押します。
-3. **ホーム** の **YouTube / Spotify の URL** 欄に YouTube の曲の URL を貼り付け、**追加して再生** を押します。アカウントは不要です。
+3. **ホーム** の **YouTube の URL** 欄 (Spotify 連携を含むビルドでは **YouTube / Spotify の URL**)に YouTube の曲の URL を貼り付け、**追加して再生** を押します。アカウントは不要です。
 
-**任意：Spotify の設定**。ZIP 版で Spotify アカウントを連携する場合は、自分の Spotify アプリを設定します。
+**任意：Spotify の設定**。Chrome ウェブストア版には Spotify 連携を含めません。ZIP 版で Spotify アカウントを連携する場合は、`TCJB_SPOTIFY=on` を指定したビルドが必要で、自分の Spotify アプリを設定します。
 
 ### ZIP 版のインストールで困ったとき
 
@@ -64,7 +64,7 @@ just install brave # Brave 向け
 
 初回のみ、開いた拡張機能ページでデベロッパーモードを ON にし、「パッケージ化されていない拡張機能を読み込む」からコピー済みの **dist-dev の絶対パス** を貼り付けて読み込みます。クリップボードにコピーできない環境では、表示されたパスを使ってください。2 回目以降は同じインストールコマンドで更新でき、拡張機能が自動で再読み込みされます。`just watch` を実行している間は、変更のたびに開発版を再ビルドして反映します。
 
-開発版の名前は **TC Jukebox (Dev)** です。リポジトリに保存した開発用公開鍵で拡張機能 ID を固定します。Spotify 連携用のアプリを準備する公開者は、[Spotify アプリの作成と設定](docs/RELEASE.md#spotify-アプリの作成と設定)に従って Redirect URI と `TCJB_SPOTIFY_CLIENT_ID` を設定してください。`just --list` でコマンド一覧、`just check` で型検査・テスト・本番ビルドを実行できます。
+開発版の名前は **TC Jukebox (Dev)** です。リポジトリに保存した開発用公開鍵で拡張機能 ID を固定します。Spotify 連携用のアプリを準備する公開者は、[Spotify アプリの作成と設定](docs/RELEASE.md#spotify-アプリの作成と設定)に従って Redirect URI と `TCJB_SPOTIFY_CLIENT_ID` を設定してください。Spotify 連携は環境変数 `TCJB_SPOTIFY` で切り替えます。未設定または `off` のビルドは Spotify 連携なし (YouTube 中心版) で、`TCJB_SPOTIFY=on` のときだけ Spotify 連携を含めます。Chrome ウェブストア向けと CI のビルドは連携なしです。`node scripts/release-check.mjs` でビルドの種類を確認できます。`just --list` でコマンド一覧、`just check` で型検査・テスト・本番ビルドを実行できます。
 
 ### 本番版をビルドする
 
@@ -169,7 +169,7 @@ GLOBAL には表示名や DID を送りません。同じ offscreen ノードの
 
 ### 一緒に聴く
 
-「フレンド」タブの「一緒に聴く」で「部屋を作る」を押し、`tcjb://listen/v1/…` の招待リンクを相手に渡します。相手はリンクを貼り付けて「参加」します (フレンドでなくても参加できます)。ホストの再生・一時停止・シーク・曲の変更が参加者に反映され、同期中の参加者は、ホストが許可しない限りそれらを操作できません (音量といいねは使えます)。共有できるのは YouTube か Spotify の曲 ID を持つ曲で、参加者側の再生には YouTube の曲 ID が必要です。参加者の再生キューはホストの曲に置き換わります。招待リンクを知っている人は誰でも参加できるので、信頼できる相手にだけ渡してください。ホストのほかに 16 人まで参加できます。
+「フレンド」タブの「一緒に聴く」で「部屋を作る」を押し、`tcjb://listen/v1/…` の招待リンクを相手に渡します。相手はリンクを貼り付けて「参加」します (フレンドでなくても参加できます)。ホストの再生・一時停止・シーク・曲の変更が参加者に反映され、同期中の参加者は、ホストが許可しない限りそれらを操作できません (音量といいねは使えます)。共有できるのは YouTube の曲 ID を持つ曲です。Spotify 由来の曲の再生中は何も共有せず、参加者には曲が届きません。参加者の再生キューはホストの曲に置き換わります。招待リンクを知っている人は誰でも参加できるので、信頼できる相手にだけ渡してください。ホストのほかに 16 人まで参加できます。
 
 - **フレンドの招待**: ホストはオンラインのフレンドを「招待」で直接呼べます。相手のダッシュボードに通知が表示され、「参加」を押すと入れます。招待は約 10 分で期限切れになります。
 - **参加者の操作**: ホストが「参加者の操作を許可」をオンにすると (初期値はオフ)、参加者の再生・一時停止・シーク・次の曲・曲の選択がホストに提案として届き、ホスト側で適用した結果が全員に反映されます。選んだ曲はホストのキューの現在の曲の次に入り、すぐに再生されます。
@@ -321,7 +321,9 @@ Spotify の曲・アルバム・プレイリストの URL や再生履歴の上�
 
 組み込みがない場合や自分の Spotify アプリを使う場合は、「詳細設定 (自分の Spotify アプリを使う)」で Client ID を指定します。表示された Redirect URI を自分のアプリへ登録してください。利用者が指定した Client ID が優先され、切り替えると再ログインが必要です。公開者向けの組み込み手順はリリース文書にあります。[Spotify アプリの作成と設定](docs/RELEASE.md#spotify-アプリの作成と設定)
 
-Development Mode (試験モード) ではアプリに登録された利用者だけが使えます。広く利用できるようにするには、公開者による Extended Quota の申請と承認が必要です。Premium・申請資格・利用可能エンドポイントなどの最新条件は Spotify の案内を確認してください。YouTube URL の追加と「情報を補完」は Spotify に接続せずに使えます。[Spotify の Quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes) · [Spotify の移行ガイド](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
+Chrome ウェブストアで配布する版には Spotify 連携を含めません。ZIP 版や自分でビルドした版で使うには、`TCJB_SPOTIFY=on` を指定してビルドします。Spotify 連携なしのビルドでは、「連携」タブに Spotify の項目 (ログインと「詳細設定」の Client ID) を表示せず、Spotify の URL は未対応のサイトとして扱います。
+
+2026-12-08 の Spotify の発表で、Development Mode は **Personal** (個人・趣味の利用向けで、1 アプリあたり最大 5 人。旧名称: Development Mode) に、Extended Quota Mode は **Business** (旧名称: Extended Quota Mode) に名称が変わりました。Business は 250K MAU の要件がなくなり、KYB (事業者の確認) に合格する必要があります。審査待ちだった旧 Extended Quota の申請は再申請が必要です。更新後の規約とポリシーは、既存の開発者には 2027-01-07 から適用されます。最新の条件は Spotify の案内を確認してください。YouTube URL の追加と「情報を補完」は Spotify に接続せずに使えます。[Spotify の発表](https://developer.spotify.com/personal/blog/2026-12-08-updates-to-spotify-for-developers) · [Spotify の開発者ポリシー](https://developer.spotify.com/business/documentation/policy) · [Spotify の移行ガイド](https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide)
 
 ## 対応範囲と制限
 
@@ -340,7 +342,7 @@ Development Mode (試験モード) ではアプリに登録された利用者だ
 
 再生時間の確認は対象ページ内と拡張機能で行います。手動追加・同意後の自動取り込み・曲ごとの「情報を補完」では、曲名とアーティスト名を Apple iTunes Search API へ、アーティスト名を MusicBrainz へ送信します。ライブラリの曲の「クレジット」を開いたときと「情報を補完」を押したときは、クレジットを調べるために曲名とアーティスト名を MusicBrainz へ送信します (曲の長さは送りません)。以前からライブラリにある曲は、画面で送り先を確認して「情報を補完」を押すと補完できます。取得結果はこのブラウザーに最大 500 件、30 日間キャッシュします。
 
-GLOBAL を「匿名で共有」にした場合、ルーム `tc-jukebox` に好みのベクトルと座標、共有リストの版番号と曲数、共有対象の曲のメタデータと評価を送ります。通常の曲の共有には YouTube ID が必要です。Spotify 由来の曲は、利用者がその曲の YouTube 動画のリンクを追加すると共有対象になります。相手には YouTube ID が送られ、Spotify ID は送られません。表示名、DID、peer proof、再生履歴、再生・追加日時、取り込み元は GLOBAL に送りません。接続 ID は offscreen document が開いている間の識別に使います。
+GLOBAL を「匿名で共有」にした場合、ルーム `tc-jukebox` に好みのベクトルと座標、共有リストの版番号と曲数、共有対象の曲のメタデータと評価を送ります。通常の曲の共有には YouTube ID が必要です。Spotify 由来の曲 (`sp:` の曲 ID、Spotify ID、`sp:` の別名キー、取り込み元「Spotify」のいずれかを持つ曲) は、AI のタグ付け・AI での名前の照会・AI 曲の好みの入力、GLOBAL への公開、フレンドへのライブラリの共有の対象になりません。あとからその曲の YouTube のリンクを追加しても変わりません。統合した曲に Spotify の曲名・アーティストとタグが残るためです。相手に送られるのは YouTube ID だけで、Spotify ID は送られません。表示名、DID、peer proof、再生履歴、再生・追加日時、取り込み元は GLOBAL に送りません。接続 ID は offscreen document が開いている間の識別に使います。
 
 フレンド認証用の Ed25519 秘密鍵、招待用の秘密値、フレンドごとの鍵は拡張機能オリジンの `localStorage` に保存します。設定では公開 DID の先頭と末尾を表示します。DID の生成とフレンド機能には Web Crypto の Ed25519 対応 (Chrome／Edge 137 以降) が必要です。「データの消去」は chrome.storage.local / session、拡張機能オリジンの IndexedDB、localStorage を消去します。ライブラリ、ピア、フレンド、招待、ミックス、設定、Spotify の接続情報、DID の鍵、フレンドの鍵、保管庫の設定とコードも対象です。消去後は未同意に戻り「はじめに」を開きます。任意の Spotify 連携を有効にした場合は認可情報をこのブラウザーに保存し、曲・アルバム・プレイリストの URL と上位曲の取り込みに、認証付きの Spotify Web API を使います。
 

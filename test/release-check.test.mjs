@@ -102,6 +102,40 @@ describe("release checks", () => {
     expect(output.some((line) => line.startsWith("optional_host_permissions ="))).toBe(true);
   });
 
+  it("reports the Spotify-disabled variant and rejects leftover Spotify hosts or an embedded Client ID", async () => {
+    const root = await fixture();
+    const output = [];
+    const result = await runReleaseChecks({ root, write: (line) => output.push(line), env: {} });
+    expect(output).toContain("Spotify 連携: 無効ビルド (Spotify なし)");
+    expect(result.checks.find((check) => check.name === "Spotify 無効ビルド").ok).toBe(true);
+
+    await changeManifest(root, "dist/manifest.json", manifest => {
+      manifest.host_permissions.push("https://api.spotify.com/*");
+    });
+    expect(failed(await runReleaseChecks({ root, write() {}, env: {} }))).toContain("Spotify 無効ビルド");
+
+    const embedded = await fixture();
+    await writeFile(resolve(embedded, "dist/background.js"),
+      'const id = typeof "00000000000000000000000000000000" === "undefined" ? "" : "00000000000000000000000000000000";');
+    expect(failed(await runReleaseChecks({ root: embedded, write() {}, env: {} }))).toContain("Spotify 無効ビルド");
+    const configured = await fixture();
+    await writeFile(resolve(configured, "dist/background.js"), 'const id = "DUMMY_SPOTIFY_CLIENT_ID_FOR_TEST";');
+    expect(failed(await runReleaseChecks({ root: configured, write() {}, env: { TCJB_SPOTIFY_CLIENT_ID: "DUMMY_SPOTIFY_CLIENT_ID_FOR_TEST" } })))
+      .toContain("Spotify 無効ビルド");
+  });
+
+  it("does not apply the Spotify-free checks to an enabled build", async () => {
+    const root = await fixture();
+    await changeManifest(root, "dist/manifest.json", manifest => {
+      manifest.permissions.push("identity");
+      manifest.host_permissions.push("https://api.spotify.com/*");
+    });
+    const output = [];
+    const result = await runReleaseChecks({ root, write: (line) => output.push(line), env: {} });
+    expect(output).toContain("Spotify 連携: 有効ビルド");
+    expect(result.checks.some((check) => check.name === "Spotify 無効ビルド")).toBe(false);
+  });
+
   it("rejects YouTube search URLs in the built extension", async () => {
     const root = await fixture();
     await writeFile(resolve(root, "dist/background.js"), 'fetch("https://www.youtube.com/results?search_query=song");');

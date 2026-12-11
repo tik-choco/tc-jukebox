@@ -1,5 +1,6 @@
 import type { VNode } from "preact";
 import { localizedMessage as t } from "../shared/localized-message";
+import { isSpotifyEnabled } from "../shared/spotify-config";
 import { Music, Pencil, Play, Radio, Trash2 } from "lucide";
 import { Icon } from "../shared/icons";
 import { useEffect, useMemo, useState } from "preact/hooks";
@@ -71,7 +72,7 @@ export function Home({ library, mixes, mixTracks, playlists, smartPlaylistsV1, a
     {addForm}
     {offerAutoImport && <p id="home-auto-import-description" class="description">{t("homeAutoImportDescription")}</p>}
     <div class="actions">
-      {!addForm && <button type="button" class="tonal" onClick={openLibraryAdd}>{t("homeAddUrl")}</button>}
+      {!addForm && <button type="button" class="tonal" onClick={openLibraryAdd}>{t(isSpotifyEnabled() ? "homeAddUrl" : "homeAddUrlNoSpotify")}</button>}
       {offerAutoImport
         ? <button type="button" disabled={pending} aria-describedby="home-auto-import-description" onClick={enableAutoImport}>{t("homeTurnOnAutoImport")}</button>
         : <button type="button" onClick={openPrivacy}>{t("homeEnableAutoImport")}</button>}

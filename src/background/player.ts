@@ -1157,7 +1157,8 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
       if (preview.current) return stopped;
       const { player } = await dependencies.getData();
       const track = player.queue[player.queueIndex];
-      if (!track) return stopped;
+      // Spotify-derived metadata is never shared with other listeners.
+      if (!track || track.spotifyId || track.id.startsWith("sp:")) return stopped;
       if (awaitingPlayback || playback.playing && !positionAt) return undefined;
       return { track, playing: playback.playing, positionMs: Math.round(playback.position * 1000),
         at: playback.playing ? positionAt : now };

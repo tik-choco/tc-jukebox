@@ -1,3 +1,4 @@
+import { isSpotifyEnabled } from "./spotify-config";
 import { parseSpotifyUrl } from "./spotify-url";
 import { isYouTubeVideoHost, parseYouTubeUrl } from "./youtube";
 
@@ -22,7 +23,7 @@ export function classifyLibraryUrl(input: string): LibraryUrl {
     const id = parseYouTubeUrl(url);
     return id ? { kind: "youtube", url, id } : { kind: "error", error: "youtubeVideo" };
   }
-  if (parsed.hostname === "open.spotify.com") {
+  if (parsed.hostname === "open.spotify.com" && isSpotifyEnabled()) {
     return parseSpotifyUrl(url) ? { kind: "spotify", url } : { kind: "error", error: "spotifyType" };
   }
   return { kind: "error", error: "unsupportedSite" };

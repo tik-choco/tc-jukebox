@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { codeProblems, htmlProblems } from "./release-code.mjs";
+import { spotifyManifestProblems } from "./spotify-flag.mjs";
 import { listFiles, readReleaseVersion, zipPath } from "./release-config.mjs";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -34,7 +35,7 @@ export function youtubeHost(pattern) {
   return undefined;
 }
 
-export async function runReleaseChecks({ root = projectRoot, write = console.log } = {}) {
+export async function runReleaseChecks({ root = projectRoot, write = console.log, env = process.env } = {}) {
   const checks = [];
   const warnings = [];
   const check = (name, ok, detail) => {
@@ -86,6 +87,22 @@ export async function runReleaseChecks({ root = projectRoot, write = console.log
 
   check("YouTube 検索 URL", jsFiles.length > 0 && youtubeSearch.length === 0,
     youtubeSearch.join(", ") || "youtube.com/results の参照なし");
+
+  // A manifest without the identity permission is the Spotify-disabled variant (TCJB_SPOTIFY off).
+  const spotifyDisabled = Boolean(distManifest) && !distManifest.permissions?.includes("identity");
+  write(`Spotify 連携: ${spotifyDisabled ? "無効ビルド (Spotify なし)" : "有効ビルド"}`);
+  if (spotifyDisabled) {
+    const leftovers = spotifyManifestProblems(distManifest);
+    const embedded = [];
+    const configured = env.TCJB_SPOTIFY_CLIENT_ID;
+    for (const file of jsFiles) {
+      const source = await readFile(resolve(root, "dist", file), "utf8").catch(() => "");
+      if (/typeof\s*["'][0-9a-f]{32}["']/i.test(source) || (configured && source.includes(configured))) embedded.push(file);
+    }
+    check("Spotify 無効ビルド", leftovers.length === 0 && embedded.length === 0,
+      [...leftovers, ...embedded.map((file) => `${file} (Client ID 組み込み)`)].join(", ")
+      || "manifest に Spotify のホスト・identity 権限・content script がなく、Client ID の組み込みもなし");
+  }
 
   let listing;
   for (const document of ["PRIVACY.md", "docs/store/LISTING.md"]) {

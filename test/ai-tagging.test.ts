@@ -107,11 +107,14 @@ describe("AI work selection", () => {
     const merged = entry([], { aliasKeys: [`sp:${spotifyId}`] });
     const sourced = entry([], { source: "Spotify" });
     const staleLink = { ...resolved, userYouTubeId: "dummyVid002" };
-    const restricted = [spotify, resolved, merged, sourced, staleLink];
-    expect(aiBatches(restricted)).toEqual([]);
+    // A user-supplied YouTube link does not clear Spotify provenance: the row still holds Spotify title, artist and tags.
     const linked = { ...resolved, userYouTubeId: youtube.track.youtubeId };
-    expect(aiBatches([...restricted, youtube, linked])).toEqual([[youtube, linked]]);
-    expect(() => buildTaggingMessages([linked])).not.toThrow();
+    const linkedSpotifyRow = { ...spotify, track: { ...spotify.track, youtubeId: "dummyVid003" }, userYouTubeId: "dummyVid003" };
+    const linkedAlias = { ...merged, userYouTubeId: youtube.track.youtubeId };
+    const linkedSource = { ...sourced, userYouTubeId: youtube.track.youtubeId };
+    const restricted = [spotify, resolved, merged, sourced, staleLink, linked, linkedSpotifyRow, linkedAlias, linkedSource];
+    expect(aiBatches(restricted)).toEqual([]);
+    expect(aiBatches([...restricted, youtube])).toEqual([[youtube]]);
     for (const item of restricted) {
       expect(() => buildTaggingMessages([youtube, item])).toThrow();
       expect(() => buildNameMessages([youtube, item])).toThrow();

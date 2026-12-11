@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { friendShare } from "../src/background/friends";
 import { selectSharedEntries } from "../src/background/shared-selection";
 import { entryRating } from "../src/core/features";
 import type { LibraryEntry } from "../src/core/types";
@@ -29,7 +30,7 @@ it("excludes private, disliked, zero-rated, AI, and unidentified tracks", () => 
   expect(selectSharedEntries(cases)).toEqual([eligible]);
 });
 
-it("requires a user-supplied YouTube link for Spotify-derived entries", () => {
+it("keeps Spotify-derived entries out of sharing even after a YouTube link is attached", () => {
   const [entry] = sharedLibraryFixture(2, "mixed").filter(item => item.track.youtubeId);
   const eligible = { ...entry, liked: true, disliked: false, shared: true };
   const resolved = { ...eligible, track: { ...eligible.track, spotifyId: "dummySpotify" } };
@@ -41,7 +42,11 @@ it("requires a user-supplied YouTube link for Spotify-derived entries", () => {
   ];
   expect(selectSharedEntries(restricted)).toEqual([]);
   const linked = { ...resolved, userYouTubeId: resolved.track.youtubeId };
-  expect(selectSharedEntries([...restricted, linked])).toEqual([linked]);
+  const linkedAlias = { ...eligible, aliasKeys: ["sp:dummySpotify"], userYouTubeId: eligible.track.youtubeId };
+  const linkedSource = { ...eligible, source: "Spotify", userYouTubeId: eligible.track.youtubeId };
+  expect(selectSharedEntries([...restricted, linked, linkedAlias, linkedSource])).toEqual([]);
+  expect(friendShare([...restricted, linked, linkedAlias, linkedSource])).toEqual([]);
+  expect(selectSharedEntries([...restricted, linked, eligible])).toEqual([eligible]);
 });
 
 it("preserves the representative set for playback changes inside a selection band", () => {

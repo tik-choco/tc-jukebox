@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayerController, type PlayerData } from "../src/background/player";
 import { createPanelEmbed } from "../src/panel/embed";
 import type { PanelOutbound } from "../src/shared/messages";
+import { hasRestrictedSpotifyMetadata } from "../src/shared/spotify-metadata";
 import { defaultSettings } from "../src/shared/storage";
 import { EMBED_ORIGIN, type EmbedEvent } from "../src/shared/yt-embed";
 
@@ -67,6 +68,9 @@ describe("再生先の切り替え", () => {
     await controller.retryWithYouTubeLink(original.id, "https://youtu.be/dummyVid003");
     const updated = { ...original, youtubeId: "dummyVid003" };
     expect(data.library.map(entry => entry.track)).toEqual([updated, data.player.queue[1]]);
+    // Linking a YouTube video to a Spotify-only row keeps its Spotify metadata, so it stays out of AI requests and sharing.
+    expect(data.library[0].userYouTubeId).toBe("dummyVid003");
+    expect(hasRestrictedSpotifyMetadata(data.library[0])).toBe(true);
     expect(data.player.queue).toHaveLength(2);
     expect(data.player.queue[0]).toEqual(updated);
     expect(await controller.view(options)).toMatchObject({ queueIndex: 0, videoLookupFailed: false });

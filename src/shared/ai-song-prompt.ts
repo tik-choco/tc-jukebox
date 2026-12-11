@@ -2,9 +2,12 @@ import { localizedLanguage, localizedMessage as t } from "./localized-message";
 import { entryWeight, tasteProfile } from "../core/features";
 import { canonicalTagNames } from "../core/tag-vocabulary";
 import type { LibraryEntry } from "../core/types";
+import { hasRestrictedSpotifyMetadata } from "./spotify-metadata";
 
 /** Build an editable suggestion entirely on this device. */
-export function aiSongPreferencePrompt(library: readonly LibraryEntry[]): string {
+export function aiSongPreferencePrompt(fullLibrary: readonly LibraryEntry[]): string {
+  // Tags and mood derived from Spotify metadata never go into text that is sent to an AI.
+  const library = fullLibrary.filter(entry => !hasRestrictedSpotifyMetadata(entry));
   const scores = new Map<string, number>();
   for (const entry of library) {
     const weight = entryWeight(entry);

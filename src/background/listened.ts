@@ -3,6 +3,7 @@ import { sanitizeArtwork } from "../core/protocol";
 import type { Track } from "../core/types";
 import type { NowPlayingListened } from "../shared/messages";
 import { externalTrackId } from "../shared/playlist-track";
+import { isSpotifyEnabled } from "../shared/spotify-config";
 import { VIDEO_ID, youtubeThumbnail } from "../shared/youtube";
 
 const sources = new Map([
@@ -21,7 +22,7 @@ export function nowPlayingPage(sender: chrome.runtime.MessageSender): { site: st
   if (!value) return;
   try {
     const url = new URL(value);
-    const site = sources.get(url.hostname);
+    const site = url.hostname === "open.spotify.com" && !isSpotifyEnabled() ? undefined : sources.get(url.hostname);
     if (url.protocol === "https:" && !url.port && site) return { site, origin: url.origin };
   } catch { /* A tab without a valid URL cannot be an import source. */ }
 }

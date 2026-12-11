@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "preact/hooks";
 import type { Consent, GlobalMode } from "../shared/consent";
 import type { DashboardRequest } from "../shared/messages";
 import { localizedMessage as t } from "../shared/localized-message";
+import { isSpotifyEnabled } from "../shared/spotify-config";
 
 type Request = Omit<Extract<DashboardRequest, { type: "consent-update" }>, "target">;
 type Props = { consent?: Consent; pending: boolean; send: (request: Request, success?: string) => Promise<boolean>; compact?: boolean };
@@ -42,7 +43,7 @@ export function ConsentPanel({ consent, pending, send, compact = false }: Props)
         <label class="check"><input type="radio" name={compact ? "quick-library-share" : "library-share"} checked={shareLibrary === "selected"} onChange={() => setShareLibrary("selected")} />{t("onboardingLibrarySelected")}</label>
       </fieldset>}
       <label class="toggle-row"><input type="checkbox" role="switch" aria-describedby={autoImportId} checked={autoImport} onChange={event => setAutoImport(event.currentTarget.checked)} />{t("onboardingAutoImport")}</label>
-      <p id={autoImportId} class="description">{t("onboardingAutoImportDescription")}</p>
+      <p id={autoImportId} class="description">{t(isSpotifyEnabled() ? "onboardingAutoImportDescription" : "onboardingAutoImportDescriptionNoSpotify")}</p>
     </fieldset>
     <a href="https://github.com/tik-choco/tc-jukebox/blob/develop/PRIVACY.md" target="_blank" rel="noreferrer">{t("onboardingPrivacyPolicy")}</a>
     {submitHelp && <p id={helpId} class="description">{submitHelp}</p>}

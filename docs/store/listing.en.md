@@ -41,7 +41,6 @@ The policy is available in Japanese, English, and Simplified Chinese.
 |---|---|
 | `storage` | Stores the library, ratings, playlists, settings, and consent records on the device. |
 | `offscreen` | Keeps WebRTC sharing and sync running, and plays created tracks and preview audio. Also used to clear storage when the user deletes their data. |
-| `identity` | Opens the OAuth (PKCE) sign-in page for the optional Spotify connection (`chrome.identity.launchWebAuthFlow`). |
 | `alarms` | Periodically resumes metadata enrichment and peer-to-peer reconnection, and pauses playback when the sleep timer ends. |
 | `idle` | Reconnects to the recommendation network when the device becomes active again, only if the user has turned recommendations on. |
 | `sidePanel` | Shows and plays the official embedded YouTube player in the side panel. |
@@ -54,11 +53,8 @@ The policy is available in Japanese, English, and Simplified Chinese.
 |---|---|
 | `https://www.youtube.com/*` | Controls the YouTube tab used for playback and shows the mini player. |
 | `https://www.youtube-nocookie.com/*` | Used by the declarativeNetRequest rule that adds a Referer to the side panel YouTube embed. No content script runs in the embed, and its audio is not captured. |
-| `https://api.spotify.com/*` | After Spotify sign-in, fetches the account display name, top tracks, and track details for imported Spotify track, album, and playlist URLs. |
-| `https://accounts.spotify.com/*` | Obtains and refreshes tokens for the optional Spotify connection. |
 | `https://itunes.apple.com/*` | Fills in the official title, duration, and genre of added tracks (iTunes Search API). |
 | `https://musicbrainz.org/*` | Fills in artist tags for added tracks. |
-| `https://open.spotify.com/*` | Shows and imports the track playing on Spotify (auto-import only with consent) and identifies track, album, and playlist pages for mini-player imports. |
 | `https://music.youtube.com/*` | Shows and imports the track playing on YouTube Music (auto-import only with consent). |
 | `https://music.apple.com/*` | Shows and imports the track playing on Apple Music (auto-import only with consent). |
 | `https://soundcloud.com/*` | Shows and imports the track playing on SoundCloud (auto-import only with consent). |
@@ -75,13 +71,24 @@ The policy is available in Japanese, English, and Simplified Chinese.
 | `https://lrclib.net/*` | Requested when the user turns on lyrics, to fetch lyrics for the current track. |
 | `https://*/*` | The HTTPS API hosts for music creation and tagging are chosen by the user and can't be known in advance. The browser is asked only for the specific host the user configures, which is used for listing models and for music feature requests. |
 
+### Permissions used only by Spotify-enabled builds (not in the first submission)
+
+These entries are in the manifest only when the extension is built with `TCJB_SPOTIFY=on`. The Spotify-disabled build submitted first does not include them, so they are not in the tables above and are not entered in the Dashboard.
+
+| Permission / host | Justification |
+|---|---|
+| `identity` | Opens the OAuth (PKCE) sign-in page for the optional Spotify connection (`chrome.identity.launchWebAuthFlow`). |
+| `https://api.spotify.com/*` | After Spotify sign-in, fetches the account display name, top tracks, and track details for imported Spotify track, album, and playlist URLs. |
+| `https://accounts.spotify.com/*` | Obtains and refreshes tokens for the optional Spotify connection. |
+| `https://open.spotify.com/*` | Shows and imports the track playing on Spotify (auto-import only with consent) and identifies track, album, and playlist pages for mini-player imports. |
+
 ## Remote code
 
 Not used. All executable code and WebAssembly are bundled with the extension.
 
 ## Reviewer notes
 
-- The Spotify connection is optional and only available to users registered with the Spotify app's Development Mode. Reviewers can test the main features without signing in to Spotify.
+- This version does not include the Spotify connection. Reviewers can test the main features without any external account.
 - In "Getting started", choose "Off" for GLOBAL and leave auto-import off. In the library, manually add the URL of a public YouTube music video and play it. You can test play and pause, the mini player and side panel controls, and creating a playlist and adding tracks to it. To try recommendations between devices, switch to "Receive only". Until candidates arrive, the recommendations screen explains why and what to do next.
 - Nothing is shared, auto-imported, or sent to music creation or tagging services until the user opts in during "Getting started" or in settings.
 - Lyrics are enabled only with separate consent, and the browser is asked only for the LRCLIB permission.

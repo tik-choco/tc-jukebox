@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { build, context } from "esbuild";
 import { loadDevExtensionKey, extensionIdFromKey } from "./dev-extension-key.mjs";
 import { validateSpotifyClientId } from "./spotify-client-id.mjs";
+import { parseSpotifyFlag, stripSpotifyFromManifest } from "./spotify-flag.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dev = process.argv.includes("--dev");
@@ -18,8 +19,13 @@ const mistai = resolve(root, "node_modules/@tik-choco/mistai");
 const mistseed = resolve(root, "node_modules/@tik-choco/mistseed");
 const mistvault = resolve(root, "node_modules/@tik-choco/mistvault");
 const watch = process.argv.includes("--watch");
-const spotifyClientId = validateSpotifyClientId(process.env.TCJB_SPOTIFY_CLIENT_ID);
+const spotifyEnabled = parseSpotifyFlag(process.env.TCJB_SPOTIFY);
+const requestedClientId = validateSpotifyClientId(process.env.TCJB_SPOTIFY_CLIENT_ID);
+// A build without Spotify embeds no Client ID, even when one is provided.
+const spotifyClientId = spotifyEnabled ? requestedClientId : "";
+console.log(`Spotify 連携: ${spotifyEnabled ? "有効" : "無効"}`);
 console.log(`Spotify Client ID: 組み込み${spotifyClientId ? "あり" : "なし"}`);
+if (!spotifyEnabled && requestedClientId) console.log("TCJB_SPOTIFY_CLIENT_ID は Spotify 連携が無効のため無視します。");
 /** Commit-derived and therefore reproducible: short hash, "+" when the tree has uncommitted changes, and the commit date. */
 function buildId() {
   try {
@@ -33,7 +39,7 @@ function buildId() {
 }
 const base = {
   absWorkingDir: root, outdir: dist, bundle: true, target: "chrome120", logLevel: "info",
-  define: { __DEV__: String(dev), __SPOTIFY_CLIENT_ID__: JSON.stringify(spotifyClientId), __BUILD_ID__: JSON.stringify(buildId()) },
+  define: { __DEV__: String(dev), __SPOTIFY_ENABLED__: String(spotifyEnabled), __SPOTIFY_CLIENT_ID__: JSON.stringify(spotifyClientId), __BUILD_ID__: JSON.stringify(buildId()) },
 };
 const rawCss = {
   name: "raw-css",
@@ -74,6 +80,10 @@ async function copyAssets() {
     copyFile(resolve(mistseed, "LICENSE"), resolve(dist, "mistseed-LICENSE")),
     copyFile(resolve(mistvault, "LICENSE"), resolve(dist, "mistvault-LICENSE")),
   ]);
+  if (!dev && !spotifyEnabled) {
+    const manifest = stripSpotifyFromManifest(JSON.parse(await readFile(publicManifest, "utf8")));
+    await writeFile(resolve(dist, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  }
 }
 
 async function finishBuild() {
@@ -81,7 +91,8 @@ async function finishBuild() {
   if (dev) {
     const key = await loadDevExtensionKey();
     const extensionId = extensionIdFromKey(key);
-    const manifest = JSON.parse(await readFile(publicManifest, "utf8"));
+    const source = JSON.parse(await readFile(publicManifest, "utf8"));
+    const manifest = spotifyEnabled ? source : stripSpotifyFromManifest(source);
     manifest.name = "TC Jukebox (Dev)";
     manifest.version_name = `${manifest.version}-dev`;
     manifest.key = key;
