@@ -17,7 +17,9 @@
 .radio-status-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .radio-status-label { font: var(--type-label-medium); color: var(--color-on-surface-variant); }
 :where(.glass) .radio-status-label { color: var(--glass-on-surface-variant, var(--color-on-surface-variant)); }
-.radio-status button { width: auto; margin-inline-start: auto; }
+.radio-status-actions { display: flex; flex-wrap: wrap; gap: .25rem; margin-inline-start: auto; }
+.radio-status button { width: auto; }
+.radio-status > button { margin-inline-start: auto; }
 .queue-editor .queue { padding: 0; list-style: none; }
 .queue-editor .queue li { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; margin-block: .5rem; }
 .queue-editor .queue button { width: auto; padding: .5rem; }

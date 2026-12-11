@@ -14,6 +14,7 @@ import type { Consent, ConsentUpdate, GlobalMode } from "./consent";
 import type { GlobalAiCatalogView, GlobalAiPreviewView, GlobalAiSong } from "./global-ai";
 import type { SleepTimerRequest, SleepTimerView } from "./sleep-timer";
 import type { SmartPlaylistRequest } from "./smart-playlist-messages";
+import type { RadioStationRequest } from "./radio-station-messages";
 import type { MoodPresetSource } from "./mood-presets";
 import type { ListenDashboardRequest, ListenSync, ListenView } from "./listen";
 import type { TrackCredits } from "./metadata";
@@ -384,6 +385,7 @@ export type DashboardRequest = { target: "background" } & (
   | PlaylistRequest
   | TextPlaylistRequest
   | SmartPlaylistRequest
+  | RadioStationRequest
   | ({ type: "friend-play"; did: string; trackId: string } & PlaybackRequestContext)
   | ({ type: "radio-start"; seed: RadioSeed } & PlaybackRequestContext)
   | { type: "radio-stop" }

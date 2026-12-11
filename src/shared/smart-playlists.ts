@@ -1,8 +1,8 @@
 import type { LibraryEntry, Track, Vec3 } from "../core/types";
 import { resolveTag } from "../core/tag-vocabulary";
 import { knownTrackPosition } from "../core/features";
-import { mergePlaylists, prunePlaylistTombstones } from "./playlists";
-import type { PlaylistStore } from "./playlists";
+import { mergeRecordStores, pruneRecordStore } from "./record-store";
+import type { RecordStore } from "./record-store";
 import { normalizeMusicSearch, trackOrigin } from "./music-search";
 
 /** Inclusive bounds on the energy, mood and sound axes. Selection compares them clamped to -1..1. */
@@ -40,30 +40,14 @@ export interface SmartPlaylist {
   updatedAt: number;
   visibility: "private";
 }
-export interface SmartPlaylistStore {
-  items: Record<string, SmartPlaylist>;
-  deleted: Record<string, number>;
-  prunedBefore: number;
-}
+export type SmartPlaylistStore = RecordStore<SmartPlaylist>;
 export const emptySmartPlaylists = (): SmartPlaylistStore => ({ items: {}, deleted: {}, prunedBefore: 0 });
 
-// Reuse the ordinary playlist conflict, restoration and expiry rules without persisting tracks.
-function playlistStore(store: SmartPlaylistStore): PlaylistStore {
-  return { ...store, items: Object.fromEntries(Object.entries(store.items).map(([id, item]) => [id, { ...item, tracks: [] }])) };
-}
-function smartStore(store: PlaylistStore): SmartPlaylistStore {
-  return { ...store, items: Object.fromEntries(Object.entries(store.items).map(([id, item]) => {
-    const { tracks: _tracks, ...smart } = item as typeof item & SmartPlaylist;
-    return [id, smart];
-  })) };
-}
 export function mergeSmartPlaylists(local: SmartPlaylistStore, remote: SmartPlaylistStore): SmartPlaylistStore {
-  const bound = (store: SmartPlaylistStore, other: SmartPlaylistStore) => ({ ...store,
-    items: Object.fromEntries(Object.entries(store.items).filter(([id, item]) => Object.hasOwn(other.items, id) || item.updatedAt >= other.prunedBefore)) });
-  return smartStore(mergePlaylists(playlistStore(bound(local, remote)), playlistStore(bound(remote, local))));
+  return mergeRecordStores(local, remote);
 }
 export function pruneSmartPlaylists(store: SmartPlaylistStore, now = Date.now()): SmartPlaylistStore {
-  return smartStore(prunePlaylistTombstones(playlistStore(store), now));
+  return pruneRecordStore(store, now);
 }
 
 const normalize = normalizeMusicSearch;

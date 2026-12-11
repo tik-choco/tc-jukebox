@@ -22,6 +22,17 @@ const smart = (id: string): SmartPlaylist => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe("playlist storage read protection", () => {
+  it("protects saved radio stations it cannot read and keeps them out of other writes", async () => {
+    const original = { prunedBefore: 0, deleted: {}, items: { "dummy-station": { id: "dummy-station", name: "", seed: { kind: "taste" }, createdAt: 1, updatedAt: 1 } } };
+    const saved = storage({ radioStationsV1: original });
+    const first = await readLocal();
+    expect(first.radioStationsV1).toEqual({ items: {}, deleted: {}, prunedBefore: 0 });
+    expect(() => assertPlaylistStoreReadable(first, "radioStationsV1")).toThrow("書き込みを停止");
+    await expect(writeLocal({ radioStationsV1: { items: {}, deleted: {}, prunedBefore: 0 } })).rejects.toThrow("書き込みを停止");
+    await writeLocal({ network: "offline" });
+    expect(saved.values.radioStationsV1).toEqual(original);
+  });
+
   it("distinguishes a 201-item smart store from a missing store and preserves it across writes and restarts", async () => {
     const original = { ...emptySmartPlaylists(), items: Object.fromEntries(
       Array.from({ length: 201 }, (_, index) => { const item = smart(`dummy-${index}`); return [item.id, item]; }),

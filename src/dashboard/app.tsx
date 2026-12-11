@@ -45,7 +45,9 @@ import { FriendsPanel } from "./friends";
 import { ListenInvites, ListenPanel, useListenView } from "./listen";
 import { canStartRadio } from "../core/radio";
 import type { RadioSeed } from "../core/radio";
-import { createRadioEndedNotice, listenFollowing, radioCandidateSources, withRadioFilter } from "../shared/radio";
+import { createRadioEndedNotice, listenFollowing, radioCandidateSources, radioName, withRadioFilter } from "../shared/radio";
+import { radioStationList } from "../shared/radio-stations";
+import type { RadioStationResult } from "../shared/radio-station-messages";
 import { MOOD_PRESETS } from "../shared/mood-presets";
 import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
@@ -303,7 +305,7 @@ function App() {
     setPending(value => value + 1);
     setStatus(undefined);
     try {
-      const reply: FriendReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback", "radio-start"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
+      const reply: FriendReply | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback", "radio-start", "radio-station-start"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error(t("dashboardNoResponse"));
       if (!reply.ok) throw new Error(formatAppError(reply, "dashboardFailed"));
       setStatus({ text: t("dashboardDone") });
@@ -338,7 +340,7 @@ function App() {
     setPending(value => value + 1);
     setStatus(undefined);
     try {
-      const reply: (DashboardResult | EnrichResult | PlaylistMutationResult | SmartMutationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback", "radio-start"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
+      const reply: (DashboardResult | EnrichResult | PlaylistMutationResult | SmartMutationResult | RadioStationResult) | undefined = await chrome.runtime.sendMessage({ target: "background", ...message, ...(["play", "friend-play", "start-playback", "radio-start", "radio-station-start"].includes(message.type) ? { playbackTarget: data.settings.playbackTarget } : {}) });
       if (!reply) throw new Error(t("dashboardNoResponse"));
       if (!reply.ok) throw new Error(formatAppError(reply, "dashboardFailed"));
       setStatus({ text: success });
@@ -353,6 +355,7 @@ function App() {
         smartPlaylist: "smartPlaylist" in reply ? reply.smartPlaylist : undefined,
         deletedAt: "deletedAt" in reply ? reply.deletedAt : undefined,
         trackId: "trackId" in reply ? reply.trackId : undefined,
+        stationName: "existing" in reply && reply.existing ? reply.stationName : undefined,
       });
       return true;
     } catch (error) {
@@ -389,6 +392,13 @@ function App() {
     }));
   }, [tab, visibleLibrary, data.recommendations, data.consent, data.friendState]);
   const startRadio = (seed: RadioSeed) => void send({ type: "radio-start", seed }, t("radioStarted"));
+  const radioStations = useMemo(() => radioStationList(data.radioStationsV1)
+    .filter(station => !deletion.hidden.includes(`radio-station:${station.id}`)), [data.radioStationsV1, deletion.hidden]);
+  // Saving the same starting point again points to the station already saved instead of creating a copy.
+  const saveRadioStation = (seed: RadioSeed) => void send({ type: "radio-station-save", seed, name: radioName(seed) }, t("radioStationSaved"), reply => {
+    if (reply.stationName !== undefined) setStatus({ text: t("radioStationAlreadySaved", reply.stationName) });
+  });
+  const stationsUsable = !data.playlistReadErrors?.radioStationsV1;
   const openLibraryAdd = () => {
     focusLibraryUrl.current = true;
     openPage("dashboardLibrary");
@@ -493,10 +503,16 @@ function App() {
         <GlobalConnectionNotice state={globalConnection} pending={pending > 0}
           onRetry={retryGlobalConnection} />}
       {deletion.notice}
-      {tab === "dashboardNowPlaying" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} following={following} />}
+      {tab === "dashboardNowPlaying" && <NowPlaying state={playerState} library={visibleLibrary} recommendations={data.recommendations} send={send} following={following}
+        saveRadio={stationsUsable ? saveRadioStation : undefined} />}
       {tab === "dashboardHome" && <Home library={visibleLibrary} mixes={visibleMixes} mixTracks={data.mixTracks} playlists={data.playlists}
         smartPlaylistsV1={data.smartPlaylistsV1} aiSongs={data.aiSongs} pending={pending > 0} send={send} showFirstSong={showFirstSong}
-        radio={{ available: tasteRadioAvailable, following, start: () => startRadio({ kind: "taste" }) }}
+        radio={{ available: tasteRadioAvailable, following, start: () => startRadio({ kind: "taste" }),
+          stations: radioStations,
+          startStation: id => void send({ type: "radio-station-start", id }, t("radioStarted")),
+          renameStation: (id, name) => send({ type: "radio-station-rename", id, name }, t("radioStationRenamed")),
+          deleteStation: station => deletion.remove(`radio-station:${station.id}`, station.name,
+            () => send({ type: "radio-station-delete", id: station.id }, t("radioStationDeleted"))) }}
         play={request => void send(request, t("dashboardPlaybackStarted"))} openLibraryAdd={openLibraryAdd} openPrivacy={openPrivacy}
         addForm={!consentPending && data.library.length === 0 ? libraryAddForm : undefined}
         recommendations={recommendationEmptyReason ? defaults.recommendations : data.recommendations} consent={data.consent}

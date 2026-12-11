@@ -20,6 +20,9 @@ import type { PlaylistStore } from "./playlists";
 import { emptySmartPlaylists } from "./smart-playlists";
 import type { SmartPlaylistStore } from "./smart-playlists";
 import { parseSmartPlaylists } from "./smart-playlist-validation";
+import { emptyRadioStations } from "./radio-stations";
+import type { RadioStationStore } from "./radio-stations";
+import { parseRadioStations } from "./radio-station-validation";
 import { DEFAULT_VOLUME, isVolume } from "./volume";
 import { currentConsent } from "./consent";
 import type { Consent } from "./consent";
@@ -130,6 +133,8 @@ export interface LocalData {
   mixTracks: MixTrackSnapshots;
   playlists: PlaylistStore;
   smartPlaylistsV1?: SmartPlaylistStore;
+  /** Saved radio stations: names and starting points only. */
+  radioStationsV1?: RadioStationStore;
   /** Read failures are transient. The original storage values remain protected from writes. */
   playlistReadErrors?: Partial<Record<PlaylistStorageKey, string>>;
   friendStatus?: FriendStatus;
@@ -140,11 +145,12 @@ export interface LocalData {
   aiSongBackup?: AiSongBackup;
 }
 
-type PlaylistStorageKey = "playlists" | "smartPlaylistsV1";
+type PlaylistStorageKey = "playlists" | "smartPlaylistsV1" | "radioStationsV1";
+const readErrorKeys = { playlists: "vaultErrorPlaylistRead", smartPlaylistsV1: "vaultErrorSmartPlaylistRead", radioStationsV1: "vaultErrorRadioRead" } as const;
 
 export class PlaylistReadError extends LocalizedError {
   constructor(key: PlaylistStorageKey, detail: string, overrideMessage = false) {
-    super(key === "playlists" ? "vaultErrorPlaylistRead" : "vaultErrorSmartPlaylistRead");
+    super(readErrorKeys[key]);
     this.name = "PlaylistReadError";
     this.message = overrideMessage ? detail : playlistReadErrorText(key, detail);
   }
@@ -179,7 +185,7 @@ function readPlaylistStore(value: unknown): PlaylistStore {
 }
 
 function playlistReadErrorText(key: PlaylistStorageKey, reason: string): string {
-  const message = t(key === "playlists" ? "vaultErrorPlaylistRead" : "vaultErrorSmartPlaylistRead");
+  const message = t(readErrorKeys[key]);
   return localizedLanguage() === "ja" ? message + reason : `${message} ${reason}`;
 }
 
@@ -273,6 +279,9 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   let smartPlaylistsV1 = emptySmartPlaylists();
   try { if (stored.smartPlaylistsV1 !== undefined) smartPlaylistsV1 = parseSmartPlaylists(stored.smartPlaylistsV1); }
   catch (error) { playlistReadErrors.smartPlaylistsV1 = playlistReadError("smartPlaylistsV1", error); }
+  let radioStationsV1 = emptyRadioStations();
+  try { if (stored.radioStationsV1 !== undefined) radioStationsV1 = parseRadioStations(stored.radioStationsV1); }
+  catch (error) { playlistReadErrors.radioStationsV1 = playlistReadError("radioStationsV1", error); }
   if (migrateOverlayUi && overlayUi !== undefined) {
     if (stored.overlayUiDefault === undefined) await chrome.storage.local.set({ overlayUiDefault });
     await chrome.storage.local.remove(["overlayUi"]);
@@ -349,6 +358,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     libraryPrunedBefore: stored.libraryPrunedBefore ?? 0,
     playlists,
     smartPlaylistsV1,
+    radioStationsV1,
     playlistReadErrors: Object.keys(playlistReadErrors).length ? playlistReadErrors : undefined,
     aiSongs: readAiSongs(stored.aiSongs),
     recommendations: !globalEnabled || !peersCompatible ? [] : recommendations,
@@ -371,14 +381,15 @@ export async function writeLocal(patch: Partial<LocalData>): Promise<Partial<Loc
         recommendations: recommendationsWithFriends(patch.library ?? stored.library, Object.values(peers), patch.friendState ?? stored.friendState) };
     }
   }
-  const keys = (["playlists", "smartPlaylistsV1"] as const).filter(key => Object.hasOwn(patch, key));
+  const keys = (["playlists", "smartPlaylistsV1", "radioStationsV1"] as const).filter(key => Object.hasOwn(patch, key));
   if (keys.length) {
     const stored = await chrome.storage.local.get<Partial<LocalData>>(keys);
     for (const key of keys) {
       if (stored[key] === undefined) continue;
       try {
         if (key === "playlists") readPlaylistStore(stored[key]);
-        else parseSmartPlaylists(stored[key]);
+        else if (key === "smartPlaylistsV1") parseSmartPlaylists(stored[key]);
+        else parseRadioStations(stored[key]);
       } catch (error) { throw new PlaylistReadError(key, error instanceof Error ? error.message : String(error)); }
     }
   }

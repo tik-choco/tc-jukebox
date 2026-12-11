@@ -92,7 +92,8 @@ describe("offscreen vault runtime", () => {
     const vault = await runtime();
     try {
       expect(vault.controller.getView().mode).toBe("off");
-      expect(createVaultCalls).toHaveLength(2);
+      // The main vault, smart playlists and saved radio stations.
+      expect(createVaultCalls).toHaveLength(3);
       for (const options of createVaultCalls) {
         expect(options).toMatchObject({ poll: { whenHidden: true } });
       }

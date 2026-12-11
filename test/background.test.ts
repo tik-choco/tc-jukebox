@@ -31,6 +31,8 @@ import { sharedLibraryFixture } from "./fixtures/shared-library";
 import { ProtocolHost } from "../src/offscreen/protocol";
 import { fetchYouTubeTrack, youtubeThumbnail } from "../src/shared/youtube";
 import type { NetworkDiagnosticsRequest, NetworkDiagnosticsResult } from "../src/shared/network-diagnostics";
+import type { RadioStationResult } from "../src/shared/radio-station-messages";
+import type { RadioStationStore } from "../src/shared/radio-stations";
 
 vi.mock("../src/shared/spotify", async (load) => ({
   ...await load<typeof import("../src/shared/spotify")>(),
@@ -3276,6 +3278,73 @@ it("rejects a radio while following a listen-together host", async () => {
   expect(await dashboard({ type: "radio-start", seed: { kind: "taste" } })).toMatchObject({ ok: false, errorCode: "listenHostOnly" });
   expect(data).not.toHaveProperty("radio");
   expect(data.player?.source ?? "mix").not.toBe("radio");
+});
+
+it("saves, renames, starts and deletes radio stations from the dashboard only", async () => {
+  const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
+    track: { ...youtubeTrack, id: `yt:dummySta00${index}`, youtubeId: `dummySta00${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
+  const radio = await startBackground({ library: radioEntries });
+  Object.assign(radio.chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
+  const saved = await radio.dashboard({ type: "radio-station-save", name: " Artist 1 のラジオ ", seed: { kind: "artist", artist: "Artist 1" } }) as RadioStationResult;
+  expect(saved).toEqual({ ok: true, id: expect.any(String) });
+  expect(radio.data.radioStationsV1!.items[saved.id]).toMatchObject({ name: "Artist 1 のラジオ", seed: { kind: "artist", artist: "Artist 1" } });
+  // The same starting point is not saved twice; the reply names the station already saved.
+  expect(await radio.dashboard({ type: "radio-station-save", name: "別名", seed: { kind: "artist", artist: " artist 1 " } }))
+    .toEqual({ ok: true, id: saved.id, existing: true, stationName: "Artist 1 のラジオ" });
+  expect(Object.keys(radio.data.radioStationsV1!.items)).toHaveLength(1);
+  expect(await radio.dashboard({ type: "radio-station-save", name: "   ", seed: { kind: "taste" } })).toMatchObject({ ok: false, errorCode: "radioStationNameInvalid" });
+  // A default name built from a long title is cut to 80 characters instead of failing.
+  const longTrack = { ...radioEntries[2].track, title: "長".repeat(200) };
+  const long = await radio.dashboard({ type: "radio-station-save", name: `${longTrack.title} のラジオ`, seed: { kind: "track", track: longTrack } }) as RadioStationResult;
+  expect(long).toEqual({ ok: true, id: expect.any(String) });
+  expect(radio.data.radioStationsV1!.items[long.id].name).toBe("長".repeat(80));
+  // A name the listener types when renaming is still checked as written.
+  expect(await radio.dashboard({ type: "radio-station-rename", id: long.id, name: "x".repeat(81) })).toMatchObject({ ok: false, errorCode: "radioStationNameInvalid" });
+  expect(await radio.dashboard({ type: "radio-station-delete", id: long.id })).toMatchObject({ ok: true });
+  expect(await radio.dashboard({ type: "radio-station-save", name: "dummy", seed: { kind: "dummy-kind" } as never })).toMatchObject({ ok: false, errorCode: "radioInvalidSeed" });
+  expect(await radio.dashboard({ type: "radio-station-rename", id: saved.id, name: "いつもの" })).toEqual({ ok: true, id: saved.id });
+  expect(radio.data.radioStationsV1!.items[saved.id].name).toBe("いつもの");
+  expect(await radio.dashboard({ type: "radio-station-start", id: saved.id })).toEqual({ ok: true, id: saved.id });
+  expect(radio.data.player!).toMatchObject({ source: "radio" });
+  expect(radio.data.radio).toMatchObject({ seed: { kind: "artist", artist: "Artist 1" }, history: [expect.any(Array)] });
+  // Only the name and the starting point are stored; the radio's history and queue stay out of the station.
+  expect(Object.keys(radio.data.radioStationsV1!.items[saved.id]).sort()).toEqual(["createdAt", "id", "name", "seed", "updatedAt"]);
+  const untrusted = vi.fn();
+  radio.chrome.runtime.onMessage.emit({ target: "background", type: "radio-station-delete", id: saved.id },
+    { id: "test", url: radio.chrome.runtime.getURL("popup.html") }, untrusted);
+  radio.chrome.runtime.onMessage.emit({ target: "background", type: "radio-station-start", id: saved.id },
+    { id: "test", url: radio.chrome.runtime.getURL("player.html") }, untrusted);
+  await Promise.resolve();
+  expect(untrusted).not.toHaveBeenCalled();
+  expect(radio.data.radioStationsV1!.items[saved.id]).toBeDefined();
+  expect(await radio.dashboard({ type: "radio-station-delete", id: saved.id })).toEqual({ ok: true, id: saved.id });
+  expect(radio.data.radioStationsV1!.items).toEqual({});
+  expect(radio.data.radioStationsV1!.deleted[saved.id]).toEqual(expect.any(Number));
+  expect(await radio.dashboard({ type: "radio-station-start", id: saved.id })).toMatchObject({ ok: false, errorCode: "radioStationNotFound" });
+});
+
+it("keeps radio stations from a newer version listed but refuses to start them, and keeps the listen-together rule", async () => {
+  const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
+    track: { ...youtubeTrack, id: `yt:dummySta10${index}`, youtubeId: `dummySta10${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
+  const radioStationsV1 = { prunedBefore: 0, deleted: {}, items: {
+    "dummy-future": { id: "dummy-future", name: "未来の局", seed: { kind: "dummyFuture", value: 1 }, createdAt: 1, updatedAt: 1 },
+    "dummy-taste": { id: "dummy-taste", name: "あなた向け", seed: { kind: "taste" }, createdAt: 2, updatedAt: 2 },
+  } } as unknown as RadioStationStore;
+  const { data, dashboard } = await startBackground({ library: radioEntries, radioStationsV1 }, {}, { listenTogether: {
+    role: "member", status: "synced", selfDid: "did:key:dummy-self", hostDid: "did:key:dummy-host", members: [] } });
+  expect(await dashboard({ type: "radio-station-start", id: "dummy-future" })).toMatchObject({ ok: false, errorCode: "radioStationUnsupported" });
+  expect(await dashboard({ type: "radio-station-start", id: "dummy-taste" })).toMatchObject({ ok: false, errorCode: "listenHostOnly" });
+  expect(data).not.toHaveProperty("radio");
+  expect(await dashboard({ type: "radio-station-rename", id: "dummy-future", name: "改名" })).toMatchObject({ ok: true });
+  expect(data.radioStationsV1!.items["dummy-future"]).toMatchObject({ name: "改名", seed: { kind: "dummyFuture", value: 1 } });
+});
+
+it("refuses a 51st radio station", async () => {
+  const items = Object.fromEntries(Array.from({ length: 50 }, (_, index) => [`dummy-${index}`,
+    { id: `dummy-${index}`, name: `局 ${index}`, seed: { kind: "artist", artist: `Artist ${index}` }, createdAt: 1, updatedAt: 1 }]));
+  const { data, dashboard } = await startBackground({ radioStationsV1: { prunedBefore: 0, deleted: {}, items } as RadioStationStore });
+  expect(await dashboard({ type: "radio-station-save", name: "dummy", seed: { kind: "taste" } })).toMatchObject({ ok: false, errorCode: "radioStationLimit" });
+  expect(Object.keys(data.radioStationsV1!.items)).toHaveLength(50);
 });
 
 it("rejects a radio without enough tracks", async () => {

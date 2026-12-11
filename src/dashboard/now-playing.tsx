@@ -6,6 +6,7 @@ import { MotionIcon } from "../shared/motion-icon";
 import { bindSliderMotion } from "../shared/motion";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LibraryEntry, Recommendation, Track } from "../core/types";
+import type { RadioSeed } from "../core/radio";
 import { sanitizeArtwork } from "../core/protocol";
 import { similarTracks } from "../core/similar";
 import { playerTrackArtist } from "../shared/ai-songs";
@@ -26,10 +27,12 @@ function time(seconds: number) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
-export function NowPlaying({ state, library, recommendations, send, following = false }: {
+export function NowPlaying({ state, library, recommendations, send, following = false, saveRadio }: {
   state?: PlayerView; library: LibraryEntry[]; recommendations: Recommendation[]; send: PlaylistSend;
   /** Following a listen-together host: only the host may start a radio. */
   following?: boolean;
+  /** Saves the playing radio as a station (dashboard only). */
+  saveRadio?: (seed: RadioSeed) => void;
 }) {
   const [queue, setQueue] = useState<Extract<QueueResult, { ok: true }>>();
   const [error, setError] = useState("");
@@ -104,7 +107,8 @@ export function NowPlaying({ state, library, recommendations, send, following = 
       </div>
       {preparing && <p id="now-playing-preparing" class="motion-tide" role="status">{t("dashboardPreparingYouTube")}</p>}
       {!preview && track && (state.radio
-        ? <RadioStatus radio={state.radio} pending={pending} stop={() => void send({ type: "radio-stop" }, t("radioStopped"))} />
+        ? <RadioStatus radio={state.radio} pending={pending} stop={() => void send({ type: "radio-stop" }, t("radioStopped"))}
+          save={saveRadio && (() => saveRadio(state.radio!.seed))} />
         : <div class="now-playing-radio">
           <button type="button" class="tonal icon-label motion-press" disabled={pending || following}
             aria-describedby={following ? "now-playing-radio-reason" : undefined}

@@ -300,6 +300,8 @@ async function captureAll() {
         ...moodTracks.map((track, index) => ({ track, liked: false, disliked: false, plays: 0, skips: 0,
           addedAt: now - (index + 3) * 86400000, shared: false, metadataPermission: "manual", metaCheckedAt: now }))],
       playlists: { items: { [playlist.id]: playlist }, deleted: {}, prunedBefore: 0 },
+      radioStationsV1: { items: { "00000000-0000-4000-8000-000000000002": { id: "00000000-0000-4000-8000-000000000002",
+        name: "いつものラジオ", seed: { kind: "taste" }, createdAt: now, updatedAt: now } }, deleted: {}, prunedBefore: 0 },
       aiSongs: { items: { [songId]: { id: songId, title: "雨上がりのメロディ", prompt: "",
         model: "dummy-model", mime: "audio/wav", bytes: 44, partId: 'f:' + 'a'.repeat(64),
         createdAt: now, updatedAt: now, visibility: "private" } }, deleted: {} },

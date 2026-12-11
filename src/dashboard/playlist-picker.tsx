@@ -10,7 +10,7 @@ import { playlistTrackSnapshot } from "../shared/playlist-track";
 import type { SmartPlaylist } from "../shared/smart-playlists";
 
 type WithoutTarget<T> = T extends unknown ? Omit<T, "target"> : never;
-export type PlaylistSend = (message: WithoutTarget<DashboardRequest>, success?: string, result?: (reply: { playlist?: Playlist; smartPlaylist?: SmartPlaylist; deletedAt?: number }) => void) => Promise<boolean>;
+export type PlaylistSend = (message: WithoutTarget<DashboardRequest>, success?: string, result?: (reply: { playlist?: Playlist; smartPlaylist?: SmartPlaylist; deletedAt?: number; stationName?: string }) => void) => Promise<boolean>;
 
 export function PlaylistPicker({ track, playlists, library, pending, send }: {
   track: Track;

@@ -9,6 +9,7 @@ import { VAULT_CHANNEL_NAME, broadcastVaultChannel } from "../shared/vault-chann
 import { createPrivateStorage } from "./private-storage";
 import { subscribeAiSongBackup } from "./ai-song-backup";
 import { createSmartVaultRuntime } from "./smart-vault";
+import { createRadioVaultRuntime } from "./radio-vault";
 
 /** Exposes vault operations over an extension-only BroadcastChannel so secrets bypass the service worker. */
 export function createVaultRuntime(
@@ -22,6 +23,9 @@ export function createVaultRuntime(
     poll: { whenHidden: true },
   });
   let smart: ReturnType<typeof createSmartVaultRuntime> | undefined;
+  let radio: ReturnType<typeof createRadioVaultRuntime> | undefined;
+  /** Separate apps that follow the main vault: smart playlists and saved radio stations. */
+  const extras = () => [smart, radio].filter(extra => extra !== undefined);
   let stopChanges: (() => void) | undefined;
   let stopSongBackup: (() => void) | undefined;
   let channel: BroadcastChannel | undefined;
@@ -34,6 +38,8 @@ export function createVaultRuntime(
     channel = undefined;
     smart?.dispose();
     smart = undefined;
+    radio?.dispose();
+    radio = undefined;
     stopChanges?.();
     stopChanges = undefined;
     stopSongBackup?.();
@@ -43,16 +49,18 @@ export function createVaultRuntime(
 
   try {
     smart = createSmartVaultRuntime(controller, persistence.storage, ensureReady, persistence.isCurrent);
+    radio = createRadioVaultRuntime(controller, persistence.storage, ensureReady, persistence.isCurrent);
     stopChanges = subscribeVaultChanges(controller, changed);
     stopSongBackup = subscribeAiSongBackup(controller, persistence.storage, () => latestSnapshot?.(),
       id => adapter.parts?.has(id) ?? Promise.resolve(false));
 
     const getView = () => {
       const view = controller.getView();
-      const smartView = smart!.controller.getView();
-      if (view.mode === "off" || !view.appEnabled || smartView.mode === "off" || !smartView.appEnabled || smartView.status !== "error") return view;
+      const failed = extras().map(extra => extra.controller.getView())
+        .filter(extraView => extraView.mode !== "off" && extraView.appEnabled && extraView.status === "error");
+      if (view.mode === "off" || !view.appEnabled || !failed.length) return view;
       return { ...view, status: view.status === "saving" || view.status === "restoring" ? view.status : "error" as const,
-        error: [view.error, smartView.error].filter(Boolean).join("\n") || undefined };
+        error: [view.error, ...failed.map(extraView => extraView.error)].filter(Boolean).join("\n") || undefined };
     };
     const guardCurrent = () => {
       if (!persistence.isCurrent()) throw new AppError("vaultErrorRefresh");
@@ -60,9 +68,8 @@ export function createVaultRuntime(
     const exposed: VaultController = {
       getView,
       subscribe(listener) {
-        const stopMain = controller.subscribe(() => listener(getView()));
-        const stopSmart = smart!.controller.subscribe(() => listener(getView()));
-        return () => { stopMain(); stopSmart(); };
+        const stops = [controller, ...extras().map(extra => extra.controller)].map(source => source.subscribe(() => listener(getView())));
+        return () => { for (const stop of stops) stop(); };
       },
       enable() { guardCurrent(); controller.enable(); },
       disable() { guardCurrent(); controller.disable(); },
@@ -80,8 +87,8 @@ export function createVaultRuntime(
         return controller.importCode(code);
       },
       revealCode() { guardCurrent(); return controller.revealCode(); },
-      async saveNow() { guardCurrent(); await controller.saveNow(); await smart!.controller.saveNow(); },
-      async restoreNow() { guardCurrent(); await controller.restoreNow(); await smart!.controller.restoreNow(); },
+      async saveNow() { guardCurrent(); await controller.saveNow(); for (const extra of extras()) await extra.controller.saveNow(); },
+      async restoreNow() { guardCurrent(); await controller.restoreNow(); for (const extra of extras()) await extra.controller.restoreNow(); },
       dispose() {},
     };
     channel = openChannel(VAULT_CHANNEL_NAME);

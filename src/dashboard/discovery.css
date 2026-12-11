@@ -79,3 +79,15 @@
 .listening-summary-ranks li { overflow-wrap: anywhere; }
 .listening-summary-ranks li > .description { margin-inline-start: .75em; }
 .listening-summary-clear { margin-block-start: var(--space-card); }
+.home-radio-stations { display: grid; gap: var(--space-controls); inline-size: 100%; }
+.home-radio-stations h3 { margin: 0; font: var(--type-title-medium); }
+.home-radio-stations ul { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.home-radio-station { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; padding: .5rem .75rem; border-radius: var(--shape-medium); background: var(--glass-surface, var(--color-surface-container-high)); }
+.home-radio-station-name { display: grid; flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.home-radio-station-name small { color: var(--color-on-surface-variant); }
+.home-radio-station > .description { flex-basis: 100%; margin: 0; }
+.home-radio-station-actions { display: flex; flex-wrap: wrap; gap: .25rem; margin-inline-start: auto; }
+.home-radio-station-actions button { width: auto; }
+.home-radio-station-rename { display: flex; flex: 1 1 100%; align-items: end; gap: .5rem; flex-wrap: wrap; }
+.home-radio-station-rename label { flex: 1; min-width: min(100%, 11.25rem); }
+.home-radio-station-rename button { width: auto; }

@@ -122,6 +122,8 @@ Select **Radio from this track** in Now Playing, **Radio from this track** or **
 
 When two or fewer tracks remain after the current one, the radio adds 10 more. You can still edit the queue during radio. Select **Stop radio** in the queue, player bar, toolbar menu, or side panel to return to normal playback; clearing the queue or starting other playback also ends it. When no candidates remain, the radio tells you once and stops. Repeat all is unavailable during radio, and you cannot start radio while following a host in Listen together. Radio state is not included in backups.
 
+Select **Save as station** in Now Playing to save the current radio's starting point (a track, an artist, a preset or your taste) with a name, up to 50 stations. Start, rename or delete them under **Saved stations** on Home. When you use the vault, saved stations (only their names and starting points) are encrypted and backed up, so you can start the same station on another device. Played tracks, the queue and the playback position are not saved.
+
 ### Recap
 
 **Recap** in the dashboard shows, by month or year, how many times you listened, how many songs and artists, how many songs you added, and your top songs, artists and tags. Songs are counted per day under the same rule as play counts: songs played to the end, and songs heard on a music site long enough to be imported. Skips are not counted. Songs you remove from your library stay in past recaps.

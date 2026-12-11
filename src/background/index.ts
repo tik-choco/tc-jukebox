@@ -81,6 +81,11 @@ import { createSmartPlaylistManager } from "./smart-playlists";
 import { isSmartPlaylistRequest } from "../shared/smart-playlist-messages";
 import { createSmartVaultBridge } from "./smart-vault";
 import type { SmartVaultRequest, SmartVaultResult } from "./smart-vault";
+import { createRadioVaultBridge } from "./radio-vault";
+import type { RadioVaultRequest, RadioVaultResult } from "./radio-vault";
+import { createRadioStationManager } from "./radio-stations";
+import { isRadioStationRequest } from "../shared/radio-station-messages";
+import type { RadioStationResult } from "../shared/radio-station-messages";
 import { reconcileSmartQueue } from "./smart-playback";
 import { emptySmartPlaylists } from "../shared/smart-playlists";
 import { createLyricsService } from "./lyrics";
@@ -314,6 +319,7 @@ async function save(patch: Partial<LocalData>, fromVault = false, networkReason?
     const types = [
       ...(changesVaultData(patch) ? ["vault-data-changed"] : []),
       ...(Object.hasOwn(patch, "smartPlaylistsV1") ? ["smart-vault-data-changed"] : []),
+      ...(Object.hasOwn(patch, "radioStationsV1") ? ["radio-vault-data-changed"] : []),
     ];
     for (const type of types) for (const port of vaultPorts) {
       try { port.postMessage({ type }); } catch { vaultPorts.delete(port); }
@@ -336,6 +342,7 @@ async function save(patch: Partial<LocalData>, fromVault = false, networkReason?
 
 const vault = createVaultBridge({ getData: () => local, save: patch => save(patch, true) });
 const smartVault = createSmartVaultBridge({ getData: () => local, save: patch => save(patch, true) });
+const radioVault = createRadioVaultBridge({ getData: () => local, save: patch => save(patch, true) });
 
 const player = createPlayerController({
   getData: async () => ({ ...local, library: structuredClone(local.library) }),
@@ -491,6 +498,7 @@ function lyricsAiWithdrawn(settings: Settings, updates: Partial<LocalData>): boo
   return approved(local.aiConsent).some(target => !next.includes(target));
 }
 const smartPlaylists = createSmartPlaylistManager({ run, save, getData: () => local });
+const radioStations = createRadioStationManager({ run, save, getData: () => local });
 
 function queueOverlayState(): void {
   visualizer.sync();
@@ -2054,6 +2062,7 @@ async function clearAllData(): Promise<void> {
   await listen.reset();
   vault.reset();
   smartVault.reset();
+  radioVault.reset();
   await globalAiCatalog.clear();
   const message: FriendOffscreenRequest = { target: "offscreen", type: "friend-clear", nodeId: local.nodeId ?? "" };
   let offscreenCleared = false;
@@ -2654,7 +2663,7 @@ async function diagnosticRequest(message: NetworkDiagnosticsRequest): Promise<Ne
   return result([...networkDiagnostics.snapshot(), ...(offscreenEntries ?? [])].sort((left, right) => left.time - right.time));
 }
 
-chrome.runtime.onMessage.addListener((message: LyricsRequest | LyricsTranslationRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | LyricsTranslationState | LyricsTranslationResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | LibraryAddResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | TrackCreditsResult | EnrichResult | { version: number; count: number }[]) => void) => {
+chrome.runtime.onMessage.addListener((message: LyricsRequest | LyricsTranslationRequest | OffscreenEvent | LocalAudioEvent | GlobalAiPreviewEvent | GlobalAiDashboardRequest | DashboardRequest | PopupRequest | NowPlayingListened | NowPlayingState | VaultDataRequest | ({ target: "background" } & SmartVaultRequest) | ({ target: "background" } & RadioVaultRequest) | AiSongContextRequest | AiSongInternalRequest | AiSongDashboardRequest | ({ target: "background" } & PlaybackRequest) | ({ target: "background" } & PlaylistPickerRequest) | NetworkDiagnosticsRequest | { target: "background"; type: "peer-version-counts" }, sender, reply: (result: LyricsResult | LyricsTranslationState | LyricsTranslationResult | { needsList: boolean } | { enabled: boolean } | DashboardResult | LibraryAddResult | PopupStateResult | NowPlayingResult | AiModelsResult | PlaylistListResult | PlaylistMutationResult | VaultDataResult | SmartVaultResult | RadioVaultResult | RadioStationResult | AiSongReply | AiSongContextReply | NetworkDiagnosticsResult | TrackCreditsResult | EnrichResult | { version: number; count: number }[]) => void) => {
   if (message?.type === "np-state") {
     void acceptPageState(message, sender).then(
       (accepted) => reply({ accepted }), () => reply({ accepted: false }),
@@ -2696,6 +2705,14 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | LyricsTranslation
     void run(async () => {
       if (!local.consent) throw localizedError("vaultErrorSetup");
       return smartVault.handle(message);
+    }).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
+  if (message.type === "radio-vault-snapshot" || message.type === "radio-vault-apply") {
+    if (sender.url !== offscreenUrl || sender.tab) return;
+    void run(async () => {
+      if (!local.consent) throw localizedError("vaultErrorSetup");
+      return radioVault.handle(message);
     }).then(reply, error => reply(errorResult(error)));
     return true;
   }
@@ -2834,6 +2851,18 @@ chrome.runtime.onMessage.addListener((message: LyricsRequest | LyricsTranslation
   }
   if (isSmartPlaylistRequest(message) && page === dashboardUrl) {
     void smartPlaylists.handle(message).then(reply, error => reply(errorResult(error)));
+    return true;
+  }
+  if (isRadioStationRequest(message)) {
+    if (page !== dashboardUrl) return;
+    // A saved station starts through the ordinary radio start, with the same checks (listen-together, candidates).
+    const operation: Promise<RadioStationResult> = message.type === "radio-station-start"
+      ? runPlayback(message, sender, async origin => {
+        await player.startRadio(radioStations.seed(message.id), origin);
+        return { ok: true as const, id: message.id };
+      })
+      : radioStations.handle(message);
+    void operation.then(reply, error => reply(errorResult(error)));
     return true;
   }
   if (message.type === "playlist-list" || message.type === "playlist-add" || message.type === "playlist-create"
