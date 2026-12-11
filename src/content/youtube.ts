@@ -10,18 +10,40 @@ let audio: { volume: number; muted: boolean } | undefined;
 let playingVideoId = "";
 let started = false;
 let managed = false;
+let observedPlayer: Element | undefined;
 // YouTube audio is never captured or analysed; the visualizer follows playback position instead.
 function setManaged(active: boolean) {
   if (active && !managed) videoObserver.observe(document.documentElement, { childList: true, subtree: true });
   managed = active;
-  if (!active) videoObserver.disconnect();
+  if (!active) {
+    videoObserver.disconnect();
+    playerObserver.disconnect();
+    observedPlayer = undefined;
+  }
+}
+function player(): Element | null {
+  // Hover previews also use .html5-video-player; the watch player has the fixed ID.
+  return document.getElementById("movie_player") ?? document.querySelector(".html5-video-player");
+}
+/** Ads are never touched; TC audio returns as soon as the player leaves the ad state. */
+function observePlayer() {
+  const current = managed ? player() ?? undefined : undefined;
+  if (current === observedPlayer) return;
+  playerObserver.disconnect();
+  observedPlayer = current;
+  if (current) playerObserver.observe(current, { attributes: true, attributeFilter: ["class"] });
 }
 
 function videoId(): string {
   return new URL(location.href).searchParams.get("v") ?? "";
 }
 function adShowing(): boolean {
-  return isYoutubeAd(document.querySelector("#movie_player, .html5-video-player")?.classList ?? []);
+  return isYoutubeAd(player()?.classList ?? []);
+}
+function mainVideo(): HTMLVideoElement | undefined {
+  // Other video elements (e.g. hover previews) can precede the watch player's own video.
+  return document.querySelector<HTMLVideoElement>("#movie_player video.html5-main-video")
+    ?? document.querySelector<HTMLVideoElement>("video") ?? undefined;
 }
 function send(message: YoutubeInbound) {
   try { port?.postMessage(message); } catch { /* Reconnection resumes status delivery. */ }
@@ -30,7 +52,7 @@ function report() {
   if (!managed || !video || !videoId()) return;
   const ad = adShowing();
   const playing = started && !video.paused && !video.ended;
-  if (!ad) applyAudio();
+  applyAudio();
   if (!playingVideoId && !ad && !video.ended && video.readyState >= 1) playingVideoId = videoId();
   send({ type: "yt-state", videoId: videoId(), currentTime: video.currentTime, duration: Number.isFinite(video.duration) ? video.duration : 0, paused: video.paused, ended: video.ended, playing, ad });
 }
@@ -48,14 +70,11 @@ async function play() {
     if (managed && !ad && !adShowing() && error instanceof DOMException && error.name === "NotAllowedError") send({ type: "yt-blocked" });
   }
 }
+/** YouTube may restore its saved audio on any player transition; ads keep YouTube's own audio. */
 function applyAudio() {
-  if (!managed || !video || !audio) return;
+  if (!managed || !video || !audio || adShowing()) return;
   if (video.volume !== audio.volume / 100) video.volume = audio.volume / 100;
   if (video.muted !== audio.muted) video.muted = audio.muted;
-}
-function restoreAudio() {
-  // YouTube may restore its saved audio on any player transition.
-  if (!adShowing()) applyAudio();
 }
 function onPlaying() {
   started = true;
@@ -75,7 +94,8 @@ function onEnded() {
 }
 function attachVideo() {
   if (!managed) return;
-  const found = document.querySelector<HTMLVideoElement>("video") ?? undefined;
+  observePlayer();
+  const found = mainVideo();
   if (found === video) return;
   if (video) {
     video.removeEventListener("play", applyAudio);
@@ -84,7 +104,7 @@ function attachVideo() {
     video.removeEventListener("emptied", onPaused);
     video.removeEventListener("ended", onEnded);
     video.removeEventListener("loadedmetadata", onLoaded);
-    video.removeEventListener("volumechange", restoreAudio);
+    video.removeEventListener("volumechange", applyAudio);
   }
   video = found;
   started = false;
@@ -97,7 +117,7 @@ function attachVideo() {
   video.addEventListener("emptied", onPaused);
   video.addEventListener("ended", onEnded);
   video.addEventListener("loadedmetadata", onLoaded);
-  video.addEventListener("volumechange", restoreAudio);
+  video.addEventListener("volumechange", applyAudio);
   applyAudio();
   if (wantsPlay) void play();
   report();
@@ -148,6 +168,7 @@ function connect() {
 
 document.addEventListener("yt-navigate-finish", () => { attachVideo(); report(); });
 const videoObserver = new MutationObserver(attachVideo);
+const playerObserver = new MutationObserver(applyAudio);
 setInterval(() => { attachVideo(); report(); }, 1_000);
 attachVideo();
 connect();

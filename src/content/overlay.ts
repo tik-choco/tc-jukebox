@@ -399,7 +399,7 @@ const toggle = button(t("dashboardPlay"), togglePlayback, Play, "toggle filled p
 const previous = button(t("popupPrevious"), () => command("prev"), SkipBack, "tonal playback-button");
 const next = button(t("popupNext"), () => command("next"), SkipForward, "tonal playback-button");
 controls.append(previous, toggle, next);
-const volumeControl = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { collapsible: true });
+const volumeControl = createVolumeControl((cmd, value) => !preview && send({ type: "cmd", cmd, value }), { collapsible: true });
 controls.append(volumeControl.element);
 const playbackModes = createPlaybackModes((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); });
 controls.append(playbackModes.element);
@@ -464,7 +464,7 @@ pillTitle.append(pillTrackTitle);
 pillToggle.setAttribute("aria-describedby", pillTrackTitle.id);
 const pillClose = button(t("overlayCloseInThisTab"), hideOverlay, X, "pill-close");
 pillClose.addEventListener("click", event => event.stopPropagation(), { signal: lifecycle.signal });
-const pillVolume = createVolumeControl((cmd, value) => { if (!preview) send({ type: "cmd", cmd, value }); }, { iconOnly: true });
+const pillVolume = createVolumeControl((cmd, value) => !preview && send({ type: "cmd", cmd, value }), { iconOnly: true });
 pill.append(pillToggle, pillTitle, pillVolume.element, pillClose);
 pill.addEventListener("click", () => setMinimized(false), { signal: lifecycle.signal });
 pillTitle.addEventListener("keydown", event => {

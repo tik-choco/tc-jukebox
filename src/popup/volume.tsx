@@ -1,11 +1,10 @@
 import { useEffect, useRef } from "preact/hooks";
-import type { PlayerCommand } from "../shared/messages";
-import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
+import { createVolumeControl, volumeControlStyles, type VolumeSend } from "../shared/volume-control";
 
 interface Props {
   volume: number;
   muted: boolean;
-  send: (cmd: PlayerCommand, value?: number) => void;
+  send: VolumeSend;
 }
 
 export function Volume({ volume, muted, send }: Props) {

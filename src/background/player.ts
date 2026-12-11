@@ -301,6 +301,13 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
     clearDeparture();
     const url = await actualTabUrl(id, "");
     if (!isYoutubeUrl(url) || unexpectedVideo(url)) await releaseTab(id);
+    else await reapplyTabAudio(id);
+  }
+  // A page that connected while the departure was pending never received TC audio.
+  async function reapplyTabAudio(id: number) {
+    if (output !== "tab" || tabId !== id) return;
+    const { settings } = await dependencies.getData();
+    if (output === "tab" && tabId === id && departureTimer === undefined) applyTabAudio(settings);
   }
   function postTab(message: YoutubeCommand) {
     if (tabId === undefined) return;
@@ -1384,6 +1391,7 @@ export function createPlayerController(initialDependencies: PlayerDependencies) 
           const latest = await actualTabUrl(id, actual);
           clearDeparture();
           if (!isYoutubeUrl(latest) || unexpectedVideo(latest)) await releaseTab(id);
+          else await reapplyTabAudio(id);
         };
         if (dependencies.runSerialized) dependencies.runSerialized(task);
         else void task();

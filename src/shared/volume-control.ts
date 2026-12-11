@@ -64,9 +64,12 @@ export const volumeControlStyles = `
   }
 `;
 
+/** false (or a promise of false / a rejection) means the command was not delivered. */
+export type VolumeSend = (cmd: PlayerCommand, value?: number) => boolean | void | Promise<boolean | void>;
+
 /** Shared controls keep keyboard, pointer and accessibility behavior identical. */
 export function createVolumeControl(
-  send: (cmd: PlayerCommand, value?: number) => void,
+  send: VolumeSend,
   options: { collapsible?: boolean; iconOnly?: boolean } = {},
 ) {
   const element = document.createElement("div");
@@ -114,7 +117,16 @@ export function createVolumeControl(
   let pending: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let localTimer: ReturnType<typeof setTimeout> | undefined;
-  let receivedVolume: number | undefined;
+  // Relative steps (wheel, arrow keys) need a received volume as their baseline.
+  let known = false;
+  // Values sent during the current unconfirmed operation; their late echoes are stale.
+  const sentValues = new Set<number>();
+  // A different value received after the latest send, e.g. a rejected command or another surface.
+  let fallback: number | undefined;
+  // The latest received volume, restored when the latest send was not delivered.
+  let lastReceived: number | undefined;
+  let dropped = false;
+  let sendSeq = 0;
 
   function paint() {
     slider.value = String(volume);
@@ -136,17 +148,38 @@ export function createVolumeControl(
     const value = pending;
     pending = undefined;
     lastSent = Date.now();
-    send("volume", value);
+    sentValues.add(value);
+    fallback = undefined;
+    const seq = ++sendSeq;
+    dropped = false;
+    const result = send("volume", value);
+    if (result === false) dropped = true;
+    else if (result instanceof Promise) result.then(ok => { if (ok === false) failed(seq); }, () => failed(seq));
+  }
+  function failed(seq: number) {
+    if (seq !== sendSeq) return;
+    dropped = true;
+    // The reconciliation window already closed: restore the received state now.
+    if (pending === undefined && localTimer === undefined && lastReceived !== undefined) {
+      dropped = false;
+      volume = lastReceived;
+      paint();
+    }
   }
   function change(value: number, throttle = false) {
     volume = Math.max(0, Math.min(100, value));
     if (localTimer !== undefined) clearTimeout(localTimer);
     localTimer = setTimeout(() => {
       localTimer = undefined;
-      if (pending === undefined && receivedVolume !== undefined) {
-        volume = receivedVolume;
+      // Without a confirmation, only a value received after the latest send may replace the local one.
+      const restore = dropped ? lastReceived : fallback;
+      if (pending === undefined && restore !== undefined) {
+        volume = restore;
         paint();
       }
+      sentValues.clear();
+      fallback = undefined;
+      dropped = false;
     }, 1000);
     paint();
     pending = volume;
@@ -164,7 +197,7 @@ export function createVolumeControl(
     if (!event.deltaY) return;
     event.preventDefault();
     event.stopPropagation();
-    change(volume + (event.deltaY < 0 ? VOLUME_STEP : -VOLUME_STEP));
+    if (known) change(volume + (event.deltaY < 0 ? VOLUME_STEP : -VOLUME_STEP));
   }, { passive: false });
   slider.addEventListener("input", () => change(Number(slider.value), true));
   for (const type of ["change", "pointerup", "keyup", "blur"]) slider.addEventListener(type, flush);
@@ -172,7 +205,7 @@ export function createVolumeControl(
     if (!["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
-    change(volume + (["ArrowLeft", "ArrowDown"].includes(event.key) ? -VOLUME_STEP : VOLUME_STEP));
+    if (known) change(volume + (["ArrowLeft", "ArrowDown"].includes(event.key) ? -VOLUME_STEP : VOLUME_STEP));
   });
   // Keep the mini-player's pill and drag handles outside control gestures.
   for (const type of ["pointerdown", "click"]) element.addEventListener(type, event => event.stopPropagation());
@@ -180,14 +213,23 @@ export function createVolumeControl(
   return {
     element,
     flush,
-    update(value = DEFAULT_VOLUME, isMuted = false) {
-      receivedVolume = value;
+    /** An undefined volume means no player state: keep the display, but do not step from it. */
+    update(value?: number, isMuted?: boolean) {
+      if (value === undefined) {
+        known = false;
+        return;
+      }
+      known = true;
+      lastReceived = value;
       if (pending === undefined && (localTimer === undefined || value === volume)) {
         if (localTimer !== undefined) clearTimeout(localTimer);
         localTimer = undefined;
+        sentValues.clear();
+        fallback = undefined;
+        dropped = false;
         volume = value;
-      }
-      muted = isMuted;
+      } else if (!sentValues.has(value)) fallback = value;
+      if (isMuted !== undefined) muted = isMuted;
       paint();
     },
     destroy() {

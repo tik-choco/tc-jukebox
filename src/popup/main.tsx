@@ -185,11 +185,14 @@ function App() {
       </section>}
       {preparing && <p id="youtube-preparing" role="status" class="hint motion-tide">{t("popupPreparingYouTube")}</p>}
       <Volume volume={data.state.volume} muted={data.state.muted} send={async (cmd, value) => {
+        let delivered = false;
         try {
           const reply = await chrome.runtime.sendMessage({ target: "background", type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
           if (!reply?.ok) throw new Error(reply ? formatAppError(reply, "popupNoReply") : t("popupNoReply"));
+          delivered = true;
           await refresh.current();
         } catch (error) { setStatus(formatAppError(error, "popupVolumeFailed")); }
+        return delivered;
       }} />
       <PlayerExtras state={data.state} command={(cmd, value) => { void send({ target: "background", type: "player-command", cmd: cmd as Exclude<typeof cmd, "seek" | "select">, value }); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
       {!preview && <section aria-labelledby="playlists-heading">

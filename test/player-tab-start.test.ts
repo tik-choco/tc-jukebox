@@ -441,4 +441,56 @@ describe("背面 YouTube タブの再生開始", () => {
     expect(browser.activations()).toEqual([playerId]);
     expect(await browser.view()).toMatchObject({ playing: true, needsGesture: false });
   });
+  it("離脱の確認中に接続したページへ、タブを手放さなかったときに TC の音量を送る", async () => {
+    const browser = fixture();
+    browser.data.settings = { ...browser.data.settings, volume: 35, muted: true };
+    await browser.controller.start(source);
+    await vi.advanceTimersByTimeAsync(2_500);
+    const connect = () => {
+      const port = { sender: { tab: { id: playerId } }, postMessage: vi.fn(), disconnect: vi.fn(),
+        onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port;
+      return port;
+    };
+    await browser.controller.connectYoutube(connect());
+    const expected = browser.urls.get(playerId)!;
+    await browser.navigateTab("https://www.youtube.com/watch?v=okjnCrkO05A");
+    const page = connect();
+    await browser.controller.connectYoutube(page);
+    expect(page.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ cmd: "audio" }));
+
+    browser.urls.set(playerId, expected);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(browser.controller.tabId).toBe(playerId);
+    expect(page.postMessage).toHaveBeenCalledWith({ type: "yt-cmd", cmd: "audio", volume: 35, muted: true });
+  });
+
+  it("操作の前に離脱の確認を済ませてタブを保ったときも TC の音量を送り直す", async () => {
+    const browser = fixture();
+    browser.data.settings = { ...browser.data.settings, volume: 35, muted: false };
+    await browser.controller.start(source);
+    await vi.advanceTimersByTimeAsync(2_500);
+    const expected = browser.urls.get(playerId)!;
+    await browser.navigateTab("https://www.youtube.com/watch?v=okjnCrkO05A");
+    const page = { sender: { tab: { id: playerId } }, postMessage: vi.fn(), disconnect: vi.fn(),
+      onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port;
+    await browser.controller.connectYoutube(page);
+    browser.urls.set(playerId, expected);
+    await browser.controller.command("seek", 10);
+    expect(browser.controller.tabId).toBe(playerId);
+    expect(page.postMessage).toHaveBeenCalledWith({ type: "yt-cmd", cmd: "audio", volume: 35, muted: false });
+  });
+  it("離脱の確認中に来た新しいページには音量を当てず、利用者が選んだ動画ならそのまま手放す", async () => {
+    const browser = fixture();
+    browser.data.settings = { ...browser.data.settings, volume: 5, muted: true };
+    await browser.controller.start(source);
+    await vi.advanceTimersByTimeAsync(2_500);
+    await browser.navigateTab("https://www.youtube.com/watch?v=okjnCrkO05A");
+    const page = { sender: { tab: { id: playerId } }, postMessage: vi.fn(), disconnect: vi.fn(),
+      onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port;
+    await browser.controller.connectYoutube(page);
+    expect(page.postMessage).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(browser.controller.tabId).toBeUndefined();
+    expect(vi.mocked(page.postMessage).mock.calls).toEqual([[{ type: "yt-observe", active: false }]]);
+  });
 });

@@ -140,15 +140,92 @@ describe("shared volume controls", () => {
     expect(control.send).toHaveBeenLastCalledWith("volume", 70);
   });
 
-  it("reconciles an unchanged remote state without requiring another notification", () => {
+  it("does not fall back to a state received before the latest send", () => {
     const control = mount();
     control.update(80, false);
     control.slider!.value = "60";
     control.slider!.dispatchEvent(new Event("input"));
-    vi.advanceTimersByTime(999);
+    vi.advanceTimersByTime(1_000);
     expect(control.slider!.value).toBe("60");
-    vi.advanceTimersByTime(1);
+    expect(vi.getTimerCount()).toBe(0);
+    control.update(80, false);
     expect(control.slider!.value).toBe("80");
+  });
+
+  it("falls back to the last received state one second after a send that was not delivered", () => {
+    const send = vi.fn(() => false);
+    const control = createVolumeControl(send);
+    const slider = control.element.querySelector<HTMLInputElement>("input")!;
+    control.update(80, false);
+    slider.value = "60";
+    slider.dispatchEvent(new Event("input"));
+    expect(send).toHaveBeenCalledWith("volume", 60);
+    vi.advanceTimersByTime(999);
+    expect(slider.value).toBe("60");
+    vi.advanceTimersByTime(1);
+    expect(slider.value).toBe("80");
+  });
+
+  it("falls back to the last received state when an asynchronous send fails, even after the window", async () => {
+    let settle!: (delivered: boolean) => void;
+    const send = vi.fn(() => new Promise<boolean>(resolve => { settle = resolve; }));
+    const control = createVolumeControl(send);
+    const slider = control.element.querySelector<HTMLInputElement>("input")!;
+    control.update(80, false);
+    slider.value = "60";
+    slider.dispatchEvent(new Event("input"));
+    vi.advanceTimersByTime(1_000);
+    expect(slider.value).toBe("60");
+    settle(false);
+    await Promise.resolve();
+    expect(slider.value).toBe("80");
+
+    slider.value = "40";
+    slider.dispatchEvent(new Event("input"));
+    settle(true);
+    await Promise.resolve();
+    vi.advanceTimersByTime(1_000);
+    expect(slider.value).toBe("40");
+  });
+
+  it("does not roll back to a late echo of an earlier value from the same drag", () => {
+    const control = mount();
+    control.update(50, false);
+    for (const value of [40, 30]) {
+      control.slider!.value = String(value);
+      control.slider!.dispatchEvent(new Event("input"));
+    }
+    vi.advanceTimersByTime(100);
+    expect(control.send.mock.calls).toEqual([["volume", 40], ["volume", 30]]);
+    // The state for the first command arrives after the final value was sent.
+    control.update(40, false);
+    vi.advanceTimersByTime(1_000);
+    expect(control.slider!.value).toBe("30");
+    control.update(30, false);
+    expect(control.slider!.value).toBe("30");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not step the wheel or arrow keys from a volume it has not received", () => {
+    const control = mount();
+    const key = new KeyboardEvent("keydown", { key: "ArrowUp", cancelable: true });
+    control.slider!.dispatchEvent(key);
+    const wheel = new WheelEvent("wheel", { deltaY: -10, cancelable: true });
+    control.mute.dispatchEvent(wheel);
+    expect(key.defaultPrevented).toBe(true);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(control.send).not.toHaveBeenCalled();
+
+    control.update(30, true);
+    control.update(undefined, undefined);
+    expect(control.slider!.value).toBe("30");
+    expect(control.mute.getAttribute("aria-pressed")).toBe("true");
+    control.mute.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, cancelable: true }));
+    expect(control.send).not.toHaveBeenCalled();
+
+    control.update(30, false);
+    control.mute.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, cancelable: true }));
+    expect(control.send).toHaveBeenLastCalledWith("volume", 35);
   });
 
   it("synchronizes multiple surfaces from the same view and isolates pointer gestures", () => {

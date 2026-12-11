@@ -6,6 +6,9 @@ let command: (message: YoutubeCommand) => void;
 let disconnect: () => void;
 let observeVideo: MutationCallback;
 let videoObserver: { observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> };
+let observePlayerClass: MutationCallback;
+let playerObserver: { observe: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> };
+let observerCount = 0;
 let onNavigate: EventListener;
 let video: HTMLVideoElement;
 const audio = (volume: number, muted: boolean) => command({ type: "yt-cmd", cmd: "audio", volume, muted });
@@ -13,11 +16,16 @@ const audio = (volume: number, muted: boolean) => command({ type: "yt-cmd", cmd:
 beforeEach(async () => {
   vi.resetModules();
   vi.useFakeTimers();
+  observerCount = 0;
   vi.stubGlobal("location", new URL("https://www.youtube.com/watch?v=dummyVid001"));
   vi.stubGlobal("MutationObserver", class {
     observe = vi.fn();
     disconnect = vi.fn();
-    constructor(callback: MutationCallback) { observeVideo = callback; videoObserver = this; }
+    constructor(callback: MutationCallback) {
+      // The content script creates the video observer first, then the player class observer.
+      if (observerCount++ === 0) { observeVideo = callback; videoObserver = this; }
+      else { observePlayerClass = callback; playerObserver = this; }
+    }
   });
   vi.stubGlobal("chrome", { runtime: { connect: vi.fn(({ name }: { name: string }) => ({
     onMessage: { addListener: (listener: typeof command) => { if (name === "yt") command = listener; } },
@@ -221,4 +229,95 @@ it("stops correcting volumechange events when the tab is no longer managed", () 
   vi.advanceTimersByTime(1_000);
   expect(video.volume).toBe(0.8);
   expect(video.muted).toBe(false);
+});
+
+function moviePlayer(...classes: string[]) {
+  const player = document.body.appendChild(document.createElement("div"));
+  player.id = "movie_player";
+  player.classList.add(...classes);
+  return player;
+}
+
+it("restores TC audio as soon as the player leaves the ad state, without waiting for the periodic check", () => {
+  const player = moviePlayer();
+  audio(30, true);
+  expect(playerObserver.observe).toHaveBeenCalledWith(player, { attributes: true, attributeFilter: ["class"] });
+  player.classList.add("ad-showing");
+  video.volume = 0.8;
+  video.muted = false;
+  video.dispatchEvent(new Event("volumechange"));
+  observePlayerClass([], {} as MutationObserver);
+  expect(video.volume).toBe(0.8);
+  expect(video.muted).toBe(false);
+
+  // YouTube restores its own audio while the ad class is still present, then removes the class.
+  player.classList.remove("ad-showing");
+  observePlayerClass([], {} as MutationObserver);
+  expect(video.volume).toBe(0.3);
+  expect(video.muted).toBe(true);
+
+  command({ type: "yt-observe", active: false });
+  expect(playerObserver.disconnect).toHaveBeenCalled();
+});
+
+it("does not touch audio during an ad on play, playing, metadata or video replacement", () => {
+  const player = moviePlayer("ad-showing");
+  vi.spyOn(video, "play").mockResolvedValue(undefined);
+  audio(30, true);
+  command({ type: "yt-cmd", cmd: "play" });
+  for (const type of ["play", "playing", "loadedmetadata", "volumechange"]) video.dispatchEvent(new Event(type));
+  expect(video.volume).toBe(1);
+  expect(video.muted).toBe(false);
+
+  const next = document.createElement("video");
+  vi.spyOn(next, "play").mockResolvedValue(undefined);
+  video.replaceWith(next);
+  vi.advanceTimersByTime(1_000);
+  expect(next.volume).toBe(1);
+  expect(next.muted).toBe(false);
+
+  player.classList.remove("ad-showing");
+  observePlayerClass([], {} as MutationObserver);
+  expect(next.volume).toBe(0.3);
+  expect(next.muted).toBe(true);
+});
+
+it("applies TC audio to the watch player's main video rather than an earlier video element", () => {
+  const player = moviePlayer();
+  const main = player.appendChild(document.createElement("video"));
+  main.className = "html5-main-video";
+  audio(30, true);
+  expect(main.volume).toBe(0.3);
+  expect(main.muted).toBe(true);
+  expect(video.volume).toBe(1);
+  expect(video.muted).toBe(false);
+});
+
+
+it("judges ads by the watch player even when a hover preview player comes first", () => {
+  const preview = document.body.appendChild(document.createElement("div"));
+  preview.className = "html5-video-player";
+  const player = moviePlayer("ad-showing");
+  const main = player.appendChild(document.createElement("video"));
+  main.className = "html5-main-video";
+  const setVolume = vi.fn();
+  const setMuted = vi.fn();
+  Object.defineProperties(main, {
+    volume: { configurable: true, get: () => 0.8, set: setVolume },
+    muted: { configurable: true, get: () => false, set: setMuted },
+  });
+  vi.spyOn(main, "play").mockResolvedValue(undefined);
+  audio(30, true);
+  expect(playerObserver.observe).toHaveBeenCalledWith(player, { attributes: true, attributeFilter: ["class"] });
+  command({ type: "yt-cmd", cmd: "play" });
+  for (const type of ["play", "playing", "loadedmetadata", "volumechange"]) main.dispatchEvent(new Event(type));
+  observePlayerClass([], {} as MutationObserver);
+  vi.advanceTimersByTime(3_000);
+  expect(setVolume).not.toHaveBeenCalled();
+  expect(setMuted).not.toHaveBeenCalled();
+
+  player.classList.remove("ad-showing");
+  observePlayerClass([], {} as MutationObserver);
+  expect(setVolume).toHaveBeenCalledWith(0.3);
+  expect(setMuted).toHaveBeenCalledWith(true);
 });
