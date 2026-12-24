@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDidIdentity } from "@tik-choco/mistseed/identity";
+import { createDidSigner } from "./did-signer";
 import type { RoomEventHandler } from "@tik-choco/mistseed";
 import { EVENT_ALL_CONNECTIONS_LOST, EVENT_NEIGHBORS, EVENT_RAW, EVENT_ROOM_JOIN_FAILED, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED } from "@tik-choco/mistlib-web";
 import { FriendNetwork } from "../src/offscreen/friend-network";
@@ -27,7 +27,7 @@ async function setup() {
   }, {
     ensureReady: async () => {}, acquire,
     subscribe: (room, handler) => { handlers.set(room, handler); return () => { handlers.delete(room); }; },
-  }, await createDidIdentity(), "dummy-recovery-owner", {
+  }, await createDidSigner(), "dummy-recovery-owner", {
     getItem: key => values.get(key) ?? null,
     setItem: (key, value) => { values.set(key, value); },
     removeItem: key => { values.delete(key); },
@@ -52,7 +52,7 @@ async function setup() {
 describe("friend room control and lease recovery", { timeout: 20_000 }, () => {
   it("keeps the latest control order and drops only data preceding that peer's disconnect", async () => {
     const { network, internals, room, handlers } = await setup();
-    const peer = await createDidIdentity();
+    const peer = await createDidSigner();
     const from = "dummy-recovery-friend";
     const key = await importFriendPairKey(protocol.randomSecret());
     const debug = network as unknown as {
@@ -99,7 +99,7 @@ describe("friend room control and lease recovery", { timeout: 20_000 }, () => {
   it.each([EVENT_ALL_CONNECTIONS_LOST, EVENT_ROOM_JOIN_FAILED, EVENT_NEIGHBORS])(
     "processes control event %s through a full data queue and rejoins", async type => {
       const { internals, invite, room, handlers, acquire, release, advance, lose } = await setup();
-      const identity = await createDidIdentity();
+      const identity = await createDidSigner();
       const from = "dummy-recovery-applicant";
       const request = { t: "friend-req", v: 1, name: "ダミー申請者",
         mac: await protocol.requestMac(invite.secret, identity.did, room),

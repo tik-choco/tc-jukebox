@@ -7,7 +7,7 @@
  */
 import { createNonceCache, signEnvelope, verifyEnvelope } from "@tik-choco/mistseed/envelope";
 import type { NonceCache, PeerEnvelopeV2 } from "@tik-choco/mistseed/envelope";
-import type { DidIdentity } from "@tik-choco/mistseed/identity";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import { base64url } from "@tik-choco/mistvault";
 
 /** Without a delegation, the envelope and the line break fit even with the longest IDs. */
@@ -65,7 +65,7 @@ async function digest(text: string): Promise<string> {
   return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text))));
 }
 
-export async function signFrame(identity: DidIdentity, route: FrameRoute, text: string, ts = Date.now()): Promise<string> {
+export async function signFrame(identity: DidSigner, route: FrameRoute, text: string, ts = Date.now()): Promise<string> {
   const envelope = await signEnvelope(identity, { kind: "peer", type: route.type, roomId: route.room, peerId: route.from,
     toPeerId: route.to || null, ts, body: { sha256: await digest(text) } });
   return `${JSON.stringify(envelope)}\n${text}`;

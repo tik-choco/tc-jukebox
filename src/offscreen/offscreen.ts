@@ -1,7 +1,7 @@
 import { connectVisualizerSource } from "../content/visualizer-source";
 import init from "@tik-choco/mistlib";
 import { MistaiError } from "@tik-choco/mistai";
-import { configureNode, currentNodeId, ensureNode, ensureSharedDidIdentity, setNetworkEnabled } from "@tik-choco/mistseed";
+import { configureNode, currentNodeId, ensureNode, setNetworkEnabled } from "@tik-choco/mistseed";
 import type { MistNode } from "@tik-choco/mistlib-web";
 import type { NodeTransport } from "./host";
 import { AOI_RANGE } from "../core/constants";
@@ -29,6 +29,7 @@ import { createPreviewAudio } from "./preview-audio";
 import { createVaultParts } from "./vault-parts";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticsRequest } from "../shared/network-diagnostics";
+import { loadDidSigner } from "./did-signer";
 import { routeMistlibWarnings } from "./mistlib-warnings";
 import { observePeerPaths } from "./peer-path";
 import { encodeListenInvite, ListenRoom } from "./listen-room";
@@ -164,8 +165,7 @@ async function startFriends(node: NodeTransport, generation: number): Promise<vo
   friendFailed = false;
   let network: FriendNetwork | undefined;
   try {
-    const pending = ensureSharedDidIdentity({ app: "tc-jukebox", storage: privateStorage.storage });
-    const identity = await deadline(pending, 30_000);
+    const identity = await deadline(loadDidSigner(privateStorage.storage), 30_000);
     if (closing || generation !== friendGeneration || attempt !== friendAttempt) return;
     notify({ target: "background", type: "offscreen-identity", did: identity.did });
     network = new FriendNetwork(node, sharedRooms, identity, currentNodeId(), privateStorage.storage, state => {
@@ -295,11 +295,9 @@ async function start(message: PublishMessage): Promise<void> {
       if (closing) return;
       networkDiagnostics.record("p2p", "info", () => ({ event: "initialization-ready" }));
       resolveVaultNode();
-      // Shared storage replicates blobs. Keep the private identity in the extension
-      // origin's localStorage mirror until an encrypted backend is available.
       void startFriends(node, friendGeneration);
       listen = new ListenRoom(node, sharedRooms,
-        () => deadline(ensureSharedDidIdentity({ app: "tc-jukebox", storage: privateStorage.storage }), 30_000),
+        () => deadline(loadDidSigner(privateStorage.storage), 30_000),
         currentNodeId(), listenChanged, undefined,
         action => { void notify({ target: "background", type: "listen-propose", action }); });
       const parts = createVaultParts(undefined, undefined, privateStorage.isCurrent);

@@ -1,5 +1,5 @@
 import { AppError, appErrorReply } from "../shared/app-error";
-import type { DidIdentity } from "@tik-choco/mistseed";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import type { NodeTransport, RoomManager } from "./host";
 import { DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
 import type { FriendCommand, FriendReply, FriendState, FriendTrack } from "../shared/friends";
@@ -20,7 +20,7 @@ export class FriendNetwork extends FriendEvents {
   protected serial: Promise<unknown> = Promise.resolve();
 
   constructor(node: NodeTransport, manager: RoomManager,
-    identity: DidIdentity, peerId: string,
+    identity: DidSigner, peerId: string,
     storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
     changed: (state: FriendState) => void, now = Date.now) {
     super(node, manager, identity, peerId, storage, changed, now);

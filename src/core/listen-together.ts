@@ -41,7 +41,7 @@
  * Only tracks with a YouTube or Spotify ID can be shared.
  */
 import { isEd25519DidKey, signStringWithDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
-import type { DidIdentity } from "@tik-choco/mistseed/identity";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import { decodeBase64url } from "./base64url";
 import { sanitizeTrack, toWireTrack } from "./protocol";
 import { signFrame, verifyFrame } from "./signed-frame";
@@ -325,7 +325,7 @@ export function encodeListenMessage(message: ListenMessage): string | undefined 
   return clean && JSON.stringify(clean);
 }
 
-export function signListenFrame(identity: DidIdentity, route: Omit<FrameRoute, "type">, text: string): Promise<string> {
+export function signListenFrame(identity: DidSigner, route: Omit<FrameRoute, "type">, text: string): Promise<string> {
   return signFrame(identity, { ...route, type: LISTEN_FRAME_TYPE }, text);
 }
 
@@ -340,7 +340,7 @@ function handoverPayload(room: string, term: number, did: string): string {
   return `tc-jukebox/listen-handover/v1\n${room}\n${term}\n${did}`;
 }
 
-export function signHandover(host: DidIdentity, room: string, term: number, successor: string): Promise<string> {
+export function signHandover(host: DidSigner, room: string, term: number, successor: string): Promise<string> {
   return signStringWithDidIdentity(host, handoverPayload(room, term, successor));
 }
 

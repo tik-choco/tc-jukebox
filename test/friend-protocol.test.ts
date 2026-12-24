@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { createDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
-import type { DidIdentity } from "@tik-choco/mistseed/identity";
+import { verifyStringWithDid } from "@tik-choco/mistseed/identity";
+import { createDidSigner } from "./did-signer";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import {
   createInvite, decodeFriendMessage, deriveInviteRoom, derivePairRoom, encodeInvite,
   fitFriendTracks, INVITE_LIFETIME_MS, MAX_FRIEND_MESSAGE_BYTES, MAX_FRIEND_TEXT_BYTES, MAX_FRIEND_TRACKS,
@@ -12,9 +13,9 @@ import type { FriendTrack } from "../src/shared/friends";
 import { createFriendExchangeKey, exportFriendExchangeKey, MAX_FRIEND_PLAINTEXT_BYTES } from "../src/offscreen/friend-crypto";
 import { FrameNonces, signFrame } from "../src/core/signed-frame";
 
-let alice: DidIdentity;
-let bob: DidIdentity;
-beforeAll(async () => { [alice, bob] = await Promise.all([createDidIdentity(), createDidIdentity()]); });
+let alice: DidSigner;
+let bob: DidSigner;
+beforeAll(async () => { [alice, bob] = await Promise.all([createDidSigner(), createDidSigner()]); });
 
 function track(index = 0): FriendTrack {
   const youtubeId = index.toString().padStart(11, "0");

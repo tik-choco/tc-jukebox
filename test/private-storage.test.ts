@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { FriendNetwork } from "../src/offscreen/friend-network";
-import type { DidIdentity } from "@tik-choco/mistseed";
+import { createDidIdentity } from "@tik-choco/mistseed/identity";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import * as protocol from "../src/offscreen/friend-protocol";
 import { createPrivateStorage } from "../src/offscreen/private-storage";
 import { createVaultParts } from "../src/offscreen/vault-parts";
@@ -27,7 +28,7 @@ it("消去後に招待作成が完了しても招待リンクと秘密データ�
   const manager = { ensureReady: async () => {}, subscribe: vi.fn(() => () => {}),
     acquire: vi.fn(() => ({ ready: Promise.resolve(), release: vi.fn() })) };
   const node = { sendMessage: vi.fn(), updatePosition: vi.fn() };
-  const identity = { did: "did:key:dummy", privateKey: "dummy" } as unknown as DidIdentity;
+  const identity = { did: "did:key:dummy" } as DidSigner;
   const network = new FriendNetwork(node, manager, identity, "dummy-peer", persistence.storage, vi.fn());
   await network.start();
   try {
@@ -84,7 +85,7 @@ it("消去開始時に DID・フレンド・保管庫の保持済み保存ハン
     configureNode: vi.fn(), currentNodeId: () => "dummy-node", ensureNode: async () => node,
     ensureSharedDidIdentity: async ({ storage }: { storage: Storage }) => {
       lateWrites.push(() => storage.setItem("dummy-did-key", "dummy-secret"));
-      return { did: "did:key:dummy" };
+      return createDidIdentity();
     },
     setNetworkEnabled: vi.fn(),
   }));

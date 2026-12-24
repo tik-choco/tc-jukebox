@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createDidIdentity } from "@tik-choco/mistseed/identity";
-import type { DidIdentity } from "@tik-choco/mistseed/identity";
+import { createDidSigner } from "./did-signer";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import type { RoomEventHandler } from "@tik-choco/mistseed";
 import { DELIVERY_RELIABLE, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW } from "@tik-choco/mistlib-web";
 import { createListenRoom, reduceListenRoom, signHandover, signListenFrame } from "../src/core/listen-together";
@@ -41,10 +41,10 @@ class Endpoint {
   sync?: ListenSync;
   readonly changed = vi.fn((view: ListenView | null, sync?: ListenSync) => { this.view = view; this.sync = sync; });
   readonly proposed = vi.fn<(action: ListenAction) => void>();
-  identity!: DidIdentity;
+  identity!: DidSigner;
   room!: ListenRoom;
   constructor(readonly bus: Bus, readonly id: string) {}
-  async start(identity: DidIdentity) {
+  async start(identity: DidSigner) {
     this.identity = identity;
     const node = {
       sendMessage: (to: string, payload: string, _delivery: typeof DELIVERY_RELIABLE, room: string) => {
@@ -83,9 +83,9 @@ class Endpoint {
 
 async function connected() {
   const bus = new Bus();
-  const hostIdentity = await createDidIdentity();
+  const hostIdentity = await createDidSigner();
   const host = await new Endpoint(bus, "host-peer").start(hostIdentity);
-  const member = await new Endpoint(bus, "member-peer").start(await createDidIdentity());
+  const member = await new Endpoint(bus, "member-peer").start(await createDidSigner());
   const link = (await host.room.create())!;
   await waitFor(() => expect(host.view?.status).toBe("synced"));
   expect(await member.room.join(link)).toBe("ok");
@@ -96,7 +96,7 @@ async function connected() {
 }
 
 /** A message signed by `identity` and sent from `from`, as a modified client could send it. */
-const signed = (identity: DidIdentity, room: string, from: string, message: object, to = "") =>
+const signed = (identity: DidSigner, room: string, from: string, message: object, to = "") =>
   signListenFrame(identity, { room, from, to }, JSON.stringify(message));
 
 const play = (host: Endpoint, positionMs: number, playing = true) =>
@@ -111,7 +111,7 @@ it("derives the room from the invite secret and rejects invalid or own invites",
 });
 
 it("keeps the released invite link format", async () => {
-  const { did } = await createDidIdentity();
+  const { did } = await createDidSigner();
   const secret = randomSecret();
   const link = "tcjb://listen/v1/" + btoa(JSON.stringify({ v: 1, did, secret })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   expect(parseListenInvite(link)).toEqual({ did, secret });
@@ -139,7 +139,7 @@ it("ignores malformed messages and states that do not come from the invited host
   await waitFor(() => expect(member.sync?.state.track?.id).toBe(track.id));
   const before = member.sync!.state;
   const receive = member.handlers.get(room)!;
-  const intruder = await createDidIdentity();
+  const intruder = await createDidSigner();
   let forged = createListenRoom({ did: intruder.did, peerId: "intruder" });
   for (let i = 0; i < 20; i++) forged = reduceListenRoom(forged, { type: "track", at: i, track, playing: i % 2 === 0 });
   receive(EVENT_RAW, "host-peer", "{not json");
@@ -192,8 +192,8 @@ async function ticks(count: number) {
 /** A host and two guests. `first` has the lower DID, so it is the successor. */
 async function three() {
   const bus = new Bus();
-  const guests = (await Promise.all([createDidIdentity(), createDidIdentity()])).sort((a, b) => a.did < b.did ? -1 : 1);
-  const host = await new Endpoint(bus, "host-peer").start(await createDidIdentity());
+  const guests = (await Promise.all([createDidSigner(), createDidSigner()])).sort((a, b) => a.did < b.did ? -1 : 1);
+  const host = await new Endpoint(bus, "host-peer").start(await createDidSigner());
   // The successor joins last: the order of arrival does not matter.
   const second = await new Endpoint(bus, "second-peer").start(guests[1]);
   const first = await new Endpoint(bus, "first-peer").start(guests[0]);
@@ -310,7 +310,7 @@ it("accepts only a successor the host signed for, and does not continue as a min
   await ticks(5);
   expect(second.view).toMatchObject({ role: "member", status: "waiting" });
 
-  const intruder = await new Endpoint(bus, "intruder").start(await createDidIdentity());
+  const intruder = await new Endpoint(bus, "intruder").start(await createDidSigner());
   const forged = await signHandover(intruder.identity, room, 1, intruder.identity.did);
   const receive = second.handlers.get(room)!;
   for (const sig of [forged, grant]) receive(EVENT_RAW, intruder.id, await claim(intruder, state, sig, room));
@@ -330,7 +330,7 @@ it("rejects proposals by default and passes a member's proposals on once the hos
   play(host, 5_000);
   await settle();
   const receive = host.handlers.get(room)!;
-  const proposal = async (identity: DidIdentity, peerId: string, action: unknown = { cmd: "next" }) =>
+  const proposal = async (identity: DidSigner, peerId: string, action: unknown = { cmd: "next" }) =>
     signed(identity, room, peerId, { t: "propose", v: 1, action });
   expect(await member.room.propose({ cmd: "pause" })).toBe(false);
   receive(EVENT_RAW, member.id, await proposal(member.identity, member.id));
@@ -345,7 +345,7 @@ it("rejects proposals by default and passes a member's proposals on once the hos
   expect(host.proposed).toHaveBeenCalledExactlyOnceWith({ cmd: "seek", positionMs: 40_000 });
 
   host.proposed.mockClear();
-  const intruder = await createDidIdentity();
+  const intruder = await createDidSigner();
   receive(EVENT_RAW, "intruder", await proposal(intruder, "intruder"));
   receive(EVENT_RAW, "intruder", await proposal(member.identity, member.id));
   receive(EVENT_RAW, member.id, await proposal(intruder, member.id));
@@ -377,11 +377,11 @@ it("ignores unknown messages", async () => {
 
 it("serves a guest that cannot take over and closes the room for it", async () => {
   const bus = new Bus();
-  const host = await new Endpoint(bus, "host-peer").start(await createDidIdentity());
+  const host = await new Endpoint(bus, "host-peer").start(await createDidSigner());
   const link = (await host.room.create())!;
   await waitFor(() => expect(host.view?.status).toBe("synced"));
   const room = await deriveListenRoom(parseListenInvite(link)!.secret);
-  const old = await createDidIdentity();
+  const old = await createDidSigner();
   host.handlers.get(room)!(EVENT_RAW, "old-peer", await signed(old, room, "old-peer", { t: "join", v: 1 }));
   await settle();
   expect(host.view?.members).toEqual([old.did]);
@@ -393,10 +393,10 @@ it("serves a guest that cannot take over and closes the room for it", async () =
 
 it("keeps waiting for a host that does not support handover", async () => {
   const bus = new Bus();
-  const old = await createDidIdentity();
+  const old = await createDidSigner();
   const secret = randomSecret();
   const room = await deriveListenRoom(secret);
-  const member = await new Endpoint(bus, "member-peer").start(await createDidIdentity());
+  const member = await new Endpoint(bus, "member-peer").start(await createDidSigner());
   expect(await member.room.join(encodeListenInvite({ did: old.did, secret }))).toBe("ok");
   await waitFor(() => expect(member.view?.status).toBe("waiting"));
   const receive = member.handlers.get(room)!;
@@ -416,7 +416,7 @@ it("does not act on a claimed sender ID without that peer's signature", async ()
   host.room.allowGuestControl(true);
   await settle();
   const revision = member.sync!.state.rev;
-  const intruder = await createDidIdentity();
+  const intruder = await createDidSigner();
   const toMember = member.handlers.get(room)!, toHost = host.handlers.get(room)!;
   // The transport reports the host's or the member's ID, but the intruder does not hold their keys.
   for (const message of [{ t: "leave", v: 1 }, { t: "leave", v: 1, handover: true }]) {

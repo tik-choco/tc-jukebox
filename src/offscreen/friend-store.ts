@@ -1,4 +1,5 @@
-import type { DidIdentity, RoomLease } from "@tik-choco/mistseed";
+import type { RoomLease } from "@tik-choco/mistseed";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import type { NodeTransport, RoomManager } from "./host";
 import type { FriendState } from "../shared/friends";
@@ -43,7 +44,7 @@ export abstract class FriendStore {
   protected stopped = false;
 
   constructor(protected readonly node: NodeTransport, protected readonly manager: RoomManager,
-    protected readonly identity: DidIdentity, protected readonly peerId: string,
+    protected readonly identity: DidSigner, protected readonly peerId: string,
     protected readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
     protected readonly changed: (state: FriendState) => void, protected readonly now = Date.now) {}
 

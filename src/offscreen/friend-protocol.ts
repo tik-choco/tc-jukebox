@@ -1,6 +1,6 @@
 import { base64url } from "@tik-choco/mistvault";
 import { isEd25519DidKey, signStringWithDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
-import type { DidIdentity } from "@tik-choco/mistseed/identity";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import { decodeBase64url } from "../core/base64url";
 import { sanitizeTrack, toWireTrack } from "../core/protocol";
 import { MAX_FRAME_OVERHEAD_BYTES, parseFrame, signFrame, verifyFrame } from "../core/signed-frame";
@@ -60,7 +60,7 @@ async function inviteSigningPayload(invite: Pick<FriendInvite, "did" | "name" | 
   return `tc-jukebox/invite/v1\n${invite.did}\n${invite.name}\n${invite.exp}\n${secretHash}`;
 }
 
-export async function createInvite(identity: DidIdentity, name: string, now = Date.now()): Promise<FriendInvite> {
+export async function createInvite(identity: DidSigner, name: string, now = Date.now()): Promise<FriendInvite> {
   if (!isEd25519DidKey(identity.did) || !validName(name) || !revision(now)) throw new AppError("errFriendInviteInvalidData");
   const invite = { v: 1 as const, did: identity.did, name: name.trim(), secret: randomSecret(), exp: now + INVITE_LIFETIME_MS };
   if (!revision(invite.exp)) throw new AppError("errFriendInviteInvalidData");
@@ -104,7 +104,7 @@ export function derivePairRoom(a: string, b: string, pairKey: string): Promise<s
   return hashRoom("tcjb-f-", `tc-jukebox/pair/v1\n${[a, b].sort().join("\n")}\n${pairKey}`);
 }
 
-export function signFriendFrame(identity: DidIdentity, route: Omit<FrameRoute, "type">, text: string, now?: number): Promise<string> {
+export function signFriendFrame(identity: DidSigner, route: Omit<FrameRoute, "type">, text: string, now?: number): Promise<string> {
   return signFrame(identity, { ...route, type: FRIEND_FRAME_TYPE }, text, now);
 }
 

@@ -1,4 +1,5 @@
 import { acquireExtraRoom } from "@tik-choco/mistseed";
+import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENT_AOI_ENTERED, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_RAW,
   EVENT_NEIGHBORS, EVENT_ROOM_LEFT } from "@tik-choco/mistlib-web";
@@ -661,7 +662,8 @@ async function browserEntry(lockAvailable: boolean, vaultEnabled = false) {
   const init = vi.fn(async () => { order.push("wasm"); });
   const createNode = vi.fn(async () => { order.push("node"); return node; });
   const configure = vi.fn();
-  const identity = vi.fn(async () => ({ did: "did:key:dummy-public", privateKey: "dummy-private-material" }));
+  const keyMaterial = await createDidIdentity();
+  const identity = vi.fn(async () => ({ ...keyMaterial, did: "did:key:dummy-public" }));
   const friendStart = vi.fn(async () => {});
   const networks: { start: typeof friendStart; stop: ReturnType<typeof vi.fn>; clear: ReturnType<typeof vi.fn>; publish: ReturnType<typeof vi.fn>; command: ReturnType<typeof vi.fn> }[] = [];
   vi.doMock("../src/offscreen/friend-network", () => ({ FriendNetwork: class {
@@ -963,7 +965,7 @@ describe("offscreen のブラウザー入口", () => {
     expect(browser.identity).toHaveBeenCalledExactlyOnceWith({
       app: "tc-jukebox", storage: expect.objectContaining({ setItem: expect.any(Function) }),
     });
-    expect(JSON.stringify(browser.sendMessage.mock.calls)).not.toContain("dummy-private-material");
+    expect(JSON.stringify(browser.sendMessage.mock.calls)).not.toContain((await browser.identity.mock.results[0].value).privateKeyPkcs8);
     expect(JSON.stringify(browser.sendMessage.mock.calls)).not.toContain("privateKey");
     browser.close();
   });

@@ -471,7 +471,7 @@ background と offscreen は別々のメモリ上のリングバッファを持�
 | `settingsUpdatedAt` | バックアップ対象の設定が変更された時刻 |
 | `player` | `{ queue: Track[], queueIndex, source, playlistShuffled?, playlistRetained?, queueOrder? }`。再生元は `mix`、`library`、`recommendations`、`friend`、`mix:<id>`、`playlist:<id>`。`queueOrder` はシャッフル前の各項目の位置 |
 | `overlayUiDefault` | `{ x, y, minimized }`。最後に確定した位置・最小化。状態のないタブの初期値に使う。旧 `overlayUi` から移行する |
-| `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない |
+| `did` | 公開の Ed25519 `did:key` 文字列だけを保存する。署名に使う鍵は mistseed の既定どおり拡張機能自身の `localStorage` に置き、chrome.storage・background・ピアには渡さない。鍵を読むのは `src/offscreen/did-signer.ts` だけで、ほかのコードは取り出し不可の `CryptoKey` を包んだ `DidSigner` を受け取る |
 | `migrations.anonShareV2` | 全曲の shared と settings.shareByDefault を false に戻す適用済みフラグ。旧 anonShareV1 の自動共有を取り消す |
 | `consent` | version、decidedAt、global (`off` / `receive` / `share`)、autoImport、allSites。未保存・旧版は未同意 |
 | `aiConsent` | AI の送信前確認を行った時刻と承認済みの接続先・モデルの一覧。旧版の単一承認も同じ接続先・モデルで有効 |

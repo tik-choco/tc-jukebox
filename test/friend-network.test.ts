@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDidIdentity } from "@tik-choco/mistseed/identity";
-import type { DidIdentity, RoomEventHandler } from "@tik-choco/mistseed";
+import { createDidSigner } from "./did-signer";
+import type { RoomEventHandler } from "@tik-choco/mistseed";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
 import { FriendNetwork } from "../src/offscreen/friend-network";
 import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS, shortDid } from "../src/shared/friends";
@@ -117,7 +118,7 @@ class Endpoint {
   };
   state!: FriendState;
   network!: FriendNetwork;
-  constructor(readonly bus: FakeRooms, readonly id: string, readonly identity: DidIdentity, readonly clock: () => number) {}
+  constructor(readonly bus: FakeRooms, readonly id: string, readonly identity: DidSigner, readonly clock: () => number) {}
   async start(): Promise<void> {
     this.network = new FriendNetwork(this.node, this.manager, this.identity, this.id, this.storage, state => { this.state = state; }, this.clock);
     running.push(this.network);
@@ -129,7 +130,7 @@ async function setup(count = 2) {
   const bus = new FakeRooms();
   const endpoints: Endpoint[] = [];
   for (let i = 0; i < count; i++) {
-    const endpoint = new Endpoint(bus, `dummy-node-${i}`, await createDidIdentity(), Date.now);
+    const endpoint = new Endpoint(bus, `dummy-node-${i}`, await createDidSigner(), Date.now);
     await endpoint.start();
     endpoints.push(endpoint);
   }
@@ -158,15 +159,15 @@ async function connect(a: Endpoint, b: Endpoint, link: string) {
 }
 
 /** A message signed by `identity` and sent from `from`, as a modified client could send it. */
-const signed = (identity: DidIdentity, room: string, from: string, message: object, to = "") =>
+const signed = (identity: DidSigner, room: string, from: string, message: object, to = "") =>
   signFriendFrame(identity, { room, from, to }, JSON.stringify(message));
 
-async function sealed(pairKey: string, room: string, from: string, identity: DidIdentity, message: object): Promise<string> {
+async function sealed(pairKey: string, room: string, from: string, identity: DidSigner, message: object): Promise<string> {
   return JSON.stringify({ t: "friend-sealed", v: 1,
     ...await sealFriendPayload(await importFriendPairKey(pairKey), room, from, await signed(identity, room, from, message)) });
 }
 
-async function friendRequest(identity: DidIdentity, room: string, secret: string) {
+async function friendRequest(identity: DidSigner, room: string, secret: string) {
   return { t: "friend-req", v: 1, name: "申請者", mac: await requestMac(secret, identity.did, room),
     publicKey: await exportFriendExchangeKey((await createFriendExchangeKey()).publicKey) };
 }
@@ -297,7 +298,6 @@ describe("DID authenticated friend network", { timeout: 20_000 }, () => {
     const snapshot = JSON.stringify(a.state);
     expect(snapshot).not.toContain(created.parsed.secret);
     expect(snapshot).not.toContain(pairKey);
-    expect(snapshot).not.toContain(a.identity.privateKeyPkcs8);
     expect(JSON.stringify(bus.sent)).not.toContain(pairKey);
     expect(JSON.stringify(bus.sent)).not.toContain(song.track.title);
     expect(bus.sent.every(item => !["friend-ok", "friend-hello", "lib", "lib-req", "rev", "friend-bye"].includes(String(item.message.t)))).toBe(true);

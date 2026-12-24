@@ -1,5 +1,6 @@
 import { base64url } from "@tik-choco/mistvault";
-import type { DidIdentity, RoomLease } from "@tik-choco/mistseed";
+import type { RoomLease } from "@tik-choco/mistseed";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import { isEd25519DidKey } from "@tik-choco/mistseed/identity";
 import {
   DELIVERY_RELIABLE, EVENT_ALL_CONNECTIONS_LOST, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED,
@@ -66,7 +67,7 @@ interface Session {
   /** The host named in the invite. Any other host needs a signed succession that starts there. */
   pinnedDid: string;
   hostDid: string;
-  identity: DidIdentity;
+  identity: DidSigner;
   status: ListenView["status"];
   /** The host's own room, or the latest state accepted from the host. */
   state?: ListenRoomState;
@@ -113,7 +114,7 @@ export class ListenRoom {
   private departure: Promise<void> = Promise.resolve();
 
   constructor(private readonly node: NodeTransport, private readonly rooms: RoomManager,
-    private readonly identity: () => Promise<DidIdentity>, private readonly peerId: string,
+    private readonly identity: () => Promise<DidSigner>, private readonly peerId: string,
     private readonly changed: (view: ListenView | null, sync?: ListenSync) => void, private readonly now = Date.now,
     private readonly proposed: (action: ListenAction) => void = () => {}) {}
 
@@ -199,7 +200,7 @@ export class ListenRoom {
     if (event && this.apply(session, event)) void this.enqueue(session, () => this.sendState(session, ""));
   }
 
-  private open(role: Session["role"], room: string, { did, secret }: ListenInvite, identity: DidIdentity, state?: ListenRoomState): void {
+  private open(role: Session["role"], room: string, { did, secret }: ListenInvite, identity: DidSigner, state?: ListenRoomState): void {
     const session: Session = { role, room, secret, pinnedDid: did, hostDid: did, identity, state, status: "connecting",
       // A former host that returns with its own link knows that it is not hosting any more.
       offsetMs: 0, lostAt: this.now(), released: role === "member" && did === identity.did,

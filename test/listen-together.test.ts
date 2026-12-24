@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { createDidIdentity } from "@tik-choco/mistseed/identity";
-import type { DidIdentity } from "@tik-choco/mistseed/identity";
+import { createDidSigner } from "./did-signer";
+import type { DidSigner } from "@tik-choco/mistseed/identity";
 import {
   applyListenState, bestClockSample, clockSample, createListenRoom, decideSync, decodeListenMessage,
   encodeListenMessage, MAX_LISTEN_HANDOVERS, MAX_LISTEN_MEMBERS, MAX_LISTEN_MESSAGE_BYTES, MAX_LISTEN_POSITION_MS,
@@ -11,10 +11,10 @@ import { FrameNonces, parseFrame } from "../src/core/signed-frame";
 import type { Track } from "../src/core/types";
 
 const ROOM = "dummy-listen-room";
-let host: DidIdentity;
-let guest: DidIdentity;
+let host: DidSigner;
+let guest: DidSigner;
 beforeAll(async () => {
-  [host, guest] = await Promise.all([createDidIdentity(), createDidIdentity()]);
+  [host, guest] = await Promise.all([createDidSigner(), createDidSigner()]);
 });
 
 const track: Track = { id: "yt:abcdefghijk", youtubeId: "abcdefghijk", title: "曲", artist: "", tags: [] };
@@ -122,7 +122,7 @@ describe("host reducer and revision order", () => {
   });
 
   it("refuses members beyond the limit and keeps a full room within the message limit", async () => {
-    const identities = await Promise.all(Array.from({ length: MAX_LISTEN_MEMBERS + 1 }, () => createDidIdentity()));
+    const identities = await Promise.all(Array.from({ length: MAX_LISTEN_MEMBERS + 1 }, () => createDidSigner()));
     const full = identities.reduce((state, identity, i) => reduceListenRoom(state,
       { type: "join", member: { did: identity.did, peerId: String(i).padStart(128, "p") } }), playing());
     expect(full.members).toHaveLength(MAX_LISTEN_MEMBERS);
@@ -229,7 +229,7 @@ describe("messages", () => {
   });
 
   it("verifies every step of a succession from the invited host", async () => {
-    const third = await createDidIdentity();
+    const third = await createDidSigner();
     const toGuest = { did: host.did, sig: await signHandover(host, ROOM, 1, guest.did) };
     const toThird = { did: guest.did, sig: await signHandover(guest, ROOM, 2, third.did) };
     const led = (did: string, succession: ListenRoomState["succession"]) => ({ ...playing(), hostDid: did, succession });
@@ -244,9 +244,9 @@ describe("messages", () => {
   it("accepts a state only from the host that it names", async () => {
     const receiver = (from: string) => ({ room: ROOM, from, selfPeerId: "guest-1", selfDid: guest.did,
       nonces: new FrameNonces(), now: Date.now() });
-    const verify = async (identity: DidIdentity, from: string, message: ListenMessage) => verifyListenFrame(
+    const verify = async (identity: DidSigner, from: string, message: ListenMessage) => verifyListenFrame(
       parseFrame(await signListenFrame(identity, { room: ROOM, from, to: "" }, encodeListenMessage(message)!), 16_384)!, message, receiver(from));
-    const other = await createDidIdentity();
+    const other = await createDidSigner();
     expect(await verify(host, "host-peer", stateMessage(playing()))).toEqual({ did: host.did });
     expect(await verify(host, "another-peer", stateMessage(playing()))).toEqual({ reason: "authentication" });
     expect(await verify(other, "host-peer", stateMessage(playing()))).toEqual({ reason: "authentication" });

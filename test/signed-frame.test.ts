@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { createDidIdentity, signDelegation } from "@tik-choco/mistseed/identity";
+import { createDidIdentity, didSignerFromIdentity, signDelegation } from "@tik-choco/mistseed/identity";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
 import { signEnvelope } from "@tik-choco/mistseed/envelope";
 import { base64url } from "@tik-choco/mistvault";
@@ -14,7 +14,8 @@ const TEXT = '{"text":"改行\\nと 0.5"}';
 const route = { type: "tc-jukebox:test", room: "dummy-room", from: "alice-peer", to: "bob-peer" };
 const receiver = (change: Partial<FrameReceiver> = {}): FrameReceiver => ({ type: route.type, room: route.room, from: route.from,
   selfPeerId: "bob-peer", selfDid: bob.did, nonces: new FrameNonces(), now: NOW, ...change });
-const sign = (change: Partial<typeof route> = {}, ts = NOW) => signFrame(alice, { ...route, ...change }, TEXT, ts);
+const sign = async (change: Partial<typeof route> = {}, ts = NOW) =>
+  signFrame(await didSignerFromIdentity(alice), { ...route, ...change }, TEXT, ts);
 const verify = (payload: string, change: Partial<FrameReceiver> = {}, authorize: (did: string) => boolean = () => true) =>
   verifyFrame(parseFrame(payload, 1_000)!, receiver(change), authorize);
 const rejected = { reason: "authentication" };
