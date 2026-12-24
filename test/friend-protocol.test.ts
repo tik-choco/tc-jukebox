@@ -1,16 +1,16 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
-import { signPeerProof } from "@tik-choco/mistseed/peer";
 import {
   createInvite, decodeFriendMessage, deriveInviteRoom, derivePairRoom, encodeInvite,
-  fitFriendTracks, INVITE_LIFETIME_MS, MAX_FRIEND_MESSAGE_BYTES, MAX_FRIEND_TRACKS,
-  parseInvite, randomSecret, requestMac, signFriendProof, verifyFriendProof,
-  verifyFriendRequest, verifyRequestMac,
+  fitFriendTracks, INVITE_LIFETIME_MS, MAX_FRIEND_MESSAGE_BYTES, MAX_FRIEND_TEXT_BYTES, MAX_FRIEND_TRACKS,
+  parseInvite, randomSecret, parseFriendFrame, requestMac, signFriendFrame,
+  verifyFriendFrame, verifyRequestMac,
 } from "../src/offscreen/friend-protocol";
 import type { FriendMessage } from "../src/offscreen/friend-protocol";
 import type { FriendTrack } from "../src/shared/friends";
-import { MAX_FRIEND_PLAINTEXT_BYTES } from "../src/offscreen/friend-crypto";
+import { createFriendExchangeKey, exportFriendExchangeKey, MAX_FRIEND_PLAINTEXT_BYTES } from "../src/offscreen/friend-crypto";
+import { FrameNonces, signFrame } from "../src/core/signed-frame";
 
 let alice: DidIdentity;
 let bob: DidIdentity;
@@ -86,25 +86,29 @@ describe("フレンド招待リンク", () => {
   });
 });
 
-describe("DID proof と招待 HMAC", () => {
+describe("署名付きメッセージと招待 HMAC", () => {
   it("実ルーム・transport送信元・context・MAC・自己DIDを検証する", async () => {
     const secret = randomSecret();
     const room = await deriveInviteRoom(secret);
     const from = "dummy-applicant-peer";
-    const proof = await signFriendProof(bob, room, from);
     const mac = await requestMac(secret, bob.did, room);
-    const message: Extract<FriendMessage, { t: "friend-req" }> = { t: "friend-req", v: 1, name: "ダミー申請者", proof, mac };
-    expect(await verifyFriendRequest(message, secret, room, from, alice.did)).toBe(bob.did);
-    expect(await verifyFriendRequest(message, secret, room + "x", from, alice.did)).toBeUndefined();
-    expect(await verifyFriendRequest(message, secret, room, "dummy-other-peer", alice.did)).toBeUndefined();
-    expect(await verifyFriendRequest(message, randomSecret(), room, from, alice.did)).toBeUndefined();
-    expect(await verifyFriendRequest({ ...message, mac: randomSecret() }, secret, room, from, alice.did)).toBeUndefined();
-    expect(await verifyFriendRequest(message, secret, room, from, bob.did)).toBeUndefined();
+    const text = JSON.stringify({ t: "friend-req", v: 1, name: "ダミー申請者", mac });
+    const payload = await signFriendFrame(bob, { room, from, to: "" }, text);
+    const verify = (framed: string, change = {}, key = secret, tag = mac) => verifyFriendFrame(parseFriendFrame(framed)!,
+      { room, from, selfPeerId: "dummy-owner-peer", selfDid: alice.did, nonces: new FrameNonces(), now: Date.now(), ...change },
+      did => verifyRequestMac(key, did, room, tag));
+    const rejected = { reason: "authentication" };
+    expect(await verify(payload)).toEqual({ did: bob.did });
+    expect(await verify(payload, { room: room + "x" })).toEqual(rejected);
+    expect(await verify(payload, { from: "dummy-other-peer" })).toEqual(rejected);
+    expect(await verify(payload, {}, randomSecret())).toEqual(rejected);
+    expect(await verify(payload, {}, secret, randomSecret())).toEqual(rejected);
+    expect(await verify(payload, { selfDid: bob.did })).toEqual(rejected);
     expect(await verifyRequestMac(secret, alice.did, room, mac)).toBe(false);
     expect(await verifyRequestMac(secret, bob.did, room, "dummy")).toBe(false);
-    const otherContext = await signPeerProof(bob, { room, peerId: from, context: "dummy-context" });
-    expect(await verifyFriendProof(otherContext, room, from)).toBeUndefined();
-    expect(await verifyFriendProof({ ...proof, did: alice.did }, room, from)).toBeUndefined();
+    const otherType = await signFrame(bob, { type: "tc-jukebox:listen", room, from, to: "" }, text);
+    expect(await verify(otherType)).toEqual(rejected);
+    expect(await verify(payload.replaceAll(bob.did, alice.did))).toEqual(rejected);
   });
 
   it("同じ招待のMACを別DIDに流用できない", async () => {
@@ -128,14 +132,14 @@ describe("フレンド専用ワイヤ境界", () => {
     expect(decoded).not.toHaveProperty("position");
   });
 
-  it("申請の受領・承認・拒否に proof を要求し、各メッセージの型を復元する", async () => {
-    const proof = await signFriendProof(alice, "dummy-room", "dummy-peer");
+  it("各メッセージの型を復元し、不完全な申請・承認を拒否する", async () => {
+    const publicKey = await exportFriendExchangeKey((await createFriendExchangeKey()).publicKey);
     const messages: FriendMessage[] = [
-      { t: "friend-req", v: 1, name: "ダミー", proof, mac: randomSecret() },
-      { t: "friend-req-ack", v: 1, state: "pending", proof },
-      { t: "friend-ok", v: 1, name: "ダミー", proof, pairKey: randomSecret() },
-      { t: "friend-no", v: 1, proof }, { t: "friend-hello", v: 1, proof, rev: 2 },
-      { t: "friend-hello", v: 1, proof }, { t: "lib-req", v: 1 }, { t: "lib", v: 1, rev: 2, tracks: [track()] },
+      { t: "friend-req", v: 1, name: "ダミー", mac: randomSecret(), publicKey },
+      { t: "friend-req-ack", v: 1, state: "pending" },
+      { t: "friend-ok", v: 1, name: "ダミー", pairKey: randomSecret() },
+      { t: "friend-no", v: 1 }, { t: "friend-hello", v: 1, rev: 2 },
+      { t: "friend-hello", v: 1 }, { t: "lib-req", v: 1 }, { t: "lib", v: 1, rev: 2, tracks: [track()] },
       { t: "rev", v: 1, rev: 2 }, { t: "friend-bye", v: 1 },
     ];
     for (const message of messages) {
@@ -144,11 +148,11 @@ describe("フレンド専用ワイヤ境界", () => {
       expect(decodeFriendMessage(new TextEncoder().encode(JSON.stringify(message)))).toEqual(decoded);
       expect(decodeFriendMessage(new TextEncoder().encode(JSON.stringify(message)).buffer)).toEqual(decoded);
     }
-    for (const value of [{ t: "friend-no", v: 1 }, { t: "friend-ok", v: 1, name: "ダミー", proof },
-      { t: "friend-req-ack", v: 1, state: "pending" }, { t: "friend-req-ack", v: 1, state: "approved", proof },
-      { t: "friend-hello", v: 1, proof, rev: -1 }, { t: "friend-req", v: 1, name: "ダミー", proof, mac: "dummy" },
-      { t: "friend-hello", v: 1, proof: { ...proof, didSig: "dummy" } },
-      { t: "friend-hello", v: 1, proof: { ...proof, delegation: {} } }]) {
+    const mac = randomSecret();
+    for (const value of [{ t: "friend-ok", v: 1, name: "ダミー" }, { t: "friend-req-ack", v: 1 },
+      { t: "friend-req-ack", v: 1, state: "approved" }, { t: "friend-hello", v: 1, rev: -1 },
+      { t: "friend-req", v: 1, name: "ダミー", mac: "dummy", publicKey }, { t: "friend-req", v: 1, name: "ダミー", mac },
+      { t: "friend-req", v: 1, name: "ダミー", mac, publicKey: "dummy" }]) {
       expect(decodeFriendMessage(value)).toBeUndefined();
     }
   });
@@ -168,14 +172,18 @@ describe("フレンド専用ワイヤ境界", () => {
     expect(decodeFriendMessage(cycle)).toBeUndefined();
   });
 
-  it("最大500曲とUTF8バイト上限に収め、既存sanitizeTrackで安全な曲だけを送る", () => {
+  it("最大500曲とUTF8バイト上限に収め、既存sanitizeTrackで安全な曲だけを送る", async () => {
     const items = Array.from({ length: 700 }, (_, index) => track(index));
     const tracks = fitFriendTracks(1, items);
     const payload = JSON.stringify({ t: "lib", v: 1, rev: 1, tracks });
     expect(tracks.length).toBeLessThanOrEqual(500);
     expect(tracks.length).toBeGreaterThan(0);
     expect(new TextEncoder().encode(payload).byteLength).toBeLessThanOrEqual(MAX_FRIEND_MESSAGE_BYTES);
-    expect(new TextEncoder().encode(payload).byteLength).toBeLessThanOrEqual(MAX_FRIEND_PLAINTEXT_BYTES);
+    expect(new TextEncoder().encode(payload).byteLength).toBeLessThanOrEqual(MAX_FRIEND_TEXT_BYTES);
+    // 署名を付けても暗号化できる大きさに収まる。
+    const framed = await signFriendFrame(alice, { room: "r".repeat(128), from: "f".repeat(128), to: "t".repeat(128) }, payload);
+    expect(new TextEncoder().encode(framed).byteLength).toBeLessThanOrEqual(MAX_FRIEND_PLAINTEXT_BYTES);
+    expect(parseFriendFrame(framed)?.text).toBe(payload);
     expect(decodeFriendMessage(payload)?.t).toBe("lib");
     const invalid = { ...track(), plays: -1 };
     expect(fitFriendTracks(1, [invalid, track()])).toHaveLength(1);

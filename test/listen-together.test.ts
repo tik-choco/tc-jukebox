@@ -1,29 +1,27 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { createDidIdentity } from "@tik-choco/mistseed/identity";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
-import type { PeerDidProof } from "@tik-choco/mistseed/peer";
 import {
   applyListenState, bestClockSample, clockSample, createListenRoom, decideSync, decodeListenMessage,
   encodeListenMessage, MAX_LISTEN_HANDOVERS, MAX_LISTEN_MEMBERS, MAX_LISTEN_MESSAGE_BYTES, MAX_LISTEN_POSITION_MS,
-  reduceListenRoom, SEEK_THRESHOLD_MS, signHandover, signListenProof, targetPositionMs, verifyListenProof, verifySuccession,
+  reduceListenRoom, SEEK_THRESHOLD_MS, signHandover, signListenFrame, targetPositionMs, verifyListenFrame, verifySuccession,
 } from "../src/core/listen-together";
 import type { ListenHostEvent, ListenMessage, ListenRoomState } from "../src/core/listen-together";
+import { FrameNonces, parseFrame } from "../src/core/signed-frame";
 import type { Track } from "../src/core/types";
 
 const ROOM = "dummy-listen-room";
 let host: DidIdentity;
 let guest: DidIdentity;
-let hostProof: PeerDidProof;
 beforeAll(async () => {
   [host, guest] = await Promise.all([createDidIdentity(), createDidIdentity()]);
-  hostProof = await signListenProof(host, ROOM, "host-peer");
 });
 
 const track: Track = { id: "yt:abcdefghijk", youtubeId: "abcdefghijk", title: "曲", artist: "", tags: [] };
 const room = () => createListenRoom({ did: host.did, peerId: "host-peer" });
 const apply = (state: ListenRoomState, ...events: ListenHostEvent[]) => events.reduce(reduceListenRoom, state);
 const playing = () => apply(room(), { type: "track", at: 10_000, track, playing: true });
-const stateMessage = (state: ListenRoomState): ListenMessage => ({ t: "state", v: 1, proof: hostProof, state });
+const stateMessage = (state: ListenRoomState): ListenMessage => ({ t: "state", v: 1, state });
 
 describe("clock offset estimation", () => {
   // The host clock is `offset` ahead; `up` and `down` are one-way delays; the host takes 7ms to reply.
@@ -151,7 +149,7 @@ describe("host reducer and revision order", () => {
 describe("messages", () => {
   it("round-trips every message type from strings, bytes and objects", () => {
     const messages: ListenMessage[] = [
-      { t: "join", v: 1, proof: hostProof }, { t: "leave", v: 1 }, stateMessage(playing()), stateMessage(room()),
+      { t: "join", v: 1 }, { t: "leave", v: 1 }, stateMessage(playing()), stateMessage(room()),
       { t: "ping", v: 1, t0: 1 }, { t: "pong", v: 1, t0: 1, t1: 2, t2: 3 },
     ];
     for (const message of messages) {
@@ -172,7 +170,6 @@ describe("messages", () => {
   it("rejects unknown, malformed and oversized input", () => {
     for (const payload of [undefined, null, 1, "", "{", "[]", "null", { t: "ping", v: 2, t0: 1 }, { t: "boom", v: 1 },
       { t: "ping", v: 1 }, { t: "ping", v: 1, t0: "1" }, { t: "pong", v: 1, t0: 1, t1: 3, t2: 2 },
-      { t: "join", v: 1 }, { t: "join", v: 1, proof: { did: "bad", didSig: "x" } },
       new Uint8Array([0xff, 0xfe])]) {
       expect(decodeListenMessage(payload)).toBeUndefined();
     }
@@ -187,7 +184,7 @@ describe("messages", () => {
     const state = playing();
     const member = { did: guest.did, peerId: "guest-1" };
     const invalid: Record<string, unknown>[] = [
-      { hostDid: "bad" }, { hostDid: guest.did }, { hostPeerId: "" }, { hostPeerId: "p".repeat(129) },
+      { hostDid: "bad" }, { hostPeerId: "" }, { hostPeerId: "p".repeat(129) },
       { members: {} }, { members: [null] }, { members: [member, member] },
       { members: [{ did: host.did, peerId: "x" }] }, { members: Array(MAX_LISTEN_MEMBERS + 1).fill(member) },
       { track: undefined }, { track: { title: "no id" } }, { track: null }, { playback: "stopped" },
@@ -195,7 +192,7 @@ describe("messages", () => {
       { rev: -1 }, { rev: 1.5 },
     ];
     for (const change of invalid) {
-      expect(decodeListenMessage({ t: "state", v: 1, proof: hostProof, state: { ...state, ...change } }),
+      expect(decodeListenMessage({ t: "state", v: 1, state: { ...state, ...change } }),
         JSON.stringify(change)).toBeUndefined();
     }
   });
@@ -204,19 +201,19 @@ describe("messages", () => {
     const grant = await signHandover(host, ROOM, 1, guest.did);
     const state: ListenRoomState = { ...playing(), members: [{ did: guest.did, peerId: "guest-1", grant }],
       succession: [{ did: guest.did, sig: grant }], guestControl: true };
-    const messages: ListenMessage[] = [stateMessage(state), { t: "join", v: 1, proof: hostProof, host: guest.did },
-      { t: "leave", v: 1, handover: true }, { t: "propose", v: 1, proof: hostProof, action: { cmd: "seek", positionMs: 5 } }];
+    const messages: ListenMessage[] = [stateMessage(state), { t: "join", v: 1, host: guest.did },
+      { t: "leave", v: 1, handover: true }, { t: "propose", v: 1, action: { cmd: "seek", positionMs: 5 } }];
     for (const message of messages) expect(decodeListenMessage(encodeListenMessage(message)!)).toEqual(message);
     for (const change of [{ succession: {} }, { succession: [{ did: guest.did, sig: "x" }] }, { guestControl: false },
       { succession: Array(MAX_LISTEN_HANDOVERS + 1).fill({ did: guest.did, sig: grant }) },
       { members: [{ did: guest.did, peerId: "guest-1", grant: "x" }] }]) {
       expect(decodeListenMessage({ ...stateMessage(state), state: { ...state, ...change } }), JSON.stringify(change)).toBeUndefined();
     }
-    expect(decodeListenMessage({ t: "join", v: 1, proof: hostProof, host: "bad" })).toBeUndefined();
+    expect(decodeListenMessage({ t: "join", v: 1, host: "bad" })).toBeUndefined();
     for (const action of [undefined, { cmd: "stop" }, { cmd: "seek", positionMs: -1 }, { cmd: "track", track: { title: "no id" } }]) {
-      expect(decodeListenMessage({ t: "propose", v: 1, proof: hostProof, action })).toBeUndefined();
+      expect(decodeListenMessage({ t: "propose", v: 1, action })).toBeUndefined();
     }
-    const proposal = encodeListenMessage({ t: "propose", v: 1, proof: hostProof,
+    const proposal = encodeListenMessage({ t: "propose", v: 1,
       action: { cmd: "track", track: { ...track, localAudioId: "private-audio" } } });
     expect(proposal).toBeDefined();
     expect(proposal).not.toContain("private");
@@ -244,10 +241,15 @@ describe("messages", () => {
     expect(await verifySuccession(led(guest.did, undefined), ROOM, host.did)).toBe(false);
   });
 
-  it("binds proofs to the room and peer ID", async () => {
-    expect(await verifyListenProof(hostProof, ROOM, "host-peer")).toBe(host.did);
-    expect(await verifyListenProof(hostProof, "other-room", "host-peer")).toBeUndefined();
-    expect(await verifyListenProof(hostProof, ROOM, "intruder")).toBeUndefined();
-    expect(await verifyListenProof(hostProof, ROOM, "host-peer", host.did)).toBeUndefined();
+  it("accepts a state only from the host that it names", async () => {
+    const receiver = (from: string) => ({ room: ROOM, from, selfPeerId: "guest-1", selfDid: guest.did,
+      nonces: new FrameNonces(), now: Date.now() });
+    const verify = async (identity: DidIdentity, from: string, message: ListenMessage) => verifyListenFrame(
+      parseFrame(await signListenFrame(identity, { room: ROOM, from, to: "" }, encodeListenMessage(message)!), 16_384)!, message, receiver(from));
+    const other = await createDidIdentity();
+    expect(await verify(host, "host-peer", stateMessage(playing()))).toEqual({ did: host.did });
+    expect(await verify(host, "another-peer", stateMessage(playing()))).toEqual({ reason: "authentication" });
+    expect(await verify(other, "host-peer", stateMessage(playing()))).toEqual({ reason: "authentication" });
+    expect(await verify(other, "other-peer", { t: "join", v: 1 })).toEqual({ did: other.did });
   });
 });

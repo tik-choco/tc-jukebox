@@ -8,6 +8,8 @@ import {
 import { isTopologyRefresh } from "./topology-refresh";
 
 let encoder: TextEncoder | undefined;
+/** Signed messages put their envelope on the first line. */
+const parseWire = (text: string): unknown => JSON.parse(text.slice(text.indexOf("\n") + 1));
 const events: Record<number, string> = {
   [EVENT_OVERLAY]: "topology", [EVENT_PEER_CONNECTED]: "peer-connected",
   [EVENT_PEER_DISCONNECTED]: "peer-disconnected", [EVENT_NEIGHBORS]: "topology",
@@ -36,8 +38,8 @@ export function recordWire(room: string, peerId: string, direction: "send" | "re
     if (bytes > 65_536 && rejection) rejection = "length";
     if ((decodedType === undefined || reason === "format") && bytes <= 65_536) {
       try {
-        if (typeof payload === "string") envelope = JSON.parse(payload);
-        else if (payload instanceof Uint8Array || payload instanceof ArrayBuffer) envelope = JSON.parse(new TextDecoder().decode(payload));
+        if (typeof payload === "string") envelope = parseWire(payload);
+        else if (payload instanceof Uint8Array || payload instanceof ArrayBuffer) envelope = parseWire(new TextDecoder().decode(payload));
       } catch { rejection ??= "format"; envelope = undefined; }
     }
     const value = envelope && typeof envelope === "object" ? envelope as Record<string, unknown> : undefined;

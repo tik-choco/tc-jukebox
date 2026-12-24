@@ -26,8 +26,8 @@
  *  Wire
  *   decodeListenMessage(payload)            undefined for unknown, invalid or oversized input
  *   encodeListenMessage(message)            strips private track fields; undefined if invalid
- *   signListenProof / verifyListenProof     bind a DID to (room, peerId). Verify the proof of
- *                                           every "join" and "state" before using its DID.
+ *   signListenFrame / verifyListenFrame     sign and verify every message. Only the verified DID says who sent
+ *                                           a message; the transport's sender ID is a claim.
  *   "leave" from a member removes them; "leave" from the host closes the room, unless it carries
  *   `handover`: then the members continue under one of the successors the host signed for.
  *   "propose" asks the host for a playback change. The host decides and broadcasts the result.
@@ -42,13 +42,13 @@
  */
 import { isEd25519DidKey, signStringWithDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
-import { signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
-import type { PeerDidProof } from "@tik-choco/mistseed/peer";
-import { decodeBase64url, parseProof } from "./peer-proof";
+import { decodeBase64url } from "./base64url";
 import { sanitizeTrack, toWireTrack } from "./protocol";
+import { signFrame, verifyFrame } from "./signed-frame";
+import type { FrameReceiver, FrameResult, FrameRoute, SignedFrame } from "./signed-frame";
 import type { Track } from "./types";
 
-export const LISTEN_CONTEXT = "tc-jukebox/listen/v1";
+export const LISTEN_FRAME_TYPE = "tc-jukebox:listen";
 export const MAX_LISTEN_MESSAGE_BYTES = 16_384;
 /** Participants besides the host. */
 export const MAX_LISTEN_MEMBERS = 16;
@@ -103,10 +103,10 @@ export type ListenHostEvent =
 
 export type ListenMessage =
   /** `host` is the DID the sender follows. Absent for versions without handover. */
-  | { t: "join"; v: 1; proof: PeerDidProof; host?: string }
+  | { t: "join"; v: 1; host?: string }
   | { t: "leave"; v: 1; handover?: true }
-  | { t: "propose"; v: 1; proof: PeerDidProof; action: ListenAction }
-  | { t: "state"; v: 1; proof: PeerDidProof; state: ListenRoomState }
+  | { t: "propose"; v: 1; action: ListenAction }
+  | { t: "state"; v: 1; state: ListenRoomState }
   | { t: "ping"; v: 1; t0: number }
   | { t: "pong"; v: 1; t0: number; t1: number; t2: number };
 
@@ -300,20 +300,17 @@ export function decodeListenMessage(payload: unknown): ListenMessage | undefined
     if (m.v !== 1) return undefined;
     switch (m.t) {
       case "join": {
-        const proof = parseProof(m.proof);
-        if (!proof || (m.host !== undefined && !validDid(m.host))) return undefined;
-        return { t: m.t, v: 1, proof, ...(m.host === undefined ? {} : { host: m.host }) };
+        if (m.host !== undefined && !validDid(m.host)) return undefined;
+        return { t: m.t, v: 1, ...(m.host === undefined ? {} : { host: m.host }) };
       }
       case "leave": return { t: m.t, v: 1, ...(m.handover === true ? { handover: true as const } : {}) };
       case "propose": {
-        const proof = parseProof(m.proof);
         const action = parseAction(m.action);
-        return proof && action ? { t: m.t, v: 1, proof, action } : undefined;
+        return action ? { t: m.t, v: 1, action } : undefined;
       }
       case "state": {
-        const proof = parseProof(m.proof);
         const state = parseState(m.state);
-        return proof && state && proof.did === state.hostDid ? { t: m.t, v: 1, proof, state } : undefined;
+        return state ? { t: m.t, v: 1, state } : undefined;
       }
       case "ping": return time(m.t0) ? { t: m.t, v: 1, t0: m.t0 } : undefined;
       case "pong": return time(m.t0) && time(m.t1) && time(m.t2) && m.t2 >= m.t1
@@ -328,13 +325,15 @@ export function encodeListenMessage(message: ListenMessage): string | undefined 
   return clean && JSON.stringify(clean);
 }
 
-export function signListenProof(identity: DidIdentity, room: string, peerId: string): Promise<PeerDidProof> {
-  return signPeerProof(identity, { room, peerId, context: LISTEN_CONTEXT });
+export function signListenFrame(identity: DidIdentity, route: Omit<FrameRoute, "type">, text: string): Promise<string> {
+  return signFrame(identity, { ...route, type: LISTEN_FRAME_TYPE }, text);
 }
 
-export async function verifyListenProof(proof: unknown, room: string, from: string, selfDid?: string): Promise<string | undefined> {
-  const verified = await verifyPeerProof(proof, { room, peerId: from, contexts: [LISTEN_CONTEXT] });
-  return verified && verified.did !== selfDid ? verified.did : undefined;
+/** Holding the room secret is enough to speak in the room. Only the host itself may send a host's state. */
+export function verifyListenFrame(frame: SignedFrame, message: ListenMessage,
+  receiver: Omit<FrameReceiver, "type">): Promise<FrameResult> {
+  return verifyFrame(frame, { ...receiver, type: LISTEN_FRAME_TYPE },
+    did => message.t !== "state" || (message.state.hostDid === did && message.state.hostPeerId === receiver.from));
 }
 
 function handoverPayload(room: string, term: number, did: string): string {

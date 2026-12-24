@@ -1,13 +1,15 @@
 import { appErrorReply } from "../shared/app-error";
 import type { FriendCommand, FriendReply, FriendTrack } from "../shared/friends";
 import { friendInviteDisplayKey, MAX_FRIENDS, shortDid } from "../shared/friends";
-import { parseInvite, deriveInviteRoom, createInvite, encodeInvite, randomSecret, signFriendProof, requestMac, verifyFriendProof, verifyRequestMac } from "./friend-protocol";
+import { parseInvite, deriveInviteRoom, createInvite, encodeInvite, randomSecret, requestMac, verifyFriendFrame, verifyRequestMac } from "./friend-protocol";
 import type { FriendMessage } from "./friend-protocol";
-import { createFriendExchangeKey, signFriendKeyOffer, verifyFriendKeyOffer, deriveFriendApprovalKey, sealFriendPayload } from "./friend-crypto";
-import { MAX_ROOM_SENDERS, cacheableProof, requestFingerprint } from "./friend-admission";
+import { createFriendExchangeKey, exportFriendExchangeKey, importFriendExchangeKey, deriveFriendApprovalKey, sealFriendPayload } from "./friend-crypto";
+import type { FrameResult, SignedFrame } from "../core/signed-frame";
+import { MAX_ROOM_SENDERS, requestFingerprint } from "./friend-admission";
 import { FriendRooms } from "./friend-rooms";
 import type { Room, RequestRetry, FriendRequest, SavedInvite, VerifiedRequest } from "./friend-store";
 import { networkDiagnostics } from "../shared/network-diagnostics";
+import { recordWire } from "./network-diagnostics";
 
 export abstract class FriendInvites extends FriendRooms {
   protected readonly advertised = new Map<string, number>();
@@ -61,11 +63,10 @@ export abstract class FriendInvites extends FriendRooms {
       const invite = this.inviteForRoom(pending.room);
       if (!invite) return appErrorReply(undefined, "friendsRequestUnavailable");
       const room = this.rooms.get(pending.room)!;
-      const proof = await signFriendProof(this.identity, room.id, this.peerId);
       if (command.type === "reject") {
         this.rejectedRequests.set(`${room.id}\n${pending.did}`, pending.fingerprint);
         if (this.rejectedRequests.size > MAX_ROOM_SENDERS) this.rejectedRequests.delete(this.rejectedRequests.keys().next().value!);
-        await this.sendInviteReply(room, pending.from, pending.peerPublic, { t: "friend-no", v: 1, proof });
+        await this.sendInviteReply(room, pending.from, pending.peerPublic, { t: "friend-no", v: 1 });
       }
       else {
         const existing = this.saved.friends.find(friend => friend.did === pending.did);
@@ -73,7 +74,7 @@ export abstract class FriendInvites extends FriendRooms {
         const friend = { did: pending.did, name: pending.name, pairKey: existing?.pairKey ?? randomSecret(), addedAt: existing?.addedAt ?? this.now() };
         this.saveFriend(friend);
         this.persist();
-        await this.sendInviteReply(room, pending.from, pending.peerPublic, { t: "friend-ok", v: 1, proof, name: invite.name, pairKey: friend.pairKey });
+        await this.sendInviteReply(room, pending.from, pending.peerPublic, { t: "friend-ok", v: 1, name: invite.name, pairKey: friend.pairKey });
         await this.syncRooms();
       }
       this.pending = this.pending.filter(item => item.id !== command.id);
@@ -90,7 +91,7 @@ export abstract class FriendInvites extends FriendRooms {
   protected async announce(room: Room, to = ""): Promise<void> {
     if (!room.ready) return;
     if (room.kind === "friend") {
-      await this.send(room, to, { t: "friend-hello", v: 1, proof: await signFriendProof(this.identity, room.id, this.peerId), rev: this.published.rev });
+      await this.send(room, to, { t: "friend-hello", v: 1, rev: this.published.rev });
       for (const [key, did] of this.authenticated) if (key.startsWith(`${room.id}\n`)) this.requestLibrary(room, key.slice(room.id.length + 1), did, this.advertised.get(did));
     } else if (room.kind === "outgoing") {
       const item = this.saved.outgoing.find(item => item.invite.secret === room.did && item.status === "pending");
@@ -98,7 +99,7 @@ export abstract class FriendInvites extends FriendRooms {
       if ((this.requestRetries.get(room.id)?.nextAt ?? 0) > this.now()) return;
       let keys = this.exchanges.get(room.id);
       if (!keys) { keys = await createFriendExchangeKey(); this.exchanges.set(room.id, keys); }
-      await this.send(room, "", { t: "friend-req", v: 1, name: item.name, proof: await signFriendProof(this.identity, room.id, this.peerId), mac: await requestMac(item.invite.secret, this.identity.did, room.id), keyOffer: await signFriendKeyOffer(this.identity, keys, room.id, this.peerId) });
+      await this.send(room, "", { t: "friend-req", v: 1, name: item.name, mac: await requestMac(item.invite.secret, this.identity.did, room.id), publicKey: await exportFriendExchangeKey(keys.publicKey) });
       this.scheduleRequest(room, this.requestRetries.get(room.id)?.acknowledged ?? false);
     }
   }
@@ -113,18 +114,25 @@ export abstract class FriendInvites extends FriendRooms {
     this.requestRetries.set(room.id, retry);
   }
 
-  protected async verifyInviteRequest(room: Room, from: string, message: FriendRequest, invite: SavedInvite): Promise<VerifiedRequest | undefined> {
-    if (!message.keyOffer) return undefined;
-    const now = Date.now();
-    const sender = cacheableProof(message.proof, now) && cacheableProof(message.keyOffer.proof, now) ? room.senders.get(from) : undefined;
-    const fingerprint = requestFingerprint(message);
-    if (sender?.verified?.fingerprint === fingerprint) return sender.verified.result;
-    const did = await verifyFriendProof(message.proof, room.id, from, this.identity.did);
-    const peerPublic = did && await verifyRequestMac(invite.secret, did, room.id, message.mac)
-      ? await verifyFriendKeyOffer(message.keyOffer, room.id, from, did) : undefined;
-    const result = did && peerPublic ? { did, peerPublic } : undefined;
-    if (sender) sender.verified = { fingerprint, result };
-    return result;
+  /** Only a DID that passes `authorize` counts as the sender. `from` alone never does. */
+  protected verify(room: Room, from: string, frame: SignedFrame,
+    authorize: (did: string) => boolean | Promise<boolean>): Promise<FrameResult> {
+    return verifyFriendFrame(frame, { room: room.id, from, selfPeerId: this.peerId, selfDid: this.identity.did,
+      nonces: this.nonces, now: this.now() }, authorize);
+  }
+
+  protected async verifyInviteRequest(room: Room, from: string, frame: SignedFrame, message: FriendRequest,
+    invite: SavedInvite): Promise<VerifiedRequest | undefined> {
+    const { did, reason } = await this.verify(room, from, frame, did => verifyRequestMac(invite.secret, did, room.id, message.mac));
+    if (did === undefined) {
+      recordWire("invite", from, "receive", `${frame.auth}\n${frame.text}`, reason);
+      return undefined;
+    }
+    const peerPublic = await importFriendExchangeKey(message.publicKey);
+    if (!peerPublic) return undefined;
+    const sender = room.senders.get(from);
+    if (sender) sender.verified = requestFingerprint(message);
+    return { did, peerPublic };
   }
 
   protected async sendInviteReply(room: Room, to: string, peerPublic: CryptoKey,
@@ -132,6 +140,6 @@ export abstract class FriendInvites extends FriendRooms {
     const keys = await createFriendExchangeKey();
     const key = await deriveFriendApprovalKey(keys.privateKey, peerPublic, room.id);
     const sealed = await sealFriendPayload(key, room.id, this.peerId, JSON.stringify(message));
-    await this.send(room, to, { t: "friend-approved", v: 1, keyOffer: await signFriendKeyOffer(this.identity, keys, room.id, this.peerId), ...sealed });
+    await this.send(room, to, { t: "friend-approved", v: 1, publicKey: await exportFriendExchangeKey(keys.publicKey), ...sealed });
   }
 }

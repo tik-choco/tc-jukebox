@@ -87,10 +87,12 @@ function resetFriendReady(): Promise<FriendNetwork> {
   return ready;
 }
 
-function stopListen(): void {
-  listen?.leave(true);
+/** Resolves after the goodbye was sent. When the page is closing, members notice the lost connection instead. */
+function stopListen(): Promise<void> {
+  const left = listen?.leave(true) ?? Promise.resolve();
   listen = undefined;
   localStorage.removeItem(LISTEN_INVITE_DISPLAY_KEY);
+  return left;
 }
 
 async function listenCommand(command: ListenCommand): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -99,7 +101,7 @@ async function listenCommand(command: ListenCommand): Promise<{ ok: true } | { o
   let link: string | null = null;
   switch (command.type) {
     case "leave": case "end":
-      room.leave(command.type === "leave");
+      await room.leave(command.type === "leave");
       return { ok: true };
     case "create":
       await room.create();
@@ -248,9 +250,10 @@ async function clearPrivateData(): Promise<void> {
   vault?.dispose();
   vault = undefined;
   friendPublication = undefined;
-  stopListen();
+  const leftListen = stopListen();
   host?.globalAi.clear();
   host?.stop();
+  await deadline(leftListen, 3000).catch(() => {});
   // Give connected friends a chance to receive bye before releasing their rooms.
   if (friends) await deadline(friends.clear(), 3000).catch(() => {});
   stopFriends();
@@ -310,7 +313,7 @@ async function start(message: PublishMessage): Promise<void> {
       attempt = 0;
       await new Promise<void>(resolve => { release = resolve; });
     } finally {
-      stopListen();
+      void stopListen();
       stopFriends();
       host?.stop();
       host = undefined;
@@ -470,7 +473,7 @@ window.addEventListener("pagehide", () => {
   closing = true;
   localAudio.stop();
   previewAudio.reset();
-  stopListen();
+  void stopListen();
   host?.stop();
   aiSongRpc.dispose();
   vault?.dispose();

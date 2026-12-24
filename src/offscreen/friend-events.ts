@@ -1,7 +1,7 @@
 import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_ALL_CONNECTIONS_LOST, EVENT_ROOM_JOIN_FAILED, EVENT_NEIGHBORS } from "@tik-choco/mistlib-web";
 import { MAX_FRIENDS } from "../shared/friends";
-import { verifyFriendProof, signFriendProof, decodeFriendMessage } from "./friend-protocol";
-import { verifyFriendKeyOffer, deriveFriendApprovalKey, openFriendPayload } from "./friend-crypto";
+import { decodeFriendMessage, parseFriendFrame } from "./friend-protocol";
+import { importFriendExchangeKey, deriveFriendApprovalKey, openFriendPayload } from "./friend-crypto";
 import { requestFingerprint } from "./friend-admission";
 import { FriendInvites } from "./friend-invites";
 import { INTERVAL } from "./friend-store";
@@ -34,35 +34,45 @@ export abstract class FriendEvents extends FriendInvites {
     }
     if (type === EVENT_PEER_CONNECTED) { await this.announce(room, from); return; }
     if (type !== EVENT_RAW || !room.ready || !from || from === this.peerId) return;
-    let message = decodeFriendMessage(payload);
-    recordWire(room.kind === "friend" ? "pair" : room.kind, from, "receive", payload, message ? undefined : "format");
-    if (!message) return;
+    let framed = payload;
     if (room.kind === "friend") {
-      if (message.t !== "friend-sealed" || !room.key) return;
-      const opened = await openFriendPayload(room.key, id, from, message);
+      const sealed = decodeFriendMessage(payload);
+      recordWire("pair", from, "receive", payload, sealed ? undefined : "format");
+      if (sealed?.t !== "friend-sealed" || !room.key) return;
+      framed = await openFriendPayload(room.key, id, from, sealed);
       if (!this.isCurrent(received)) return;
-      message = opened && decodeFriendMessage(opened) || undefined;
-      if (!message || !["friend-hello", "lib-req", "lib", "rev", "listen-invite", "friend-bye", "ai-song-offer", "ai-song-fetch", "ai-song-chunk", "ai-song-revoke", "ai-song-ack"].includes(message.t)) {
+    }
+    const frame = parseFriendFrame(framed);
+    let message = frame && decodeFriendMessage(frame.text);
+    if (room.kind !== "friend") recordWire(room.kind, from, "receive", payload, message ? undefined : "format");
+    else {
+      if (!frame || !message || !["friend-hello", "lib-req", "lib", "rev", "listen-invite", "friend-bye", "ai-song-offer", "ai-song-fetch", "ai-song-chunk", "ai-song-revoke", "ai-song-ack"].includes(message.t)) {
         recordWire("pair", from, "receive", payload, "authentication");
         return;
       }
-      recordWire("pair", from, "receive", payload, undefined, message.t);
+      // Holding the pair key is not enough: a recorded or redirected message fails here.
+      const { did, reason } = await this.verify(room, from, frame,
+        did => did === room.did && this.saved.friends.some(friend => friend.did === did));
+      if (!this.isCurrent(received)) return;
+      recordWire("pair", from, "receive", payload, reason, message.t);
+      if (did === undefined) return;
     }
+    if (!frame || !message) return;
     if (room.kind === "invite") {
       if (message.t !== "friend-req") return;
       const invite = this.inviteForRoom(id);
       if (!invite) return;
-      const verified = await this.verifyInviteRequest(room, from, message, invite);
+      const verified = await this.verifyInviteRequest(room, from, frame, message, invite);
       if (!verified || !this.isCurrent(received) || this.inviteForRoom(id) !== invite) return;
       const { did, peerPublic } = verified;
       const fingerprint = requestFingerprint(message);
       if (this.rejectedRequests.get(`${id}\n${did}`) === fingerprint) {
-        await this.sendInviteReply(room, from, peerPublic, { t: "friend-no", v: 1, proof: await signFriendProof(this.identity, id, this.peerId) });
+        await this.sendInviteReply(room, from, peerPublic, { t: "friend-no", v: 1 });
         return;
       }
       const existing = this.saved.friends.find(friend => friend.did === did);
       if (existing) {
-        await this.sendInviteReply(room, from, peerPublic, { t: "friend-ok", v: 1, name: invite.name, proof: await signFriendProof(this.identity, id, this.peerId), pairKey: existing.pairKey });
+        await this.sendInviteReply(room, from, peerPublic, { t: "friend-ok", v: 1, name: invite.name, pairKey: existing.pairKey });
       } else {
         const pending = this.pending.find(item => item.room === id && item.did === did);
         const changed = !pending || pending.from !== from || pending.name !== message.name;
@@ -70,24 +80,27 @@ export abstract class FriendEvents extends FriendInvites {
         else if (this.pending.length < 100) this.pending.push({ id: crypto.randomUUID(), room: id, from, did, name: message.name, receivedAt: this.now(), peerPublic, fingerprint });
         else return;
         if (changed) this.emit();
-        await this.sendInviteReply(room, from, peerPublic, { t: "friend-req-ack", v: 1, state: "pending", proof: await signFriendProof(this.identity, id, this.peerId) });
+        await this.sendInviteReply(room, from, peerPublic, { t: "friend-req-ack", v: 1, state: "pending" });
       }
       return;
     }
     if (room.kind === "outgoing") {
       const item = this.saved.outgoing.find(item => item.invite.secret === room.did && item.status === "pending");
       if (!item || item.invite.exp <= this.now()) return;
-      if (message.t === "friend-approved") {
-        const keys = this.exchanges.get(id);
-        const peerPublic = await verifyFriendKeyOffer(message.keyOffer, id, from, item.invite.did);
-        if (!keys || !peerPublic) return;
-        const key = await deriveFriendApprovalKey(keys.privateKey, peerPublic, id);
-        const opened = await openFriendPayload(key, id, from, message);
-        message = opened && decodeFriendMessage(opened) || undefined;
-        if (message?.t !== "friend-ok" && message?.t !== "friend-no" && message?.t !== "friend-req-ack") return;
-      } else return;
-      const did = await verifyFriendProof(message.proof, id, from, this.identity.did);
-      if (did !== item.invite.did || !this.isCurrent(received)) return;
+      if (message.t !== "friend-approved") return;
+      const { did, reason } = await this.verify(room, from, frame, did => did === item.invite.did);
+      if (did === undefined) {
+        recordWire("outgoing", from, "receive", payload, reason, message.t);
+        return;
+      }
+      const keys = this.exchanges.get(id);
+      const peerPublic = await importFriendExchangeKey(message.publicKey);
+      if (!keys || !peerPublic) return;
+      const key = await deriveFriendApprovalKey(keys.privateKey, peerPublic, id);
+      const opened = await openFriendPayload(key, id, from, message);
+      message = opened && decodeFriendMessage(opened) || undefined;
+      if ((message?.t !== "friend-ok" && message?.t !== "friend-no" && message?.t !== "friend-req-ack") ||
+        !this.isCurrent(received)) return;
       if (message.t === "friend-req-ack") {
         this.scheduleRequest(room, true);
         return;
@@ -111,8 +124,7 @@ export abstract class FriendEvents extends FriendInvites {
       return;
     }
     if (message.t === "friend-hello") {
-      const did = await verifyFriendProof(message.proof, id, from, this.identity.did);
-      if (!did || did !== room.did || !this.isCurrent(received) || !this.saved.friends.some(friend => friend.did === did)) return;
+      const did = room.did!;
       const key = `${id}\n${from}`;
       const fresh = !this.authenticated.has(key);
       this.authenticated.set(key, did);

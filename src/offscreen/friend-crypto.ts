@@ -1,14 +1,9 @@
 import { base64url, fromBase64url } from "@tik-choco/mistvault";
 import { AppError } from "../shared/app-error";
-import type { DidIdentity } from "@tik-choco/mistseed/identity";
-import { signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
-import type { PeerDidProof } from "@tik-choco/mistseed/peer";
 
-export interface FriendKeyOffer { publicKey: string; proof: PeerDidProof }
 export interface FriendSealed { iv: string; box: string }
 export const MAX_FRIEND_PLAINTEXT_BYTES = 48_960;
 const encoder = new TextEncoder();
-const KEY_CONTEXT = "tc-jukebox/friend-key/v1/";
 
 function decode(value: unknown, maxLength: number): Uint8Array<ArrayBuffer> | undefined {
   if (typeof value !== "string" || value.length > maxLength) return undefined;
@@ -29,36 +24,21 @@ function validCipherKey(key: CryptoKey): boolean {
   return key.type === "secret" && algorithm.name === "AES-GCM" && algorithm.length === 256;
 }
 
-async function offerContext(publicKey: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(publicKey)));
-  return KEY_CONTEXT + Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export function createFriendExchangeKey(): Promise<CryptoKeyPair> {
   return crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
 }
 
-export async function signFriendKeyOffer(identity: DidIdentity, keys: CryptoKeyPair,
-  room: string, from: string): Promise<FriendKeyOffer> {
-  if (!validExchangeKey(keys.publicKey, "public") || !validExchangeKey(keys.privateKey, "private") ||
-    !boundPart(room) || !boundPart(from)) throw new AppError("errFriendKeyExchangeInvalid");
-  const publicKey = base64url(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
-  const proof = await signPeerProof(identity, { room, peerId: from, context: await offerContext(publicKey) });
-  return { publicKey, proof };
+/** The key travels inside a signed message, which binds it to the sender's DID, the room and both peers. */
+export async function exportFriendExchangeKey(key: CryptoKey): Promise<string> {
+  if (!validExchangeKey(key, "public")) throw new AppError("errFriendKeyExchangeInvalid");
+  return base64url(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
 }
 
-export async function verifyFriendKeyOffer(offer: unknown, room: string, from: string,
-  did: string): Promise<CryptoKey | undefined> {
-  try {
-    if (!offer || typeof offer !== "object" || !boundPart(room) || !boundPart(from)) return undefined;
-    const value = offer as Record<string, unknown>;
-    const bytes = decode(value.publicKey, 87);
-    if (!bytes || bytes.length !== 65 || bytes[0] !== 4) return undefined;
-    const publicKey = value.publicKey as string;
-    const verified = await verifyPeerProof(value.proof, { room, peerId: from, contexts: [await offerContext(publicKey)] });
-    if (verified?.did !== did) return undefined;
-    return await crypto.subtle.importKey("raw", bytes, { name: "ECDH", namedCurve: "P-256" }, false, []);
-  } catch { return undefined; }
+export async function importFriendExchangeKey(publicKey: string): Promise<CryptoKey | undefined> {
+  const bytes = decode(publicKey, 87);
+  if (bytes?.length !== 65 || bytes[0] !== 4) return undefined;
+  try { return await crypto.subtle.importKey("raw", bytes, { name: "ECDH", namedCurve: "P-256" }, false, []); }
+  catch { return undefined; }
 }
 
 export async function deriveFriendApprovalKey(ownPrivate: CryptoKey, peerPublic: CryptoKey,

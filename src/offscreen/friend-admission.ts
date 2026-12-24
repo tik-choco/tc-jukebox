@@ -1,5 +1,5 @@
 import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_ALL_CONNECTIONS_LOST, EVENT_ROOM_JOIN_FAILED, EVENT_NEIGHBORS } from "@tik-choco/mistlib-web";
-import { decodeFriendMessage, MAX_FRIEND_MESSAGE_BYTES } from "./friend-protocol";
+import { decodeFriendMessage, MAX_FRIEND_MESSAGE_BYTES, parseFriendFrame } from "./friend-protocol";
 import { FriendStore } from "./friend-store";
 import type { Room, Received, FriendRequest } from "./friend-store";
 import { recordWire } from "./network-diagnostics";
@@ -16,14 +16,9 @@ function fitsWireLimit(payload: unknown, limit: number): boolean {
   return (payload instanceof Uint8Array || payload instanceof ArrayBuffer) && payload.byteLength <= limit;
 }
 
-export function cacheableProof(proof: FriendRequest["proof"], now: number): boolean {
-  // Within this window mistseed's delegation time check cannot change the result.
-  const delegation = proof.delegation;
-  return !delegation || (Date.parse(delegation.iat) <= now && now <= Date.parse(delegation.exp));
-}
-
-export function requestFingerprint({ proof, mac, keyOffer }: FriendRequest): string {
-  return JSON.stringify([proof, mac, keyOffer]);
+/** The MAC covers the applicant's DID and the room. Retries of one request keep the same key. */
+export function requestFingerprint({ mac, publicKey }: FriendRequest): string {
+  return JSON.stringify([mac, publicKey]);
 }
 
 export abstract class FriendAdmission extends FriendStore {
@@ -106,12 +101,12 @@ export abstract class FriendAdmission extends FriendStore {
     const peerInterval = inviting ? 10_000 : 1000;
     const peerLimit = inviting ? 1 : 16;
     const previous = room.senders.get(from)?.verified;
-    const request = inviting && previous?.result ? decodeFriendMessage(payload) : undefined;
-    const cached = request?.t === "friend-req" && request.keyOffer &&
-      cacheableProof(request.proof, Date.now()) && cacheableProof(request.keyOffer.proof, Date.now()) &&
-      previous?.fingerprint === requestFingerprint(request);
+    const frame = inviting && previous ? parseFriendFrame(payload) : undefined;
+    const request = frame && decodeFriendMessage(frame.text);
+    // Not verified yet: this only spares the room budget. The sender's own limit still applies.
+    const known = request?.t === "friend-req" && previous === requestFingerprint(request);
     while (room.arrivals.length && now - room.arrivals[0] >= 1000) room.arrivals.shift();
-    if (!cached && room.arrivals.length >= (inviting ? 5 : 32)) return false;
+    if (!known && room.arrivals.length >= (inviting ? 5 : 32)) return false;
     let sender = room.senders.get(from);
     if (!sender) {
       if (room.senders.size >= MAX_ROOM_SENDERS) {
@@ -126,7 +121,7 @@ export abstract class FriendAdmission extends FriendStore {
     }
     if (sender.count >= peerLimit) return false;
     sender.count++;
-    if (!cached) room.arrivals.push(now);
+    if (!known) room.arrivals.push(now);
     return true;
   }
 

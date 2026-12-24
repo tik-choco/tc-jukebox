@@ -4,7 +4,7 @@ import type { NodeTransport, RoomManager } from "./host";
 import { DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
 import type { FriendCommand, FriendReply, FriendState, FriendTrack } from "../shared/friends";
 import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS } from "../shared/friends";
-import { derivePairRoom, decodeFriendMessage, fitFriendTracks } from "./friend-protocol";
+import { derivePairRoom, decodeFriendMessage, fitFriendTracks, signFriendFrame } from "./friend-protocol";
 import type { FriendMessage } from "./friend-protocol";
 import { sealFriendPayload } from "./friend-crypto";
 import { FriendEvents } from "./friend-events";
@@ -152,9 +152,10 @@ export class FriendNetwork extends FriendEvents {
 
   protected async send(room: Room, to: string, message: FriendMessage): Promise<void> {
     if (!room.ready || this.stopped) return;
-    let payload = JSON.stringify(message);
-    if (!decodeFriendMessage(payload)) return;
+    const text = JSON.stringify(message);
+    if (!decodeFriendMessage(text)) return;
     try {
+      let payload = await signFriendFrame(this.identity, { room: room.id, from: this.peerId, to }, text, this.now());
       if (room.kind === "friend") {
         if (!room.key) return;
         payload = JSON.stringify({ t: "friend-sealed", v: 1, ...await sealFriendPayload(room.key, room.id, this.peerId, payload) });

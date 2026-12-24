@@ -102,6 +102,8 @@ When GLOBAL is set to receive only or share anonymously, Home, empty Recommendat
 
 In **Friends** → **Listen together**, select **Create a room** and share the `tcjb://listen/v1/…` invite link only with people you trust. Anyone with the link (up to 16 guests besides the host) can paste it and select **Join**, or you can directly **Invite** online friends (friend invites expire in about 10 minutes). Guests’ playback queues are replaced with the host’s track and stay synced to the host’s play, pause, seek, and track changes. Tracks with a YouTube track ID can be shared. While a Spotify-derived track is playing, nothing is shared and guests receive no track.
 
+Friends and Listen together connect only when everyone runs a version with signed messages; earlier versions cannot connect, so update on both sides. Saved friends and invite links keep working after the update. Messages are not accepted if the devices’ clocks differ by more than 2 minutes.
+
 - Guests can still adjust volume and likes locally, and can control shared playback only when the host enables **Allow participants to control playback** (off by default).
 - If the browser blocks autoplay, guests can select **Tap to listen together** to resume from the host’s current position.
 - If the host selects **Leave** or disconnects for about 15 seconds or more without selecting **End for everyone**, host control passes to another participant (in rooms of 3 or more, taking over from a disconnected host requires a majority to be connected) with guest controls reset to off.

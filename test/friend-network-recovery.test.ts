@@ -5,7 +5,7 @@ import { EVENT_ALL_CONNECTIONS_LOST, EVENT_NEIGHBORS, EVENT_RAW, EVENT_ROOM_JOIN
 import { FriendNetwork } from "../src/offscreen/friend-network";
 import { friendInviteDisplayKey } from "../src/shared/friends";
 import * as protocol from "../src/offscreen/friend-protocol";
-import { createFriendExchangeKey, importFriendPairKey, sealFriendPayload, signFriendKeyOffer } from "../src/offscreen/friend-crypto";
+import { createFriendExchangeKey, importFriendPairKey, sealFriendPayload, exportFriendExchangeKey } from "../src/offscreen/friend-crypto";
 
 import { waitFor } from "./friend-test-clock";
 
@@ -64,9 +64,9 @@ describe("friend room control and lease recovery", { timeout: 20_000 }, () => {
     };
     Object.assign(debug.rooms.get(room)!, { kind: "friend", did: peer.did, key });
     debug.saved.friends.push({ did: peer.did, name: "ダミーフレンド", pairKey: protocol.randomSecret(), addedAt: Date.now() });
-    const hello = { t: "friend-hello", v: 1, proof: await protocol.signFriendProof(peer, room, from) };
+    const hello = { t: "friend-hello", v: 1 };
     const payload = JSON.stringify({ t: "friend-sealed", v: 1,
-      ...await sealFriendPayload(key, room, from, JSON.stringify(hello)) });
+      ...await sealFriendPayload(key, room, from, await protocol.signFriendFrame(peer, { room, from, to: "" }, JSON.stringify(hello))) });
     let unblock!: () => void;
     const blocked = new Promise<void>(resolve => { unblock = resolve; });
     const waiting = debug.enqueue(() => blocked);
@@ -102,21 +102,21 @@ describe("friend room control and lease recovery", { timeout: 20_000 }, () => {
       const identity = await createDidIdentity();
       const from = "dummy-recovery-applicant";
       const request = { t: "friend-req", v: 1, name: "ダミー申請者",
-        proof: await protocol.signFriendProof(identity, room, from),
         mac: await protocol.requestMac(invite.secret, identity.did, room),
-        keyOffer: await signFriendKeyOffer(identity, await createFriendExchangeKey(), room, from) };
+        publicKey: await exportFriendExchangeKey((await createFriendExchangeKey()).publicKey) };
+      const signed = (message: object) => protocol.signFriendFrame(identity, { room, from, to: "" }, JSON.stringify(message));
       let unblock!: () => void;
       const blocked = new Promise<void>(resolve => { unblock = resolve; });
-      const verify = vi.spyOn(protocol, "verifyFriendProof").mockImplementationOnce(async () => {
+      const verify = vi.spyOn(protocol, "verifyFriendFrame").mockImplementationOnce(async () => {
         await blocked;
-        return undefined;
+        return { reason: "authentication" };
       });
       const receive = handlers.get(room)!;
-      receive(EVENT_RAW, from, JSON.stringify(request));
+      receive(EVENT_RAW, from, await signed(request));
       await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
       for (let i = 0; i < 300; i++) {
         advance(10_000);
-        receive(EVENT_RAW, from, JSON.stringify({ ...request, mac: protocol.randomSecret() }));
+        receive(EVENT_RAW, from, await signed({ ...request, mac: protocol.randomSecret() }));
       }
       expect(internals.received).toHaveLength(255);
       // Teardown can itself deliver a late failure notification for this lease.

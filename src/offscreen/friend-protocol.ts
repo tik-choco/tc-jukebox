@@ -1,35 +1,38 @@
 import { base64url } from "@tik-choco/mistvault";
 import { isEd25519DidKey, signStringWithDidIdentity, verifyStringWithDid } from "@tik-choco/mistseed/identity";
 import type { DidIdentity } from "@tik-choco/mistseed/identity";
-import { signPeerProof, verifyPeerProof } from "@tik-choco/mistseed/peer";
-import type { PeerDidProof } from "@tik-choco/mistseed/peer";
-import { decodeBase64url, parseProof } from "../core/peer-proof";
+import { decodeBase64url } from "../core/base64url";
 import { sanitizeTrack, toWireTrack } from "../core/protocol";
+import { MAX_FRAME_OVERHEAD_BYTES, parseFrame, signFrame, verifyFrame } from "../core/signed-frame";
+import type { FrameReceiver, FrameResult, FrameRoute, SignedFrame } from "../core/signed-frame";
 import { MAX_FRIEND_NAME, MAX_FRIEND_TRACKS } from "../shared/friends";
 import { AppError } from "../shared/app-error";
 import type { FriendTrack } from "../shared/friends";
 import { MAX_FRIEND_PLAINTEXT_BYTES } from "./friend-crypto";
-import type { FriendKeyOffer, FriendSealed } from "./friend-crypto";
+import type { FriendSealed } from "./friend-crypto";
 import { parseSongMessage, type SongMessage } from "./ai-song-wire";
 
-export const FRIEND_CONTEXT = "tc-jukebox/friend/v1";
+export const FRIEND_FRAME_TYPE = "tc-jukebox:friend";
 export const INVITE_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 export { MAX_FRIEND_TRACKS } from "../shared/friends";
 // mistlib's reliable transport accepts a maximum 64 KiB message.
 export const MAX_FRIEND_MESSAGE_BYTES = 65_536;
+/** A signed message must fit into one sealed payload. */
+export const MAX_FRIEND_TEXT_BYTES = MAX_FRIEND_PLAINTEXT_BYTES - MAX_FRAME_OVERHEAD_BYTES;
 const INVITE_PREFIX = "tcjb://friend/v1/";
 const encoder = new TextEncoder();
 
 export interface FriendInvite { v: 1; did: string; name: string; secret: string; exp: number; sig: string }
+/** Every message travels in a signed frame. In a pair room the frame is sealed, and "friend-sealed" carries it. */
 export type FriendMessage =
   | SongMessage
-  | { t: "friend-req"; v: 1; name: string; proof: PeerDidProof; mac: string; keyOffer?: FriendKeyOffer }
-  | ({ t: "friend-approved"; v: 1; keyOffer: FriendKeyOffer } & FriendSealed)
+  | { t: "friend-req"; v: 1; name: string; mac: string; publicKey: string }
+  | ({ t: "friend-approved"; v: 1; publicKey: string } & FriendSealed)
   | ({ t: "friend-sealed"; v: 1 } & FriendSealed)
-  | { t: "friend-ok"; v: 1; name: string; proof: PeerDidProof; pairKey: string }
-  | { t: "friend-no"; v: 1; proof: PeerDidProof }
-  | { t: "friend-req-ack"; v: 1; state: "pending"; proof: PeerDidProof }
-  | { t: "friend-hello"; v: 1; proof: PeerDidProof; rev?: number }
+  | { t: "friend-ok"; v: 1; name: string; pairKey: string }
+  | { t: "friend-no"; v: 1 }
+  | { t: "friend-req-ack"; v: 1; state: "pending" }
+  | { t: "friend-hello"; v: 1; rev?: number }
   | { t: "lib-req"; v: 1 }
   | { t: "lib"; v: 1; rev: number; tracks: FriendTrack[] }
   | { t: "rev"; v: 1; rev: number }
@@ -101,13 +104,17 @@ export function derivePairRoom(a: string, b: string, pairKey: string): Promise<s
   return hashRoom("tcjb-f-", `tc-jukebox/pair/v1\n${[a, b].sort().join("\n")}\n${pairKey}`);
 }
 
-export function signFriendProof(identity: DidIdentity, room: string, peerId: string): Promise<PeerDidProof> {
-  return signPeerProof(identity, { room, peerId, context: FRIEND_CONTEXT });
+export function signFriendFrame(identity: DidIdentity, route: Omit<FrameRoute, "type">, text: string, now?: number): Promise<string> {
+  return signFrame(identity, { ...route, type: FRIEND_FRAME_TYPE }, text, now);
 }
 
-export async function verifyFriendProof(proof: unknown, room: string, from: string, selfDid?: string): Promise<string | undefined> {
-  const verified = await verifyPeerProof(proof, { room, peerId: from, contexts: [FRIEND_CONTEXT] });
-  return verified && verified.did !== selfDid ? verified.did : undefined;
+export function parseFriendFrame(payload: unknown): SignedFrame | undefined {
+  return parseFrame(payload, MAX_FRIEND_TEXT_BYTES);
+}
+
+export function verifyFriendFrame(frame: SignedFrame, receiver: Omit<FrameReceiver, "type">,
+  authorize: (did: string) => boolean | Promise<boolean>): Promise<FrameResult> {
+  return verifyFrame(frame, { ...receiver, type: FRIEND_FRAME_TYPE }, authorize);
 }
 
 function macPayload(did: string, room: string): Uint8Array<ArrayBuffer> {
@@ -131,12 +138,6 @@ export async function verifyRequestMac(secret: string, did: string, room: string
   } catch { return false; }
 }
 
-export async function verifyFriendRequest(message: Extract<FriendMessage, { t: "friend-req" }>, secret: string,
-  room: string, from: string, selfDid: string): Promise<string | undefined> {
-  const did = await verifyFriendProof(message.proof, room, from, selfDid);
-  return did && await verifyRequestMac(secret, did, room, message.mac) ? did : undefined;
-}
-
 function parseLibraryTrack(value: unknown): FriendTrack | undefined {
   if (!value || typeof value !== "object") return undefined;
   const m = value as Record<string, unknown>;
@@ -145,13 +146,9 @@ function parseLibraryTrack(value: unknown): FriendTrack | undefined {
     ? { track: toWireTrack(track), liked: m.liked, plays: m.plays } : undefined;
 }
 
-function parseKeyOffer(value: unknown): FriendKeyOffer | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const m = value as Record<string, unknown>;
-  const proof = parseProof(m.proof);
-  const publicKey = typeof m.publicKey === "string" && m.publicKey.length === 87 ? decodeBase64url(m.publicKey) : undefined;
-  return proof && publicKey?.length === 65 && publicKey[0] === 4
-    ? { proof, publicKey: m.publicKey as string } : undefined;
+function validPublicKey(value: unknown): value is string {
+  const bytes = typeof value === "string" && value.length === 87 ? decodeBase64url(value) : undefined;
+  return bytes?.length === 65 && bytes[0] === 4;
 }
 
 function parseSealed(m: Record<string, unknown>): FriendSealed | undefined {
@@ -177,40 +174,24 @@ export function decodeFriendMessage(payload: unknown): FriendMessage | undefined
     const m = obj as Record<string, unknown>;
     if (m.v !== 1) return undefined;
     switch (m.t) {
-      case "friend-req": {
-        const proof = parseProof(m.proof);
-        const keyOffer = m.keyOffer === undefined ? undefined : parseKeyOffer(m.keyOffer);
-        if (m.keyOffer !== undefined && !keyOffer) return undefined;
-        return proof && validName(m.name) && validSecret(m.mac)
-          ? { t: m.t, v: 1, proof, name: m.name, mac: m.mac, ...(keyOffer ? { keyOffer } : {}) } : undefined;
-      }
+      case "friend-req":
+        return validName(m.name) && validSecret(m.mac) && validPublicKey(m.publicKey)
+          ? { t: m.t, v: 1, name: m.name, mac: m.mac, publicKey: m.publicKey } : undefined;
       case "friend-approved": {
-        const keyOffer = parseKeyOffer(m.keyOffer);
         const sealed = parseSealed(m);
-        return keyOffer && sealed ? { t: m.t, v: 1, keyOffer, ...sealed } : undefined;
+        return sealed && validPublicKey(m.publicKey) ? { t: m.t, v: 1, publicKey: m.publicKey, ...sealed } : undefined;
       }
       case "friend-sealed": {
         const sealed = parseSealed(m);
         return sealed ? { t: m.t, v: 1, ...sealed } : undefined;
       }
-      case "friend-ok": {
-        const proof = parseProof(m.proof);
-        return proof && validName(m.name) && validSecret(m.pairKey) ? { t: m.t, v: 1, proof, name: m.name, pairKey: m.pairKey } : undefined;
-      }
-      case "friend-no": {
-        const proof = parseProof(m.proof);
-        return proof ? { t: m.t, v: 1, proof } : undefined;
-      }
-      case "friend-req-ack": {
-        const proof = parseProof(m.proof);
-        return proof && m.state === "pending" ? { t: m.t, v: 1, state: m.state, proof } : undefined;
-      }
-      case "friend-hello": {
-        const proof = parseProof(m.proof);
-        if (!proof || (m.rev !== undefined && !revision(m.rev))) return undefined;
-        return { t: m.t, v: 1, proof, ...(m.rev === undefined ? {} : { rev: m.rev as number }) };
-      }
-      case "lib-req": case "friend-bye": return { t: m.t, v: 1 };
+      case "friend-ok":
+        return validName(m.name) && validSecret(m.pairKey) ? { t: m.t, v: 1, name: m.name, pairKey: m.pairKey } : undefined;
+      case "friend-req-ack": return m.state === "pending" ? { t: m.t, v: 1, state: m.state } : undefined;
+      case "friend-hello":
+        if (m.rev !== undefined && !revision(m.rev)) return undefined;
+        return { t: m.t, v: 1, ...(m.rev === undefined ? {} : { rev: m.rev as number }) };
+      case "lib-req": case "friend-bye": case "friend-no": return { t: m.t, v: 1 };
       case "rev": return revision(m.rev) ? { t: m.t, v: 1, rev: m.rev } : undefined;
       case "listen-invite": return validSecret(m.secret) ? { t: m.t, v: 1, secret: m.secret } : undefined;
       case "lib": {
@@ -232,7 +213,7 @@ export function fitFriendTracks(rev: number, tracks: FriendTrack[]): FriendTrack
     const track = parseLibraryTrack(item);
     if (!track) continue;
     const extra = encoder.encode(JSON.stringify(track)).length + (result.length ? 1 : 0);
-    if (bytes + extra > MAX_FRIEND_PLAINTEXT_BYTES) continue;
+    if (bytes + extra > MAX_FRIEND_TEXT_BYTES) continue;
     result.push(track);
     bytes += extra;
   }

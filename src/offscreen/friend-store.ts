@@ -5,6 +5,7 @@ import type { FriendState } from "../shared/friends";
 import { friendInviteDisplayKey, MAX_FRIENDS } from "../shared/friends";
 import { encodeInvite, parseInvite, validSecret, decodeFriendMessage } from "./friend-protocol";
 import type { FriendInvite, FriendMessage } from "./friend-protocol";
+import { FrameNonces } from "../core/signed-frame";
 import type { SongSharing } from "./ai-song-sharing";
 
 export const INTERVAL = 30_000;
@@ -15,7 +16,8 @@ export type Outgoing = { invite: FriendInvite; name: string; priorPairKey?: stri
 export type Pending = { id: string; did: string; name: string; receivedAt: number; room: string; from: string; peerPublic: CryptoKey; fingerprint: string };
 export type VerifiedRequest = { did: string; peerPublic: CryptoKey };
 export type RequestRetry = { acknowledged: boolean; nextAt: number; timer?: ReturnType<typeof setTimeout> };
-export type SenderWindow = { since: number; count: number; verified?: { fingerprint: string; result: VerifiedRequest | undefined } };
+/** `verified` is the fingerprint of the last request that passed verification. */
+export type SenderWindow = { since: number; count: number; verified?: string };
 export type Room = {
   id: string; kind: "invite" | "outgoing" | "friend"; did?: string; key?: CryptoKey; lease?: RoomLease;
   unsubscribe: () => void; ready: boolean; generation: number; arrivals: number[]; senders: Map<string, SenderWindow>;
@@ -33,6 +35,8 @@ export interface SavedState {
 
 export abstract class FriendStore {
   protected songSharing?: SongSharing;
+  /** Shared by all rooms and kept across reconnects, so that a recorded message never counts again. */
+  protected readonly nonces = new FrameNonces();
   protected saved: SavedState = { friends: [], invites: [], outgoing: [], libraries: {}, removed: [] };
   protected pending: Pending[] = [];
   protected timer?: ReturnType<typeof setInterval>;
