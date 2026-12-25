@@ -1,6 +1,6 @@
 import { networkDiagnostics } from "../shared/network-diagnostics";
 
-// These mistlib 0.7.3-beta.6 messages use web_sys::console directly,
+// These mistlib 0.8.0-beta.10 messages use web_sys::console directly,
 // so the library's tracing level cannot route them.
 export function routeMistlibWarnings(target: Pick<Console, "warn"> = console): void {
   const warn = target.warn.bind(target);
