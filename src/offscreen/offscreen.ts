@@ -24,9 +24,6 @@ import type { LocalAudioRequest } from "../shared/local-audio";
 import { createAiSongRpc } from "./ai-song-rpc";
 import { getAiSong } from "./ai-song-store";
 import type { AiSongOffscreenRequest } from "../shared/ai-song-messages";
-import type { GlobalAiPreviewRequest } from "../shared/global-ai";
-import { createPreviewAudio } from "./preview-audio";
-import { createVaultParts } from "./vault-parts";
 import { networkDiagnostics } from "../shared/network-diagnostics";
 import type { NetworkDiagnosticsRequest } from "../shared/network-diagnostics";
 import { loadDidSigner } from "./did-signer";
@@ -55,9 +52,7 @@ const notify = (event: OffscreenEvent): Promise<unknown> => {
   return chrome.runtime.sendMessage(message).catch(() => undefined);
 };
 let host: OffscreenHost | undefined;
-const previewAudio = createPreviewAudio(() => host?.globalAi,
-  event => { void chrome.runtime.sendMessage(event).catch(() => {}); });
-const stopVisualizer = connectVisualizerSource(() => previewAudio.media ?? localAudio.media);
+const stopVisualizer = connectVisualizerSource(() => localAudio.media);
 window.addEventListener("pagehide", stopVisualizer, { once: true });
 let friends: FriendNetwork | undefined;
 let listen: ListenRoom | undefined;
@@ -240,7 +235,6 @@ function launchStart(message: PublishMessage): void {
 
 async function clearPrivateData(): Promise<void> {
   localAudio.stop();
-  previewAudio.reset();
   closing = true;
   privateStorage.invalidate();
   aiSongRpc.dispose();
@@ -251,7 +245,6 @@ async function clearPrivateData(): Promise<void> {
   vault = undefined;
   friendPublication = undefined;
   const leftListen = stopListen();
-  host?.globalAi.clear();
   host?.stop();
   await deadline(leftListen, 3000).catch(() => {});
   // Give connected friends a chance to receive bye before releasing their rooms.
@@ -300,12 +293,7 @@ async function start(message: PublishMessage): Promise<void> {
         () => deadline(loadDidSigner(privateStorage.storage), 30_000),
         currentNodeId(), listenChanged, undefined,
         action => { void notify({ target: "background", type: "listen-propose", action }); });
-      const parts = createVaultParts(undefined, undefined, privateStorage.isCurrent);
-      host = new OffscreenHost(node, notify, sharedRooms, currentNodeId(), {
-        read: song => parts.read(song.partId),
-        onCatalog: songs => notify({ target: "background", type: "global-ai-catalog", songs }),
-        onReset: previewAudio.reset,
-      });
+      host = new OffscreenHost(node, notify, sharedRooms, currentNodeId());
       host.publish(latest ?? message);
       void host.start();
       attempt = 0;
@@ -331,7 +319,7 @@ function rejoinGlobal(manual = false): boolean {
 }
 
 window.addEventListener("online", () => rejoinGlobal());
-chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequest | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | GlobalAiPreviewRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest | ListenOffscreenRequest, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequest | AiRoomRequest | AiRoomCancel | FriendOffscreenRequest | LocalAudioRequest | AiSongOffscreenRequest | NetworkDiagnosticsRequest | ListenOffscreenRequest, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || message?.target !== "offscreen") return;
   // Only the service worker may enable transport or send payloads on this channel.
   if (sender.tab || (sender.url && sender.url !== chrome.runtime.getURL("background.js"))) return;
@@ -353,11 +341,6 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
   if (message.type === "local-audio") {
     void localAudio.command(message).then(() => sendResponse({ ok: true }),
       () => sendResponse(appErrorReply(undefined, "errLocalAudioLoadFailed")));
-    return true;
-  }
-  if (message.type === "global-ai-audio") {
-    if (closing) { sendResponse({ ok: false }); return; }
-    void previewAudio.command(message).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
     return true;
   }
   if (message.type === "ai-song-share" || message.type === "ai-song-revoke") {
@@ -462,7 +445,6 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
   latest = message;
   if (host) {
     host.publish(message);
-    notify({ target: "background", type: "global-ai-catalog", songs: host.globalAi.catalog });
   }
   else if (attempt === 0) launchStart(message);
   sendResponse({ ok: true });
@@ -470,7 +452,6 @@ chrome.runtime.onMessage.addListener((message: PublishMessage | GlobalRejoinRequ
 window.addEventListener("pagehide", () => {
   closing = true;
   localAudio.stop();
-  previewAudio.reset();
   void stopListen();
   host?.stop();
   aiSongRpc.dispose();

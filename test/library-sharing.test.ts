@@ -1,3 +1,4 @@
+import { attachPanel } from "./player-panel-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryEntry, Recommendation, Track } from "../src/core/types";
 import { createPlayerController, type PlayerData } from "../src/background/player";
@@ -5,6 +6,7 @@ import { defaultShared, isReceivedTrack } from "../src/background/library-sharin
 import { emptyFriendState } from "../src/shared/friends";
 import { defaultSettings } from "../src/shared/storage";
 
+let panel: Awaited<ReturnType<typeof attachPanel>>;
 const track = (index: number): Track => {
   const id = `dummyShr${String(index).padStart(3, "0")}`;
   return { id: `yt:${id}`, youtubeId: id, title: `track-${index}`, artist: `artist-${index}`, tags: ["rock"] };
@@ -16,9 +18,9 @@ const FRIEND = "did:key:dummy-friend";
 describe("再生といいねで加わる曲の共有の既定値", () => {
   let data: PlayerData;
   let player: ReturnType<typeof createPlayerController>;
-  const finish = () => player.handleYoutube(7, { type: "yt-ended", videoId: data.player.queue[data.player.queueIndex].youtubeId! });
+  const finish = () => panel.end(data.player.queue[data.player.queueIndex].youtubeId!);
   const added = (index: number) => data.library.find(item => item.track.id === track(index).id);
-  beforeEach(() => {
+  beforeEach(async () => {
     const friendState = emptyFriendState();
     friendState.friends.push({ did: FRIEND, name: "dummy", addedAt: 1, online: false });
     friendState.libraries[FRIEND] = { rev: 1, receivedAt: 1,
@@ -34,6 +36,7 @@ describe("再生といいねで加わる曲の共有の既定値", () => {
         update: vi.fn(async () => ({ id: 7 })), remove: vi.fn(async () => {}) },
     });
     player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); }, changed: vi.fn() });
+    panel = await attachPanel(player);
   });
 
   it("フレンドの曲の個別再生で完走した曲を共有しない", async () => {
@@ -104,9 +107,9 @@ describe("一緒に聴くで受け取った曲の共有の既定値", () => {
   let data: PlayerData;
   let following: { playing: boolean } | undefined;
   let player: ReturnType<typeof createPlayerController>;
-  const finish = () => player.handleYoutube(7, { type: "yt-ended", videoId: data.player.queue[data.player.queueIndex].youtubeId! });
+  const finish = () => panel.end(data.player.queue[data.player.queueIndex].youtubeId!);
   const added = (index: number) => data.library.find(item => item.track.id === track(index).id);
-  beforeEach(() => {
+  beforeEach(async () => {
     following = undefined;
     data = { library: [entry(1, true)], recommendations: [], friendState: emptyFriendState(),
       settings: { ...defaultSettings, shareByDefault: true }, player: { queue: [], queueIndex: -1, source: "mix" } };
@@ -119,6 +122,7 @@ describe("一緒に聴くで受け取った曲の共有の既定値", () => {
     });
     player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); },
       changed: vi.fn(), following: () => following });
+    panel = await attachPanel(player);
   });
 
   it("追従中にホストの曲を完走しても、いいねしても共有しない", async () => {

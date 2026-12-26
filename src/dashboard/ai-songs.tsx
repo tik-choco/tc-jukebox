@@ -16,10 +16,8 @@ import { resolveModel } from "@tik-choco/mistai/llm-config";
 import { formatAiError, MISTL_ORIGIN_HELP_HREF, MISTL_ORIGIN_NOT_ALLOWED, MistlOriginNotAllowedError } from "../shared/ai-errors";
 import { formatAppError } from "../shared/app-error";
 import { AiSongRow } from "./ai-songs-row";
-import type { GlobalAiOffer } from "../shared/global-ai";
-import { GlobalAiSongs } from "./global-ai-songs";
 
-type SongRequest = { type: string; id?: string; requestId?: string; title?: string; prompt?: string; model?: string; visibility?: "private" | "friends"; globalShare?: boolean; consentTarget?: string; aiRevision?: string };
+type SongRequest = { type: string; id?: string; requestId?: string; title?: string; prompt?: string; model?: string; visibility?: "private" | "friends"; consentTarget?: string; aiRevision?: string };
 type SongReply = { ok: boolean; error?: string; code?: string; models?: string[]; modelEntries?: MusicModelEntry[]; structure?: unknown };
 
 function defaultModel(targetModel: string, explicit: boolean, modelInfo: Map<string, AiModelInfo>): string {
@@ -31,9 +29,8 @@ function defaultModel(targetModel: string, explicit: boolean, modelInfo: Map<str
   return isMusicModelName(targetModel) ? targetModel : "";
 }
 
-export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAction }: {
+export function AiSongsPanel({ data, onSettings, playlistAction }: {
   data: LocalData;
-  globalAiSongs?: GlobalAiOffer[];
   onSettings: () => void;
   playlistAction: (track: Track) => ComponentChildren;
 }) {
@@ -145,7 +142,6 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       } else if (request.type === "ai-song-delete") setMessage(t("aiSongsDeletedTheTrackAndItsAudio"));
       else if (request.type === "ai-song-rename") setMessage(t("aiSongsTrackRenamed"));
       else if (request.type === "ai-song-add-library") setMessage(t("dashboardAddedToLibrary"));
-      else if (request.type === "ai-song-global-share") setMessage(request.globalShare ? t("aiSongsPublishedToGLOBAL") : t("aiSongsStoppedPublishingToGLOBAL"));
       else if (request.type === "ai-song-visibility") setMessage(request.visibility === "friends" ? t("aiSongsSharingWithFriendsEnabled") : t("aiSongsSharingWithFriendsDisabled"));
       return true;
     } catch (error) {
@@ -229,8 +225,7 @@ export function AiSongsPanel({ data, globalAiSongs = [], onSettings, playlistAct
       {structure !== undefined && <details open><summary>{t("aiSongsResponseStructure")}</summary><pre class="ai-song-structure">{typeof structure === "string" ? structure : JSON.stringify(structure, null, 2)}</pre></details>}
     </div>
     <div class="section-toolbar"><span>{songs.length}{t("friendsTrackCountSuffix")}</span></div>
-    <div class="track-list">{songs.map(song => <AiSongRow key={song.id} song={song} backup={data.aiSongBackup?.[song.id]} pending={busy} sharingAllowed={hasAiConsent(data)} globalSharingAllowed={data.consent?.global === "share"} send={send}>{playlistAction(aiSongTrack(song))}</AiSongRow>)}</div>
+    <div class="track-list">{songs.map(song => <AiSongRow key={song.id} song={song} backup={data.aiSongBackup?.[song.id]} pending={busy} sharingAllowed={hasAiConsent(data)} send={send}>{playlistAction(aiSongTrack(song))}</AiSongRow>)}</div>
     {!songs.length && <p class="empty panel">{t("aiSongsYourCompositionsAndAITracksFromFriendsAppear")}</p>}
-    <GlobalAiSongs songs={data.consent?.global && data.consent.global !== "off" ? globalAiSongs : []} />
   </section>;
 }

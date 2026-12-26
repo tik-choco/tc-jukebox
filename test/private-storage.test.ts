@@ -65,7 +65,6 @@ it("消去開始時に DID・フレンド・保管庫の保持済み保存ハン
   vi.stubGlobal("localStorage", storage);
   const lateWrites: (() => void)[] = [];
   const clear = vi.fn(async () => {});
-  const clearGlobalAi = vi.fn();
   const startFriends = vi.fn(async () => {});
   vi.doMock("../src/offscreen/friend-network", () => ({ FriendNetwork: class {
     constructor(...args: unknown[]) {
@@ -93,7 +92,6 @@ it("消去開始時に DID・フレンド・保管庫の保持済み保存ハン
     deadline: (pending: Promise<unknown>) => pending, retryDelay: () => 1000, sharedRooms: {},
     OffscreenHost: class {
       start = async () => {}; publish = vi.fn(); stop = vi.fn();
-      globalAi = { catalog: [], clear: clearGlobalAi, cancelPreview: vi.fn() };
     },
   }));
   vi.doMock("../src/offscreen/relays", () => ({
@@ -117,7 +115,6 @@ it("消去開始時に DID・フレンド・保管庫の保持済み保存ハン
   lateWrites.forEach(write => write());
   expect(values.size).toBe(0);
   await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
-  expect(clearGlobalAi).toHaveBeenCalledOnce();
   lateWrites.forEach(write => write());
   expect(values.size).toBe(0);
 });

@@ -32,7 +32,7 @@ it("labels ephemeral GLOBAL playback and limits actions to preview controls", as
 it("starts the recommended mix and opens reused dashboard routes", async () => {
   await popup.mount();
   await popup.click("おすすめミックスを再生");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 });
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "panel", windowId: 2 });
   await popup.click("ダッシュボードを開く");
   expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-dashboard" });
 });
@@ -91,11 +91,10 @@ it("uses the visible verified cover for lighting and removes it when entering pr
   expect(popup.container.querySelector(".artwork-lighting img, .art img")).toBeNull();
 });
 
-it("opens the existing player tab from the popup", async () => {
-  popup.data.state.playerTabOpen = true;
+it("shows how to retry when the panel is closed", async () => {
+  popup.data.state.panelError = "closed";
   await popup.mount();
-  await popup.click("プレーヤーのタブを開く");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-player-tab" });
+  expect(popup.container.textContent).toContain("サイドパネルを開いて");
   expect(popup.open).not.toHaveBeenCalled();
 });
 
@@ -107,7 +106,7 @@ it("shows track metadata as text and routes all playback buttons", async () => {
   expect(popup.container.querySelector('.playback-button--primary')?.getAttribute("aria-pressed")).toBe("false");
   for (const [label, cmd] of [["前へ", "prev"], ["再生", "toggle"], ["次へ", "next"], ["いいね", "like"]]) {
     await popup.click(label);
-    expect(popup.sendMessage).toHaveBeenCalledWith(cmd === "toggle" ? { target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 } : { target: "background", type: "player-command", cmd });
+    expect(popup.sendMessage).toHaveBeenCalledWith(cmd === "toggle" ? { target: "background", type: "start-playback", playbackTarget: "panel", windowId: 2 } : { target: "background", type: "player-command", cmd });
   }
   popup.data.state.playing = true;
   popup.data.state.current.liked = true;
@@ -145,8 +144,8 @@ it("shows the page song instead of a paused extension track and relays its own-t
   await popup.notify();
   expect(section().textContent).toContain("別のタブの YouTube で一時停止中");
   expect(section().querySelector<HTMLButtonElement>(".page-actions button")?.disabled).toBe(true);
-  await popup.click("再生");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-page-command", cmd: "play" });
+  expect(section().querySelector<HTMLButtonElement>(".playback-button--primary")?.disabled).toBe(true);
+  expect(popup.sendMessage).not.toHaveBeenCalledWith({ ...target, type: "popup-page-command", cmd: "play" });
   await popup.click("いいねを解除");
   expect(popup.sendMessage).toHaveBeenCalledWith({ ...target, type: "popup-add-page", liked: false });
   await popup.click("再生元のタブを開く");
@@ -154,7 +153,7 @@ it("shows the page song instead of a paused extension track and relays its own-t
   // The previous extension track has its own explicit resume control.
   expect(popup.container.querySelector(".extension-resume")?.textContent).toContain("拡張の曲");
   await popup.click("TC Jukebox で再生");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 });
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "panel", windowId: 2 });
   popup.data.state.playing = true;
   await popup.notify();
   expect(section().querySelector(".title")?.textContent).toBe("拡張の曲");
@@ -167,7 +166,7 @@ it("keeps the recommendation start available, and updates the page card when the
   const title = () => popup.container.querySelector('[aria-label="再生中の曲"] .title')?.textContent;
   expect(title()).toBe(pageTrack.title);
   await popup.click("おすすめミックスを再生");
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab", windowId: 2 });
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "panel", windowId: 2 });
   popup.data.page = { ...pageTrack, title: "次の曲", pageTarget: "new-snapshot", thumbnail: "https://i.ytimg.com/vi/dummyVid001/default.jpg" };
   await popup.notify();
   expect(title()).toBe("次の曲");

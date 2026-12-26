@@ -12,7 +12,7 @@ export async function popupFixture() {
   const data: Extract<PopupStateResult, { ok: true }> = {
     ok: true, tabHidden: false, playlists: [],
     state: { playing: false, volume: 80, muted: false, position: 0, duration: 0, queueIndex: -1, queueLength: 0, nearbyPeers: 0, onlinePeers: 0, network: "online", needsGesture: false, overlayEnabled: true },
-    settings: { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "tab", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
+    settings: { consent: { version: 1, decidedAt: 1, global: "share", autoImport: true, allSites: false }, overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "panel", autoImport: true, shareByDefault: true, aiTaggingEnabled: true, aiConfigured: true },
   };
   let update: () => void = () => undefined;
   const storageListeners = new Set<(changes: object, area: string) => void>();

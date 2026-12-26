@@ -1,7 +1,7 @@
 # TC Jukebox アーキテクチャ
 
 好みが近い人の曲リストを mistseed と mistlib を使って匿名で P2P 共有し、協調フィルタリングで知らない曲を推薦する Chrome 拡張機能 (Manifest V3)。
-再生には YouTube の公式埋め込みプレーヤーと視聴ページを使う。閲覧中のページ右下にドラッグ可能なミニプレーヤーを常駐させる。
+再生には サイドパネルの YouTube 公式埋め込みプレーヤーを使う。閲覧中のページ右下にドラッグ可能なミニプレーヤーを常駐させる。
 
 ## 同意と通信の開始
 
@@ -20,10 +20,10 @@ GLOBAL は `off`、`receive`、`share` の選択を必須とする。`off` は�
 AI の送信直前にはタスクで解決した接続先とモデルを `aiConsent` と照合する。接続先・モデルまたは使用する API キーを変更した場合は再確認する。API キーの平文保存を設定画面に説明する。データ消去時は通信とキューを停止したうえで chrome.storage.local / session、拡張機能オリジンの IndexedDB、offscreen の localStorage を消去する。DID、フレンドの鍵と招待、保管庫のコードも削除し、未同意の「はじめに」へ戻る。
 
 ```text
- [任意のWebページ]                         [YouTube 再生タブ (新規/採用)]
-  content/overlay.ts                         content/youtube.ts
-  ミニプレーヤー (Shadow DOM)                 <video> の再生/一時停止/シーク/終了検知
-        │ Port "overlay"                          │ Port "yt"
+ [任意のWebページ]                         [サイドパネル]
+  content/overlay.ts                         panel/main.ts
+  ミニプレーヤー (Shadow DOM)                 YouTube 公式 iframe
+        │ Port "overlay"                          │ Port "player-panel"
         ▼                                         ▼
  ┌──────────────── background/index.ts (service worker) ────────────────┐
  │ 単一の書き込み主体。chrome.storage.local に状態を保存                  │
@@ -72,7 +72,7 @@ AI の送信直前にはタスクで解決した接続先とモデルを `aiCons
 
 ## ビジュアライザーとビートロック
 
-「再生中」の `src/dashboard/visualizer/` は、offscreen の `local` 出力（端末内の音源と AI 曲）を `captureStream` で解析した数値フレームを受け取り、ball・spray・spectrum を描画する。YouTube（再生用タブと埋め込み）の音声は取得・解析しない。YouTube には解析用の content script を配置せず、background も YouTube 由来の解析接続を受け付けない。YouTube の再生中は再生位置に合わせた代替表示だけを使う。リリース前チェックは、youtube.com・youtube-nocookie.com に対する content script の `captureStream`・`createMediaElementSource` と、埋め込みへの注入がないことを確認する。「ミニゲーム」は既定でオフで、同じ解析フレームを使う「ビートロック」を背景の上の 2D キャンバスに重ねる。帯域エネルギーと立ち上がりから抽象的な的を出し、最大 8 個のロックを離すと推定した次の拍、推定できない間は 125ms 刻みで命中させる。
+「再生中」の `src/dashboard/visualizer/` は、offscreen の `local` 出力（端末内の音源と AI 曲）を `captureStream` で解析した数値フレームを受け取り、ball・spray・spectrum を描画する。YouTube（埋め込み）の音声は取得・解析しない。YouTube には解析用の content script を配置せず、background も YouTube 由来の解析接続を受け付けない。YouTube の再生中は再生位置に合わせた代替表示だけを使う。リリース前チェックは、youtube.com・youtube-nocookie.com に対する content script の `captureStream`・`createMediaElementSource` と、埋め込みへの注入がないことを確認する。「ミニゲーム」は既定でオフで、同じ解析フレームを使う「ビートロック」を背景の上の 2D キャンバスに重ねる。帯域エネルギーと立ち上がりから抽象的な的を出し、最大 8 個のロックを離すと推定した次の拍、推定できない間は 125ms 刻みで命中させる。
 
 `game/engine.ts` にシード付き乱数、出現・移動・ロック・発射・得点・見逃し・曲の区切りを持つ DOM 非依存のロジックを置く。入力と描画は別モジュールで扱い、的は最大 24 個に制限する。再生停止・非表示・ゲーム終了で進行を止め、曲が変わると結果を短く表示する。配色は既存の `palette.ts` を使い、命中の光も `policy.ts` / `brightness.ts` の共通制限を通す。reduced-motion では移動と演出を抑え、得点とコンボは間引いた `aria-live="polite"` で伝える。最高得点だけを `chrome.storage.local` の `beatLockHighScore` に保存し、保管庫同期の対象には含めない。
 
@@ -215,13 +215,10 @@ interface PlayerView {
 }
 ```
 
-TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付きの曲プレビューを表示する。TC Jukebox の再生中はヘッダー下の 1 行に表示し、どちらにも追加といいねの操作を付ける。追加済み表示とハートは `inLibrary` と `liked` に従う。画像の読込失敗時はプレースホルダーへ戻し、外部の文字列は `textContent` で表示する。Spotify ページの追加ボタンは SPA の URL 変化にも追従する。`isPlayerTab` のタブは非表示にする。
+TC Jukebox が停止中で `page` があれば、メイン欄にサイト名付きの曲プレビューを表示する。TC Jukebox の再生中はヘッダー下の 1 行に表示し、どちらにも追加といいねの操作を付ける。追加済み表示とハートは `inLibrary` と `liked` に従う。画像の読込失敗時はプレースホルダーへ戻し、外部の文字列は `textContent` で表示する。Spotify ページの追加ボタンは SPA の URL 変化にも追従する。
 
-### youtube ⇄ background (Port 名 `"yt"`)
-- yt → bg: `{ type: "yt-state", videoId, currentTime, duration, paused, ended, playing, ad }` (1 秒ごと + play/pause/ended イベント時)
-- yt → bg: `{ type: "yt-ended", videoId }`、`{ type: "yt-blocked" }` (play() が NotAllowedError)
-- bg → yt: `yt-observe` で再生タブを指定し、`yt-cmd` で再生・一時停止・シーク・音量を制御する。
-- `youtube.js` は background が指定した「再生タブ」の再生制御に使う。通常の YouTube タブでは、手動追加時に oEmbed から動画メタデータを取得し、同意済みの自動取り込みでは Media Session のアルバム名または `- Topic` のアーティスト名を音楽動画の手がかりにする。再生タブは自動取り込み対象から除外する。
+### 通常の YouTube ページ
+- 通常の YouTube タブでは、手動追加時に oEmbed から動画メタデータを取得し、同意済みの自動取り込みでは Media Session のアルバム名または `- Topic` のアーティスト名を音楽動画の手がかりにする。別タブの YouTube と YouTube Music には再生開始コマンドを中継しない。
 
 ### nowplaying → background (`chrome.runtime.sendMessage`)
 
@@ -252,35 +249,29 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 - `action.default_popup` は `popup.html`。幅 384px を基本に表示領域へ収まる Preact UI に現在の曲、再生操作、ダッシュボードとサイドパネルへの入口、クイック設定を置く。ポップアップを持つ action では `action.onClicked` が発火しないため、メニュー内の操作から遷移する。[Chrome の Action API](https://developer.chrome.com/docs/extensions/reference/api/action)
 - ポップアップは `activeTab` 権限で `chrome.tabs.query({ active: true, currentWindow: true })` の URL を取得し、HTTP(S) のホスト名を表示する。取得できないページではタブ・サイトに対応する表示設定を無効化して理由を示す。権限はアイコンの操作による一時的なアクセスに使う。マニフェストの権限は `activeTab` を追加し、`tabs` を含めない。[Chrome の activeTab 権限](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab)
 - `popup-state` は現在の再生・設定・対象タブの状態を取得し、`popup-overlay` はタブ・サイトの表示を変更する。サイト単位の変更では、ポップアップに表示したホスト名と現在のホスト名の一致を background が確認する。`player-command` は既存の再生コマンドを呼び出し、`play` はおすすめミックスを開始する。`open-dashboard` は既存の再利用処理を使う。background は拡張機能のポップアップからの要求を検証する。
-- 共有設定は dashboard と同じ `settings-update` で保存し、ストレージの変更通知で両方の画面に反映する。AI タグ付けのスイッチは `settings.aiTaggingEnabled` を使い、AI の接続設定を保持する。再生方法は `settings.playbackTarget` で選択する。サイドパネルはユーザーのクリックから `chrome.sidePanel.open` を呼ぶ。
+- 共有設定は dashboard と同じ `settings-update` で保存し、ストレージの変更通知で両方の画面に反映する。AI タグ付けのスイッチは `settings.aiTaggingEnabled` を使い、AI の接続設定を保持する。サイドパネルはユーザーのクリックから `chrome.sidePanel.open` を呼ぶ。
 - 外部の曲名・アーティスト・サイト名はテキストとして描画する。ボタンとトグルはキーボード操作とフォーカス表示に対応し、動きは `prefers-reduced-motion` に従う。
 - `chrome.commands.onCommand` は `playback-toggle`、`playback-next`、`playback-prev` を既存のプレーヤーへ送り、`toggle-overlay` でアクティブなタブの非表示を切り替える。既定は順に `Alt+Shift+P`、`Alt+Shift+.`、`Alt+Shift+,`、`Alt+Shift+M` (`Alt+Shift+N` は Chrome の分割表示と重なるため避けた)。`chrome://extensions/shortcuts` で変更でき、メディアキーの利用とグローバル適用による他アプリとの競合は README で案内する。[Chrome の Commands API](https://developer.chrome.com/docs/extensions/reference/api/commands)
 
 ## 再生 (background/player.ts)
 
 - キューの種類: `mix` (既定。ライブラリのいいね曲 2 曲ごとにおすすめ 1 曲を挟む)、`library`、`recommendations`。
-- `player.ts` がキューと `PlayerView` を管理する。再生先はサイドパネルの `embed` と YouTube 視聴タブの `tab`。`settings.playbackTarget` は `"tab" | "panel"` で既定は `"tab"`。ミニプレーヤー、ポップアップ、ダッシュボードで同じ設定を使い、開いているサイドパネルを優先する。ミニプレーヤーは再生と音量などを操作するリモコンとして動く。
-- YouTube プレーヤータブは最大 1 つを所有し、次の曲は同じタブ内で移動する。`navigate()` で所有タブがなければ、background の `selectedPage()` と同じ基準（操作元のページを優先し、それ以外では再生中、次いで直近に再生開始したページ）で代表ページを選ぶ。代表が `site: "YouTube"` で、`chrome.tabs.get()` の現在／遷移先 URL が `https://www.youtube.com` の場合だけ採用する。操作元と同じタブでもよい。YouTube Music や他サイト、消失したタブは採用せず、`active: false`、`pinned: true` で新規作成する。
-- 採用したタブは URL のみを更新し、固定状態・アクティブ状態を変えない。`playerTabAdopted` をタブ ID と共に `chrome.storage.session` に保存し、ワーカー再起動後やタブ置換後も区別する（旧セッションは拡張が作成したタブとして復元）。再生先を切り替えるなどで停止するときは採用タブを閉じず、一時停止を確認して所有権を解除する。位置と再生先は `chrome.storage.session`、キューは `chrome.storage.local` に保存する。
-- 所有タブでユーザーが別動画へ移動すると `releaseTab()` で管理を解除し、通常のページ再生の再報告を要求する。次の拡張の再生でそのタブも代表ページなら再採用できる。採用後は `pagePlaybackByTab` と一時サムネイルを消去し、全ミニプレーヤー・ポップアップを更新する。自タブは `isPlayerTab` として拡張の曲を表示する。拡張の URL 更新前に発生した古い通知は、`tabUpdated()` が現在／遷移先 URL を再確認することで誤った解放を防ぐ。
+- 初回ストア版ではバックグラウンド再生を避けるため、YouTube の出力を表示中のサイドパネル（embed）に限定する。初期設定は `playbackTarget: "panel"`。起動時に保存済みの `tab` を `panel` に書き換え、旧設定の変更要求やセッションのタブ ID は使用しない。再生用タブの新規作成、既存タブの転用、キューからの動画の直接操作は行わない。
 - 音量とミュートは `chrome.storage.local` の `settings.volume` と `settings.muted` に保存する。初期値は 80 と false。ミニプレーヤー、サイドパネル、ポップアップは `PlayerView` で同じ値を受け取り、`volume` と `mute` を送る。音量コマンドは 0〜100 の有限値を受け付ける。ショートカットは同じ設定を 5 刻みで更新する。
-- 埋め込み出力のロード時に音量とミュートを渡し、プレーヤーの準備完了と曲の切り替え時に `setVolume` と `mute` または `unMute` を送る。埋め込みの `infoDelivery` は送信直後と曲の切り替え中を除いて取り込み、現在の出力と世代を照合して保存する。埋め込みから受け取った変更は操作画面に配信する。視聴タブでは所有する Port に設定を送り、`youtube.ts` が接続時と再生開始時に `video.volume` と `video.muted` を適用する。
+- 読み込み時と曲の切り替え時に拡張機能の音量とミュートを埋め込みに適用する。iframe からの古い音量報告で設定を上書きしない。
 - `player.html` は `player-panel` ポートで background と接続する。`panel/embed.ts` は `shared/yt-embed.ts` と `postMessage` を使い、公式 iframe に再生コマンドを送り、イベントを受信する。iframe のオリジンとウィンドウを検証し、曲が替わっても同じ iframe に `loadVideoById` を送る。拡張機能のスクリプトはビルドに同梱する。
 - 埋め込みプレーヤーは表示領域を 200 × 200 CSS ピクセル以上に保ち、YouTube の公式コントロールを表示する。`sidePanel` 権限でパネルを開く。`declarativeNetRequestWithHostAccess` と `www.youtube-nocookie.com` のホスト権限で、拡張機能 ID を `initiatorDomains` に指定した動的ルールを登録する。`www.youtube-nocookie.com` と `www.youtube.com` の HTTPS `/embed/` への `sub_frame` にだけ、アプリの公開リポジトリ URL を `Referer` として設定する。 [YouTube の埋め込みプレーヤー要件](https://developers.google.com/youtube/terms/required-minimum-functionality)
-- 裏の YouTube タブは閲覧ページから独立して開き、サイドパネルの iframe も閲覧ページの子孫に置かれない。どちらも閲覧中サイトのオリジンを YouTube に伝えない。ミニプレーヤーからは拡張機能の Port と runtime メッセージで background に操作を送る。
-- 新しく作ったプレーヤータブでは、再生要求から 2.5 秒たっても `youtube.js` の再生報告がない場合に限り、最初の 1 回だけタブをアクティブにする。再生開始を確認したら、ミニプレーヤーの `sender.tab.id`、またはポップアップ操作時のアクティブタブに戻す。確認できない場合も元のタブへ戻し、`needsGesture` を表示する。採用タブは初回の自動前面化を行わず、通常の 5 秒の再生確認期限までは `preparing` を表示し、開始できなければ `needsGesture` に切り替える。
-- ミニプレーヤーとポップアップの「プレーヤーのタブを開く」は所有する YouTube タブを前面にする。タブの作成・更新・削除には既存の API を使い、`tabs` 権限は要求しない。
-- サイドパネルで YouTube 側の埋め込み不可エラーが発生したら、YouTube 視聴タブで再生する。動画 ID がない曲を選ぶと、プレーヤーに YouTube 動画のリンクを貼り付ける案内を表示する。
-- 視聴タブの `yt-ended`、埋め込みの終了、offscreen のローカル音声の終了を background で処理する。再生完了の記録後、スリープタイマーの停止を優先し、リピート設定に従って同じ曲・次の曲・キュー先頭への移動、または停止を選ぶ。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
+- 操作時にパネルを開き、接続を最大 2.5 秒待つ。開けなければ再生を止め、パネルを開いて再試行するよう案内する。埋め込みエラー時は再生世代を更新し、iframe を停止して別の曲を選ぶよう案内する。パネルを閉じると動画再生は止まり、キューと位置を保持する。動画 ID がない曲にはリンク入力を案内する。
+- 埋め込みの終了、offscreen のローカル音声の終了を background で処理する。再生完了の記録後、スリープタイマーの停止を優先し、リピート設定に従って同じ曲・次の曲・キュー先頭への移動、または停止を選ぶ。再生位置 80% 未満で「次へ」ならスキップを加算する。「前へ」は 5 秒以上再生済みなら頭出しする。
 - おすすめ曲を最後まで再生したら、ライブラリに追加 (plays=1, liked=false)。shared は、フレンドのライブラリ (今のフレンドの分) か GLOBAL のおすすめにある曲なら false、それ以外は settings.shareByDefault (`defaultShared`)。いいねでの新規追加とダッシュボードのカードからの追加も同じ判定を使う。既存の曲の shared は書き換えない。
   - 判定に使うのは、完走やいいねの時点で受信済みのデータ (今のフレンドのライブラリ、おすすめ、このセッションで一緒に聴くから受け取った曲) だけ。
   - 照合は `trackKeys` なので、ID が違ってもタイトルとアーティストが一致すれば受信済みとみなす。
   - 一緒に聴くでは、追従中に source が "friend" の曲と、ホストが受け入れたメンバーの提案曲を受信済みとする (後者はセッション内の集合で覚える)。
-- 自動再生がブロックされ、一時的なタブ表示でも再生できなければ `needsGesture=true` とする。「▶ 再生」の案内とプレーヤータブを開く操作を表示する。
+- 自動再生がブロックされた場合は `needsGesture=true` とし、サイドパネルで再生ボタンを押すよう案内する。
 
 ### キューの編集と再生設定
 
-- キューの読み取り・挿入・削除・移動・消去を background が受け付ける。送信元と入力を検証し、現在の項目とインデックスの整合性を保つ。500 曲を上限とし、同じ曲の複数回の挿入を許す。GLOBAL の AI 試聴は独立した試聴経路で扱う。
+- キューの読み取り・挿入・削除・移動・消去を background が受け付ける。送信元と入力を検証し、現在の項目とインデックスの整合性を保つ。500 曲を上限とし、同じ曲の複数回の挿入を許す。
 - 詳細なキューはサイドパネルとダッシュボードのキュー画面で使う。ミニプレーヤーは `PlayerView` の再生状態とキューの概要で操作を表示する。
 - リピートとシャッフルの設定は `chrome.storage.local` に保存する。シャッフル中のキューでは元の順序を保持し、同一曲が複数ある場合も項目ごとに順序を復元する。
 - スリープタイマーは background が管理し、`chrome.alarms` とセッションストレージで service worker の再起動をまたいで復元する。期限や曲の終了に達したら現在の再生先を一時停止する。[Chrome の Alarms API](https://developer.chrome.com/docs/extensions/reference/api/alarms)
@@ -289,7 +280,7 @@ dashboard は表示用に chrome.storage.local を直接読み、`chrome.storage
 ### 再生中の画面と歌詞
 
 - ダッシュボードの「再生中」は `PlayerView` を使い、アートワーク、再生とシーク、次の曲、似た曲を表示する。歌詞の表示はダッシュボードとサイドパネルで共有する。同期歌詞は LRC の時刻タグ・複数タグ・オフセットを解析し、現在行の強調・スクロールとシークに使う。
-- 歌詞は既定でオフ。確認ダイアログから LRCLIB の任意ホスト権限を要求する。background は有効な同意と権限を確認し、現在の曲の曲名・アーティスト名・アルバム名・長さだけで `/api/get` を呼ぶ。見つからない場合に `/api/search` を使い、曲の長さの差が 2 秒以内の候補を選ぶ。AI 曲・GLOBAL の試聴は対象外。
+- 歌詞は既定でオフ。確認ダイアログから LRCLIB の任意ホスト権限を要求する。background は有効な同意と権限を確認し、現在の曲の曲名・アーティスト名・アルバム名・長さだけで `/api/get` を呼ぶ。見つからない場合に `/api/search` を使い、曲の長さの差が 2 秒以内の候補を選ぶ。AI 曲は対象外。
 - 取得は同時に 1 件、リクエスト間隔は最短 1 秒。取得結果は端末内の `chrome.storage.local` に最大 200 曲・30 日間キャッシュする。同意とキャッシュは保管庫同期の対象外で、データの消去時に削除する。取り込み・補完で取得済みのアルバム名も端末内の曲情報に保持し、既存の P2P と保管庫の送信項目に追加しない。
 
 ## Spotify (src/shared/spotify.ts)
@@ -400,20 +391,14 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - `message.audio.data`、`message.content` の音声要素、文字列中の音声 data URL から base64 を取り出す。MP3、WAV、OGG、FLAC、M4A をヘッダーで判別し、32 MiB 以下を受け付ける。HTTPS URL のみの応答には理由を表示し、未対応の応答にはキーと型だけを表示する。プロンプト・応答値・API キーはログに出さない。
 - 音声は SHA-256 に基づく `f:<sha256>`、曲メタデータは `ai:<sha256>` をキーとして保存する。mistvault のメインスナップショットに曲情報と墓標、添付スロットに暗号化した音声を含める。同期時は更新日時と墓標を比較し、墓標が同時刻の場合は削除を優先する。添付上限 (32 MiB から暗号化用の余裕 64 KiB を引いた値) や mistl の制限で送れない音声は IndexedDB に残る。同期済みの表示は保管庫の確認済み添付とメタデータの版に基づく。
 - `Track.localAudioId` のある曲は `local` 出力へ送り、`WEB_RTC` で作成した常駐 offscreen document の単一の `<audio>` で再生する。無音が続いても同じ document が共有と保管庫同期を維持し、サイドパネルを開閉してもこの出力を使う。ライブラリ・プレイリストは同じ音声 ID を参照する。曲の削除は参照と一覧項目を外して墓標を作る。
-- `visibility` は既定の `private` と `friends` を維持し、GLOBAL 用の `globalShare?: true` を独立して保持する。受信曲 (`source` あり) では `globalShare` を除去する。保管庫のスナップショット・検証・同期は明示された値を保持し、未設定の曲はオフのまま扱う。一般の GLOBAL 曲一覧・好みプロファイル、フレンドライブラリ、外部の曲情報補完・AI タグ付けから AI 曲を除外する。現行 AI 同意のある自作曲だけ `friends` に設定できる。
+- AI 曲の公開範囲は `private`（既定）と `friends`。過去の `globalShare` は保存データの互換性のために読み取るが、公開の判断には使わない。
 - `friends` の音声は曲ごとの AES-GCM 256 ビット鍵で暗号化する。mistlib のノードストレージへ暗号文を置き、認証済みペアルームで曲情報・SHA-256・CID・鍵を送る。受け手は CID 取得を試み、取得できない場合はペアルームの順序付き再送で受け取る。48 KiB の論理チャンクは暗号化と base64 後も 64 KiB に収めるため 24 KiB の断片で送る。保存前に復号、サイズ、SHA-256、マジックバイトを照合する。切断で未完了の転送を破棄する。公開範囲を戻すと既知の宛先に `ai-song-revoke` を送る。相手が受信済みのデータの消去は保証できない。 [mistlib の共有ストレージとメッセージ上限](https://github.com/tik-choco-lab/mistlib#features)
 - 受信 offer の受付は送信者ごとに直列化し、同じ送信者・曲の処理中の版は一つに絞る。CID 取得中と分割受信中を合わせて全体 64 MiB、送信者ごとに 32 MiB の音声を予約し、暗号化に伴う 28 バイトも転送ごとに計上する。分割受信のバッファは最初の有効な断片を受け取ってから確保する。
 - mistlib 0.8.0-beta.10 の WASM ストレージはノード内を確認し、見つからないか内容が CID と一致しないブロックを参加中のルームの接続経由で探す。取得には到達できるピアが対象ブロックを保持している必要がある。CID 取得は 10 秒を目安に分割転送へ切り替える。WASM 側で進行中の取得は終了まで受信枠に計上するため、空き容量によって分割転送の開始を待つ場合がある。暗号鍵は認証済みペアルームでのみ受け渡す。 [WASM のストレージリゾルバ](https://github.com/tik-choco-lab/mistlib/blob/v0.8.0-beta.10/mistlib-wasm/src/storage/resolver.rs#L17-L29) · [ローカル参照とピア取得](https://github.com/tik-choco-lab/mistlib/blob/v0.8.0-beta.10/mistlib-core/src/storage/engine.rs#L688-L718)
 
-### GLOBAL の AI 曲公開と試聴
+### 初回ストア版の GLOBAL の範囲
 
-- `consent.global === "share"`、曲ごとの `globalShare === true`、自作 (`source` なし)、12 MiB 以下をすべて満たす曲だけ公開する。外れた時点で配信を停止して目録の `rev` を増やす。公開 ID は `g:` と 128 ビット乱数の base64url を組み合わせ、セッション開始と GLOBAL 再参加で更新する。公開 ID と端末内曲 ID の対応表は offscreen のメモリだけに保持する。
-- `gai-list-req` と `gai-list { rev, songs: [{ gid, title, mime, bytes, durationSec? }] }` で最大 8 曲、UTF-8 で 64 KiB 以下の目録を交換する。hello 後に receive/share のピアが要求し、同じ目録の再送を相手ごとに 30 秒抑制する。`gai-fetch { gid, offset }` に `gai-chunk { gid, offset, data }` で応答し、音声断片は平文の base64 とする。専用パーサーで型・長さ・offset の整列・base64・上限を検証し、`ProtocolHost.receive` の前に `gai-` だけを振り分ける。core のワイヤ型には追加しない。
-- 送信項目は曲名 (制御文字を除いた 80 文字以内)・mime・bytes・durationSec と音声、および一時公開 ID に限る。プロンプト・モデル・作成日時・DID・名前・sha256・`ai:` ID を GLOBAL に送らず、曲名・プロンプト・音声・公開 ID をログに出さない。同じ音声を持つ人やフレンドによる照合、および相手の録音・保存によって匿名性と回収には限界がある。
-- 配信は同時 2 ピア、1 ピアあたり直近 1 時間に 36 MiB (上限サイズ 3 曲分)、全体で直近 1 時間に 96 MiB まで。配信量は 1 分単位で集計し、各集計の終了から 1 時間後に失効させる。超過時は応答しない。音声を必要時に読み、送信キャッシュは最大 2 曲・最長 60 秒に制限する。
-- 受信は receive/share の間だけ行い、目録を `{ peer, gid, title, mime, bytes, durationSec? }` として background に通知する。background はセッション中のメモリだけに保持し、ピア離脱で除去する。ダッシュボードは未確認音声の注意書き、試聴、セッション中だけの非表示を提供する。曲名は JSX のテキストとして描画する。
-- 試聴は操作時だけ開始し、同時 1 曲、断片ごとの要求、1 秒後に最大 3 回再送、全体 60 秒で打ち切る。offer と同じ bytes 数および音声マジックバイトを検証して既存 local 出力で再生する。音声は offscreen メモリ内で最大 2 曲・合計 24 MiB に制限し、セッション終了・GLOBAL 停止・同意変更・データの全削除で目録とともに破棄する。
-- 試聴はライブラリ・履歴・聴取記録・おすすめ・同期・プレイリスト・フレンド公開・自分の GLOBAL 曲一覧に入れない。プレーヤーには「近くの人の AI 曲 (試聴)」と表示する。
+内容を確認できない音声の受信を避けるため、AI 曲の公開・試聴を外す。通常のおすすめ用の共有は維持する。background は公開要求を拒否し、曲の目録を offscreen に渡さない。offscreen は AI 曲の目録・音声転送や試聴用プレーヤーを起動しない。自作曲と認証済みフレンドの共有曲には従来のローカル音声経路を使う。
 
 ## AI タグ付けと動画タイトル補助
 
@@ -424,7 +409,7 @@ mistvault 同期では `mergePlaylists(local, remote)` を使う。手元の `it
 - AI ルームごとに offscreen の単一ノードでリースと購読を持つ。提供者広告は正規化して比較し、ピアごとに 5 秒に 1 回まで処理する。一覧はルームごとに最大 32 件とし、変更通知は 1 秒間にまとめる。
 - テキスト AI は mistai の `selectProvider` を厳密選択で呼ぶ。モデルを明示した要求はそのモデルを広告した提供者に限る。`network-auto` ではモデル一覧を省略した提供者の既定モデルも利用でき、空配列で広告した提供者は候補から外す。同順位からは公開 API がランダムに 1 件を選ぶ。
 - mistai の `ConsumerService` に要求ごとの `AbortSignal` を渡し、要求を一度だけ送信する。これは beta.3 の `ConsumerClient` の既定 `retry: false` と同じ動作で、従量課金モデルにも適用する。切断時は要求を終了し、ルーム再参加後の送信は新規要求から行う。HTTP の場合は background が OpenAI 互換 API を呼ぶ。推論設定はテキストタスクの選択に従い、既定は `none`。タイムアウトはルームが 200 秒、HTTP が 60 秒。
-- タグ付けと曲名候補は同じ接続・モデル・認証・推論設定なら一つの要求にまとめる。条件が異なるときは曲名候補用のモデルにタイトル解析用の項目だけを送る。GLOBAL の AI 曲は既存音声の目録と試聴を行う。
+- タグ付けと曲名候補は同じ接続・モデル・認証・推論設定なら一つの要求にまとめる。条件が異なるときは曲名候補用のモデルにタイトル解析用の項目だけを送る。
 - AI へ送る楽曲データは曲名・アーティスト名・既存タグと動画タイトル照合の要否。API キーは指定 API への認証で使う。プロンプトや応答本文はログに記録しない。
 
 ## ネットワーク診断ログ

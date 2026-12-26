@@ -1,3 +1,4 @@
+import { attachPanel } from "./player-panel-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryEntry, Recommendation, Track } from "../src/core/types";
 import { createPlayerController, type PlayerData } from "../src/background/player";
@@ -7,6 +8,7 @@ import { emptyFriendState } from "../src/shared/friends";
 import { defaultSettings } from "../src/shared/storage";
 import type { RadioState } from "../src/shared/storage";
 
+let panel: Awaited<ReturnType<typeof attachPanel>>;
 const track = (index: number): Track => {
   const id = `dummyRad${String(index).padStart(3, "0")}`;
   return { id: `yt:${id}`, youtubeId: id, title: `track-${index}`, artist: `artist-${index}`, tags: ["rock"] };
@@ -23,7 +25,7 @@ describe("ラジオの再生", () => {
   let random: () => number;
   let player: ReturnType<typeof createPlayerController>;
   const view = () => player.view({ peers: {}, onlinePeerIds: new Set(), network: "offline" });
-  beforeEach(() => {
+  beforeEach(async () => {
     following = undefined;
     propose = undefined;
     random = Math.random;
@@ -38,6 +40,7 @@ describe("ラジオの再生", () => {
     });
     player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); },
       changed: vi.fn(), following: () => following, propose: () => propose, random: () => random() });
+    panel = await attachPanel(player);
   });
   /** A radio queue that is already playing `index`. */
   async function radioQueue(length: number, index = 0) {
@@ -52,7 +55,7 @@ describe("ラジオの再生", () => {
     expect(data.player.queue).toHaveLength(10);
     expect(data.radio?.seed).toEqual({ kind: "taste" });
     expect(data.radio?.history).toEqual([expect.arrayContaining([data.player.queue[0].id])]);
-    expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
+    expect(panel.post).toHaveBeenCalledOnce();
     expect((await view()).radio).toEqual({ seed: { kind: "taste" }, startedAt: data.radio!.startedAt });
   });
   it("曲から始めると起点の曲の後に 10 曲を並べる", async () => {
@@ -120,14 +123,14 @@ describe("ラジオの再生", () => {
   it("ended と next が重なっても 10 曲だけ足す", async () => {
     await radioQueue(3);
     const current = data.player.queue[0];
-    await Promise.all([player.command("next"), player.handleYoutube(7, { type: "yt-ended", videoId: current.youtubeId! })]);
+    await Promise.all([player.command("next"), panel.end(current.youtubeId!)]);
     expect(data.player.queue).toHaveLength(13);
     expect(data.player.source).toBe("radio");
   });
   it("最後の曲のあとも止まらず、リピート「全体」でも先頭に戻らない", async () => {
     data.settings.repeat = "all";
     await radioQueue(3, 2);
-    await player.handleYoutube(7, { type: "yt-ended", videoId: data.player.queue[2].youtubeId! });
+    await panel.end(data.player.queue[2].youtubeId!);
     expect(data.player.queueIndex).toBe(3);
     expect(data.player.queue.length).toBeGreaterThan(3);
     expect(data.settings.repeat).toBe("all");
@@ -135,11 +138,11 @@ describe("ラジオの再生", () => {
   it("リピート「1 曲」は同じ曲を流し直す", async () => {
     data.settings.repeat = "one";
     await radioQueue(3, 2);
-    const created = vi.mocked(chrome.tabs.create).mock.calls.length;
-    await player.handleYoutube(7, { type: "yt-ended", videoId: data.player.queue[2].youtubeId! });
+    const created = panel.post.mock.calls.length;
+    await panel.end(data.player.queue[2].youtubeId!);
     expect(data.player.queueIndex).toBe(2);
     expect(data.player.queue).toHaveLength(3);
-    expect(vi.mocked(chrome.tabs.update).mock.calls.length + vi.mocked(chrome.tabs.create).mock.calls.length).toBeGreaterThan(created);
+    expect(panel.post.mock.calls.length).toBeGreaterThan(created);
   });
   it("選べる曲がなければ今までどおり止め、ラジオを終えて理由を知らせる", async () => {
     await radioQueue(2, 1);
@@ -156,7 +159,7 @@ describe("ラジオの再生", () => {
   it("追従中は補充しない", async () => {
     await radioQueue(3);
     following = { playing: true };
-    await player.handleYoutube(7, { type: "yt-ended", videoId: data.player.queue[0].youtubeId! });
+    await panel.end(data.player.queue[0].youtubeId!);
     expect(data.player.queue).toHaveLength(3);
   });
   it("シャッフル中の補充で queueOrder に続きの順位を足す", async () => {
@@ -250,6 +253,7 @@ describe("ラジオの再生", () => {
     const restarted = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); },
       changed: vi.fn(), following: () => following });
     await restarted.initialize();
+    await attachPanel(restarted);
     await restarted.command("select", 7);
     expect(data.player.source).toBe("radio");
     expect(data.player.queue).toHaveLength(20);

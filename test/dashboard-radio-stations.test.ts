@@ -29,7 +29,7 @@ beforeEach(async () => {
   container.id = "app";
   document.body.append(container);
   send.mockReset().mockImplementation(async request => request.type === "popup-state"
-    ? { ok: true, state: radioState, settings: { playbackTarget: "tab" } }
+    ? { ok: true, state: radioState, settings: { playbackTarget: "panel" } }
     : request.type === "queue-state" ? { ok: true, queue: [song()], queueIndex: 0, revision: "dummy" } : { ok: true, id: "dummy-artist" });
   vi.stubGlobal("chrome", {
     i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message, getUILanguage: () => "ja" },
@@ -72,7 +72,7 @@ it("lists saved stations on Home and starts, renames and deletes them", async ()
   expect(future.querySelector(".description")?.textContent).toBe(messages.radioStationUnsupportedNote.message);
 
   await act(async () => { button(artist, "「いつものラジオ」を開始").click(); });
-  expect(send).toHaveBeenCalledWith({ target: "background", type: "radio-station-start", id: "dummy-artist", playbackTarget: "tab" });
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "radio-station-start", id: "dummy-artist", playbackTarget: "panel" });
 
   await act(async () => { button(artist, "「いつものラジオ」の名前を変更").click(); });
   const input = artist.querySelector<HTMLInputElement>("input")!;
@@ -129,7 +129,7 @@ it("saves the playing radio from Now Playing and points to an existing station",
   });
   send.mockImplementation(async request => request.type === "radio-station-save"
     ? { ok: true, id: "dummy-artist", existing: true, stationName: "いつものラジオ" }
-    : request.type === "popup-state" ? { ok: true, state: radioState, settings: { playbackTarget: "tab" } }
+    : request.type === "popup-state" ? { ok: true, state: radioState, settings: { playbackTarget: "panel" } }
     : request.type === "queue-state" ? { ok: true, queue: [song()], queueIndex: 0, revision: "dummy" } : { ok: true });
   await act(async () => { button(status, messages.radioStationSave.message).click(); });
   expect(send).toHaveBeenCalledWith({ target: "background", type: "radio-station-save", seed: { kind: "artist", artist: "ダミー" }, name: "ダミー のラジオ" });

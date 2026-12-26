@@ -11,7 +11,7 @@ import type { MixCount } from "./mixes";
 import type { Playlist } from "./playlists";
 import type { EmbedEvent } from "./yt-embed";
 import type { Consent, ConsentUpdate, GlobalMode } from "./consent";
-import type { GlobalAiCatalogView, GlobalAiPreviewView, GlobalAiSong } from "./global-ai";
+import type { GlobalAiPreviewView } from "./global-ai";
 import type { SleepTimerRequest, SleepTimerView } from "./sleep-timer";
 import type { SmartPlaylistRequest } from "./smart-playlist-messages";
 import type { RadioStationRequest } from "./radio-station-messages";
@@ -62,14 +62,14 @@ export interface PlayerView {
   onlinePeers: number;
   network: NetworkStatus;
   needsGesture: boolean;
+  panelError?: "closed" | "embed";
   /** The browser blocked playback that the listen-together host has started. */
   listenBlocked?: boolean;
   videoLookupFailed?: boolean;
-  /** Waiting for YouTube tab playback confirmation. */
+  /** Waiting for YouTube playback. */
   preparing?: boolean;
-  output?: "embed" | "tab" | "local";
+  output?: "embed" | "local";
   playbackTarget?: Settings["playbackTarget"];
-  playerTabOpen?: boolean;
   panelOpen?: boolean;
   overlayEnabled: boolean;
   consentPending?: boolean;
@@ -80,7 +80,7 @@ export interface PlayerView {
 }
 
 export type PlaybackRequestContext = { playbackTarget?: Settings["playbackTarget"]; windowId?: number };
-export type PlaybackRequest = ({ type: "start-playback" } & PlaybackRequestContext) | { type: "open-player-tab" };
+export type PlaybackRequest = { type: "start-playback" } & PlaybackRequestContext;
 
 export type PanelInbound =
   | SleepTimerRequest
@@ -197,32 +197,6 @@ export type OverlayOutbound = OverlayState | OverlayVisibilityResult
   | { type: "overlay-ui-saved"; requestId: number }
   | ({ type: "overlay-result"; requestId?: number } & ({ ok: true; alreadyAdded?: boolean } | Extract<DashboardResult, { ok: false }>));
 
-export interface VideoMetadata {
-  title: string;
-  channel: string;
-  keywords: string[];
-  genre?: string;
-}
-
-export interface YoutubeState {
-  type: "yt-state";
-  videoId: string;
-  currentTime: number;
-  duration: number;
-  paused: boolean;
-  ended: boolean;
-  /** YouTube tab confirms playback has begun, even when paused was already false. */
-  playing?: boolean;
-  ad?: boolean;
-  /** Older content scripts and recorded fixtures can include metadata. */
-  meta?: VideoMetadata;
-}
-
-export type YoutubeInbound =
-  | YoutubeState
-  | { type: "yt-ended"; videoId: string; ad?: boolean }
-  | { type: "yt-blocked" };
-
 export interface NowPlayingMetadata {
   title: string;
   artist: string;
@@ -244,11 +218,6 @@ export interface NowPlayingResult {
   accepted: boolean;
 }
 
-export type YoutubeCommand = { type: "yt-observe"; active: boolean } | ({ type: "yt-cmd" } & (
-  | { cmd: "play" | "pause" | "seek"; value?: number }
-  | { cmd: "audio"; volume: number; muted: boolean }
-));
-
 export interface GlobalRejoinRequest {
   target: "offscreen";
   type: "global-rejoin";
@@ -263,7 +232,6 @@ export interface PublishMessage {
   profile: TasteProfile;
   rev: number;
   tracks: SharedTrack[];
-  globalAiSongs?: GlobalAiSong[];
   aiRoomId?: string;
   aiRoomIds?: string[];
   /** Effective local diagnostic opt-in, delivered with initial offscreen configuration. */
@@ -303,7 +271,6 @@ export type OffscreenEvent = { target: "background"; nodeId?: string } & (
   | { type: "peer-list"; id: string; rev: number; tracks: SharedTrack[] }
   | { type: "peer-aoi"; id: string; nearby: boolean }
   | { type: "peer-left"; id: string }
-  | GlobalAiCatalogView
   | { type: "offscreen-ready" }
   | { type: "offscreen-identity"; did: string }
   | { type: "friend-state"; state: FriendState }

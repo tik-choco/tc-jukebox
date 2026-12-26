@@ -1,3 +1,5 @@
+import { panelErrorMessage } from "../shared/player-controls";
+import { requiresVisiblePage } from "../shared/playlist-page";
 import { localizedLanguage, localizedMessage as t } from "../shared/localized-message";
 import { formatAppError } from "../shared/app-error";
 import { GlobalConnectionNotice, useGlobalConnection } from "../shared/global-connection-notice";
@@ -91,8 +93,8 @@ function App() {
     if (request.type === "start-playback" && (starting || data?.state.preparing)) return false;
     if (document.activeElement instanceof HTMLElement) restoreFocus.current = document.activeElement;
     setPending(true);
-    const startsTab = request.type === "start-playback" && data?.settings.playbackTarget === "tab" && !data.state.current?.track.localAudioId;
-    if (startsTab) setStarting(true);
+    const startsVideo = request.type === "start-playback" && !data?.state.current?.track.localAudioId;
+    if (startsVideo) setStarting(true);
     setStatus("");
     setCompletion(undefined);
     try {
@@ -104,7 +106,7 @@ function App() {
     } catch (error) {
       setStatus(formatAppError(error, "popupActionFailed"));
       return false;
-    } finally { if (startsTab) setStarting(false); setPending(false); }
+    } finally { if (startsVideo) setStarting(false); setPending(false); }
   };
   const command = (cmd: "toggle" | "next" | "prev" | "like") => {
     if (cmd !== "like" && (starting || data?.state.preparing)) return;
@@ -148,7 +150,7 @@ function App() {
           ? (pagePlaying ? "popupPlayingInOtherTab" : "popupPausedInOtherTab")
           : (pagePlaying ? "popupPlayingOnSite" : "popupPausedOnSite")).replace("$1", () => page.site)}</p>
         <div class="controls">
-          <button class="filled playback-button playback-button--primary" disabled={pending || !page.media?.available} aria-label={pagePlaying ? t("popupPause") : t("popupPlay")} aria-pressed={!!pagePlaying} title={pagePlaying ? t("popupPause") : t("popupPlay")} onClick={() => void send({ target: "background", type: "popup-page-command", tabId: tab?.id, pageTarget: page.pageTarget, cmd: pagePlaying ? "pause" : "play" })}><MotionIcon icon={pagePlaying ? Pause : Play} /></button>
+          <button class="filled playback-button playback-button--primary" disabled={pending || !page.media?.available || !!page.remote && !pagePlaying && requiresVisiblePage(page.site)} aria-label={pagePlaying ? t("popupPause") : t("popupPlay")} aria-pressed={!!pagePlaying} title={pagePlaying ? t("popupPause") : t("popupPlay")} onClick={() => void send({ target: "background", type: "popup-page-command", tabId: tab?.id, pageTarget: page.pageTarget, cmd: pagePlaying ? "pause" : "play" })}><MotionIcon icon={pagePlaying ? Pause : Play} /></button>
           <button disabled={pending} aria-pressed={page.liked} aria-label={page.liked ? t("popupUnlike") : t("popupLike")} onClick={() => void send({ target: "background", type: "popup-add-page", tabId: tab?.id, pageTarget: page.pageTarget, liked: !page.liked })}><MotionIcon icon={Heart} filled={page.liked} like identity={page.pageTarget} /></button>
         </div>
         <div class="page-actions motion-controls">
@@ -202,9 +204,9 @@ function App() {
         </div> : <p class="hint">{t("popupNoPlaylists")}</p>}
       </section>}
       {!preparing && data.state.listenBlocked && <button class="wide filled" disabled={pending} aria-describedby="listen-blocked" onClick={() => command("toggle")}>{t("listenTapToJoin")}</button>}
-      {!preparing && data.state.needsGesture && <p id={data.state.listenBlocked ? "listen-blocked" : undefined} class="hint">{data.state.listenBlocked ? t("listenBlocked") : data.state.output === "local" ? t("popupPressPlay") : data.state.output === "embed" ? t("popupPressPlayInPanel") : t("popupPressPlayInTab")}</p>}
+      {data.state.panelError && <p role="status">{panelErrorMessage(data.state.panelError)}</p>}
+      {!preparing && data.state.needsGesture && <p id={data.state.listenBlocked ? "listen-blocked" : undefined} class="hint">{data.state.listenBlocked ? t("listenBlocked") : data.state.output === "local" ? t("popupPressPlay") : t("popupPressPlayInPanel")}</p>}
       <div class="destinations">
-        {data.state.playerTabOpen && <button class="player-tab text" disabled={pending} onClick={() => { void send({ target: "background", type: "open-player-tab" }); }}>{t("popupOpenPlayerTab")}</button>}
         <button disabled={pending} onClick={() => { void send({ target: "background", type: "open-dashboard" }); }}>{t("popupOpenDashboard")}</button>
       </div>
       <OverlayVisibility enabled={data.settings.overlayEnabled} tabHidden={data.tabHidden} hiddenSites={data.settings.overlayHiddenSites} tabId={tab?.id} host={host} pending={pending} send={send} />

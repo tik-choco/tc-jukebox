@@ -21,7 +21,7 @@ beforeEach(async () => {
   const app = document.createElement("main");
   app.id = "app";
   document.body.append(app);
-  vi.stubGlobal("chrome", { storage: { local: { get: vi.fn(async () => ({ settings: { playbackTarget: "tab" } })) }, onChanged: { addListener: vi.fn() } }, runtime: {
+  vi.stubGlobal("chrome", { storage: { local: { get: vi.fn(async () => ({ settings: { playbackTarget: "panel" } })) }, onChanged: { addListener: vi.fn() } }, runtime: {
     sendMessage,
     connect: () => ({ postMessage: vi.fn(), onMessage: { addListener: (listener: typeof receive) => { receive = listener; } }, onDisconnect: { addListener: vi.fn() } }),
     openOptionsPage: vi.fn(),

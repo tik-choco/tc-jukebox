@@ -200,7 +200,7 @@ export const defaultSettings: Settings = {
   shareByDefault: false,
   overlayEnabled: true,
   overlayHiddenSites: [],
-  playbackTarget: "tab",
+  playbackTarget: "panel",
   volume: DEFAULT_VOLUME,
   muted: false,
   repeat: "off",
@@ -317,7 +317,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
     displayName: typeof savedSettings.displayName === "string" && !isLegacyDefaultDisplayName(savedSettings.displayName)
       ? savedSettings.displayName : "",
     overlayHiddenSites: readOverlayHiddenSites(savedSettings.overlayHiddenSites),
-    playbackTarget: savedSettings.playbackTarget === "panel" ? "panel" : "tab",
+    playbackTarget: "panel",
     volume: isVolume(savedSettings.volume) ? savedSettings.volume : DEFAULT_VOLUME,
     muted: savedSettings.muted === true,
     repeat: savedSettings.repeat === "all" || savedSettings.repeat === "one" ? savedSettings.repeat : "off",
@@ -331,7 +331,7 @@ export async function readLocal({ migrateOverlayUi = false, migratePlaybackTarge
   };
   const storedAi = stored.settings?.ai;
   const needsAiMigration = migrateAi && (!storedAi || typeof storedAi !== "object" || !("v" in storedAi));
-  const needsPlaybackMigration = migratePlaybackTarget && (Object.hasOwn(legacySettings, "inPagePlayback") || Object.hasOwn(legacySettings, "openPlayerInForeground"));
+  const needsPlaybackMigration = migratePlaybackTarget && (savedSettings.playbackTarget === "tab" || Object.hasOwn(legacySettings, "inPagePlayback") || Object.hasOwn(legacySettings, "openPlayerInForeground"));
   if (needsAiMigration || needsPlaybackMigration) {
     // The background initializer writes the canonical connection and task settings together.
     await chrome.storage.local.set({ settings });

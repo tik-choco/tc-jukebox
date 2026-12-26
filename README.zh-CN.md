@@ -2,7 +2,7 @@
 
 # TC Jukebox
 
-TC Jukebox 是一款适用于 Chrome、Edge、Brave 等 Chromium 系浏览器的 Manifest V3 扩展。它通过 mistseed 管理 mistlib 的 WebRTC 连接，与音乐偏好相近的对等用户匿名交换共享曲目。扩展根据相似的音乐偏好和点赞记录推荐曲目，并通过 YouTube 官方嵌入式播放器或观看页面播放。
+TC Jukebox 是一款适用于 Chrome、Edge、Brave 等 Chromium 系浏览器的 Manifest V3 扩展。它通过 mistseed 管理 mistlib 的 WebRTC 连接，与音乐偏好相近的对等用户匿名交换共享曲目。扩展根据相似的音乐偏好和点赞记录推荐曲目，并通过 侧边栏中的 YouTube 官方嵌入式播放器播放。
 
 ## 无需构建即可试用
 
@@ -84,7 +84,7 @@ npm.cmd test
 
 `just install brave` 会在 Windows 的 Program Files 或 LocalAppData、macOS 的 `/Applications/Brave Browser.app`，或 Linux 的 PATH（查找 `brave-browser` 或 `brave`）中查找 Brave，并打开 `brave://extensions`。如果页面没有自动打开，请在 Brave 地址栏中输入 `brave://extensions`。
 
-- 如果 YouTube 嵌入式播放器无法播放，请在「再生のしかた」（播放方式）中尝试「裏の YouTube タブ (ミニプレーヤーから操作)」（后台 YouTube 标签页，通过迷你播放器控制）。如果观看页面也无法播放，请通过地址栏中的 Brave Shields 检查该网站的脚本和 Cookie 拦截设置。[Brave Shields 的网站专属设置](https://support.brave.app/hc/en-us/articles/360023646212-How-do-I-configure-global-and-site-specific-Shields-settings)
+- 如果无法播放，请打开侧边栏重试。如果 YouTube 不允许嵌入，请选择其他曲目。
 - 如果无法与 GLOBAL 或好友建立 P2P 连接，请检查 `brave://settings/privacy` 中的 **WebRTC IP handling policy** 设置。**Disable non-proxied UDP** 等限制会减少可用的连接路径。放宽设置后，对等用户可能看到更多 IP 地址。[Brave 的 WebRTC 设置](https://support.brave.app/hc/en-us/articles/360017989132-How-do-I-change-my-Privacy-Settings)
 - 要连接 Spotify，请在 Spotify 中注册设置页面显示的 Redirect URI。如果本地 mistl 需要允许该来源，请将 AI 设置中显示的 `chrome-extension://<ID>` 添加到 `ai.api_allowed_origins`。
 
@@ -96,7 +96,7 @@ npm.cmd test
 2. 自动导入默认关闭。开启后，在受支持的音乐网站上累计收听同一首歌 30 秒，扩展就会将它添加到曲库。对于迷你播放器中显示的曲目，可点击「＋ 追加」（添加）手动添加，或点击「♡ いいね」（喜欢）添加并点赞。已添加的曲目会显示「追加済み」（已添加）和心形图标的状态。在「ライブラリ」（曲库）中可以添加 YouTube 链接。粘贴 Spotify 曲目、专辑或播放列表链接前，请先在「设置」→「集成」中登录 Spotify。添加时可以填写标签。在 YouTube 观看页面还可以使用「＋ この曲を追加」（添加此曲）。
 3. 将 GLOBAL 设置为「匿名で共有」（匿名共享）时，扩展会询问是「すべて共有 (低評価の曲を除く)」（共享全部，低评价曲目除外）还是「選んで共有 (曲ごとの共有設定を使用)」（选择共享，使用各曲目的共享设置）。新曲目默认不共享。即使开启“匿名共享你自己添加的歌曲”，来自好友曲库、GLOBAL 推荐或一起听的歌曲因完整播放或点赞而加入曲库时不会共享，从仪表板的推荐或好友卡片添加的歌曲也不会共享。每首曲目的「匿名で共有」（匿名共享）设置会保留，只有在 GLOBAL 设置为匿名共享期间才会发送曲目。来自 Spotify 的曲目（带有 `sp:` 曲目 ID、Spotify ID、`sp:` 别名键，或来源为“Spotify”的曲目）不会用于 AI 标签、AI 查询曲名或 AI 歌曲偏好提示，不会发布到 GLOBAL，也不会包含在好友曲库分享中。之后再添加该曲目的 YouTube 链接也不会改变这一点，因为合并后的曲目仍保留 Spotify 的曲名、艺人和标签。其他参与者只会收到 YouTube 视频 ID，GLOBAL 列表不包含 Spotify ID。发布前的迁移 `anonShareV2` 会将所有现有曲目的 `shared` 和 `settings.shareByDefault` 重置为 false，对旧迁移产生的设置和单独选择的设置同样处理。
 4. 在「おすすめ」（推荐）中查看推荐理由，选择「おすすめミックスを再生」（播放推荐混音）即可播放喜欢的曲目和推荐曲目。显示本地化标签时，按钮文字为 **播放推荐混音**。在「ピア」（对等用户）和「好みマップ」（偏好地图）中可查看相似度及在偏好空间中的位置。
-5. 网页右下角的迷你播放器默认用作后台 YouTube 标签页的遥控器。如果已有播放标签页，下一首歌会继续在该标签页播放。否则，扩展会从迷你播放器或弹出菜单识别到的网页播放中选择一个页面。如果该页面位于 `www.youtube.com`，扩展就用它的标签页播放。扩展优先选择发起操作的页面，其次考虑正在播放或最近播放的页面。YouTube Music 和其他网站的标签页不在此列。如果没有符合条件的标签页，扩展会在后台打开一个固定标签页。在弹出菜单或仪表板的「再生のしかた」（播放方式）中，可以选择「裏の YouTube タブ (ミニプレーヤーから操作)」（后台 YouTube 标签页，通过迷你播放器控制）或「サイドパネル」（侧边栏）。如果已有打开的侧边栏，就在其中播放。
+5. 迷你播放器控制侧边栏中的 YouTube 播放。首个商店版本会将已保存的标签页播放设置迁移到侧边栏，不会打开或接管 YouTube 标签页。关闭侧边栏会停止视频播放。你仍可播放自己创作的 AI 曲目并与已验证的好友分享。GLOBAL 不提供 AI 曲目发布和试听。
 
 ### 一起听
 

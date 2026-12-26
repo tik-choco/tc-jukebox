@@ -46,7 +46,6 @@
       "matches": ["https://www.youtube.com/*", "https://open.spotify.com/*", "https://music.youtube.com/*", "https://music.apple.com/*", "https://soundcloud.com/*", "https://music.amazon.co.jp/*", "https://music.amazon.com/*"],
       "js": ["overlay.js"], "all_frames": false, "run_at": "document_idle"
     },
-    { "matches": ["https://www.youtube.com/*"], "js": ["youtube.js"], "all_frames": false, "run_at": "document_idle" },
     {
       "matches": [
         "https://www.youtube.com/*",

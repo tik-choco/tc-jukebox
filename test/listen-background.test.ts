@@ -1,3 +1,4 @@
+import { attachPanel } from "./player-panel-fixture";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createListenController, LISTEN_SEEK_COOLDOWN_MS, type ListenPlayer } from "../src/background/listen";
 import { createPlayerController, type PlayerData } from "../src/background/player";
@@ -132,16 +133,17 @@ it("applies a proposed track and next on the host without counting a skip", asyn
   session = { playerTabId: 7, playback: { playing: true, position: 10, duration: 100, needsGesture: false } };
   const player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); }, changed: vi.fn() });
   await player.initialize();
+  const panel = await attachPanel(player);
   await player.applyProposal({ cmd: "track", track: proposed });
   expect(data.player.queue.map(item => item.id)).toEqual([track.id, proposed.id, other.id]);
   expect(data.player.queueIndex).toBe(1);
-  await player.handleYoutube(7, { type: "yt-state", videoId: "ccccccccccc", currentTime: 10, duration: 100, paused: false, ended: false });
+  await panel.event({ type: "state", videoId: "ccccccccccc", currentTime: 10, duration: 100, paused: false, ended: false });
   await player.applyProposal({ cmd: "next" });
   expect(data.player.queueIndex).toBe(2);
   expect(data.library.map(entry => entry.skips)).toEqual([0, 0]);
 });
 
-it.each(["tab", "embed"] as const)("resumes a blocked follower at the host's current position in the %s", async output => {
+it.each(["embed"] as const)("resumes a blocked follower at the host's current position in the %s", async output => {
   const data: PlayerData = { library: [], recommendations: [], settings: { ...defaultSettings }, player: { queue: [], queueIndex: -1, source: "mix" } };
   let positionMs = 30_000;
   const player = createPlayerController({ getData: async () => structuredClone(data), save: async patch => { Object.assign(data, patch); },
@@ -150,22 +152,15 @@ it.each(["tab", "embed"] as const)("resumes a blocked follower at the host's cur
   const port = { sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port;
   if (output === "embed") await player.panelReady(port);
   await player.followState(track, true, positionMs);
-  if (output === "tab") {
-    await player.connectYoutube(port);
-    await player.handleYoutube(7, { type: "yt-state", videoId: "abcdefghijk", currentTime: 30, duration: 100, paused: true, ended: false });
-    // Playback is not confirmed, so the start attempt expires.
-    await vi.advanceTimersByTimeAsync(10_000);
-  } else {
     const { generation } = postMessage.mock.calls.map(([message]) => message).find(message => message.type === "embed-load");
     await player.handleEmbed(port, generation, { type: "blocked" });
-  }
   const options = { peers: {}, onlinePeerIds: new Set<string>(), network: "offline" as const };
   expect(await player.view(options)).toMatchObject({ needsGesture: true, listenBlocked: true });
 
   postMessage.mockClear();
   positionMs = 45_000;
-  await player.start({ id: 3, windowId: 1 });
-  const type = output === "tab" ? "yt-cmd" : "embed-command";
+  await player.start();
+  const type = "embed-command";
   expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type, cmd: "play" }));
   expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type, cmd: "seek", value: 45 }));
 });
@@ -177,22 +172,20 @@ it("loads, seeks and pauses the follower's player and leaves control to the host
     changed: vi.fn(), following: () => following });
   const postMessage = vi.fn();
   const port = { sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port;
-  const state = (currentTime: number) => player.handleYoutube(7,
-    { type: "yt-state", videoId: "abcdefghijk", currentTime, duration: 100, paused: false, ended: false });
-  const seek = (value: number) => ({ type: "yt-cmd", cmd: "seek", value });
-
+  const state = (currentTime: number) => player.handleEmbed(port, session.playerGeneration as number,
+    { type: "state", videoId: "abcdefghijk", currentTime, duration: 100, paused: false, ended: false });
+  const seek = (value: number) => ({ type: "embed-command", generation: session.playerGeneration, cmd: "seek", value });
+  await player.panelReady(port);
   await player.followState(track, true, 30_000);
   expect(data.player).toMatchObject({ queue: [track], queueIndex: 0 });
-  expect(chrome.tabs.create).toHaveBeenCalledOnce();
-  await player.connectYoutube(port);
   await state(10);
-  expect(postMessage).toHaveBeenCalledWith(seek(30));
+  expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "embed-load", position: 30 }));
 
   postMessage.mockClear();
   expect(await player.followDrift(track, 10_100)).toBe(false);
   expect(await player.followDrift(track, 45_000)).toBe(true);
   expect(postMessage).toHaveBeenCalledExactlyOnceWith(seek(45));
-  expect(await player.listenPlayback()).toEqual({ track, playing: true, positionMs: 10_000, at: Date.now() });
+  expect(await player.listenPlayback()).toEqual({ track, playing: true, positionMs: 45_000, at: Date.now() });
 
   postMessage.mockClear();
   const denied = t("listenHostOnly");
@@ -204,7 +197,7 @@ it("loads, seeks and pauses the follower's player and leaves control to the host
   expect(postMessage).not.toHaveBeenCalled();
 
   await player.followState(track, false, 60_000);
-  expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "yt-cmd", cmd: "pause" }));
+  expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "embed-command", cmd: "pause" }));
   expect(postMessage).toHaveBeenCalledWith(seek(60));
 
   following = undefined;

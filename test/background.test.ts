@@ -11,11 +11,11 @@ import { aiTarget } from "../src/shared/ai-consent";
 import { aiSongTrack } from "../src/shared/ai-songs";
 import type { AiSong } from "../src/shared/ai-songs";
 import type { AiSongContextReply, AiSongContextRequest, AiSongDashboardRequest, AiSongReply } from "../src/shared/ai-song-messages";
-import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiOffer, type GlobalAiPreviewEvent } from "../src/shared/global-ai";
+import { MAX_GLOBAL_AI_SONG_BYTES, type GlobalAiDashboardRequest, type GlobalAiPreviewEvent } from "../src/shared/global-ai";
 import type { VaultDataRequest, VaultDataResult } from "../src/background/vault";
 import { emptyFriendState } from "../src/shared/friends";
 import { LIBRARY_TOMBSTONE_TTL } from "../src/shared/library-tombstones";
-import type { DashboardRequest, DashboardResult, TrackCreditsResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult, YoutubeInbound } from "../src/shared/messages";
+import type { DashboardRequest, DashboardResult, TrackCreditsResult, NowPlayingListened, NowPlayingResult, NowPlayingState, OffscreenEvent, OverlayInbound, OverlayOutbound, OverlayVisibilityRequest, PanelInbound, PanelOutbound, PopupRequest, PopupStateResult } from "../src/shared/messages";
 import type { PlaylistListResult, PlaylistMutationResult, PlaylistPickerRequest } from "../src/shared/messages";
 import { enrichKeyless, fetchTrackCredits, MetadataError } from "../src/shared/metadata";
 import type { TrackCredits } from "../src/shared/metadata";
@@ -206,16 +206,31 @@ async function startBackground(
       },
     };
   }
-  function youtubeTab(id: number) {
-    const port = {
-      name: "yt", sender: { id: "test", frameId: 0, url: "https://www.youtube.com/watch", tab: { id } },
-      onMessage: event<[YoutubeInbound]>(), onDisconnect: event(), postMessage: vi.fn(),
-    };
-    chrome.runtime.onConnect.emit(port);
-    return port.onMessage.emit;
-  }
   await popup({ type: "popup-state" });
-  return { chrome, data, dashboard, popup, playlistPicker, listen, pageState, overlayTab, youtubeTab };
+  return { chrome, data, dashboard, popup, playlistPicker, listen, pageState, overlayTab };
+}
+
+async function startWithPanel(...args: Parameters<typeof startBackground>) {
+  const background = await startBackground(...args);
+  const { chrome, popup } = background;
+  let generation = 0;
+  const panel = {
+    name: "player-panel", sender: { id: "test", url: chrome.runtime.getURL("player.html") },
+    onMessage: event<[PanelInbound]>(), onDisconnect: event(),
+    postMessage: vi.fn((message: PanelOutbound) => {
+      if (message.type === "embed-load") generation = message.generation;
+      if (message.type === "embed-stop") panel.onMessage.emit({ type: "panel-stopped", generation: message.generation });
+    }),
+    state(videoId: string, currentTime: number, ended = false) {
+      panel.onMessage.emit({ type: "panel-event", generation, event: {
+        type: "state", videoId, currentTime, duration: 100, paused: ended, ended,
+      } });
+    },
+  };
+  chrome.runtime.onConnect.emit(panel);
+  panel.onMessage.emit({ type: "panel-ready" });
+  await popup({ type: "popup-state" });
+  return { ...background, panel };
 }
 
 beforeEach(() => {
@@ -355,7 +370,7 @@ it("serializes edits from two screens and rejects the stale position before it r
 
 it("serves the dashboard's player state and applies existing transport and volume commands", async () => {
   const second = { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002", title: "Second track" };
-  const { chrome } = await startBackground({
+  const { chrome } = await startWithPanel({
     library: [libraryEntry, { ...libraryEntry, track: second }],
     player: { queue: [youtubeTrack, second], queueIndex: 0, source: "library" },
   });
@@ -373,41 +388,12 @@ it("serves the dashboard's player state and applies existing transport and volum
   expect(await send({ type: "popup-state" })).toMatchObject({ ok: true, state: { current: { track: { id: youtubeTrack.id } } } });
 });
 
-it.each(["tab", "panel"] as const)("persists the panel's %s playback target through the settings listener", async playbackTarget => {
-  const { chrome, data } = await startBackground({ settings: { ...defaultSettings, autoImport: true, playbackTarget: playbackTarget === "tab" ? "panel" : "tab" } });
-  const previous = structuredClone(data.settings);
-  const reply = vi.fn();
-  chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings: { playbackTarget } },
-    { id: "test", url: `${chrome.runtime.getURL("player.html")}?panel=1#settings` }, reply);
-  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
-  expect(data.settings).toEqual({ ...previous, playbackTarget });
-  expect(chrome.storage.local.set).toHaveBeenCalledWith(expect.objectContaining({ settings: data.settings }));
-});
-
-it.each([
-  undefined, null, {}, { playbackTarget: "unknown" }, { playbackTarget: true },
-  { playbackTarget: "panel", overlayEnabled: false }, { playbackTarget: "panel", ai: { mode: "none" } },
-  { playbackTarget: "panel", extra: undefined }, ["panel"],
-])("rejects invalid panel settings without saving (%j)", async settings => {
-  const { chrome, data } = await startBackground();
-  const previous = structuredClone(data.settings);
-  chrome.storage.local.set.mockClear();
-  const reply = vi.fn();
-  chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings } as DashboardRequest,
-    { id: "test", url: chrome.runtime.getURL("player.html") }, reply);
-  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: false, errorCode: "errPlaybackTargetInvalid", error: expect.any(String) })));
-  expect(data.settings).toEqual(previous);
-  expect(chrome.storage.local.set).not.toHaveBeenCalled();
-});
-
-it("returns a panel storage failure and preserves the saved playback target", async () => {
-  const { chrome, data } = await startBackground();
-  chrome.storage.local.set.mockRejectedValueOnce(new Error("保存できませんでした。"));
-  const reply = vi.fn();
-  chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } },
-    { id: "test", url: chrome.runtime.getURL("player.html") }, reply);
-  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: false, errorCode: "errActionFailed", error: "処理に失敗しました。時間をおいてお試しください。" }));
-  expect(data.settings.playbackTarget).toBe("tab");
+it("migrates saved tab settings and ignores legacy requests to switch back", async () => {
+  const { data, dashboard, popup } = await startBackground({ settings: { ...defaultSettings, playbackTarget: "tab", volume: 45 } });
+  expect(data.settings).toMatchObject({ playbackTarget: "panel", volume: 45 });
+  await dashboard({ type: "settings-update", settings: { playbackTarget: "tab" } });
+  await popup({ type: "settings-update", settings: { playbackTarget: "tab" } });
+  expect(data.settings).toMatchObject({ playbackTarget: "panel", volume: 45 });
 });
 
 it.each([
@@ -421,7 +407,7 @@ it.each([
   chrome.runtime.onMessage.emit({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } }, sender, reply);
   await popup({ type: "popup-state" });
   expect(reply).not.toHaveBeenCalled();
-  expect(data.settings.playbackTarget).toBe("tab");
+  expect(data.settings.playbackTarget).toBe("panel");
 });
 
 it("retains popup and dashboard settings updates for keys beyond the panel's target", async () => {
@@ -452,71 +438,6 @@ it("registers a side panel port without a tab or frame sender and stops on disco
   await vi.waitFor(() => expect(session.playback).toMatchObject({ position: 12, playing: false }));
 });
 
-it("starts the mini-player in one pinned background tab by default", async () => {
-  const { chrome, popup, overlayTab, youtubeTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
-  const overlay = overlayTab();
-  const reply = vi.fn();
-  chrome.runtime.onMessage.emit({ target: "background", type: "start-playback" } as DashboardRequest, {
-    id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
-  }, reply);
-  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
-  expect(chrome.sidePanel.open).not.toHaveBeenCalled();
-  // 返事とタブの作成の順は負荷によって前後するため、作成されるまで待つ
-  await vi.waitFor(() => expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: false, pinned: true, windowId: 7 }), { timeout: 5_000 });
-  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { preparing: true, playing: false } });
-  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ state: { preparing: true } }));
-  await Promise.all([popup({ type: "start-playback" }), popup({ type: "player-command", cmd: "toggle" })]);
-  expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
-  expect(chrome.tabs.update).not.toHaveBeenCalled();
-  youtubeTab(101)({ type: "yt-state", videoId: "dummyVid001", playing: true, paused: false, ended: false, currentTime: 1, duration: 100 });
-  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ state: { preparing: false, playing: true } }));
-});
-
-it.each([false, true])("reuses the replacement player tab through the Chrome listener (cold worker %s)", async cold => {
-  const session: Record<string, unknown> = { playerTabId: 101, playerOutput: "tab", playerWantsPlay: true };
-  const second = { ...libraryEntry, track: { ...youtubeTrack, id: "yt:dummyVid002", youtubeId: "dummyVid002" } };
-  const browser = await startBackground({
-    library: [libraryEntry, second],
-    player: { queue: [youtubeTrack, second.track], queueIndex: 0, source: "library" },
-  }, {}, session, cold ? { addedId: 102, removedId: 101 } : undefined);
-  if (!cold) browser.chrome.tabs.onReplaced.emit(102, 101);
-  await vi.waitFor(() => expect(session.playerTabId).toBe(102));
-  browser.youtubeTab(102)({ type: "yt-state", videoId: "dummyVid001", currentTime: 4, duration: 100,
-    playing: true, paused: false, ended: false, meta: { title: "", channel: "", keywords: [] } });
-  await vi.waitFor(() => expect(session.playback).toMatchObject({ playing: true, position: 4 }));
-  await browser.popup({ type: "player-command", cmd: "next" });
-  expect(browser.chrome.tabs.create).not.toHaveBeenCalled();
-  expect(browser.chrome.tabs.update).toHaveBeenLastCalledWith(102, { url: "https://www.youtube.com/watch?v=dummyVid002", pinned: true });
-});
-
-it("cancels automatic return through onActivated after the user leaves and reselects the player", async () => {
-  const session: Record<string, unknown> = {};
-  const browser = await startBackground({ library: [{ ...libraryEntry, liked: true }] }, {}, session);
-  let activeId = 95;
-  browser.chrome.tabs.get.mockImplementation(async (id?: number) => ({
-    id, active: id === activeId, windowId: 7, url: "https://www.youtube.com/watch?v=dummyVid001",
-  }));
-  browser.chrome.tabs.update.mockImplementation(async (id?: number, properties?: chrome.tabs.UpdateProperties) => {
-    if (properties?.active) activeId = id!;
-    return { id: id! };
-  });
-  const reply = vi.fn();
-  browser.chrome.runtime.onMessage.emit({ target: "background", type: "start-playback" } as DashboardRequest, {
-    id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
-  }, reply);
-  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
-  await vi.advanceTimersByTimeAsync(2_500);
-  await vi.waitFor(() => expect(browser.chrome.tabs.update).toHaveBeenCalledWith(101, { active: true }));
-  activeId = 95;
-  browser.chrome.tabs.onActivated.emit({ tabId: 95, windowId: 7 });
-  activeId = 101;
-  browser.chrome.tabs.onActivated.emit({ tabId: 101, windowId: 7 });
-  browser.youtubeTab(101)({ type: "yt-state", videoId: "dummyVid001", currentTime: 4, duration: 100,
-    playing: true, paused: false, ended: false, meta: { title: "", channel: "", keywords: [] } });
-  await vi.waitFor(() => expect(session.playback).toMatchObject({ playing: true }));
-  expect(browser.chrome.tabs.update.mock.calls).toEqual([[101, { active: true }]]);
-});
-
 it("starts in the side panel when the panel target is selected and waits for readiness", async () => {
   const { chrome, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }], settings: { ...defaultSettings, playbackTarget: "panel" } });
   const overlay = overlayTab();
@@ -540,7 +461,7 @@ it("starts in the side panel when the panel target is selected and waits for rea
   expect(chrome.tabs.create).not.toHaveBeenCalled();
 });
 
-it.each(["API rejection", "no ready message"])("plays in a YouTube tab after %s", async (failure) => {
+it.each(["API rejection", "no ready message"])("reports a panel error without opening a tab after %s", async (failure) => {
   const { chrome } = await startBackground({ library: [{ ...libraryEntry, liked: true }] });
   if (failure === "API rejection") chrome.sidePanel.open.mockRejectedValueOnce(new Error("panel unavailable"));
   const reply = vi.fn();
@@ -548,9 +469,9 @@ it.each(["API rejection", "no ready message"])("plays in a YouTube tab after %s"
     id: "test", frameId: 0, tab: { id: 95, windowId: 7 } as chrome.tabs.Tab, url: "https://example.test/",
   }, reply);
   if (failure === "no ready message") await vi.advanceTimersByTimeAsync(2500);
-  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith({ ok: true }));
-  expect(chrome.tabs.create).toHaveBeenCalledOnce();
-  expect(chrome.tabs.create).toHaveBeenCalledWith({ url: "https://www.youtube.com/watch?v=dummyVid001", active: false, pinned: true, windowId: 7 });
+  await vi.waitFor(() => expect(reply).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: expect.stringContaining("サイドパネル") })));
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
+  expect(chrome.tabs.update).not.toHaveBeenCalled();
 });
 
 const aiHttpSettings = { ...defaultSettings, ai: migrateAiSettings({ ...defaultAiSettings, mode: "http",
@@ -578,7 +499,7 @@ it("stores multiple local mixes, retains snapshots after friend removal, and del
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
   const { friendState, members } = mixFixture();
-  const { chrome, data, dashboard } = await startBackground({ friendState });
+  const { chrome, data, dashboard } = await startWithPanel({ friendState });
   const sentBefore = chrome.runtime.sendMessage.mock.calls.length;
   expect(await dashboard({ type: "mix-create", members, count: 20 })).toEqual({ ok: true });
   expect(await dashboard({ type: "mix-create", members, count: 30 })).toEqual({ ok: true });
@@ -619,7 +540,7 @@ const playlistTracks = [1, 2, 3, 4].map(number => {
 });
 
 it("lists saved playlists in popup state and only accepts valid playlist playback sources", async () => {
-  const { chrome, data, dashboard, popup } = await startBackground();
+  const { chrome, data, dashboard, popup } = await startWithPanel();
   expect(await popup({ type: "popup-state" })).toMatchObject({ ok: true, playlists: [] });
   const tracks = playlistTracks.slice(0, 2);
   expect(await dashboard({ type: "playlist-create", name: "好きな曲", tracks })).toMatchObject({ ok: true });
@@ -629,7 +550,7 @@ it("lists saved playlists in popup state and only accepts valid playlist playbac
     { id, name: "好きな曲", trackCount: 2 }, { id: emptyId, name: "空のリスト", trackCount: 0 },
   ] });
   expect(await popup({ type: "play", source: `playlist:${id}`, playbackTarget: "tab", windowId: 2 })).toEqual({ ok: true });
-  expect(chrome.tabs.query).toHaveBeenCalledWith({ active: true, windowId: 2 });
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
   expect(data.player).toEqual({ source: `playlist:${id}`, queue: tracks, queueIndex: 0 });
   for (const source of ["playlist:", "playlist:missing", "playlist:constructor", `playlist:${emptyId}`, "library", "mix:other", null, 123]) {
     expect(await popup({ type: "play", source } as never)).toMatchObject({ ok: false });
@@ -638,7 +559,7 @@ it("lists saved playlists in popup state and only accepts valid playlist playbac
 });
 
 it("plays playlist snapshots in order, shuffles a copy, and can start at a selected song", async () => {
-  const { chrome, data, dashboard } = await startBackground();
+  const { chrome, data, dashboard } = await startWithPanel();
   Object.assign(chrome.tabs, { update: vi.fn().mockResolvedValue({ id: 101 }) });
   const tracks = playlistTracks.slice(0, 3);
   expect(await dashboard({ type: "playlist-create", name: "テスト用", tracks })).toMatchObject({ ok: true });
@@ -660,17 +581,14 @@ it("plays playlist snapshots in order, shuffles a copy, and can start at a selec
 });
 
 it("reconciles live edits atomically and continues playing the same song after deletion", async () => {
-  const { chrome, data, dashboard, popup, youtubeTab } = await startBackground();
+  const { chrome, data, dashboard, popup, panel } = await startWithPanel();
   const update = vi.fn().mockResolvedValue({ id: 101 });
   Object.assign(chrome.tabs, { update });
   const [first, current, third, added] = playlistTracks;
   await dashboard({ type: "playlist-create", name: "最初の名前", tracks: [first, current, third] });
   const [id] = Object.keys(data.playlists!.items);
   await dashboard({ type: "play", source: `playlist:${id}`, index: 1 });
-  youtubeTab(101)({
-    type: "yt-state", videoId: current.youtubeId, currentTime: 12, duration: 100, paused: false, ended: false,
-    meta: { title: current.title, channel: current.artist, keywords: [] },
-  });
+  panel.state(current.youtubeId, 12);
   const popupState = () => popup({ type: "popup-state" });
   const playing = { current: { track: current }, position: 12, playing: true };
   expect(await popupState()).toMatchObject({ ok: true, state: { ...playing, sourceName: "最初の名前" } });
@@ -692,11 +610,11 @@ it("reconciles live edits atomically and continues playing the same song after d
   expect(update).not.toHaveBeenCalled();
   await popup({ type: "player-command", cmd: "next" });
   expect(data.player).toEqual({ source: "mix", queue: [third, first, added], queueIndex: 2 });
-  expect(update).toHaveBeenCalledWith(101, expect.objectContaining({ url: expect.stringContaining(added.youtubeId) }));
+  expect(panel.postMessage).toHaveBeenCalledWith(expect.objectContaining({ videoId: added.youtubeId }));
 });
 
 it("advances on YouTube end after deleting the current playlist track and an earlier track", async () => {
-  const { chrome, data, dashboard, youtubeTab } = await startBackground();
+  const { chrome, data, dashboard, panel } = await startWithPanel();
   const update = vi.fn().mockResolvedValue({ id: 101 });
   Object.assign(chrome.tabs, { update });
   const [, preceding, current, successor] = playlistTracks;
@@ -706,30 +624,29 @@ it("advances on YouTube end after deleting the current playlist track and an ear
   await dashboard({ type: "playlist-remove", id, index: 2 });
   await dashboard({ type: "playlist-remove", id, index: 0 });
 
-  youtubeTab(101)({ type: "yt-ended", videoId: current.youtubeId });
+  panel.state(current.youtubeId, 100, true);
 
   await vi.waitFor(() => expect(data.player).toMatchObject({ queue: [preceding, successor], queueIndex: 1 }));
-  expect(update).toHaveBeenCalledWith(101, expect.objectContaining({ url: expect.stringContaining(successor.youtubeId) }));
+  expect(panel.postMessage).toHaveBeenCalledWith(expect.objectContaining({ videoId: successor.youtubeId }));
 });
 
-it.each([false, true])("closes the playback tab when a retained playlist leaves an empty queue (earlier track: %s)", async earlier => {
-  const { chrome, data, dashboard, popup, youtubeTab } = await startBackground();
+it.each([false, true])("stops the panel when a retained playlist leaves an empty queue (earlier track: %s)", async earlier => {
+  const { chrome, data, dashboard, popup, panel } = await startWithPanel();
   const [first, current] = playlistTracks;
   await dashboard({ type: "playlist-create", name: "最後の曲", tracks: earlier ? [first, current] : [current] });
   const [id] = Object.keys(data.playlists!.items);
   await dashboard({ type: "play", source: `playlist:${id}`, index: earlier ? 1 : 0 });
-  const youtube = youtubeTab(101);
-  youtube({ type: "yt-state", videoId: current.youtubeId, currentTime: 10, duration: 60, paused: false, ended: false });
+  panel.state(current.youtubeId, 10);
   await dashboard({ type: "playlist-remove", id, index: earlier ? 1 : 0 });
-  youtube({ type: "yt-ended", videoId: current.youtubeId });
+  panel.state(current.youtubeId, 100, true);
   if (earlier) {
     expect(await popup({ type: "popup-state" })).toMatchObject({ state: { queueIndex: -1, queueLength: 1 } });
     expect(chrome.tabs.remove).not.toHaveBeenCalled();
     await dashboard({ type: "playlist-remove", id, index: 0 });
   }
-  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { queueLength: 0, playing: false, playerTabOpen: false } });
+  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { queueLength: 0, playing: false, panelOpen: true } });
   expect(data.player?.queue).toEqual([]);
-  expect(chrome.tabs.remove).toHaveBeenCalledWith(101);
+  expect(panel.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "embed-stop" }));
 });
 
 it("keeps surviving shuffled tracks in queue order and adopts an explicitly edited order", async () => {
@@ -1862,9 +1779,8 @@ it("relays popup page actions through the shared document validation for both ow
     { type: "page-media-command", pageTarget, cmd: "pause", value: undefined }, { frameId: 0, documentId: "source-document" });
   expect(await popup({ type: "popup-state", tabId: 97 })).toMatchObject({ page: { playing: false, remote: true } });
   chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: mediaSample });
-  expect(await popup({ type: "popup-page-command", ...other, cmd: "play" })).toEqual({ ok: true });
-  expect(chrome.tabs.sendMessage).toHaveBeenLastCalledWith(95,
-    { type: "page-media-command", pageTarget, cmd: "play", value: undefined }, { frameId: 0, documentId: "source-document" });
+  expect(await popup({ type: "popup-page-command", ...other, cmd: "play" })).toMatchObject({ ok: false });
+  expect(chrome.tabs.sendMessage).not.toHaveBeenCalledWith(95, expect.objectContaining({ cmd: "play" }), expect.anything());
   expect(await popup({ type: "popup-page-command", ...other, cmd: "focus" })).toEqual({ ok: true });
   expect(chrome.tabs.update).toHaveBeenCalledWith(95, { active: true });
   expect(chrome.windows.update).toHaveBeenCalledWith(4, { focused: true });
@@ -1982,7 +1898,7 @@ it("invalidates remote YouTube Music playback on a video URL change and stops pa
   expect(await receiver.add({ type: "add-page", pageTarget: currentTarget })).toMatchObject({ ok: false });
 });
 
-it("relays explicit play, pause, seek and focus to the source document and validates remote manual additions", async () => {
+it("blocks background YouTube play, relays pause, seek and focus to the source document and validates remote manual additions", async () => {
   const { chrome, data, overlayTab, pageState, popup, playlistPicker, dashboard } = await startBackground();
   const source = overlayTab(95, watchUrl, "source-document");
   const receiver = overlayTab(97, "https://example.com/", "receiver-document");
@@ -2006,8 +1922,10 @@ it("relays explicit play, pause, seek and focus to the source document and valid
   await command("pause");
   expect(receiver.latestState()?.page?.playing).toBe(false);
   chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: mediaSample });
-  await command("play");
-  expect(receiver.latestState()?.page?.playing).toBe(true);
+  receiver.postMessage.mockClear();
+  receiver.onMessage.emit({ type: "page-command", pageTarget: pageTarget!, cmd: "play" });
+  await vi.waitFor(() => expect(receiver.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "page-command-result", ok: false })));
+  expect(await popup({ type: "popup-state", tabId: 97 })).toMatchObject({ page: { playing: false } });
   chrome.tabs.sendMessage.mockResolvedValue({ ok: true, media: { ...mediaSample, position: 58 } });
   await command("seek", 58);
   expect(source.latestState()?.page?.media).toMatchObject({ position: 58 });
@@ -2050,76 +1968,8 @@ it("relays explicit play, pause, seek and focus to the source document and valid
   await vi.waitFor(() => expect(receiver.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "page-command-result", ok: false })));
 });
 
-it("removes remote previews when extension playback prepares or starts, and never represents its owned tab", async () => {
-  const { chrome, overlayTab, pageState, youtubeTab, popup } = await startBackground({
-    library: [libraryEntry], player: { queue: [youtubeTrack], queueIndex: 0, source: "library" },
-  });
-  const watcher = {
-    name: "popup", sender: { id: "test", url: chrome.runtime.getURL("popup.html") },
-    onMessage: event<[{ type: string; tabId: number }]>(), onDisconnect: event(), postMessage: vi.fn(),
-  };
-  chrome.runtime.onConnect.emit(watcher);
-  watcher.onMessage.emit({ type: "popup-watch", tabId: 95 });
-  overlayTab(95, watchUrl, "source-document");
-  const otherSource = overlayTab(96, nextWatchUrl, "other-document");
-  const receiver = overlayTab(97, "https://example.com/", "receiver-document");
-  await pageState({ ...observedVideo, title: "Other video" }, 96, nextWatchUrl, { documentId: "other-document" });
-  await pageState(observedVideo, 95, watchUrl, { documentId: "source-document" });
-  expect(receiver.latestState()?.page?.remote).toBe(true);
-  const target = receiver.latestState()!.page!.pageTarget!;
-  const read = () => popup({ type: "popup-state", tabId: 95 });
-  expect(await read()).toMatchObject({ page: { pageTarget: target }, state: { current: { track: { id: youtubeTrack.id } }, playing: false } });
-  watcher.postMessage.mockClear();
-  expect(await popup({ type: "start-playback", playbackTarget: "tab" })).toEqual({ ok: true });
-  expect(chrome.tabs.create).not.toHaveBeenCalled();
-  expect(chrome.tabs.update).toHaveBeenCalledExactlyOnceWith(95, { url: "https://www.youtube.com/watch?v=dummyVid001" });
-  await vi.waitFor(() => expect(receiver.latestState()?.page).toBeUndefined());
-  expect(await read()).not.toHaveProperty("page");
-  expect(await read()).toMatchObject({ state: { preparing: true } });
-  expect(watcher.postMessage).toHaveBeenCalledWith({ type: "popup-state-changed" });
-  watcher.postMessage.mockClear();
-  const player = overlayTab(95, "https://www.youtube.com/watch?v=dummyVid001", "player-document");
-  const report = youtubeTab(95);
-  report({ type: "yt-state", videoId: "dummyVid001", playing: true, paused: false, ended: false, currentTime: 20, duration: 120 });
-  await vi.waitFor(() => expect(receiver.latestState()?.state.playing).toBe(true));
-  expect(await read()).not.toHaveProperty("page");
-  expect(await read()).toMatchObject({ state: { playing: true } });
-  expect(watcher.postMessage).toHaveBeenCalledWith({ type: "popup-state-changed" });
-  expect(receiver.latestState()?.page).toBeUndefined();
-  expect(otherSource.latestState()?.page?.title).toBe("Other video"); // Other tabs' own row remains available.
-  expect(await pageState(observedVideo, 95, "https://www.youtube.com/watch?v=dummyVid001", { documentId: "player-document" })).toEqual({ accepted: false });
-  expect(player.latestState()).toMatchObject({ isPlayerTab: true, state: { current: { track: youtubeTrack } } });
-  expect(player.latestState()?.page).toBeUndefined();
-  expect((await chrome.storage.session.get()).pagePlaybackByTab).not.toHaveProperty("95");
-  expect(await receiver.add({ type: "add-page", pageTarget: target })).toMatchObject({ ok: false });
-  chrome.tabs.sendMessage.mockClear();
-  receiver.onMessage.emit({ type: "page-command", pageTarget: target, cmd: "pause" });
-  await popup({ type: "popup-state" });
-  expect(chrome.tabs.sendMessage).not.toHaveBeenCalled();
-  report({ type: "yt-state", videoId: "dummyVid001", playing: false, paused: true, ended: false, currentTime: 20, duration: 120 });
-  await vi.waitFor(() => expect(receiver.latestState()?.page).toMatchObject({ title: "Other video", remote: true }));
-  expect(await popup({ type: "popup-state", tabId: 97 })).toMatchObject({ page: { title: "Other video", remote: true } });
-});
-
-it.each([
-  { url: "https://music.youtube.com/watch?v=okjnCrkO05A", site: "YouTube Music" },
-  { url: "https://open.spotify.com/", site: "Spotify" },
-])("does not adopt a non-YouTube representative ($site), even with another YouTube preview", async ({ url, site }) => {
-  const session: Record<string, unknown> = {};
-  const { chrome, dashboard, popup, overlayTab, pageState } = await startBackground({ library: [libraryEntry] }, {}, session);
-  overlayTab(95, watchUrl, "youtube-document");
-  overlayTab(96, url, "other-document");
-  await pageState(observedVideo, 95, watchUrl, { documentId: "youtube-document" });
-  await pageState(observedVideo, 96, url, { documentId: "other-document" });
-  expect(await popup({ type: "popup-state" })).toMatchObject({ page: { site, remote: true } });
-  expect(await dashboard({ type: "play", source: "library" })).toMatchObject({ ok: true });
-  expect(chrome.tabs.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pinned: true, active: false }));
-  expect(chrome.tabs.update).not.toHaveBeenCalled();
-  expect(session).toMatchObject({ playerTabId: 101, playerTabAdopted: false });
-});
-
-it("adopts the requesting YouTube tab ahead of a more recent remote source", async () => {
-  const { chrome, popup, overlayTab, pageState } = await startBackground({ library: [libraryEntry],
+it("never adopts the requesting YouTube tab or a remote source", async () => {
+  const { chrome, popup, overlayTab, pageState } = await startWithPanel({ library: [libraryEntry],
     player: { queue: [youtubeTrack], queueIndex: 0, source: "library" } });
   const own = overlayTab(95, watchUrl, "own-document");
   overlayTab(96, nextWatchUrl, "remote-document");
@@ -2129,8 +1979,8 @@ it("adopts the requesting YouTube tab ahead of a more recent remote source", asy
   chrome.tabs.query.mockResolvedValueOnce([{ id: 95, windowId: 2 }]);
   expect(await popup({ type: "start-playback", playbackTarget: "tab" })).toMatchObject({ ok: true });
   expect(chrome.tabs.create).not.toHaveBeenCalled();
-  expect(chrome.tabs.update).toHaveBeenCalledExactlyOnceWith(95, { url: "https://www.youtube.com/watch?v=dummyVid001" });
-  expect(own.latestState()).toMatchObject({ isPlayerTab: true, state: { preparing: true } });
+  expect(chrome.tabs.update).not.toHaveBeenCalled();
+  expect(own.latestState()).toMatchObject({ isPlayerTab: false });
 });
 
 it.each([
@@ -2222,53 +2072,6 @@ it("keeps an ordinary YouTube video preview out of automatic imports, but allows
   expect(overlay.latestState()?.page).toMatchObject({ inLibrary: true, liked: true });
   expect(await listen(video, url)).toEqual({ accepted: false });
   expect(data.library).toMatchObject([{ plays: 0, liked: true }]);
-});
-
-it("releases the extension's player after a related-video SPA navigation and accepts its ordinary video preview", async () => {
-  const session: Record<string, unknown> = {};
-  const { chrome, data, dashboard, popup, overlayTab, pageState, youtubeTab } = await startBackground({
-    library: [libraryEntry],
-  }, {}, session);
-  await dashboard({ type: "play", source: "library" });
-  const firstUrl = "https://www.youtube.com/watch?v=dummyVid001";
-  const nextUrl = "https://www.youtube.com/watch?v=okjnCrkO05A&list=RDokjnCrkO05A&start_radio=1";
-  const sender = { documentId: "same-youtube-document", url: firstUrl, origin: "https://www.youtube.com" };
-  const overlay = overlayTab(101, firstUrl, sender.documentId);
-  const receiver = overlayTab(102, "https://example.com/", "receiver-document");
-  youtubeTab(101)({ type: "yt-state", videoId: "dummyVid001", playing: true, paused: false, ended: false, currentTime: 20, duration: 200 });
-  await vi.waitFor(() => expect(overlay.latestState()).toMatchObject({ isPlayerTab: true, state: { playing: true } }));
-  expect(await pageState({ title: "Track", artist: "Artist", playing: true }, 101, firstUrl, sender)).toEqual({ accepted: false });
-  const video = { title: "Related video", artist: "Uploader", playing: true };
-  chrome.tabs.get.mockResolvedValue({ url: nextUrl });
-  chrome.tabs.onUpdated.emit(101, { url: nextUrl });
-  // The first snapshot races with the short autoplay/ended arbitration.
-  expect(await pageState(video, 101, nextUrl, sender)).toEqual({ accepted: false });
-  await vi.advanceTimersByTimeAsync(1_000);
-  await vi.waitFor(() => expect(session.playerTabId).toBeNull());
-  expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(101, { type: "np-refresh" }, { frameId: 0 });
-  expect(await pageState(video, 101, nextUrl, sender)).toEqual({ accepted: true });
-  expect(receiver.latestState()?.page).toMatchObject({ remote: true, title: video.title });
-  expect(receiver.latestState()?.page?.youtubePageKey).toBeUndefined();
-  expect(overlay.latestState()).toMatchObject({ isPlayerTab: false, state: { playing: false, preparing: false, needsGesture: false,
-    playerTabOpen: false, current: { track: youtubeTrack } }, page: { ...video, youtubePageKey: "yt:okjnCrkO05A" } });
-  expect(await overlay.add({ type: "add-page" })).toMatchObject({ ok: true });
-  expect(data.library).toContainEqual(expect.objectContaining({ track: expect.objectContaining({ title: video.title, artist: video.artist }), plays: 0 }));
-  expect(data.player).toMatchObject({ queue: [youtubeTrack], queueIndex: 0 });
-  expect(chrome.tabs.remove).not.toHaveBeenCalled();
-  expect(await popup({ type: "start-playback" })).toEqual({ ok: true });
-  expect(chrome.tabs.create).toHaveBeenCalledTimes(1);
-  expect(session).toMatchObject({ playerTabId: 101, playerTabAdopted: true });
-  expect(chrome.tabs.update).toHaveBeenCalledExactlyOnceWith(101, { url: firstUrl });
-  expect(overlay.latestState()).toMatchObject({ isPlayerTab: true, state: { preparing: true } });
-  expect(overlay.latestState()?.page).toBeUndefined();
-  expect(receiver.latestState()?.page).toBeUndefined();
-  expect(session.pagePlaybackByTab).toEqual({});
-  // tabs.onUpdated may deliver the old SPA URL after adoption.
-  chrome.tabs.get.mockResolvedValue({ url: firstUrl });
-  chrome.tabs.onUpdated.emit(101, { url: nextUrl });
-  await popup({ type: "popup-state" });
-  await vi.advanceTimersByTimeAsync(1_000);
-  expect(session.playerTabId).toBe(101);
 });
 
 it("does not store an ordinary YouTube video snapshot without auto-import consent", async () => {
@@ -2654,14 +2457,14 @@ it("keeps a new ID-less entry local even when sharing is selected", async () => 
   expect(chrome.runtime.sendMessage.mock.calls.every(([message]) => message.tracks.length === 0)).toBe(true);
 });
 
-it("imports YouTube music Media Session notifications and ignores unclassified videos and its own player", async () => {
+it("imports YouTube music Media Session notifications and ignores unclassified videos and disregards legacy player tab IDs", async () => {
   const owned = { ...youtubeTrack, title: "Owned" };
   const { data, listen, pageState } = await startBackground({
     player: { queue: [owned], queueIndex: 0, source: "library" },
   }, {}, { playerTabId: 101 });
   const url = "https://www.youtube.com/watch?v=dummyVid001";
   const track = { title: "Track", artist: "Artist", album: "Album" };
-  expect(await pageState({ ...track, playing: true }, 101, url)).toEqual({ accepted: false });
+  expect(await pageState({ ...track, playing: true }, 101, url)).toEqual({ accepted: true });
   expect(await listen({ title: "Game Review", artist: "Channel" }, url)).toEqual({ accepted: false });
   expect(await listen(track, url)).toEqual({ accepted: true });
   expect(data.library).toEqual([expect.objectContaining({
@@ -2754,17 +2557,13 @@ it("restores a saved hidden site from the dashboard while leaving other sites hi
 });
 
 it("broadcasts popup global visibility changes while playback keeps running", async () => {
-  const { data, overlayTab, youtubeTab, popup } = await startBackground({
+  const { data, overlayTab, panel, popup } = await startWithPanel({
     settings: { ...defaultSettings, overlayHiddenSites: ["hidden.example.test"] },
     player: { queue: [youtubeTrack], queueIndex: 0, source: "library" },
   }, {}, { playerTabId: 7 });
-  const sendYoutube = youtubeTab(7);
   const source = overlayTab(1, "", "http-document", "https://music.example.test/");
   const other = overlayTab(2, "https://other.example.test/");
-  sendYoutube({
-    type: "yt-state", videoId: youtubeTrack.youtubeId!, currentTime: 4, duration: 120,
-    paused: false, ended: false, meta: { title: "Track", channel: "Artist", keywords: [] },
-  });
+  panel.state(youtubeTrack.youtubeId!, 4);
   await vi.waitFor(() => expect(source.latestState()).toMatchObject({ state: { playing: true, overlayEnabled: true } }));
   expect(await popup({ type: "settings-update", settings: { overlayEnabled: false } })).toEqual({ ok: true });
   expect(data.settings).toMatchObject({ overlayEnabled: false, overlayHiddenSites: ["hidden.example.test"] });
@@ -2938,7 +2737,7 @@ it("shares audio settings across commands, views, shortcuts and background resta
 });
 
 it("routes playback and active-tab shortcuts through the existing player and overlay state", async () => {
-  const { chrome, data, popup, overlayTab } = await startBackground({ library: [{ ...libraryEntry, liked: true }, {
+  const { chrome, data, popup, overlayTab } = await startWithPanel({ library: [{ ...libraryEntry, liked: true }, {
     ...libraryEntry, liked: true, track: { id: "second fixture", title: "Second fixture", artist: "Artist", tags: [] },
   }] });
   const active = { id: 1, url: "https://example.test/" } as chrome.tabs.Tab;
@@ -2950,7 +2749,7 @@ it("routes playback and active-tab shortcuts through the existing player and ove
   };
   await command("playback-toggle");
   expect(data.player).toMatchObject({ source: "mix", queueIndex: 0 });
-  expect(chrome.tabs.create).toHaveBeenCalledOnce();
+  expect(chrome.tabs.create).not.toHaveBeenCalled();
   expect(await popup({ type: "player-command", cmd: "like" })).toEqual({ ok: true });
   const current = data.player?.queue[0];
   expect(data.library?.find(entry => entry.track.id === current?.id)?.liked).toBe(false);
@@ -3090,11 +2889,11 @@ it("composes through the dashboard and serves AI song context exclusively to the
   expect(received).toEqual({ ok: true, song });
 });
 
-it("publishes only explicit eligible opt-ins, updates a rename, and revokes with GLOBAL consent off", async () => {
+it("rejects legacy GLOBAL AI requests and never publishes saved opt-ins", async () => {
   const makeSong = (key: string): AiSong => ({ id: `ai:${key.repeat(64)}`, partId: `f:${key.repeat(64)}`,
     title: "試験曲", prompt: "試験プロンプト", model: "dummy-music", bytes: 12, mime: "audio/wav",
     createdAt: 1, updatedAt: 1, visibility: "private" });
-  const song = makeSong("a");
+  const song = { ...makeSong("a"), globalShare: true as const };
   const oversized = { ...makeSong("b"), bytes: MAX_GLOBAL_AI_SONG_BYTES + 1 };
   const received = makeSong("c");
   const { did } = await createDidIdentity();
@@ -3107,75 +2906,17 @@ it("publishes only explicit eligible opt-ins, updates a rename, and revokes with
     chrome.runtime.onMessage.emit({ ...message, target: "background" }, sender, resolve));
   const share = (id: string, globalShare: boolean) => request({ type: "ai-song-global-share", id, globalShare });
   const publish = () => chrome.runtime.sendMessage.mock.calls.map(([message]) => message).reverse().find(message => message.type === "publish");
-  expect(publish()?.globalAiSongs).toEqual([]);
+  expect(publish()).not.toHaveProperty("globalAiSongs");
   expect(await share(oversized.id, true)).toMatchObject({ ok: false });
   expect(await share(received.id, true)).toMatchObject({ ok: false });
-  expect(await share(song.id, true)).toEqual({ ok: true });
-  expect(data.aiSongs?.items[song.id]).toMatchObject({ globalShare: true, visibility: "private" });
-  expect(publish()).toMatchObject({ tracks: [], globalAiSongs: [{ id: song.id, title: song.title, globalShare: true }] });
-  expect(JSON.stringify(publish())).not.toMatch(/試験プロンプト|dummy-music|試験フレンド/);
-  expect(await request({ type: "ai-song-rename", id: song.id, title: "変更した曲名" })).toEqual({ ok: true });
-  expect(publish()?.globalAiSongs[0].title).toBe("変更した曲名");
-  expect(await dashboard({ type: "consent-update", global: "receive", autoImport: true, allSites: false })).toEqual({ ok: true });
-  expect(publish()).toMatchObject({ global: "receive", tracks: [] });
-  expect(publish()?.globalAiSongs).toBeUndefined();
-  expect(await share(song.id, false)).toEqual({ ok: true });
-  expect(data.aiSongs?.items[song.id].globalShare).toBeUndefined();
   expect(await share(song.id, true)).toMatchObject({ ok: false });
-});
-
-it("previews only on click without persisting remote metadata, playback, or vault entries", async () => {
-  const session: Record<string, unknown> = {};
-  const { chrome, data, dashboard, popup } = await startBackground({ library: [libraryEntry] }, {}, session);
-  const offer: GlobalAiOffer = { peer: "peer1", gid: `g:${"A".repeat(22)}`, title: "試聴だけの曲", mime: "audio/mpeg", bytes: 3, durationSec: 20 };
-  const offscreen = { id: "test", url: chrome.runtime.getURL("offscreen.html") };
-  const sender = { id: "test", url: chrome.runtime.getURL("dashboard.html") };
-  const request = (type: "global-ai-preview" | "global-ai-hide") => new Promise(resolve =>
-    chrome.runtime.onMessage.emit({ target: "background", type, peer: offer.peer, gid: offer.gid }, sender, resolve));
-  const vaultSnapshot = () => new Promise<unknown>(resolve =>
-    chrome.runtime.onMessage.emit({ target: "background", type: "vault-snapshot" }, offscreen,
-      result => resolve("state" in result ? result.state : undefined)));
-  const beforeVault = await vaultSnapshot();
-  expect(beforeVault).toBeDefined();
-  const before = structuredClone(data);
-  const port = { name: "global-ai-catalog", sender, onDisconnect: event(), postMessage: vi.fn() };
-  chrome.runtime.onConnect.emit(port);
-  chrome.storage.local.set.mockClear();
-  chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-catalog", nodeId: "self", songs: [offer] }, offscreen, vi.fn());
-  await popup({ type: "popup-state" });
-  expect(port.postMessage).toHaveBeenLastCalledWith({ type: "global-ai-catalog", songs: [offer] });
+  expect(data.aiSongs?.items[song.id].visibility).toBe("private");
+  await dashboard({ type: "consent-update", global: "receive", autoImport: true, allSites: false });
+  expect(publish()).not.toHaveProperty("globalAiSongs");
+  const reply = vi.fn();
+  chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-preview", peer: "dummy", gid: "dummy" }, sender, reply);
+  expect(reply).not.toHaveBeenCalled();
   expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "global-ai-audio" }));
-  const fetchAudio = deferred<{ ok: true }>();
-  chrome.runtime.sendMessage.mockImplementation(async message =>
-    message.type === "global-ai-audio" && message.cmd === "load" ? fetchAudio.promise : { ok: true });
-  const operation = request("global-ai-preview");
-  const load = await vi.waitFor(() => {
-    const message = chrome.runtime.sendMessage.mock.calls.map(([item]) => item).find(item => item.type === "global-ai-audio" && item.cmd === "load");
-    expect(message).toMatchObject({ peer: offer.peer, gid: offer.gid });
-    return message;
-  });
-  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { preview: { title: offer.title, loading: true } } });
-  fetchAudio.resolve({ ok: true });
-  expect(await operation).toEqual({ ok: true });
-  chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-audio-event", token: load.token,
-    event: "state", playing: true, ended: false, position: 4, duration: 20 }, offscreen, vi.fn());
-  expect(await popup({ type: "player-command", cmd: "like" })).toEqual({ ok: true });
-  expect(await popup({ type: "sleep-timer", value: "track-end" })).toEqual({ ok: true });
-  expect(await popup({ type: "popup-state" })).toMatchObject({ state: { sleepTimer: { trackEnd: true } } });
-  chrome.runtime.onMessage.emit({ target: "background", type: "global-ai-audio-event", token: load.token,
-    event: "state", playing: false, ended: true, position: 20, duration: 20 }, offscreen, vi.fn());
-  const result = await popup({ type: "popup-state" });
-  expect(result).not.toMatchObject({ state: { preview: expect.anything() } });
-  expect(result).not.toMatchObject({ state: { sleepTimer: expect.anything() } });
-  expect(data).toEqual(before);
-  expect(chrome.storage.local.set).not.toHaveBeenCalled();
-  expect(session).not.toHaveProperty("nowPlayingEventIds");
-  expect(await vaultSnapshot()).toEqual(beforeVault);
-  expect(await request("global-ai-hide")).toEqual({ ok: true });
-  expect(port.postMessage).toHaveBeenLastCalledWith({ type: "global-ai-catalog", songs: [] });
-  expect(await request("global-ai-preview")).toMatchObject({ ok: false });
-  expect(await dashboard({ type: "consent-update", global: "off", autoImport: true, allSites: false })).toEqual({ ok: true });
-  expect(port.postMessage).toHaveBeenLastCalledWith({ type: "global-ai-catalog", songs: [] });
 });
 
 it("plays a track from a saved friend library without adding it before playback", async () => {
@@ -3183,11 +2924,11 @@ it("plays a track from a saved friend library without adding it before playback"
   const state = emptyFriendState();
   state.friends.push({ did, name: "テスト友人", addedAt: 1, online: false });
   state.libraries[did] = { rev: 1, receivedAt: 1, tracks: [{ track: youtubeTrack, liked: true, plays: 2 }] };
-  const { chrome, data, dashboard } = await startBackground({ friendState: state });
+  const { chrome, data, dashboard } = await startWithPanel({ friendState: state });
   const create = vi.fn().mockResolvedValue({ id: 17 });
   Object.assign(chrome.tabs, { create });
   expect(await dashboard({ type: "friend-play", did, trackId: youtubeTrack.id })).toEqual({ ok: true });
-  expect(create).toHaveBeenCalledWith({ url: `https://www.youtube.com/watch?v=${youtubeTrack.youtubeId}`, active: false, pinned: true });
+  expect(create).not.toHaveBeenCalled();
   expect(data.player).toEqual({ source: "friend", queue: [youtubeTrack], queueIndex: 0 });
   expect(data.library ?? []).toHaveLength(0);
 });
@@ -3199,7 +2940,7 @@ it("starts and stops a radio from the dashboard and ends it when another source 
   const state = emptyFriendState();
   state.friends.push({ did, name: "dummy", addedAt: 1, online: false });
   state.libraries[did] = { rev: 1, receivedAt: 1, tracks: [{ track: youtubeTrack, liked: true, plays: 2 }] };
-  const radio = await startBackground({ library: radioEntries, friendState: state });
+  const radio = await startWithPanel({ library: radioEntries, friendState: state });
   Object.assign(radio.chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
   expect(await radio.dashboard({ type: "radio-start", seed: { kind: "taste" } })).toEqual({ ok: true });
   expect(radio.data.player!).toMatchObject({ source: "radio", queueIndex: 0 });
@@ -3254,7 +2995,7 @@ it("adds recommendation cards unshared, removed friends' cards by the default, a
 it("names the radio, reports it with the queue and lets the popup and side panel stop it", async () => {
   const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
     track: { ...youtubeTrack, id: `yt:dummyRad10${index}`, youtubeId: `dummyRad10${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
-  const radio = await startBackground({ library: radioEntries });
+  const radio = await startWithPanel({ library: radioEntries });
   Object.assign(radio.chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
   const fromPage = (page: string, request: { type: "queue-state" | "radio-stop" }) => new Promise<any>(resolve => radio.chrome.runtime.onMessage.emit(
     { target: "background", ...request },{ id: "test", url: radio.chrome.runtime.getURL(page) }, resolve));
@@ -3283,7 +3024,7 @@ it("rejects a radio while following a listen-together host", async () => {
 it("saves, renames, starts and deletes radio stations from the dashboard only", async () => {
   const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
     track: { ...youtubeTrack, id: `yt:dummySta00${index}`, youtubeId: `dummySta00${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
-  const radio = await startBackground({ library: radioEntries });
+  const radio = await startWithPanel({ library: radioEntries });
   Object.assign(radio.chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
   const saved = await radio.dashboard({ type: "radio-station-save", name: " Artist 1 のラジオ ", seed: { kind: "artist", artist: "Artist 1" } }) as RadioStationResult;
   expect(saved).toEqual({ ok: true, id: expect.any(String) });
@@ -3919,7 +3660,7 @@ it("preserves LocalizedError and AppError across en/zh_CN while redacting raw CJ
 it("accepts radio-stop only from the dashboard, popup and side panel", async () => {
   const radioEntries = Array.from({ length: 6 }, (_, index): LibraryEntry => ({ ...libraryEntry,
     track: { ...youtubeTrack, id: `yt:dummyRad20${index}`, youtubeId: `dummyRad20${index}`, title: `Track ${index}`, artist: `Artist ${index}` } }));
-  const radio = await startBackground({ library: radioEntries });
+  const radio = await startWithPanel({ library: radioEntries });
   Object.assign(radio.chrome.tabs, { create: vi.fn().mockResolvedValue({ id: 17 }) });
   expect(await radio.dashboard({ type: "radio-start", seed: { kind: "taste" } })).toEqual({ ok: true });
   for (const sender of [

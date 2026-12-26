@@ -53,7 +53,6 @@ import { MOOD_PRESETS } from "../shared/mood-presets";
 import { MixesPanel } from "./mixes";
 import { PlaylistsPanel } from "./playlists";
 import { AiSongsPanel } from "./ai-songs";
-import type { GlobalAiOffer, GlobalAiCatalogView } from "../shared/global-ai";
 import { PlaylistPicker } from "./playlist-picker";
 import type { PlaylistSend } from "./playlist-picker";
 import type { SmartMutationResult } from "../shared/smart-playlist-messages";
@@ -126,7 +125,6 @@ function overlayFocusFromHash(): OverlayFocus | undefined {
 function App() {
   const [data, setData] = useState(defaults);
   const deletion = useUndoDelete();
-  const [globalAiSongs, setGlobalAiSongs] = useState<GlobalAiOffer[]>([]);
   const [overlayFocus, setOverlayFocus] = useState(overlayFocusFromHash);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() => settingsTabFromHash() ?? "general");
   const [tab, setTab] = useState<Tab | undefined>(() => consumeWelcomeHash() ? "onboardingWelcome" : overlayFocus || settingsTabFromHash() ? "dashboardSettings" : location.hash === "#now-playing" ? "dashboardNowPlaying" : undefined);
@@ -251,32 +249,6 @@ function App() {
       setPending(value => value - 1);
     }
   }
-  useEffect(() => {
-    if (!chrome.runtime.connect) return;
-    let current: chrome.runtime.Port | undefined;
-    let reconnect: ReturnType<typeof setTimeout> | undefined;
-    function connect() {
-      let port: chrome.runtime.Port;
-      try { port = chrome.runtime.connect({ name: "global-ai-catalog" }); } catch { return; }
-      current = port;
-      port.onMessage.addListener((message: GlobalAiCatalogView) => {
-        if (current === port && message.type === "global-ai-catalog") setGlobalAiSongs(message.songs);
-      });
-      port.onDisconnect.addListener(() => {
-        if (current !== port) return;
-        current = undefined;
-        setGlobalAiSongs([]);
-        reconnect = setTimeout(connect, 1000);
-      });
-    }
-    connect();
-    return () => {
-      clearTimeout(reconnect);
-      const port = current;
-      current = undefined;
-      port?.disconnect();
-    };
-  }, []);
   useEffect(() => {
     const focusSettings = (host?: string) => {
       setOverlayFocus(previous => ({ host, request: (previous?.request ?? 0) + 1 }));
@@ -482,7 +454,7 @@ function App() {
     </aside>
     <main>
       <header class="page-header"><h1 ref={heading} tabIndex={tab === "dashboardNowPlaying" ? -1 : undefined}>{tab ? t(tab) : "TC Jukebox"}</h1>{tab !== "dashboardNowPlaying" && <><button class="tonal" disabled={pending > 0 || starting || playerState?.preparing} onClick={() => {
-        setStarting(data.settings.playbackTarget === "tab" && !playerState?.playing && !playerState?.preview && !playerState?.current?.track.localAudioId);
+        setStarting(!playerState?.playing && !playerState?.preview && !playerState?.current?.track.localAudioId);
         void send({ type: "start-playback" }, t("dashboardPlaybackRequested")).finally(() => setStarting(false));
       }}>{starting || playerState?.preparing ? t("dashboardPreparingYouTube") : t("dashboardPlay")}</button><button class="text" type="button" aria-label={t("dashboardOpenQueue")} onClick={openDashboardQueue}>{t("dashboardQueue")}</button></>}<span class="user-name">{displayNameOrDefault(data.settings.displayName)}</span></header>
       {consentPending && tab && tab !== "onboardingWelcome" && tab !== "dashboardSettings" && <div class="notice panel"><p>{t("dashboardSetupNotice")}</p><button onClick={() => openPage("onboardingWelcome")}>{t("dashboardChoosePreferences")}</button></div>}
@@ -572,7 +544,7 @@ function App() {
         textPlaylist={{ data, onSettings: () => openSettings("ai") }} />}
       {tab === "dashboardSummary" && <ListeningSummaryPanel library={visibleLibrary} enabled={data.settings.listeningLogEnabled !== false}
         pending={pending > 0} send={send} onSettings={() => openSettings("privacy")} />}
-      {tab === "dashboardCompose" && <AiSongsPanel data={data} globalAiSongs={globalAiSongs} onSettings={() => openSettings("ai")} playlistAction={playlistAction} />}
+      {tab === "dashboardCompose" && <AiSongsPanel data={data} onSettings={() => openSettings("ai")} playlistAction={playlistAction} />}
       {tab === "dashboardTasteMap" && <TasteMap library={data.library} peers={peers} />}
       {tab === "dashboardSettings" && <SettingsForm selected={settingsTab} onSelect={openSettings} consent={data.consent} aiConsent={data.aiConsent} settings={data.settings} did={data.did} overlayFocus={overlayFocus} aiStatus={data.aiStatus} connected={Boolean(data.spotifyAuth)} spotifyDisplayName={data.spotifyAuth?.displayName} pending={pending > 0} send={send} onAiSettingsSaved={onAiSettingsSaved} onAiOriginCopied={onAiOriginCopied} />}
     </main>
@@ -609,7 +581,6 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
   }, [selected]);
   useEffect(() => setDraft(previous => ({ ...previous, displayName: settings.displayName })), [settings.displayName]);
   useEffect(() => setDraft(previous => ({ ...previous, shareByDefault: settings.shareByDefault, autoImport: settings.autoImport, overlayEnabled: settings.overlayEnabled, showDeveloperInfo: settings.showDeveloperInfo, listeningLogEnabled: settings.listeningLogEnabled })), [settings.shareByDefault, settings.autoImport, settings.overlayEnabled, settings.showDeveloperInfo, settings.listeningLogEnabled]);
-  useEffect(() => setDraft(previous => ({ ...previous, playbackTarget: settings.playbackTarget })), [settings.playbackTarget]);
   const hiddenSites = settings.overlayHiddenSites;
   const siteToHide = normalizeOverlaySite(siteInput.trim());
   const focusHost = overlayFocus?.host;
@@ -657,14 +628,6 @@ function SettingsForm({ selected, onSelect, consent, aiConsent, settings, did, o
           <input type="checkbox" role="switch" checked={draft.overlayEnabled} disabled={pending} onChange={event => { const value = event.currentTarget.checked; event.currentTarget.checked = draft.overlayEnabled; void setQuickSetting("overlayEnabled", value); }} />
           {t("dashboardShowMiniPlayer")}
         </label>
-        <label>{t("dashboardPlaybackMethod")}<select value={draft.playbackTarget} disabled={pending} onChange={event => {
-          const playbackTarget = event.currentTarget.value === "panel" ? "panel" : "tab";
-          event.currentTarget.value = draft.playbackTarget;
-          void send({ type: "settings-update", settings: { playbackTarget } }).then(saved => { if (saved) set("playbackTarget", playbackTarget); });
-        }}>
-          <option value="tab">{t("dashboardPlaybackTab")}</option>
-          <option value="panel">{t("dashboardPlaybackPanel")}</option>
-        </select></label>
         <p class="description">{t("dashboardPlaybackPrivacy")}</p>
         <p class="description">{t("dashboardSaveSettingsHelp")}</p>
         <button class="filled" disabled={pending}>{t("dashboardSaveDisplayName")}</button>

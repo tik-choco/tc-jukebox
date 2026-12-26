@@ -8,7 +8,7 @@ This is the English version of the Developer Dashboard input in [LISTING.md](LIS
 
 Discover new music by exchanging music-library information with people who have similar taste over peer-to-peer connections, and play it with the official YouTube player.
 
-Library organization, lyrics, playback-synced visuals, and optional music creation with previews and sync are part of the same music experience. Music you create can be previewed right away. If you choose to publish a track, GLOBAL participants can discover and preview it. Friend sharing, playlists, lyrics, and the audio visualizer also support finding and listening to music.
+Library organization, lyrics, playback-synced visuals, and optional music creation with previews and sync are part of the same music experience. Music you create can be previewed right away. You can share individual tracks with verified friends. Friend sharing, playlists, lyrics, and the audio visualizer also support finding and listening to music.
 
 ## Description
 
@@ -22,7 +22,7 @@ TC Jukebox helps you discover and organize music and listen with the official Yo
 
 - Find recommendations from tracks shared by people with similar tastes. During setup, choose whether to stay disconnected, receive recommendations only, or share anonymously.
 - Add tracks by URL and organize them in your library and playlists. You can opt in to automatically importing tracks you listen to on supported music sites.
-- Listen in a YouTube tab or the side panel, and control playback with the mini player. See your queue and similar tracks in the dashboard. Turn on synced lyrics if you want them.
+- Listen to YouTube in the side panel, and control playback with the mini player. See your queue and similar tracks in the dashboard. Turn on synced lyrics if you want them.
 - Invite and approve friends to share selected track information with them over encrypted connections.
 
 You can change your sharing and auto-import preferences at any time.
@@ -40,7 +40,7 @@ The policy is available in Japanese, English, and Simplified Chinese.
 | Permission | Justification |
 |---|---|
 | `storage` | Stores the library, ratings, playlists, settings, and consent records on the device. |
-| `offscreen` | Keeps WebRTC sharing and sync running, and plays created tracks and preview audio. Also used to clear storage when the user deletes their data. |
+| `offscreen` | Keeps WebRTC sharing and sync running, and plays your own tracks and tracks shared by friends. Also used to clear storage when the user deletes their data. |
 | `alarms` | Periodically resumes metadata enrichment and peer-to-peer reconnection, and pauses playback when the sleep timer ends. |
 | `idle` | Reconnects to the recommendation network when the device becomes active again, only if the user has turned recommendations on. |
 | `sidePanel` | Shows and plays the official embedded YouTube player in the side panel. |
@@ -51,7 +51,7 @@ The policy is available in Japanese, English, and Simplified Chinese.
 
 | Host | Justification |
 |---|---|
-| `https://www.youtube.com/*` | Controls the YouTube tab used for playback and shows the mini player. |
+| `https://www.youtube.com/*` | Shows the mini player and imports track details with consent. |
 | `https://www.youtube-nocookie.com/*` | Used by the declarativeNetRequest rule that adds a Referer to the side panel YouTube embed. No content script runs in the embed, and its audio is not captured. |
 | `https://itunes.apple.com/*` | Fills in the official title, duration, and genre of added tracks (iTunes Search API). |
 | `https://musicbrainz.org/*` | Fills in artist tags for added tracks. |

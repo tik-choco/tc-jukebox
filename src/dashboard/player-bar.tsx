@@ -1,3 +1,4 @@
+import { panelErrorMessage } from "../shared/player-controls";
 import { AudioLines, ListMusic, Music, Pause, Play, SkipBack, SkipForward } from "lucide";
 import { Icon } from "../shared/icons";
 import { MotionIcon } from "../shared/motion-icon";
@@ -133,14 +134,14 @@ export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, onNoti
       return;
     }
     if (pending) return;
-    const startsTab = cmd === "toggle" && !data?.state.playing && !data?.state.preview && data?.settings.playbackTarget === "tab" && !data.state.current?.track.localAudioId;
-    if (startsTab) setStarting(true);
+    const startsVideo = cmd === "toggle" && !data?.state.playing && !data?.state.preview && !data?.state.current?.track.localAudioId;
+    if (startsVideo) setStarting(true);
     setPending(true);
     try {
       await send(cmd === "toggle" && !data?.state.playing && !data?.state.preview
         ? { target: "background", type: "start-playback", playbackTarget: data?.settings.playbackTarget }
         : { target: "background", type: "player-command", cmd });
-    } finally { if (startsTab) setStarting(false); setPending(false); }
+    } finally { if (startsVideo) setStarting(false); setPending(false); }
   };
   const state = data?.state;
   useEffect(() => { if (state) onState?.(state); }, [state, onState]);
@@ -154,24 +155,24 @@ export function PlayerBar({ onSettings, onSimilar, onNowPlaying, onState, onNoti
   const artist = preview ? t("popupPreviewHint") : currentTrack && playerTrackArtist(currentTrack);
   const artwork = !preview && sanitizeArtwork(currentTrack?.artwork);
   const playing = preview?.playing ?? state.playing;
-  const output = state.output === "local" ? t("playerBarLocalAudio") : state.output === "embed" ? t("dashboardPlaybackPanel") : state.output === "tab" ? t("playerBarYouTubeTab") : data.settings.playbackTarget === "panel" ? t("dashboardPlaybackPanel") : t("playerBarYouTubeTab");
+  const output = state.output === "local" ? t("playerBarLocalAudio") : t("dashboardPlaybackPanel");
   return <section ref={bar} class="dashboard-player-bar glass" role="region" aria-label={t("dashboardNowPlaying")}>
     <button type="button" class="player-bar-art player-bar-open" aria-label={t("playerBarOpenNowPlaying")} onClick={onNowPlaying}>{artwork ? <img key={artwork} src={artwork} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} /> : <Icon icon={Music} className="artwork-icon" />}</button>
     <button type="button" class="player-bar-metadata player-bar-open" aria-label={title ? t("playerBarOpenNowPlayingFor1", title) : t("playerBarOpenNowPlaying")} onClick={onNowPlaying}><span class="player-bar-title" title={title}>{preview && <span>{t("playerBarPreview")}</span>}{title}</span><span class="player-bar-artist" title={artist}>{artist}</span></button>
     <div class="player-bar-transport" role="group" aria-label={t("nowPlayingPlaybackControls")}>
       <button type="button" class="playback-button tonal player-bar-skip" aria-label={t("popupPrevious")} disabled={pending || preparing || !!preview} onClick={() => void command("prev")}><Icon icon={SkipBack} /></button>
-      <button type="button" class="playback-button playback-button--primary filled" aria-label={playing ? t("popupPause") : t("dashboardPlay")} aria-pressed={playing} aria-describedby={preparing || preview?.loading || state.listenBlocked || state.needsGesture && state.output === "tab" ? "player-bar-status" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}><MotionIcon icon={playing ? Pause : Play} /></button>
+      <button type="button" class="playback-button playback-button--primary filled" aria-label={playing ? t("popupPause") : t("dashboardPlay")} aria-pressed={playing} aria-describedby={preparing || preview?.loading || state.listenBlocked || state.needsGesture || state.panelError ? "player-bar-status" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}><MotionIcon icon={playing ? Pause : Play} /></button>
       <button type="button" class="playback-button tonal player-bar-skip" aria-label={t("popupNext")} disabled={pending || preparing || !!preview} onClick={() => void command("next")}><Icon icon={SkipForward} /></button>
     </div>
     <div class="player-bar-volume"><Volume volume={state.volume} muted={state.muted} send={(cmd, value) => { void command(cmd, value); }} /></div>
-    {(preparing || preview?.loading || state.listenBlocked || state.needsGesture && state.output === "tab") && <p id="player-bar-status" class={`player-bar-status${preparing || preview?.loading ? " motion-tide" : ""}`} role="status">{preparing ? t("dashboardPreparingYouTube") : preview?.loading ? t("popupPreviewLoading") : state.listenBlocked ? t("listenBlocked") : t("popupPressPlayInTab")}</p>}
+    {(preparing || preview?.loading || state.listenBlocked || state.needsGesture || state.panelError) && <p id="player-bar-status" class={`player-bar-status${preparing || preview?.loading ? " motion-tide" : ""}`} role="status">{preparing ? t("dashboardPreparingYouTube") : preview?.loading ? t("popupPreviewLoading") : state.listenBlocked ? t("listenBlocked") : state.panelError ? panelErrorMessage(state.panelError) : t("popupPressPlayInPanel")}</p>}
     {state.listenBlocked && !preparing && <button type="button" class="filled" disabled={pending} onClick={() => void command("toggle")}>{t("listenTapToJoin")}</button>}
     <PlayerExtras state={state} command={(cmd, value) => { void command(cmd, value); }} sleep={value => { void send({ target: "background", type: "sleep-timer", value }); }} />
     {state.radio && !preview && <RadioStatus className="player-bar-radio" radio={state.radio} pending={pending}
       stop={() => void send({ target: "background", type: "radio-stop" }).then(stopped => { if (stopped) onNotice?.(t("radioStopped")); })} />}
     {onSimilar && !preview && currentTrack && <button class="text player-bar-similar" type="button" aria-label={t("playerBarTracksSimilarToTheCurrentTrack")} onClick={() => onSimilar(currentTrack)}><Icon icon={AudioLines} className="player-bar-compact-icon" /><span class="player-bar-button-label">{t("dashboardSimilar")}</span></button>}
     <button class="text player-bar-queue" type="button" aria-label={t("dashboardOpenQueue")} aria-description={t("playerBar1Items", state.queueLength)} onClick={openDashboardQueue}><Icon icon={ListMusic} className="player-bar-compact-icon" /><span class="player-bar-button-label">{t("playerBarQueue")}<Odometer value={state.queueLength} />)</span></button>
-    <div class="player-bar-destination"><span>{t("playerBarPlaybackOutput")}{output}</span>{state.playerTabOpen ? <button type="button" class="text" onClick={() => void send({ target: "background", type: "open-player-tab" })}>{t("popupOpenPlayerTab")}</button> : <button type="button" class="text" onClick={onSettings}>{t("playerBarOpenPlaybackSettings")}</button>}</div>
+    <div class="player-bar-destination"><span>{t("playerBarPlaybackOutput")}{output}</span><button type="button" class="text" onClick={onSettings}>{t("playerBarOpenPlaybackSettings")}</button></div>
     {state.videoLookupFailed && currentTrack && <YouTubeLinkRecovery key={currentTrack.id} trackId={currentTrack.id} refresh={refresh.current} />}
     {error && <p class="player-bar-status" role="alert">{error}</p>}
   </section>;

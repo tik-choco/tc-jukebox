@@ -1,6 +1,11 @@
 import { parseSpotifyUrl } from "./spotify-url";
 import { parseYouTubeUrl } from "./youtube";
 
+/** Only a visible YouTube page may resume its own media. */
+export function requiresVisiblePage(site: string): boolean {
+  return site === "YouTube" || site === "YouTube Music";
+}
+
 /** Browser-local media association (including YouTube Music and Shorts).
  *  This is not a playlist/import ID and is never sent in np-* messages. */
 export function pagePlaybackVideoKey(url: string | undefined): string | null {

@@ -72,7 +72,7 @@ beforeEach(async () => {
   container.id = "app";
   document.body.append(container);
   send.mockReset().mockImplementation(async request => request.type === "popup-state"
-    ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "tab" } }
+    ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "panel" } }
     : { ok: true });
   addStorageListener.mockClear();
   vi.stubGlobal("chrome", {
@@ -145,7 +145,7 @@ it("uses the artwork fallback for new and saved iTunes results and keeps track p
     expect(play.textContent).toBe(messages.dashboardPlay.message);
     expect(play.disabled).toBe(false);
     await act(async () => { play.click(); });
-    expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "library", trackId: track.id, playbackTarget: "tab" });
+    expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "library", trackId: track.id, playbackTarget: "panel" });
   }
 });
 
@@ -320,11 +320,11 @@ it("opens Home after consent and routes track, AI and collection actions through
   expect(container.querySelector("h1")?.textContent).toBe("ホーム");
   const click = (selector: string) => act(async () => { container.querySelector<HTMLButtonElement>(selector)!.click(); });
   await click('[aria-label="曲 12 を再生"]');
-  expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "library", trackId: song(12).id, playbackTarget: "tab" });
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "library", trackId: song(12).id, playbackTarget: "panel" });
   await click('[aria-label="作った曲 を再生"]');
   expect(send).toHaveBeenCalledWith({ target: "background", type: "ai-song-play", id: ownId });
   await click('[aria-label="条件リスト を再生"]');
-  expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "smart-playlist:dummy-smart", playbackTarget: "tab" });
+  expect(send).toHaveBeenCalledWith({ target: "background", type: "play", source: "smart-playlist:dummy-smart", playbackTarget: "panel" });
   await click('[aria-label="新しいリスト のキュー操作"] button:first-child');
   expect(send).toHaveBeenCalledWith({ target: "background", type: "queue-add", next: true, tracks: [song(2)] });
   await click('[aria-label="先月のミックス のキュー操作"] button:last-child');

@@ -22,7 +22,7 @@ it("shows saved playlists with track counts as text and starts the selected play
   expect(rows()[1].disabled).toBe(true);
   await popup.act(async () => { rows()[0].click(); });
   await popup.flush();
-  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", source: "playlist:favorites", playbackTarget: "tab", windowId: 2 });
+  expect(popup.sendMessage).toHaveBeenCalledWith({ target: "background", type: "play", source: "playlist:favorites", playbackTarget: "panel", windowId: 2 });
   expect(popup.container.querySelector(".snackbar")?.textContent).toBe("プレイリストの再生を開始しました。");
 });
 

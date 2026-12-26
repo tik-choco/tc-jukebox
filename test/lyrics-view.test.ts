@@ -146,6 +146,6 @@ it("avoids requests for local AI songs and preview playback", () => {
   control.update({ ...player, current: { ...player.current!, track: { ...player.current!.track, localAudioId: "dummy" } } });
   control.update({ ...player, preview: { title: "Dummy", playing: false, position: 0, duration: 60, loading: false } });
   expect(send).not.toHaveBeenCalled();
-  expect(control.element.textContent).toContain("AI 曲と試聴では歌詞を取得しません");
+  expect(control.element.textContent).toContain("AI 曲では歌詞を取得しません");
   control.destroy();
 });

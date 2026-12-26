@@ -164,12 +164,8 @@ describe("再生先の切り替え", () => {
     expect(messages.at(-1)).toMatchObject({ type: "embed-load", videoId: "dummyVid002", volume: 30, muted: true });
     await controller.handleEmbed(panel, originalGeneration, { type: "volume", volume: 100, muted: true });
     await event({ type: "error", code: 150 });
-    const postMessage = vi.fn();
-    await controller.connectYoutube({ sender: { tab: { id: 7 } }, postMessage, onDisconnect: { addListener: vi.fn() } } as unknown as chrome.runtime.Port);
-    expect(postMessage).toHaveBeenNthCalledWith(1, { type: "yt-cmd", cmd: "audio", volume: 30, muted: true });
-    expect(postMessage).toHaveBeenNthCalledWith(2, { type: "yt-cmd", cmd: "play" });
-    await controller.command("mute");
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "yt-cmd", cmd: "audio", volume: 30, muted: false });
+    await controller.start();
+    expect(messages.at(-1)).toMatchObject({ type: "embed-load", volume: 30, muted: true });
   });
   it("曲切り替え直後の旧動画エラーで新しい曲をタブへ移さない", async () => {
     const iframeSrc = vi.spyOn(HTMLIFrameElement.prototype, "src", "set").mockImplementation(() => {});
@@ -214,22 +210,19 @@ describe("再生先の切り替え", () => {
       vi.unstubAllGlobals();
     }
   });
-  it("タブをアンロードした後でパネルを読み込み、位置を引き継ぐ", async () => {
-    await controller.play("library");
-    await controller.handleYoutube(7, { ...state() as Extract<EmbedEvent, { type: "state" }>, type: "yt-state", meta: { title: "", channel: "", keywords: [] } });
-    await controller.panelReady(panel);
-    expect(chrome.tabs.remove).toHaveBeenLastCalledWith(7);
-    expect(messages.at(-1)).toMatchObject({ type: "embed-load", position: 12, playing: true });
-    expect(controller.tabId).toBeUndefined();
-    expect((await controller.view(options)).output).toBe("embed");
+  it("旧タブを復元せず、パネルがなければ案内して再試行できる", async () => {
+    session = { playerOutput: "tab", playerTabId: 7, playerWantsPlay: true };
+    await controller.initialize();
+    await expect(controller.play("library")).rejects.toThrow("サイドパネル");
+    expect(await controller.view(options)).toMatchObject({ playing: false, panelError: "closed" });
+    expect(chrome.tabs.get).not.toHaveBeenCalled();
+    expect(chrome.tabs.update).not.toHaveBeenCalled();
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
+    await controller.panelReady(panel, true);
+    await controller.start();
+    expect(messages.at(-1)).toMatchObject({ type: "embed-load", playing: true });
   });
-  it("タブを閉じられなければ埋め込みの開始を中断する", async () => {
-    await controller.play("library");
-    vi.mocked(chrome.tabs.remove).mockRejectedValueOnce(new Error("タブを閉じられません"));
-    await expect(controller.panelReady(panel)).rejects.toThrow("停止を確認できませんでした");
-    expect(messages.some(item => item.type === "embed-load")).toBe(false);
-  });
-  it.each([101, 150, 152, 153])("埋め込みエラー %s は停止確認後にタブへ戻す", async code => {
+  it.each([101, 150, 152, 153])("埋め込みエラー %s はタブを開かず停止して通知する", async code => {
     await controller.panelReady(panel);
     await controller.play("library");
     await event(state());
@@ -239,8 +232,8 @@ describe("再生先の切り替え", () => {
     expect(chrome.tabs.create).not.toHaveBeenCalled();
     controller.panelStopped(panel, messages.at(-1)!.generation as number);
     await fallback;
-    expect(chrome.tabs.create).toHaveBeenCalledOnce();
-    expect((await controller.view(options)).output).toBe("tab");
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
+    expect(await controller.view(options)).toMatchObject({ output: "embed", playing: false, panelError: "embed" });
     expect(data.library[0].skips).toBe(0);
     expect(data.library[0].plays).toBe(0);
   });
@@ -256,17 +249,6 @@ describe("再生先の切り替え", () => {
     expect(chrome.tabs.create).not.toHaveBeenCalled();
     await controller.panelReady(panel);
     expect(messages.at(-1)).toMatchObject({ type: "embed-load", position: 12, playing: false });
-  });
-  it("フォールバック中にパネルを閉じると視聴タブも停止し、位置を復元する", async () => {
-    await controller.panelReady(panel);
-    await controller.play("library");
-    await event({ type: "error", code: 150 });
-    await controller.handleYoutube(7, { ...state() as Extract<EmbedEvent, { type: "state" }>, type: "yt-state", meta: { title: "", channel: "", keywords: [] } });
-    await controller.panelHidden(panel);
-    expect(chrome.tabs.remove).toHaveBeenCalledWith(7);
-    expect(controller.tabId).toBeUndefined();
-    await controller.initialize();
-    expect(await controller.view(options)).toMatchObject({ playing: false, position: 12 });
   });
   it("停止応答が来なければタブの開始を中断する", async () => {
     vi.useFakeTimers();

@@ -71,7 +71,7 @@ const allowedStrings = {
   room: ["GLOBAL", "pair", "invite", "outgoing", "AI", "listen"],
   kind: ["overlay", "neighbors", "refresh", "position", "aoi-nodes"],
   direction: ["in", "out", "receive", "send", "inbound", "outbound"],
-  messageType: ["hello", "list-req", "list", "gai-list-req", "gai-list", "gai-fetch", "gai-chunk", "friend-hello",
+  messageType: ["hello", "list-req", "list", "friend-hello",
     "friend-req", "friend-approved", "friend-sealed", "friend-ok", "friend-no", "friend-req-ack", "friend-bye",
     "lib-req", "lib", "rev", "listen-invite", "ai-song-offer", "ai-song-fetch", "ai-song-ack", "ai-song-chunk", "ai-song-cancel", "ai-song-revoke",
     "unknown"],

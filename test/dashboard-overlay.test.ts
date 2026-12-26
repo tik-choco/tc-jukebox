@@ -267,7 +267,7 @@ it("opens privacy from the disabled sharing explanation", async () => {
 it("starts playback through the configured background output", async () => {
   await mount();
   await click("再生");
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab" });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "panel" });
   expect(openPanel).not.toHaveBeenCalled();
 });
 
@@ -366,7 +366,7 @@ it("reflects popup preference changes while preserving an unsaved name and exclu
     const input = [...container.querySelectorAll("label")].find(node => node.textContent?.includes(label))!.querySelector<HTMLInputElement>("input")!;
     expect(input.checked).toBe(false);
   }
-  expect(container.querySelector<HTMLSelectElement>("label:has(option[value=panel]) select")?.value).toBe("panel");
+  expect(container.querySelector("option[value=tab]")).toBeNull();
   await click("表示名を保存");
   expect(sendMessage).toHaveBeenLastCalledWith({ target: "background", type: "settings-update", settings: {
     displayName: "編集中の名前",
@@ -426,17 +426,10 @@ it("shows a shortened public DID and labels the friend name and anonymous sharin
   expect(container.textContent).not.toContain(data.did);
 });
 
-it("saves the selected playback target immediately without consent UI", async () => {
+it("explains panel playback without offering tab playback", async () => {
   await mount();
-  const select = container.querySelector<HTMLSelectElement>("label:has(option[value=panel]) select")!;
-  expect(select.value).toBe("tab");
-  expect([...select.options].map(option => option.textContent)).toEqual(["裏の YouTube タブ (ミニプレーヤーから操作)", "サイドパネル"]);
-  await act(async () => {
-    select.value = "panel";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "settings-update", settings: { playbackTarget: "panel" } });
-  expect(container.querySelector("#in-page-playback, [role=dialog]")).toBeNull();
+  expect(container.querySelector("option[value=tab]")).toBeNull();
+  expect(container.textContent).toContain("サイドパネル");
 });
 
 it("opens onboarding for an outdated consent and requires a fresh GLOBAL selection", async () => {

@@ -10,10 +10,8 @@ import type { OffscreenEvent, PublishMessage } from "../shared/messages";
 import { ProtocolHost } from "./protocol";
 import { AiNetwork } from "./ai-network";
 import type { AiMessage } from "../shared/ai-config";
-import { GlobalAiSongs, type GlobalAiOptions } from "./global-ai-songs";
-import { globalAiEnvelope } from "./global-ai-wire";
 import { networkDiagnostics } from "../shared/network-diagnostics";
-import { recordRoomEvent, recordWire } from "./network-diagnostics";
+import { recordRoomEvent } from "./network-diagnostics";
 import { createTopologyRefreshThrottle, isTopologyRefresh } from "./topology-refresh";
 import { connectionRetryDelay, MAX_CONNECTION_RETRIES } from "../shared/connection-retry";
 
@@ -54,7 +52,6 @@ const WAKE_REJOIN_DELAY_MS = 30_000;
 const statusReasons = { offline: "global-left", connecting: "global-joining", online: "global-joined", error: "global-join-failed" } as const;
 
 export class OffscreenHost {
-  readonly globalAi: GlobalAiSongs;
   private readonly protocol: ProtocolHost;
   private readonly ai = new Map<string, AiNetwork>();
   private aiRoomIds: string[] = [];
@@ -76,18 +73,7 @@ export class OffscreenHost {
     () => this.joined && this.node.isRoomJoined?.(JUKEBOX_ROOM_ID) === true);
 
   constructor(private readonly node: NodeTransport, private readonly notify: (event: OffscreenEvent) => unknown,
-    private readonly rooms: RoomManager = sharedRooms, private readonly selfPeerId?: string, globalAiOptions?: GlobalAiOptions) {
-    this.globalAi = new GlobalAiSongs((peer, message) => {
-      try {
-        if (this.joined) {
-          const payload = JSON.stringify(message);
-          recordWire("GLOBAL", peer, "send", payload);
-          node.sendMessage(peer, payload, DELIVERY_RELIABLE, JUKEBOX_ROOM_ID);
-        }
-      } catch (error) {
-        networkDiagnostics.record("p2p", "warn", () => ({ event: "send-failed", room: "GLOBAL", error }));
-      }
-    }, globalAiOptions ?? { read: async () => undefined, onCatalog: () => {} });
+    private readonly rooms: RoomManager = sharedRooms, private readonly selfPeerId?: string) {
     this.protocol = new ProtocolHost({
       sendMessage: (to, payload) => {
         if (this.joined) node.sendMessage(to, payload, DELIVERY_RELIABLE, JUKEBOX_ROOM_ID);
@@ -95,7 +81,7 @@ export class OffscreenHost {
       updatePosition: (x, y, z) => {
         if (this.joined) node.updatePosition(x, y, z, JUKEBOX_ROOM_ID);
       },
-    }, notify, Date.now, selfPeerId, globalAiOptions ? peer => this.globalAi.hello(peer) : undefined);
+    }, notify, Date.now, selfPeerId);
   }
 
   async start(): Promise<void> {
@@ -131,7 +117,6 @@ export class OffscreenHost {
   publish(message: PublishMessage): void {
     const previous = this.global;
     this.global = message.global ?? "off";
-    this.globalAi.publish(this.global, message.globalAiSongs ?? []);
     this.protocol.publish(message);
     this.aiRoomIds = [...new Set(message.aiRoomIds ?? (message.aiRoomId ? [message.aiRoomId] : []))];
     if (this.initialized) this.reconcileAiRooms();
@@ -139,7 +124,6 @@ export class OffscreenHost {
       this.attempt = 0;
       this.joinedAt = undefined;
       this.joined = false;
-      this.globalAi.stopSession();
       this.protocol.disconnect();
       clearTimeout(this.retry);
       this.retry = undefined;
@@ -177,7 +161,6 @@ export class OffscreenHost {
     if (this.stopped) return;
     this.stopped = true;
     this.joined = false;
-    this.globalAi.stopSession();
     this.protocol.disconnect();
     for (const consumer of this.ai.values()) consumer.disconnect();
     this.ai.clear();
@@ -227,7 +210,6 @@ export class OffscreenHost {
       if (generation !== this.joinGeneration || lease !== this.lease) return;
       networkDiagnostics.record("p2p", "error", () => ({ event: "join-failed", room: "GLOBAL", error }));
       this.joined = false;
-      this.globalAi.stopSession();
       this.protocol.disconnect();
       this.status("error");
       this.releaseRoom();
@@ -254,7 +236,6 @@ export class OffscreenHost {
       this.joinedAt = undefined;
       if (this.joined) {
         this.joined = false;
-        this.globalAi.stopSession();
         this.protocol.disconnect();
       }
       void this.join();
@@ -265,8 +246,6 @@ export class OffscreenHost {
     if (this.joined || this.stopped || this.global === "off") return;
     this.joined = true;
     networkDiagnostics.record("p2p", "info", () => ({ event: "joined", room: "GLOBAL" }));
-    this.globalAi.startSession();
-    for (const peer of this.globalPeers) this.globalAi.peerConnected(peer);
     // Keep the backoff until the session proves stable, so a join that drops at once cannot rejoin every second.
     this.joinedAt = Date.now();
     clearTimeout(this.retry);
@@ -301,18 +280,15 @@ export class OffscreenHost {
     switch (type) {
       case EVENT_RAW:
         if (this.joined && from && from !== this.selfPeerId) {
-          if (globalAiEnvelope(payload)) this.globalAi.receive(from, payload);
-          else this.protocol.receive(from, payload);
+          this.protocol.receive(from, payload);
         }
         break;
       case EVENT_PEER_CONNECTED:
         this.globalPeers.add(from);
-        this.globalAi.peerConnected(from);
         this.protocol.hello(from); break;
       case EVENT_PEER_DISCONNECTED:
         this.globalPeers.delete(from);
         this.protocol.peerLeft(from);
-        this.globalAi.peerLeft(from);
         this.notify({ target: "background", type: "peer-left", id: from }); break;
       case EVENT_AOI_ENTERED:
       case EVENT_AOI_LEFT:
@@ -322,7 +298,6 @@ export class OffscreenHost {
       case EVENT_ALL_CONNECTIONS_LOST:
         if (!this.lease && !this.joining) break;
         this.joined = false;
-        this.globalAi.stopSession();
         this.protocol.disconnect();
         this.releaseRoom();
         this.status(type === EVENT_ROOM_JOIN_FAILED ? "error" : "offline", type === EVENT_ALL_CONNECTIONS_LOST ? "all-connections-lost" : undefined);

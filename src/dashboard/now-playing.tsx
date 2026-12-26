@@ -1,3 +1,4 @@
+import { panelErrorMessage } from "../shared/player-controls";
 import { localizedMessage as t } from "../shared/localized-message";
 import { formatAppError } from "../shared/app-error";
 import { Music, Pause, Play, Radio, SkipBack, SkipForward } from "lucide";
@@ -73,14 +74,14 @@ export function NowPlaying({ state, library, recommendations, send, following = 
   const command = async (cmd: PlayerCommand, value?: number) => {
     if (preparing && ["toggle", "next", "prev", "seek"].includes(cmd)) return;
     if (pending && !["seek", "volume", "mute"].includes(cmd)) return;
-    const startsTab = cmd === "toggle" && !state?.playing && !preview && state?.playbackTarget === "tab" && !track?.localAudioId;
-    if (startsTab) setStarting(true);
+    const startsVideo = cmd === "toggle" && !state?.playing && !preview && !track?.localAudioId;
+    if (startsVideo) setStarting(true);
     setPending(true);
     try {
       await request(cmd === "toggle" && !state?.playing && !preview
         ? { type: "start-playback", playbackTarget: state?.playbackTarget }
         : { type: "player-command", cmd, ...(value === undefined ? {} : { value }) });
-    } finally { if (startsTab) setStarting(false); setPending(false); }
+    } finally { if (startsVideo) setStarting(false); setPending(false); }
   };
   if (!state || (!track && !preview)) return <section class="panel empty now-playing">{t("nowPlayingPlayATrackToSeeWhatSPlaying")}</section>;
   const title = preview?.title ?? track?.title;
@@ -105,6 +106,7 @@ export function NowPlaying({ state, library, recommendations, send, following = 
         <button type="button" class="filled playback-button playback-button--primary" aria-label={playing ? t("popupPause") : t("dashboardPlay")} aria-pressed={playing} aria-describedby={preparing ? "now-playing-preparing" : undefined} disabled={pending || preparing || preview?.loading} onClick={() => void command("toggle")}><MotionIcon icon={playing ? Pause : Play} /></button>
         <button type="button" class="tonal playback-button" aria-label={t("popupNext")} disabled={pending || preparing || !!preview} onClick={() => void command("next")}><Icon icon={SkipForward} /></button>
       </div>
+      {state.panelError && <p role="status">{panelErrorMessage(state.panelError)}</p>}
       {preparing && <p id="now-playing-preparing" class="motion-tide" role="status">{t("dashboardPreparingYouTube")}</p>}
       {!preview && track && (state.radio
         ? <RadioStatus radio={state.radio} pending={pending} stop={() => void send({ type: "radio-stop" }, t("radioStopped"))}

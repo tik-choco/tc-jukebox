@@ -70,7 +70,7 @@ describe("Recommendations screen", () => {
     container.id = "app";
     document.body.append(container);
     send.mockReset().mockImplementation(async request => request.type === "popup-state"
-      ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "tab" } }
+      ? { ok: true, state: { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "panel" } }
       : { ok: true });
     getMessage.mockReset().mockImplementation(key => messages[key]?.message ?? "");
     getUILanguage.mockReset().mockReturnValue("ja");

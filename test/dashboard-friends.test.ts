@@ -268,7 +268,7 @@ it("shows cached offline playlists with liked tracks first and provides add and 
     const play = [...container.querySelectorAll<HTMLButtonElement>(".friend-library button")].find(button => button.textContent === "再生")!;
     play.click();
   });
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-play", playbackTarget: "tab", did, trackId: track.id });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "friend-play", playbackTarget: "panel", did, trackId: track.id });
 });
 
 it("lets each local track be hidden from friends independently of anonymous sharing", async () => {

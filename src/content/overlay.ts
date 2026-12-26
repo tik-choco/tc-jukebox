@@ -16,11 +16,11 @@ import type { OverlayUi } from "../shared/storage";
 import { createVolumeControl, volumeControlStyles } from "../shared/volume-control";
 import { openPlaylistPicker } from "../shared/playlist-picker";
 import { createSnackbar } from "../shared/snackbar";
-import { pagePlaybackVideoKey, playlistPageTrackId } from "../shared/playlist-page";
+import { pagePlaybackVideoKey, playlistPageTrackId, requiresVisiblePage } from "../shared/playlist-page";
 import { localPageArtwork } from "../shared/page-artwork";
 import { playerTrackArtist } from "../shared/ai-songs";
 import { createArtworkLighting } from "../shared/artwork-lighting";
-import { createPlaybackModes } from "../shared/player-controls";
+import { panelErrorMessage, createPlaybackModes } from "../shared/player-controls";
 import { isYoutubeAd } from "./playback";
 import { animateIcon, animateLike, bindSliderMotion, rubberBand, setOdometer, springValue } from "../shared/motion";
 
@@ -280,7 +280,7 @@ function togglePlayback(): void {
   if (playbackRequested || state?.preparing) return;
   if (preview) {
     if (page?.remote) {
-      if (page.media?.available) sendPageCommand(page.media.playing ? "pause" : "play");
+      if (page.media?.available && (page.media.playing || !requiresVisiblePage(page.site))) sendPageCommand(page.media.playing ? "pause" : "play");
       return;
     }
     const media = previewMedia();
@@ -419,11 +419,6 @@ function requestPlayback(): void {
     render();
   });
 }
-const openPlayerTab = button(t("popupOpenPlayerTab"), () => {
-  void chrome.runtime.sendMessage({ target: "background", type: "open-player-tab" }).then(reply => {
-    if (!reply?.ok) showResult(reply ? formatAppError(reply, "overlayCouldNotOpenThePlayerTab") : t("overlayCouldNotOpenThePlayerTab"));
-  }).catch(() => showResult(t("overlayCouldNotOpenThePlayerTab")));
-}, undefined, "open-tab");
 const joinListening = button(t("listenTapToJoin"), requestPlayback, undefined, "open-tab");
 joinListening.hidden = true;
 const openSourceTab = button(t("popupOpenSourceTab"), () => sendPageCommand("focus"), undefined, "open-tab source-tab");
@@ -445,7 +440,7 @@ const consentNotice = element("p", "consent-notice", t("overlayCompleteSetupBefo
 const welcome = button(t("popupGettingStarted"), () => send({ type: "open-dashboard", welcome: true }));
 consentNotice.append(welcome);
 consentNotice.hidden = true;
-body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, progressTime, controls, notice, joinListening, openSourceTab, openPlayerTab, empty, add, urlPlaylistAdd, addFeedback);
+body.append(consentNotice, pageRow, track, pageAdd, playlistAdd, pagePlaylistAdd, progress, progressTime, controls, notice, joinListening, openSourceTab, empty, add, urlPlaylistAdd, addFeedback);
 const footer = element("div", "footer");
 const peers = element("span");
 // 近くのピアの数は利用者には不要なので、開発者向けの情報を有効にしたときだけ出す
@@ -816,7 +811,7 @@ function render(): void {
   consentNotice.hidden = !state.consentPending;
   const current = state.current;
   const globalPreview = state.preview;
-  const preparing = state.preparing === true || playbackRequested && state.playbackTarget === "tab" && !current?.track.localAudioId;
+  const preparing = state.preparing === true || playbackRequested && !current?.track.localAudioId;
   const visiblePage = isPlayerTab || page?.remote && (state.playing || preparing || globalPreview) ? undefined : page;
   const wasPagePreview = preview;
   preview = !globalPreview && !!visiblePage && !state.playing && !preparing;
@@ -828,11 +823,9 @@ function render(): void {
   volumeControl.element.hidden = pillVolume.element.hidden = playbackModes.element.hidden = preview;
   empty.hidden = !!current || preview || !!globalPreview;
   notice.classList.toggle("motion-tide", preparing || globalPreview?.loading === true);
-  notice.hidden = !preparing && (!state.needsGesture || preview) && !globalPreview;
-  openPlayerTab.hidden = !state.playerTabOpen;
+  notice.hidden = !state.panelError && !preparing && (!state.needsGesture || preview) && !globalPreview;
   joinListening.hidden = !state.listenBlocked || preparing || preview;
-  notice.textContent = preparing ? t("dashboardPreparingYouTube") : globalPreview ? globalPreview.loading ? t("popupPreviewLoading") : t("overlaySkippingTracksIsUnavailableDuringPreviews") : state.listenBlocked ? t("listenBlocked") : state.output === "local" ? t("overlayPressPlay") : state.output === "embed" ? t("overlayPressPlayInTheSidePanel")
-    : t("overlayOpenThePlayerTabAndPressPlay");
+  notice.textContent = state.panelError ? panelErrorMessage(state.panelError) : preparing ? t("dashboardPreparingYouTube") : globalPreview ? globalPreview.loading ? t("popupPreviewLoading") : t("overlaySkippingTracksIsUnavailableDuringPreviews") : state.listenBlocked ? t("listenBlocked") : state.output === "local" ? t("overlayPressPlay") : t("overlayPressPlayInTheSidePanel");
   const displayed = globalPreview ? { title: globalPreview.title, artist: t("popupPreviewHint"), artwork: undefined } : preview ? visiblePage : current?.track;
   const trackKey = JSON.stringify([globalPreview ? undefined : preview ? pageKey(visiblePage) : current?.track.id,
     displayed?.title, displayed?.artist, displayed?.artwork]);
@@ -1398,7 +1391,7 @@ function updatePagePlayback(): void {
     const playing = media?.available ? media.playing : page.playing;
     updatePlaybackIndicator(playing);
     pageLabel.textContent = pagePlaybackLabel(page, playing);
-    toggle.disabled = pillToggle.disabled = !media?.available;
+    toggle.disabled = pillToggle.disabled = !media?.available || !playing && requiresVisiblePage(page.site);
     const duration = media?.available ? media.duration : 0;
     progress.hidden = progressTime.hidden = !duration;
     const seekable = !!duration && !!media?.available && media.seekable;
@@ -1556,7 +1549,10 @@ function onPageMediaCommand(message: PageMediaCommand, sender: chrome.runtime.Me
   if (!media) { reply({ ok: false }); return; }
   const perform = async () => {
     switch (message.cmd) {
-      case "play": await media.play(); break;
+      case "play":
+        if (document.hidden && requiresVisiblePage(source.site)) return false;
+        await media.play();
+        break;
       case "pause": media.pause(); break;
       case "seek":
         if (!Number.isFinite(message.value) || !mediaDuration(media) || !seekMedia(media, message.value!)) return false;

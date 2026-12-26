@@ -62,13 +62,12 @@ const bundles = [
   } },
   { ...base, plugins: [rawCss], format: "iife", entryPoints: {
     overlay: "src/content/overlay.ts",
-    youtube: "src/content/youtube.ts",
     nowplaying: "src/content/nowplaying.ts",
   } },
 ];
 
 async function copyAssets() {
-  await Promise.all(["embed-frame.html", "embed-frame.js", "embed-frame.css"].map(file =>
+  await Promise.all(["embed-frame.html", "embed-frame.js", "embed-frame.css", "youtube.js", "youtube.js.map"].map(file =>
     rm(resolve(dist, file), { force: true })));
   await cp(publicDirectory, dist, { recursive: true, filter: (source) => !dev || source !== publicManifest });
   await Promise.all([

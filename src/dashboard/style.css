@@ -170,13 +170,9 @@ main { width: 100%; min-width: 0; max-width: 1340px; padding: 2.5rem 3rem 5rem; 
 /* Composition controls share the existing dashboard panels and action spacing. */
 .ai-song-form, .ai-song-row form { display: grid; gap: var(--space-controls); }
 .ai-song-form { padding: var(--space-card); }
-.ai-songs-page > .global-ai-songs { margin-block-start: var(--space-card); }
 .ai-song-form textarea { min-height: 130px; resize: vertical; }
 .ai-song-structure { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }
 .ai-song-row h2 { overflow-wrap: anywhere; }
-.global-ai-songs { display: grid; gap: var(--space-controls); padding: var(--space-card); }
-.global-ai-song { padding-block: var(--space-controls); border-top: 1px solid var(--color-outline-variant); }
-.global-ai-song h3 { margin: 0; font: var(--type-title-medium); overflow-wrap: anywhere; }
 
 fieldset { min-width: 0; max-width: 100%; margin: 0; padding: var(--space-controls); border: 1px solid var(--color-outline-variant); border-radius: var(--shape-small); }
 fieldset.vault-access { border: 0; padding: 0; }

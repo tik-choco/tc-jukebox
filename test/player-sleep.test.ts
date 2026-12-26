@@ -3,7 +3,7 @@ import { createPlayerController, type PlayerData } from "../src/background/playe
 import { createSleepTimer, SLEEP_ALARM } from "../src/background/sleep-timer";
 import { defaultSettings } from "../src/shared/storage";
 
-const outputs = ["tab", "embed", "local"] as const;
+const outputs = ["embed", "local"] as const;
 type Output = (typeof outputs)[number];
 const options = { peers: {}, onlinePeerIds: new Set<string>(), network: "offline" as const };
 
@@ -45,9 +45,6 @@ describe("全再生先のスリープタイマー", () => {
     } } as unknown as chrome.runtime.Port;
     if (output === "embed") await player.panelReady(panel);
     await player.play("library");
-    if (output === "tab") await player.connectYoutube({ sender: { tab: { id: 7 } },
-      postMessage: (message: Record<string, unknown>) => sent.push(message), onDisconnect: { addListener: vi.fn() },
-    } as unknown as chrome.runtime.Port);
     async function event(ended: boolean) {
       const generation = session.playerGeneration as number;
       const track = data.player.queue[data.player.queueIndex];
@@ -56,8 +53,6 @@ describe("全再生先のスリープタイマー", () => {
       const state = { type: "state" as const, videoId: track.youtubeId!, currentTime: ended ? 60 : 20,
         duration: 60, paused: ended, ended };
       if (output === "embed") return player.handleEmbed(panel, generation, state);
-      if (ended) return player.handleYoutube(7, { type: "yt-ended", videoId: track.youtubeId! });
-      return player.handleYoutube(7, { ...state, type: "yt-state" });
     }
     await event(false);
     sent.length = 0;
@@ -92,12 +87,11 @@ describe("全再生先のスリープタイマー", () => {
   });
 
   function expectStopped(output: Output, sent: Record<string, unknown>[]) {
-    if (output === "tab") expect(chrome.tabs.remove).toHaveBeenCalledWith(7);
-    else expect(sent.at(-1)).toMatchObject(output === "local"
+    expect(sent.at(-1)).toMatchObject(output === "local"
       ? { type: "local-audio", cmd: "stop" } : { type: "embed-stop" });
   }
 
-  it.each(["tab", "local"] as const)("%s で最後の曲を削除すると再生先を停止する", async output => {
+  it.each(["embed", "local"] as const)("%s で最後の曲を削除すると再生先を停止する", async output => {
     const { player, sent } = await setup(output, "off", 1);
     const { revision } = await player.queue({ type: "queue-state" });
     await expect(player.queue({ type: "queue-remove", index: 0, revision })).resolves.toMatchObject({ queue: [], queueIndex: -1 });

@@ -19,9 +19,9 @@ beforeEach(() => {
   data = {
     ok: true, tabHidden: false, playlists: [],
     state: { playing: true, volume: 80, muted: false, position: 0, duration: 100, queueIndex: 0, queueLength: 2,
-      nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true, output: "tab",
+      nearbyPeers: 0, onlinePeers: 0, network: "offline", needsGesture: false, overlayEnabled: true, output: "embed",
       current: { track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "ローカルのテスト曲", artist: "テスト歌手", tags: [] }, liked: false, likedBy: 0 } },
-    settings: { overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "tab", autoImport: false, shareByDefault: false, aiTaggingEnabled: false, aiConfigured: false },
+    settings: { overlayEnabled: true, overlayHiddenSites: [], playbackTarget: "panel", autoImport: false, shareByDefault: false, aiTaggingEnabled: false, aiConfigured: false },
   };
   sendMessage.mockReset().mockImplementation(async message => {
     if (message.type === "popup-state") return structuredClone(data);
@@ -71,7 +71,7 @@ it("hides without a track, then follows the existing background state notificati
   await update();
   expect(container.querySelector('[role="region"][aria-label="再生中"]')).not.toBeNull();
   expect(container.textContent).toContain("ローカルのテスト曲");
-  expect(container.textContent).toContain("YouTube タブ");
+  expect(container.textContent).toContain("サイドパネル");
   expect(chrome.runtime.connect).toHaveBeenCalledWith({ name: "popup" });
 });
 
@@ -82,7 +82,7 @@ it("uses the existing transport messages and reflects playing as a pressed prima
   expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd: "toggle" });
   expect(container.querySelector('.playback-button--primary')?.getAttribute("aria-pressed")).toBe("false");
   await click("再生");
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "tab" });
+  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "start-playback", playbackTarget: "panel" });
   for (const [label, cmd] of [["前へ", "prev"], ["次へ", "next"]]) {
     await click(label);
     expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "player-command", cmd });
@@ -139,10 +139,9 @@ it("offers existing destination actions and validates artwork URLs", async () =>
   expect(container.querySelector("img")).toBeNull();
   await click("再生の設定を開く");
   expect(settings).toHaveBeenCalledOnce();
-  data.state.playerTabOpen = true;
+  data.state.panelError = "embed";
   await update();
-  await click("プレーヤーのタブを開く");
-  expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-player-tab" });
+  expect(container.textContent).toContain("サイドパネルで再生できません");
 });
 
 it("reconnects the state watcher after a worker disconnect", async () => {

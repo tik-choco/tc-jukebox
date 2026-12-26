@@ -12,10 +12,9 @@ import { openPlaylistPicker } from "../shared/playlist-picker";
 import { createSnackbar } from "../shared/snackbar";
 import { playerTrackArtist } from "../shared/ai-songs";
 import { createBrandLogo } from "../shared/brand";
-import { createPlaybackTarget } from "./playback-target";
 import { sanitizeArtwork } from "../core/protocol";
 import { createArtworkLighting } from "../shared/artwork-lighting";
-import { createPlaybackModes, createSleepControl } from "../shared/player-controls";
+import { panelErrorMessage, createPlaybackModes, createSleepControl } from "../shared/player-controls";
 import { createQueueEditor } from "../shared/queue-editor";
 import { createRadioEndedNotice } from "../shared/radio";
 import { installPlayerKeyboard } from "../shared/player-keyboard";
@@ -96,10 +95,9 @@ const queueEditor = createQueueEditor({ request: request => {
 } });
 const radioEnded = createRadioEndedNotice();
 const queue = queueEditor.element;
-const playbackTarget = createPlaybackTarget(message => { status.textContent = message; });
 const completion = createSnackbar();
 nowPlaying.append(title, artist, source, controls, seek, time, status);
-details.append(heading, consentNotice, nowPlaying, playbackTarget, queue);
+details.append(heading, consentNotice, nowPlaying, queue);
 app.append(videoRegion, sizeNotice, details, completion.element);
 let state: PlayerView | undefined;
 let seeking = false;
@@ -278,10 +276,8 @@ function receive(message: PanelOutbound) {
     joinListening.hidden = !state.listenBlocked || state.preparing === true;
     status.classList.toggle("motion-tide", state.preparing === true || preview?.loading === true);
     time.textContent = `${clock(state.position)} / ${clock(state.duration)}`;
-    status.textContent = state.preparing ? t("dashboardPreparingYouTube") : preview?.loading ? t("popupPreviewLoading") : state.listenBlocked
-      ? t("listenBlocked") : state.needsGesture
-      ? state.output === "tab" ? t("sidePanelClickTheVideoInTheYouTubeTab") : t("popupPressPlay")
-      : state.output === "tab" && state.current ? t("sidePanelPlaybackIsRoutedToTheYouTubeTab") : "";
+    status.textContent = state.panelError ? panelErrorMessage(state.panelError) : state.preparing ? t("dashboardPreparingYouTube") : preview?.loading ? t("popupPreviewLoading") : state.listenBlocked
+      ? t("listenBlocked") : state.needsGesture ? t("popupPressPlay") : "";
     queue.hidden = !!preview;
     queue.querySelector<HTMLElement>(".queue")!.hidden = !!preview;
     queueEditor.update(message.queue, state.queueIndex, state.queueRevision, preview ? undefined : state.radio);

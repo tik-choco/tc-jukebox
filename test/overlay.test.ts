@@ -464,13 +464,11 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(root.querySelector("iframe, .overlay-video")).toBeNull();
   });
 
-  it("opens the owned player tab from its remote control", async () => {
+  it("explains embedding failures without a tab action", async () => {
     await mount("https://example.test/");
-    update({ current, output: "tab", playerTabOpen: true, needsGesture: true }, null);
-    const open = [...root.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "プレーヤーのタブを開く")!;
-    open.click();
-    expect(sendMessage).toHaveBeenCalledWith({ target: "background", type: "open-player-tab" });
-    expect(node(".notice").textContent).toContain("▶ 再生");
+    update({ current, output: "embed", panelError: "embed" }, null);
+    expect(node(".notice").textContent).toContain("サイドパネルで再生できません");
+    expect(root.textContent).not.toContain("プレーヤーのタブを開く");
   });
 
   function update(state: Partial<PlayerView> = {}, pageState: OverlayState["page"] | null = page, extra: Partial<OverlayState> = {}): void {
@@ -874,7 +872,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(node(".progress").getAttribute("aria-valuenow")).toBe("32");
     toggle.click();
-    expect(postMessage).toHaveBeenLastCalledWith({ type: "page-command", pageTarget: "remote-target", cmd: "play" });
+    expect(toggle.disabled).toBe(true);
+    expect(postMessage).not.toHaveBeenCalledWith({ type: "page-command", pageTarget: "remote-target", cmd: "play" });
     const progress = node<HTMLElement>(".progress");
     vi.spyOn(progress, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 200, 20));
     progress.dispatchEvent(new MouseEvent("click", { clientX: 160 }));
@@ -947,6 +946,9 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
       const foreign = vi.fn();
       mediaCommand({ type: "page-media-command", cmd: "play", pageTarget: "source-target" }, { id: "other-extension" }, foreign);
       expect(foreign).not.toHaveBeenCalled();
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      expect(await call("play")).toEqual({ ok: false });
+      hidden.mockRestore();
       container.classList.add("ad-showing");
       expect(await call("play")).toEqual({ ok: false });
       container.classList.remove("ad-showing");
@@ -1093,9 +1095,9 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     expect(other.pause).not.toHaveBeenCalled();
   });
 
-  it("YouTube タブの準備中は展開時も最小化時も待機を表示し、再生を重ねない", async () => {
+  it("YouTube の準備中は展開時も最小化時も待機を表示し、再生を重ねない", async () => {
     await mount("https://www.youtube.com/watch?v=dummyVid001");
-    update({ current, playbackTarget: "tab", preparing: true }, null);
+    update({ current, playbackTarget: "panel", preparing: true }, null);
     expect(node<HTMLElement>(".notice").hidden).toBe(false);
     expect(node(".notice").textContent).toBe("YouTube を準備しています…");
     expect(node(".pill-title").textContent).toBe("YouTube を準備しています…");
@@ -1104,8 +1106,8 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     toggle.click();
     expect(sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "start-playback" }));
     expect(node<HTMLButtonElement>(".pill .playback-button--primary").disabled).toBe(true);
-    update({ current, playbackTarget: "tab", preparing: false, needsGesture: true }, null);
-    expect(node(".notice").textContent).toContain("プレーヤーのタブを開いて");
+    update({ current, playbackTarget: "panel", preparing: false, needsGesture: true }, null);
+    expect(node(".notice").textContent).toContain("サイドパネルの");
     expect(toggle.disabled).toBe(false);
   });
 
@@ -1369,7 +1371,7 @@ describe("ミニプレーヤーの音楽サイト表示", () => {
     document.dispatchEvent(new Event("yt-navigate-finish"));
     const video = { ...page, site: "YouTube", title: "Related video", artist: "Uploader",
       trackId: "ext:related", youtubePageKey: "yt:okjnCrkO05A" };
-    update({ current, playing: false, preparing: false, needsGesture: false, playerTabOpen: false }, video,
+    update({ current, playing: false, preparing: false, needsGesture: false }, video,
       { isPlayerTab: false, urlTrackId: video.youtubePageKey });
     await vi.advanceTimersByTimeAsync(500);
     expect(node(".title").textContent).toBe(video.title);

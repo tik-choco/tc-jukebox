@@ -4,6 +4,10 @@ import { Repeat, Repeat1, Shuffle } from "lucide";
 import { createIcon } from "./icons";
 import { isSleepTimerValue, SLEEP_MINUTES, type SleepTimerValue } from "./sleep-timer";
 
+export function panelErrorMessage(error: NonNullable<PlayerView["panelError"]>) {
+  return t(error === "embed" ? "panelEmbedFailed" : "embedOutputTheSidePanelIsClosed");
+}
+
 export type PlayerControlCommand = (cmd: PlayerCommand, value?: number) => void;
 
 export function createPlaybackModes(command: PlayerControlCommand) {

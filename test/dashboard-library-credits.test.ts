@@ -23,7 +23,7 @@ beforeEach(async () => {
   document.body.append(container);
   data = { consent, library: [entry] };
   send.mockReset().mockImplementation(async request => request.type === "popup-state"
-    ? { ok: true, state: { queueLength: 0, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "tab" } }
+    ? { ok: true, state: { queueLength: 0, playing: false, volume: 50, muted: false }, settings: { playbackTarget: "panel" } }
     : request.type === "track-credits" ? { ok: true, credits: [{ role: "composer", names: ["A"] }], complete: true } : { ok: true });
   vi.stubGlobal("chrome", {
     i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message ?? "", getUILanguage: () => "ja" },

@@ -1,7 +1,7 @@
 import { localizedError } from "../shared/localized-message";
 import { DEFAULT_VOLUME } from "../shared/volume";
 
-/** Owns the visible panel connection and confirms teardown before tab playback. */
+/** Owns the visible panel connection and confirms teardown before switching outputs. */
 export function createEmbedOutput() {
   let panel: chrome.runtime.Port | undefined;
   let loaded = false;

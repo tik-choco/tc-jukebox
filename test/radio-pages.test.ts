@@ -64,7 +64,7 @@ describe("dashboard", () => {
     storageListeners = new Set();
     playerState = { current: { track: song() }, queueLength: 1, playing: false, volume: 50, muted: false };
     send.mockReset().mockImplementation(async request => request.type === "popup-state"
-      ? { ok: true, state: playerState, settings: { playbackTarget: "tab" } } : { ok: true });
+      ? { ok: true, state: playerState, settings: { playbackTarget: "panel" } } : { ok: true });
     vi.stubGlobal("chrome", {
       i18n: { getMessage: (key: keyof typeof messages) => messages[key]?.message, getUILanguage: () => "ja" },
       runtime: { sendMessage: send },
@@ -98,7 +98,7 @@ describe("dashboard", () => {
   it("starts a radio for you from Home with the playback target", async () => {
     await mount();
     await act(async () => { button("あなた向けラジオ")!.click(); });
-    expect(send).toHaveBeenCalledWith({ target: "background", type: "radio-start", seed: { kind: "taste" }, playbackTarget: "tab" });
+    expect(send).toHaveBeenCalledWith({ target: "background", type: "radio-start", seed: { kind: "taste" }, playbackTarget: "panel" });
     expect(container.querySelector('[role="status"].status')?.textContent).toBe("ラジオを始めました。");
   });
 
@@ -110,7 +110,7 @@ describe("dashboard", () => {
     expect(radioButtons).toEqual(["次に再生", "キューに追加", "この曲のラジオ", "このアーティストのラジオ"]);
     const artistButton = [...row.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === "このアーティストのラジオ")!;
     await act(async () => { artistButton.click(); });
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "radio-start", seed: { kind: "artist", artist: expect.stringMatching(/^ダミー \d$/) }, playbackTarget: "tab" }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "radio-start", seed: { kind: "artist", artist: expect.stringMatching(/^ダミー \d$/) }, playbackTarget: "panel" }));
     const trackButton = [...row.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent === "この曲のラジオ")!;
     await act(async () => { trackButton.click(); });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "radio-start", seed: { kind: "track", track: expect.objectContaining({ youtubeId: expect.any(String) }) } }));
@@ -148,7 +148,7 @@ describe("dashboard", () => {
   ])("shows a %s error from starting a radio", async (errorCode, text) => {
     await mount();
     send.mockImplementation(async request => request.type === "radio-start" ? { ok: false, errorCode, error: text }
-      : request.type === "popup-state" ? { ok: true, state: playerState, settings: { playbackTarget: "tab" } } : { ok: true });
+      : request.type === "popup-state" ? { ok: true, state: playerState, settings: { playbackTarget: "panel" } } : { ok: true });
     await act(async () => { button("あなた向けラジオ")!.click(); });
     expect(container.querySelector('[role="alert"].status-error')?.textContent).toBe(text);
   });
