@@ -139,7 +139,7 @@ JSON 文字列を `DELIVERY_RELIABLE` で送る。`PROTOCOL_VERSION = 5` とし�
 
 送信する曲データはメタデータと評価で、再生履歴・日時・取り込み元はローカルに保存する。`hello` の好みプロファイルは AI 曲を除いたライブラリから算出する。曲ごとの共有設定は `list` への掲載に適用する。アートワーク URL は HTTPS の YouTube / Spotify CDN と、`i1.sndcdn.com`、`lh3.googleusercontent.com` に限定する。許可外の画像には既存のフォールバックを表示する。
 
-GLOBAL では表示名、DID、DID の署名を送らない。旧クライアントの `hello` に `name` があれば受信時に破棄する。画面には「匿名のリスナー」と短いピア ID を表示する。公開 DID の通知先は background で、鍵を含む DID レコードは拡張機能オリジンの `localStorage` に置く。mistseed の共有ストレージへ渡すと鍵も含めたレコードが書き出されるため、DID の生成と復元には mistseed のローカル保存経路を使う。
+GLOBAL では表示名、DID、DID の署名を送らない。旧クライアントの `hello` に `name` があれば受信時に破棄する。画面には「匿名のリスナー」と短いピア ID を表示する。公開 DID の通知先は background で、鍵を含む DID レコードは拡張機能オリジンの `localStorage` に置く。mistseed の共有ストレージへ渡すと鍵も含めたレコードが書き出されるため、DID の生成と復元には mistseed のローカル保存経路を使う。保存済みのレコードを読めない場合は、新しい DID で上書きせずフレンド機能の開始を失敗させる。
 
 ## 署名付きメッセージ (`src/core/signed-frame.ts`)
 
