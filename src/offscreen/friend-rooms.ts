@@ -1,6 +1,7 @@
 import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS } from "../shared/friends";
 import { deriveInviteRoom, derivePairRoom } from "./friend-protocol";
-import { createFriendExchangeKey, importFriendPairKey } from "./friend-crypto";
+import { importFriendPairKey } from "./friend-crypto";
+import type { FriendExchangeKeys } from "./friend-crypto";
 import { FriendAdmission } from "./friend-admission";
 import type { Room, RequestRetry } from "./friend-store";
 import { networkDiagnostics } from "../shared/network-diagnostics";
@@ -12,7 +13,7 @@ const MAX_REJOIN_DELAY = 60_000;
 export abstract class FriendRooms extends FriendAdmission {
   protected readonly authenticated = new Map<string, string>();
   protected readonly awaiting = new Map<string, number>();
-  protected readonly exchanges = new Map<string, Awaited<ReturnType<typeof createFriendExchangeKey>>>();
+  protected readonly exchanges = new Map<string, FriendExchangeKeys>();
   protected readonly requestRetries = new Map<string, RequestRetry>();
   protected readonly rejectedRequests = new Map<string, string>();
   /** The room secret stays in memory here; other extension pages see only who sent the invite and when. */
@@ -22,7 +23,7 @@ export abstract class FriendRooms extends FriendAdmission {
 
   protected async syncRooms(): Promise<void> {
     if (this.stopped) return;
-    const wanted = new Map<string, Pick<Room, "kind" | "did">>();
+    const wanted = new Map<string, Pick<Room, "kind" | "did" | "pairKey">>();
     this.saved.invites = this.saved.invites.filter(invite => {
       if (invite.exp > this.now()) return true;
       this.storage.removeItem(friendInviteDisplayKey(invite.id));
@@ -31,18 +32,17 @@ export abstract class FriendRooms extends FriendAdmission {
     for (const item of this.saved.outgoing) if (item.status === "pending" && item.invite.exp <= this.now()) item.status = "expired";
     for (const invite of this.saved.invites) wanted.set(await deriveInviteRoom(invite.secret), { kind: "invite", did: invite.id });
     for (const item of this.saved.outgoing) if (item.status === "pending") wanted.set(await deriveInviteRoom(item.invite.secret), { kind: "outgoing", did: item.invite.secret });
-    for (const friend of this.saved.friends) wanted.set(await derivePairRoom(this.identity.did, friend.did, friend.pairKey), { kind: "friend", did: friend.did });
+    for (const { did, pairKey, nextPairKey } of this.saved.friends) {
+      wanted.set(await derivePairRoom(this.identity.did, did, pairKey), { kind: "friend", did, pairKey });
+      if (nextPairKey) wanted.set(await derivePairRoom(this.identity.did, did, nextPairKey), { kind: "friend", did, pairKey: nextPairKey });
+    }
     if (this.stopped) return;
     for (const [id, room] of this.rooms) if (!wanted.has(id)) { this.close(room); this.rooms.delete(id); }
     this.pending = this.pending.filter(item => wanted.get(item.room)?.kind === "invite");
     for (const [id, kind] of wanted) {
       let room = this.rooms.get(id);
       if (!room) {
-        let key: CryptoKey | undefined;
-        if (kind.kind === "friend") {
-          const friend = this.saved.friends.find(friend => friend.did === kind.did)!;
-          key = await importFriendPairKey(friend.pairKey);
-        }
+        const key = kind.pairKey === undefined ? undefined : await importFriendPairKey(kind.pairKey);
         if (this.stopped) return;
         const entry: Room = { id, ...kind, key, ready: false, generation: 0, arrivals: [], senders: new Map(), unsubscribe: () => {}, joinedAt: 0, readyAt: 0, retryAt: 0, retries: 0 };
         entry.unsubscribe = this.manager.subscribe(id, (type, from, payload) => this.receive(entry, type, from, payload));
@@ -95,6 +95,7 @@ export abstract class FriendRooms extends FriendAdmission {
   }
 
   protected close(room: Room): void {
+    this.exchanges.get(room.id)?.kemSecret.fill(0);
     this.exchanges.delete(room.id);
     clearTimeout(this.requestRetries.get(room.id)?.timer);
     this.requestRetries.delete(room.id);

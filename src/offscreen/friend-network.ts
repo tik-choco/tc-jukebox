@@ -4,7 +4,7 @@ import type { NodeTransport, RoomManager } from "./host";
 import { DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
 import type { FriendCommand, FriendReply, FriendState, FriendTrack } from "../shared/friends";
 import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS } from "../shared/friends";
-import { derivePairRoom, decodeFriendMessage, fitFriendTracks, signFriendFrame } from "./friend-protocol";
+import { decodeFriendMessage, fitFriendTracks, signFriendFrame } from "./friend-protocol";
 import type { FriendMessage } from "./friend-protocol";
 import { sealFriendPayload } from "./friend-crypto";
 import { FriendEvents } from "./friend-events";
@@ -58,8 +58,9 @@ export class FriendNetwork extends FriendEvents {
   /** False when the friend is not connected. */
   inviteToListen(did: string, secret: string): Promise<boolean> {
     return this.enqueue(async () => {
-      const room = [...this.rooms.values()].find(item => item.kind === "friend" && item.did === did && item.ready);
-      if (this.stopped || !room || ![...this.authenticated.values()].includes(did)) return false;
+      const room = [...this.rooms.values()].find(item => item.kind === "friend" && item.did === did && item.ready &&
+        [...this.authenticated.keys()].some(key => key.startsWith(`${item.id}\n`)));
+      if (this.stopped || !room) return false;
       await this.sendAuthenticated(room, { t: "listen-invite", v: 1, secret });
       return true;
     });
@@ -129,8 +130,7 @@ export class FriendNetwork extends FriendEvents {
     this.songSharing?.disconnect(did);
     const friend = this.saved.friends.find(item => item.did === did);
     if (!friend) return;
-    const room = this.rooms.get(await derivePairRoom(this.identity.did, did, friend.pairKey));
-    if (sendBye && room) await this.sendAuthenticated(room, { t: "friend-bye", v: 1 });
+    if (sendBye) for (const room of this.rooms.values()) if (room.kind === "friend" && room.did === did) await this.sendAuthenticated(room, { t: "friend-bye", v: 1 });
     this.saved.friends = this.saved.friends.filter(item => item.did !== did);
     delete this.saved.libraries[did];
     this.listenInvites.delete(did);

@@ -3,7 +3,7 @@ import type { FriendCommand, FriendReply, FriendTrack } from "../shared/friends"
 import { friendInviteDisplayKey, MAX_FRIENDS, shortDid } from "../shared/friends";
 import { parseInvite, deriveInviteRoom, createInvite, encodeInvite, randomSecret, requestMac, verifyFriendFrame, verifyRequestMac } from "./friend-protocol";
 import type { FriendMessage } from "./friend-protocol";
-import { createFriendExchangeKey, exportFriendExchangeKey, importFriendExchangeKey, deriveFriendApprovalKey, sealFriendPayload } from "./friend-crypto";
+import { createFriendExchange, createFriendExchangeKey, encapsulateFriendKey, exportFriendExchangeKey, FRIEND_KEX_SUITE, importFriendExchangeKey, deriveFriendApprovalKey, sealFriendPayload } from "./friend-crypto";
 import type { FrameResult, SignedFrame } from "../core/signed-frame";
 import { MAX_ROOM_SENDERS, requestFingerprint } from "./friend-admission";
 import { FriendRooms } from "./friend-rooms";
@@ -29,10 +29,12 @@ export abstract class FriendInvites extends FriendRooms {
       if (typeof command.name !== "string" || [...command.name].length > 40) return appErrorReply(undefined, "friendsInvalidName");
       const name = command.name.trim() || shortDid(this.identity.did);
       if (this.saved.friends.length >= MAX_FRIENDS && !this.saved.friends.some(friend => friend.did === invite.did)) return appErrorReply(undefined, "friendsLimitError");
+      const known = this.saved.friends.find(friend => friend.did === invite.did);
+      const priorPairKey = known?.nextPairKey ?? known?.pairKey;
       if (!this.saved.outgoing.some(item => item.invite.secret === invite.secret)) {
         if (this.saved.outgoing.length >= 50) this.saved.outgoing.shift();
-        this.saved.outgoing.push({ invite, name, priorPairKey: this.saved.friends.find(friend => friend.did === invite.did)?.pairKey, status: "pending" });
-      } else Object.assign(this.saved.outgoing.find(item => item.invite.secret === invite.secret)!, { name, priorPairKey: this.saved.friends.find(friend => friend.did === invite.did)?.pairKey, status: "pending" });
+        this.saved.outgoing.push({ invite, name, priorPairKey, status: "pending" });
+      } else Object.assign(this.saved.outgoing.find(item => item.invite.secret === invite.secret)!, { name, priorPairKey, status: "pending" });
       await this.syncRooms();
       const room = this.rooms.get(await deriveInviteRoom(invite.secret));
       if (room) {
@@ -66,21 +68,44 @@ export abstract class FriendInvites extends FriendRooms {
       if (command.type === "reject") {
         this.rejectedRequests.set(`${room.id}\n${pending.did}`, pending.fingerprint);
         if (this.rejectedRequests.size > MAX_ROOM_SENDERS) this.rejectedRequests.delete(this.rejectedRequests.keys().next().value!);
-        await this.sendInviteReply(room, pending.from, pending.peerPublic, { t: "friend-no", v: 1 });
+        await this.sendInviteReply(room, pending.from, pending, { t: "friend-no", v: 1 });
       }
       else {
         const existing = this.saved.friends.find(friend => friend.did === pending.did);
         if (!existing && this.saved.friends.length >= MAX_FRIENDS) return appErrorReply(undefined, "friendsLimitError");
-        const friend = { did: pending.did, name: pending.name, pairKey: existing?.pairKey ?? randomSecret(), addedAt: existing?.addedAt ?? this.now() };
-        this.saveFriend(friend);
-        this.persist();
-        await this.sendInviteReply(room, pending.from, pending.peerPublic, { t: "friend-ok", v: 1, name: invite.name, pairKey: friend.pairKey });
+        // The friend may have used the hybrid method since this request arrived.
+        if (!pending.keys.kemPublic && this.usesHybrid(pending.did)) return appErrorReply(undefined, "friendsRequestUnavailable");
+        const pairKey = this.issuePairKey(pending.did, pending.name, pending.keys.kemPublic !== undefined);
+        await this.sendInviteReply(room, pending.from, pending, { t: "friend-ok", v: 1, name: invite.name, pairKey });
         await this.syncRooms();
       }
       this.pending = this.pending.filter(item => item.id !== command.id);
     } else if (command.type === "remove") await this.remove(command.did, true);
     this.persist();
     return { ok: true };
+  }
+
+  /** True once this DID has used the hybrid method with us. From then on P-256 alone is refused. */
+  protected usesHybrid(did: string): boolean {
+    return this.saved.friends.some(friend => friend.did === did && (friend.kex !== undefined || friend.nextPairKey !== undefined)) ||
+      this.pending.some(item => item.did === did && item.keys.kemPublic !== undefined) ||
+      this.saved.outgoing.some(item => item.invite.did === did && item.status === "pending" && item.kex !== undefined);
+  }
+
+  /**
+   * Saves the friend and returns the pair key to send. A pair key that once travelled under P-256 alone is not sent
+   * again under the hybrid method: a new one takes its place when the friend shows up in the new pair room.
+   */
+  protected issuePairKey(did: string, name: string, hybrid: boolean): string {
+    const existing = this.saved.friends.find(friend => friend.did === did);
+    const friend = existing ? { ...existing, name }
+      : { did, name, pairKey: randomSecret(), addedAt: this.now(), ...(hybrid ? { kex: FRIEND_KEX_SUITE } : {}) };
+    if (hybrid && friend.kex === undefined) friend.nextPairKey ??= randomSecret();
+    if (!existing || existing.name !== name || existing.nextPairKey !== friend.nextPairKey) {
+      this.saveFriend(friend);
+      this.persist();
+    }
+    return friend.nextPairKey ?? friend.pairKey;
   }
 
   protected inviteForRoom(id: string): SavedInvite | undefined {
@@ -98,8 +123,9 @@ export abstract class FriendInvites extends FriendRooms {
       if (!item || item.invite.exp <= this.now()) return;
       if ((this.requestRetries.get(room.id)?.nextAt ?? 0) > this.now()) return;
       let keys = this.exchanges.get(room.id);
-      if (!keys) { keys = await createFriendExchangeKey(); this.exchanges.set(room.id, keys); }
-      await this.send(room, "", { t: "friend-req", v: 1, name: item.name, mac: await requestMac(item.invite.secret, this.identity.did, room.id), publicKey: await exportFriendExchangeKey(keys.publicKey) });
+      if (!keys) { keys = await createFriendExchange(); this.exchanges.set(room.id, keys); }
+      await this.send(room, "", { t: "friend-req", v: 1, name: item.name, mac: await requestMac(item.invite.secret, this.identity.did, room.id), publicKey: keys.publicKey,
+        kex: { suite: FRIEND_KEX_SUITE, kemPublic: keys.kemPublic } });
       this.scheduleRequest(room, this.requestRetries.get(room.id)?.acknowledged ?? false);
     }
   }
@@ -128,15 +154,29 @@ export abstract class FriendInvites extends FriendRooms {
       recordWire("invite", from, "receive", `${frame.auth}\n${frame.text}`, reason);
       return undefined;
     }
-    const peerPublic = await importFriendExchangeKey(message.publicKey);
-    if (!peerPublic) return undefined;
+    if (!message.kex && this.usesHybrid(did)) {
+      recordWire("invite", from, "receive", `${frame.auth}\n${frame.text}`, "version", message.t);
+      return undefined;
+    }
+    if (!await importFriendExchangeKey(message.publicKey)) return undefined;
     const sender = room.senders.get(from);
     if (sender) sender.verified = requestFingerprint(message);
-    return { did, peerPublic };
+    return { did, keys: { publicKey: message.publicKey, kemPublic: message.kex?.kemPublic } };
   }
 
-  protected async sendInviteReply(room: Room, to: string, peerPublic: CryptoKey,
+  protected async sendInviteReply(room: Room, to: string, { did, keys: peer }: VerifiedRequest,
     message: Extract<FriendMessage, { t: "friend-ok" | "friend-no" | "friend-req-ack" }>): Promise<void> {
+    const { publicKey, kemPublic } = peer;
+    if (kemPublic !== undefined) {
+      const exchange = await encapsulateFriendKey({ publicKey, kemPublic }, { room: room.id, applicant: did, inviter: this.identity.did });
+      if (!exchange) return;
+      const sealed = await sealFriendPayload(exchange.key, room.id, this.peerId, JSON.stringify(message));
+      await this.send(room, to, { t: "friend-approved", v: 2, suite: FRIEND_KEX_SUITE, publicKey: exchange.publicKey,
+        kemCiphertext: exchange.kemCiphertext, ...sealed });
+      return;
+    }
+    const peerPublic = await importFriendExchangeKey(publicKey);
+    if (!peerPublic) return;
     const keys = await createFriendExchangeKey();
     const key = await deriveFriendApprovalKey(keys.privateKey, peerPublic, room.id);
     const sealed = await sealFriendPayload(key, room.id, this.peerId, JSON.stringify(message));

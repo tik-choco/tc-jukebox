@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.8.1",
     "@tik-choco/mistai": "0.11.0",
     "@tik-choco/mistlib": "0.8.0-beta.10",
     "@tik-choco/mistlib-web": "0.3.1-beta.9",

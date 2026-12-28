@@ -84,3 +84,12 @@ TC Jukebox は [@tik-choco/mistai](https://github.com/tik-choco-lab/mistai) 0.11
 - Commit `a82d4693aa965034e676f0abf3bd4fcbdac8243c`
 
 [ライセンス全文](licenses/UI-Moments-MIT.txt)
+
+## noble cryptography
+
+フレンド承認の鍵共有で使う ML-KEM-768 に `@noble/post-quantum` 0.8.1 と、その依存の `@noble/hashes` 2.5.1、`@noble/curves` 2.5.2 を使用しています。
+
+- MIT License
+- Copyright (c) 2022, 2024 Paul Miller (https://paulmillr.com)
+
+[ライセンス全文](licenses/noble-MIT.txt)

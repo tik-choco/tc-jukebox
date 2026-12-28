@@ -6,21 +6,30 @@ import type { FriendState } from "../shared/friends";
 import { friendInviteDisplayKey, MAX_FRIENDS } from "../shared/friends";
 import { encodeInvite, parseInvite, validSecret, decodeFriendMessage } from "./friend-protocol";
 import type { FriendInvite, FriendMessage } from "./friend-protocol";
+import type { FriendPeerKeys } from "./friend-crypto";
 import { FrameNonces } from "../core/signed-frame";
 import type { SongSharing } from "./ai-song-sharing";
 
 export const INTERVAL = 30_000;
 const STORE_KEY = "tc-jukebox:friends:v1";
-export type SavedFriend = { did: string; name: string; pairKey: string; addedAt: number };
+export type SavedFriend = {
+  did: string; name: string; pairKey: string; addedAt: number;
+  /** Method that protected `pairKey` in transit. Missing for P-256 alone. Once set, this DID may not go back to P-256. */
+  kex?: string;
+  /** Replaces a P-256 `pairKey` once the friend proves to have it. Until then both pair rooms stay open. */
+  nextPairKey?: string;
+};
 export type SavedInvite = FriendInvite & { id: string; createdAt: number };
-export type Outgoing = { invite: FriendInvite; name: string; priorPairKey?: string; status: "pending" | "rejected" | "expired" | "failed" };
-export type Pending = { id: string; did: string; name: string; receivedAt: number; room: string; from: string; peerPublic: CryptoKey; fingerprint: string };
-export type VerifiedRequest = { did: string; peerPublic: CryptoKey };
+export type Outgoing = { invite: FriendInvite; name: string; priorPairKey?: string;
+  /** Set once the inviter has answered with the hybrid method. */
+  kex?: string; status: "pending" | "rejected" | "expired" | "failed" };
+export type Pending = { id: string; did: string; name: string; receivedAt: number; room: string; from: string; keys: FriendPeerKeys; fingerprint: string };
+export type VerifiedRequest = { did: string; keys: FriendPeerKeys };
 export type RequestRetry = { acknowledged: boolean; nextAt: number; timer?: ReturnType<typeof setTimeout> };
 /** `verified` is the fingerprint of the last request that passed verification. */
 export type SenderWindow = { since: number; count: number; verified?: string };
 export type Room = {
-  id: string; kind: "invite" | "outgoing" | "friend"; did?: string; key?: CryptoKey; lease?: RoomLease;
+  id: string; kind: "invite" | "outgoing" | "friend"; did?: string; pairKey?: string; key?: CryptoKey; lease?: RoomLease;
   unsubscribe: () => void; ready: boolean; generation: number; arrivals: number[]; senders: Map<string, SenderWindow>;
   joinedAt: number; readyAt: number; retryAt: number; retries: number;
 };
@@ -62,6 +71,7 @@ export abstract class FriendStore {
     }
     if (value) {
       this.saved.friends = Array.isArray(value.friends) ? value.friends.filter(friend => friend && friend.did !== this.identity.did && typeof friend.did === "string" && isEd25519DidKey(friend.did) && typeof friend.name === "string" && [...friend.name].length <= 40 && validSecret(friend.pairKey) && Number.isFinite(friend.addedAt)).slice(0, MAX_FRIENDS) : [];
+      for (const friend of this.saved.friends) if (friend.nextPairKey !== undefined && !validSecret(friend.nextPairKey)) delete friend.nextPairKey;
       for (const stored of Array.isArray(value.invites) ? value.invites : []) {
         if (typeof stored?.id !== "string") continue;
         const invite = stored.did === this.identity.did && await parseInvite(encodeInvite(stored), this.now());

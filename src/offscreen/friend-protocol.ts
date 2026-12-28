@@ -8,7 +8,7 @@ import type { FrameReceiver, FrameResult, FrameRoute, SignedFrame } from "../cor
 import { MAX_FRIEND_NAME, MAX_FRIEND_TRACKS } from "../shared/friends";
 import { AppError } from "../shared/app-error";
 import type { FriendTrack } from "../shared/friends";
-import { MAX_FRIEND_PLAINTEXT_BYTES } from "./friend-crypto";
+import { FRIEND_KEX_SUITE, KEM_CIPHERTEXT_BYTES, KEM_PUBLIC_KEY_BYTES, MAX_FRIEND_PLAINTEXT_BYTES } from "./friend-crypto";
 import type { FriendSealed } from "./friend-crypto";
 import { parseSongMessage, type SongMessage } from "./ai-song-wire";
 
@@ -26,8 +26,10 @@ export interface FriendInvite { v: 1; did: string; name: string; secret: string;
 /** Every message travels in a signed frame. In a pair room the frame is sealed, and "friend-sealed" carries it. */
 export type FriendMessage =
   | SongMessage
-  | { t: "friend-req"; v: 1; name: string; mac: string; publicKey: string }
+  /** Versions without the hybrid method ignore `kex` and answer with version 1 of "friend-approved". */
+  | { t: "friend-req"; v: 1; name: string; mac: string; publicKey: string; kex?: { suite: string; kemPublic: string } }
   | ({ t: "friend-approved"; v: 1; publicKey: string } & FriendSealed)
+  | ({ t: "friend-approved"; v: 2; suite: string; publicKey: string; kemCiphertext: string } & FriendSealed)
   | ({ t: "friend-sealed"; v: 1 } & FriendSealed)
   | { t: "friend-ok"; v: 1; name: string; pairKey: string }
   | { t: "friend-no"; v: 1 }
@@ -151,6 +153,17 @@ function validPublicKey(value: unknown): value is string {
   return bytes?.length === 65 && bytes[0] === 4;
 }
 
+function validBytes(value: unknown, length: number): value is string {
+  return typeof value === "string" && value.length === Math.ceil(length * 4 / 3) && decodeBase64url(value)?.length === length;
+}
+
+function parseKex(value: unknown): { suite: string; kemPublic: string } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const m = value as Record<string, unknown>;
+  return m.suite === FRIEND_KEX_SUITE && validBytes(m.kemPublic, KEM_PUBLIC_KEY_BYTES)
+    ? { suite: m.suite, kemPublic: m.kemPublic } : undefined;
+}
+
 function parseSealed(m: Record<string, unknown>): FriendSealed | undefined {
   const iv = typeof m.iv === "string" && m.iv.length === 16 ? decodeBase64url(m.iv) : undefined;
   const box = typeof m.box === "string" && m.box.length <= Math.ceil((MAX_FRIEND_PLAINTEXT_BYTES + 16) * 4 / 3)
@@ -172,11 +185,20 @@ export function decodeFriendMessage(payload: unknown): FriendMessage | undefined
     const obj: unknown = JSON.parse(raw);
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined;
     const m = obj as Record<string, unknown>;
+    if (m.t === "friend-approved" && m.v === 2) {
+      const sealed = parseSealed(m);
+      return sealed && m.suite === FRIEND_KEX_SUITE && validPublicKey(m.publicKey) && validBytes(m.kemCiphertext, KEM_CIPHERTEXT_BYTES)
+        ? { t: m.t, v: 2, suite: m.suite, publicKey: m.publicKey, kemCiphertext: m.kemCiphertext, ...sealed } : undefined;
+    }
     if (m.v !== 1) return undefined;
     switch (m.t) {
-      case "friend-req":
+      case "friend-req": {
+        // An offer that cannot be used rejects the request. Ignoring it would fall back to P-256 without notice.
+        const kex = m.kex === undefined ? undefined : parseKex(m.kex);
+        if (m.kex !== undefined && !kex) return undefined;
         return validName(m.name) && validSecret(m.mac) && validPublicKey(m.publicKey)
-          ? { t: m.t, v: 1, name: m.name, mac: m.mac, publicKey: m.publicKey } : undefined;
+          ? { t: m.t, v: 1, name: m.name, mac: m.mac, publicKey: m.publicKey, ...(kex ? { kex } : {}) } : undefined;
+      }
       case "friend-approved": {
         const sealed = parseSealed(m);
         return sealed && validPublicKey(m.publicKey) ? { t: m.t, v: 1, publicKey: m.publicKey, ...sealed } : undefined;

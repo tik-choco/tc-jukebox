@@ -1,7 +1,7 @@
 import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, EVENT_ALL_CONNECTIONS_LOST, EVENT_ROOM_JOIN_FAILED, EVENT_NEIGHBORS } from "@tik-choco/mistlib-web";
 import { MAX_FRIENDS } from "../shared/friends";
 import { decodeFriendMessage, parseFriendFrame } from "./friend-protocol";
-import { importFriendExchangeKey, deriveFriendApprovalKey, openFriendPayload } from "./friend-crypto";
+import { decapsulateFriendKey, FRIEND_KEX_SUITE, importFriendExchangeKey, deriveFriendApprovalKey, openFriendPayload } from "./friend-crypto";
 import { requestFingerprint } from "./friend-admission";
 import { FriendInvites } from "./friend-invites";
 import { INTERVAL } from "./friend-store";
@@ -64,23 +64,25 @@ export abstract class FriendEvents extends FriendInvites {
       if (!invite) return;
       const verified = await this.verifyInviteRequest(room, from, frame, message, invite);
       if (!verified || !this.isCurrent(received) || this.inviteForRoom(id) !== invite) return;
-      const { did, peerPublic } = verified;
+      const { did, keys } = verified;
       const fingerprint = requestFingerprint(message);
       if (this.rejectedRequests.get(`${id}\n${did}`) === fingerprint) {
-        await this.sendInviteReply(room, from, peerPublic, { t: "friend-no", v: 1 });
+        await this.sendInviteReply(room, from, verified, { t: "friend-no", v: 1 });
         return;
       }
       const existing = this.saved.friends.find(friend => friend.did === did);
       if (existing) {
-        await this.sendInviteReply(room, from, peerPublic, { t: "friend-ok", v: 1, name: invite.name, pairKey: existing.pairKey });
+        const pairKey = this.issuePairKey(did, existing.name, keys.kemPublic !== undefined);
+        await this.sendInviteReply(room, from, verified, { t: "friend-ok", v: 1, name: invite.name, pairKey });
+        await this.syncRooms();
       } else {
         const pending = this.pending.find(item => item.room === id && item.did === did);
         const changed = !pending || pending.from !== from || pending.name !== message.name;
-        if (pending) { pending.from = from; pending.name = message.name; pending.peerPublic = peerPublic; pending.fingerprint = fingerprint; }
-        else if (this.pending.length < 100) this.pending.push({ id: crypto.randomUUID(), room: id, from, did, name: message.name, receivedAt: this.now(), peerPublic, fingerprint });
+        if (pending) { pending.from = from; pending.name = message.name; pending.keys = keys; pending.fingerprint = fingerprint; }
+        else if (this.pending.length < 100) this.pending.push({ id: crypto.randomUUID(), room: id, from, did, name: message.name, receivedAt: this.now(), keys, fingerprint });
         else return;
         if (changed) this.emit();
-        await this.sendInviteReply(room, from, peerPublic, { t: "friend-req-ack", v: 1, state: "pending" });
+        await this.sendInviteReply(room, from, verified, { t: "friend-req-ack", v: 1, state: "pending" });
       }
       return;
     }
@@ -93,14 +95,27 @@ export abstract class FriendEvents extends FriendInvites {
         recordWire("outgoing", from, "receive", payload, reason, message.t);
         return;
       }
+      const hybrid = message.v === 2;
+      if (!hybrid && this.usesHybrid(did)) {
+        recordWire("outgoing", from, "receive", payload, "version", message.t);
+        return;
+      }
       const keys = this.exchanges.get(id);
-      const peerPublic = await importFriendExchangeKey(message.publicKey);
-      if (!keys || !peerPublic) return;
-      const key = await deriveFriendApprovalKey(keys.privateKey, peerPublic, id);
-      const opened = await openFriendPayload(key, id, from, message);
+      if (!keys) return;
+      let key: CryptoKey | undefined;
+      if (message.v === 2) key = await decapsulateFriendKey(keys, message, { room: id, applicant: this.identity.did, inviter: did });
+      else {
+        const peerPublic = await importFriendExchangeKey(message.publicKey);
+        key = peerPublic && await deriveFriendApprovalKey(keys.ecdh.privateKey, peerPublic, id);
+      }
+      const opened = key && await openFriendPayload(key, id, from, message);
       message = opened && decodeFriendMessage(opened) || undefined;
       if ((message?.t !== "friend-ok" && message?.t !== "friend-no" && message?.t !== "friend-req-ack") ||
         !this.isCurrent(received)) return;
+      if (hybrid && item.kex === undefined) {
+        item.kex = FRIEND_KEX_SUITE;
+        this.persist();
+      }
       if (message.t === "friend-req-ack") {
         this.scheduleRequest(room, true);
         return;
@@ -115,8 +130,14 @@ export abstract class FriendEvents extends FriendInvites {
         }
         if (this.saved.friends.length >= MAX_FRIENDS && !this.saved.friends.some(friend => friend.did === did)) return;
         const existing = this.saved.friends.find(friend => friend.did === did);
-        const pairKey = existing && existing.pairKey !== item.priorPairKey ? [existing.pairKey, message.pairKey].sort()[0] : message.pairKey;
-        this.saveFriend({ did, name: message.name, pairKey, addedAt: existing?.addedAt ?? this.now() });
+        const current = existing?.nextPairKey ?? existing?.pairKey;
+        // Both sides may have approved each other. They keep the same key: a hybrid one first, then the smaller one.
+        const crossed = current !== undefined && current !== item.priorPairKey &&
+          hybrid === ((existing?.kex ?? existing?.nextPairKey) !== undefined);
+        const pairKey = crossed ? [current, message.pairKey].sort()[0] : message.pairKey;
+        // While the friend has not confirmed our own replacement key, the old pair room stays open.
+        if (existing?.nextPairKey === pairKey) this.saveFriend({ ...existing, name: message.name });
+        else this.saveFriend({ did, name: message.name, pairKey, addedAt: existing?.addedAt ?? this.now(), ...(hybrid ? { kex: FRIEND_KEX_SUITE } : {}) });
         this.saved.outgoing = this.saved.outgoing.filter(entry => entry !== item);
       }
       await this.syncRooms();
@@ -128,6 +149,12 @@ export abstract class FriendEvents extends FriendInvites {
       const key = `${id}\n${from}`;
       const fresh = !this.authenticated.has(key);
       this.authenticated.set(key, did);
+      const friend = this.saved.friends.find(friend => friend.did === did);
+      if (friend?.nextPairKey && friend.nextPairKey === room.pairKey) {
+        this.saveFriend({ did, name: friend.name, pairKey: friend.nextPairKey, addedAt: friend.addedAt, kex: FRIEND_KEX_SUITE });
+        await this.syncRooms();
+        this.persist();
+      }
       if (message.rev !== undefined) this.advertised.set(did, message.rev);
       if (fresh) await this.announce(room, from);
       this.requestLibrary(room, from, did, message.rev);

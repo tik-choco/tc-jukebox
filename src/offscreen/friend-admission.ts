@@ -17,8 +17,8 @@ function fitsWireLimit(payload: unknown, limit: number): boolean {
 }
 
 /** The MAC covers the applicant's DID and the room. Retries of one request keep the same key. */
-export function requestFingerprint({ mac, publicKey }: FriendRequest): string {
-  return JSON.stringify([mac, publicKey]);
+export function requestFingerprint({ mac, publicKey, kex }: FriendRequest): string {
+  return JSON.stringify([mac, publicKey, kex?.suite, kex?.kemPublic]);
 }
 
 export abstract class FriendAdmission extends FriendStore {

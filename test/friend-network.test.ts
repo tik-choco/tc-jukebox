@@ -1,23 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDidSigner } from "./did-signer";
-import type { RoomEventHandler } from "@tik-choco/mistseed";
 import type { DidSigner } from "@tik-choco/mistseed/identity";
-import { EVENT_RAW, EVENT_PEER_CONNECTED, EVENT_PEER_DISCONNECTED, DELIVERY_RELIABLE } from "@tik-choco/mistlib-web";
-import { FriendNetwork } from "../src/offscreen/friend-network";
+import { EVENT_RAW } from "@tik-choco/mistlib-web";
 import { friendInviteDisplayKey, LISTEN_INVITE_LIFETIME_MS, shortDid } from "../src/shared/friends";
-import type { FriendState } from "../src/shared/friends";
 import { deriveInviteRoom, derivePairRoom, encodeInvite, parseInvite, randomSecret, requestMac, signFriendFrame } from "../src/offscreen/friend-protocol";
 import * as protocol from "../src/offscreen/friend-protocol";
 import { createFriendExchangeKey, deriveFriendApprovalKey, importFriendPairKey, openFriendPayload, sealFriendPayload, exportFriendExchangeKey, importFriendExchangeKey } from "../src/offscreen/friend-crypto";
 import type { FriendSealed } from "../src/offscreen/friend-crypto";
 
 import { waitFor } from "./friend-test-clock";
+import { connect, invite, setup, stopNetworks } from "./friend-network-harness";
+import type { Endpoint } from "./friend-network-harness";
 import { songHash } from "../src/offscreen/ai-song-cipher";
 import type { SongSharingHooks } from "../src/offscreen/ai-song-sharing";
 
-const running: FriendNetwork[] = [];
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => { running.splice(0).forEach(network => network.stop()); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { stopNetworks(); vi.restoreAllMocks(); vi.useRealTimers(); });
 const song = { track: { id: "yt:dummyVid001", youtubeId: "dummyVid001", title: "曲", artist: "歌手", tags: ["rock"] }, liked: true, plays: 4 };
 
 it("shares and revokes AI audio through authenticated encrypted pair messages", async () => {
@@ -67,96 +64,6 @@ it("processes an encrypted revoke while CID retrieval is pending", async () => {
   expect(receive).not.toHaveBeenCalled();
   finishRetrieve(null);
 });
-
-class FakeRooms {
-  readonly members = new Map<string, Set<Endpoint>>();
-  readonly sent: { from: string; to: string; room: string; message: Record<string, unknown>; payload: string }[] = [];
-  holdApprovals = false;
-  readonly held: (() => void)[] = [];
-  send(sender: Endpoint, to: string, payload: string, room: string): void {
-    const message = JSON.parse(payload.slice(payload.indexOf("\n") + 1));
-    this.sent.push({ from: sender.id, to, room, message, payload });
-    const deliver = () => {
-      for (const endpoint of this.members.get(room) ?? []) if (endpoint !== sender && (!to || endpoint.id === to)) {
-        queueMicrotask(() => endpoint.handlers.get(room)?.(EVENT_RAW, sender.id, payload));
-      }
-    };
-    if (this.holdApprovals && message.t === "friend-approved") this.held.push(deliver);
-    else deliver();
-  }
-}
-
-class Endpoint {
-  readonly handlers = new Map<string, RoomEventHandler>();
-  readonly values = new Map<string, string>();
-  readonly storage = {
-    getItem: (key: string) => this.values.get(key) ?? null,
-    setItem: (key: string, value: string) => { this.values.set(key, value); },
-    removeItem: (key: string) => { this.values.delete(key); },
-  };
-  readonly node = {
-    sendMessage: (to: string, payload: string, _delivery: typeof DELIVERY_RELIABLE, room: string) => this.bus.send(this, to, payload, room),
-    updatePosition: () => {},
-    isRoomJoined: (room: string) => this.bus.members.get(room)?.has(this) ?? false,
-  };
-  readonly manager = {
-    ensureReady: async () => {},
-    subscribe: (room: string, handler: RoomEventHandler) => { this.handlers.set(room, handler); return () => { this.handlers.delete(room); }; },
-    acquire: (room: string) => {
-      const peers = this.bus.members.get(room) ?? new Set<Endpoint>();
-      this.bus.members.set(room, peers);
-      for (const peer of peers) queueMicrotask(() => {
-        peer.handlers.get(room)?.(EVENT_PEER_CONNECTED, this.id, null);
-        this.handlers.get(room)?.(EVENT_PEER_CONNECTED, peer.id, null);
-      });
-      peers.add(this);
-      return { ready: Promise.resolve(), release: () => {
-        if (!peers.delete(this)) return;
-        for (const peer of peers) queueMicrotask(() => peer.handlers.get(room)?.(EVENT_PEER_DISCONNECTED, this.id, null));
-      } };
-    },
-  };
-  state!: FriendState;
-  network!: FriendNetwork;
-  constructor(readonly bus: FakeRooms, readonly id: string, readonly identity: DidSigner, readonly clock: () => number) {}
-  async start(): Promise<void> {
-    this.network = new FriendNetwork(this.node, this.manager, this.identity, this.id, this.storage, state => { this.state = state; }, this.clock);
-    running.push(this.network);
-    await this.network.start();
-  }
-}
-
-async function setup(count = 2) {
-  const bus = new FakeRooms();
-  const endpoints: Endpoint[] = [];
-  for (let i = 0; i < count; i++) {
-    const endpoint = new Endpoint(bus, `dummy-node-${i}`, await createDidSigner(), Date.now);
-    await endpoint.start();
-    endpoints.push(endpoint);
-  }
-  return { bus, endpoints, advance: (ms: number) => { vi.setSystemTime(Date.now() + ms); } };
-}
-
-async function invite(endpoint: Endpoint) {
-  const reply = await endpoint.network.command({ type: "create", name: "招待者" });
-  expect(reply.ok).toBe(true);
-  if (!reply.ok || !reply.inviteId) throw new Error("Invite creation failed");
-  const link = endpoint.values.get(friendInviteDisplayKey(reply.inviteId))!;
-  const parsed = await parseInvite(link);
-  if (!parsed) throw new Error("Invite parsing failed");
-  return { id: reply.inviteId, link, parsed };
-}
-
-async function connect(a: Endpoint, b: Endpoint, link: string) {
-  expect(await b.network.command({ type: "request", link, name: "申請者" })).toEqual({ ok: true });
-  await waitFor(() => expect(a.state.pending.some(item => item.did === b.identity.did)).toBe(true));
-  const pending = a.state.pending.find(item => item.did === b.identity.did)!;
-  expect(await a.network.command({ type: "approve", id: pending.id })).toEqual({ ok: true });
-  await waitFor(() => {
-    expect(a.state.friends.find(item => item.did === b.identity.did)?.online).toBe(true);
-    expect(b.state.friends.find(item => item.did === a.identity.did)?.online).toBe(true);
-  });
-}
 
 /** A message signed by `identity` and sent from `from`, as a modified client could send it. */
 const signed = (identity: DidSigner, room: string, from: string, message: object, to = "") =>
