@@ -1,18 +1,19 @@
 import { AppError } from "../shared/app-error";
 import { createMistVaultTransport } from "@tik-choco/mistvault";
-import { storage_add } from "@tik-choco/mistlib-web";
-import { createSharedMistaiNode, nodeStorageBackend } from "@tik-choco/mistseed";
-import type { SharedStorageBackend } from "@tik-choco/mistseed";
+import { storage_add, storage_get } from "@tik-choco/mistlib-web";
+import { createSharedMistaiNode, ensureNode, networkEnabled } from "@tik-choco/mistseed";
 import { JUKEBOX_ROOM_ID } from "../core/constants";
 
 /** Each room gets a lease handle over the already configured offscreen node. */
 export function createVaultTransport(ensureReady: () => Promise<void>) {
-  let backend: Promise<SharedStorageBackend> | undefined;
-  const storage = () => backend ??= ensureReady().then(async () => {
-    const result = await nodeStorageBackend();
-    if (!result) throw new AppError("vaultErrorStorageUnavailable");
-    return result;
-  }).catch(error => { backend = undefined; throw error; });
+  const storageReady = async (): Promise<void> => {
+    try {
+      await ensureReady();
+      // ensureReady settles once per page, so the node itself is checked on every call.
+      if (networkEnabled()) await ensureNode();
+    } catch { throw new AppError("vaultErrorStorageUnavailable"); }
+    if (!networkEnabled()) throw new AppError("vaultErrorStorageUnavailable");
+  };
   const transport = createMistVaultTransport({
     createNode() {
       const handle = createSharedMistaiNode("tc-jukebox-vault");
@@ -23,12 +24,13 @@ export function createVaultTransport(ensureReady: () => Promise<void>) {
     // mistvault names escrow blobs (tc-escrow.bin) and the escrow peer rejects a manifest
     // with any other name as hash_mismatch, so the name must reach mistlib storage as given.
     storageAdd: async (name, bytes) => {
-      await storage();
+      await storageReady();
       return storage_add(name, bytes);
     },
     storageGet: async cid => {
-      const bytes = await (await storage()).retrieve(cid);
-      if (!bytes) throw new AppError("vaultErrorBackupMissing");
+      await storageReady();
+      const bytes = await storage_get(cid).catch(() => undefined);
+      if (!bytes?.length) throw new AppError("vaultErrorBackupMissing");
       return bytes;
     },
   });

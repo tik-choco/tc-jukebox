@@ -1,4 +1,5 @@
-import { nodeStorageBackend } from "@tik-choco/mistseed";
+import { storage_add, storage_get } from "@tik-choco/mistlib-web";
+import { ensureNode, networkEnabled } from "@tik-choco/mistseed";
 import { AppError } from "../shared/app-error";
 import { readAiSongSharingContext } from "./ai-song-context";
 import { getAiSong, revokeReceivedAiSong, saveReceivedAiSong } from "./ai-song-store";
@@ -15,6 +16,11 @@ export function configureSongSharing(network: FriendNetwork, isCurrent: () => bo
     try { const ids: unknown = JSON.parse(storage.getItem(key(did)) ?? "[]"); return Array.isArray(ids) ? ids.filter(validSongId) : []; }
     catch { return []; }
   };
+  const nodeReady = async (): Promise<boolean> => {
+    if (!networkEnabled()) return false;
+    try { await ensureNode(); } catch { return false; }
+    return networkEnabled() && isCurrent();
+  };
   network.setSongSharing({
     revisions: new SongRevisions(storage),
     previous,
@@ -27,16 +33,15 @@ export function configureSongSharing(network: FriendNetwork, isCurrent: () => bo
       () => isCurrent() && transferCurrent() && network.snapshot().friends.some(friend => friend.did === did && friend.online), reoffer),
     revoke: revokeReceivedAiSong,
     store: async bytes => {
-      const backend = await nodeStorageBackend();
-      if (!backend || !isCurrent()) throw new AppError("errAiSongShareStorageUnavailable");
-      return backend.store(bytes);
+      if (!await nodeReady()) throw new AppError("errAiSongShareStorageUnavailable");
+      return storage_add("tc-shared", bytes);
     },
     retrieve: async (cid, signal) => {
-      if (signal?.aborted) return null;
-      const backend = await nodeStorageBackend();
-      if (!backend || !isCurrent() || signal?.aborted) return null;
-      const bytes = await backend.retrieve(cid);
-      return isCurrent() && !signal?.aborted ? bytes ?? null : null;
+      if (signal?.aborted || !await nodeReady() || signal?.aborted) return null;
+      try {
+        const bytes = await storage_get(cid);
+        return isCurrent() && !signal?.aborted ? bytes ?? null : null;
+      } catch { return null; /* Pair room fragments remain available. */ }
     },
   });
 }
