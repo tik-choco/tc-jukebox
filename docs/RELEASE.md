@@ -68,6 +68,13 @@ Client ID は公開識別子として拡張機能に含まれます。PKCE を�
 
 [初回掲載の公式手順](https://developer.chrome.com/docs/webstore/publish) · [CWS API の OAuth 設定](https://developer.chrome.com/docs/webstore/using-api)
 
+## DID 保護の `main` への反映方針（2027-01-01 決定）
+
+保存済みの DID を読めないときに新しい DID で上書きしない修正（`develop` で公開済みの `7515bbf`）は、`main` から分けたブランチに、この修正だけを移植して反映します。`develop` のほかの変更は含めません。
+
+- **理由**: DID の上書きを防ぐには最小限の移植で足ります。ほかの変更を混ぜなければ、前の版に戻しやすくなります。
+- **担当**: 移植、反映、動作確認は、既存タスク「tc-jukeboxの既存DID保護を公開ブランチに反映して拡張機能の動作を確認する」で行います。
+
 ## 更新を提出する
 
 1. `just version patch` でバージョンを上げる。変更に応じて `minor`、`major`、または `x.y.z` 形式のバージョン番号も指定できる。
